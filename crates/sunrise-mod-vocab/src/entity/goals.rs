@@ -143,6 +143,36 @@ pub trait Goal: Send + Sync + 'static {
     }
 }
 
+/// A closed set of vanilla mob AI goals that need no mod state and run through the engine's
+/// own goal implementations inside the mob's goal selector.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum VanillaGoal {
+    /// `LookAtPlayerGoal(mob, Player.class, distance, chance)`.
+    LookAtPlayer {
+        /// Maximum distance in blocks to look at a player.
+        distance: f32,
+        /// Per-tick chance (`0.0..=1.0`) to start looking.
+        chance: f32,
+    },
+    /// `RandomLookAroundGoal(mob)`.
+    RandomLookAround,
+    /// `FloatGoal(mob)`: also enables `can_float` on supported navigations, matching vanilla.
+    Float,
+    /// `PanicGoal(mob, speed)`.
+    Panic {
+        /// Movement speed modifier while panicking.
+        speed: f64,
+    },
+    /// `WaterAvoidingRandomStrollGoal(mob, speed, chance)`.
+    WaterAvoidingRandomStroll {
+        /// Movement speed modifier while strolling.
+        speed: f64,
+        /// Probability (`0.0..=1.0`) of falling back to a plain stroll instead of avoiding water.
+        chance: f32,
+    },
+}
+
 // no wire: borrowed host or registrar backend; access stays scoped to the owning call.
 /// What the game hands an [`crate::EntityPart`]: the two selectors of the mob being
 /// built, as vanilla's `registerGoals` fills them.
@@ -179,6 +209,13 @@ impl<'a> GoalRegistrar<'a> {
     pub fn add_goal<P: Goal>(&mut self, priority: i32, goal: P) {
         self.inner
             .add_goal(self.mod_id, self.part, priority, Box::new(goal));
+    }
+    /// `GoalSelector.addGoal(priority, new LookAtPlayerGoal(...))`: register one of the engine's
+    /// own vanilla goals on the mob's goal selector at `priority`. Non-finite or out-of-range
+    /// parameters (negative distance/speed, or chance outside `0.0..=1.0`) are ignored.
+    pub fn vanilla_goal(&mut self, priority: i32, goal: VanillaGoal) {
+        self.inner
+            .add_vanilla_goal(self.mod_id, self.part, priority, goal);
     }
     /// `GoalSelector.addGoal` on the mob's target selector: the
     /// nearest-hurt-target kinds, as vanilla's second selector holds them.
@@ -224,6 +261,14 @@ pub trait GoalRegistrarBackend {
         part: &'static str,
         priority: i32,
         goal: Box<dyn Goal>,
+    );
+    /// `GoalRegistrar::vanilla_goal`, staging a built-in engine goal at `priority`.
+    fn add_vanilla_goal(
+        &mut self,
+        mod_id: &'static str,
+        part: &'static str,
+        priority: i32,
+        goal: VanillaGoal,
     );
     /// `GoalRegistrar::add_target_goal`, the built goal boxed with its registering mod and part.
     fn add_target_goal(
@@ -304,6 +349,23 @@ impl<'a> GoalContext<'a> {
     pub fn look_at(&mut self, at: [f64; 3]) {
         self.inner.look_at(at)
     }
+    /// `getLookControl().setLookAt(x, y, z, yawSpeed, pitchSpeed)`.
+    /// Ignored if any coordinate is non-finite or either speed is non-finite or negative.
+    pub fn look_at_with(&mut self, at: [f64; 3], yaw_speed: f32, pitch_speed: f32) {
+        self.inner.look_at_with(at, yaw_speed, pitch_speed)
+    }
+    /// `getLookControl().setLookAt(entity, yawSpeed, pitchSpeed)`.
+    /// Looks at the target living entity's eye position; ignored if the target is unavailable
+    /// or either speed is non-finite or negative.
+    pub fn look_at_entity(&mut self, at: LivingRef, yaw_speed: f32, pitch_speed: f32) {
+        self.inner.look_at_entity(at, yaw_speed, pitch_speed)
+    }
+    /// `Entity.snapTo(x, y, z, yaw, pitch)` followed by `getNavigation().stop()`.
+    /// Refuses non-finite coordinates or angles (or coordinates outside safe block bounds) and
+    /// returns `false` without moving the mob.
+    pub fn snap_to(&mut self, at: [f64; 3], yaw: f32, pitch: f32) -> bool {
+        self.inner.snap_to(at, yaw, pitch)
+    }
     /// `setTarget`; `None` clears it. The target resolves through the tick's
     /// view: a mob, or the player the tick sees. False when the target cannot
     /// be stored — the mob's brain owns its target, as the write handle's own
@@ -355,6 +417,12 @@ pub trait GoalCxBackend {
     fn stop_navigation(&mut self);
     /// `GoalContext::look_at`.
     fn look_at(&mut self, at: [f64; 3]);
+    /// `GoalContext::look_at_with`.
+    fn look_at_with(&mut self, at: [f64; 3], yaw_speed: f32, pitch_speed: f32);
+    /// `GoalContext::look_at_entity`.
+    fn look_at_entity(&mut self, at: LivingRef, yaw_speed: f32, pitch_speed: f32);
+    /// `GoalContext::snap_to`.
+    fn snap_to(&mut self, at: [f64; 3], yaw: f32, pitch: f32) -> bool;
     /// `GoalContext::set_target`.
     fn set_target(&mut self, target: Option<LivingRef>) -> bool;
     /// `GoalContext::jump`.
@@ -385,6 +453,24 @@ mod tests {
             goal: Box<dyn Goal>,
         ) {
             self.goals.push((priority, goal.name()));
+        }
+        fn add_vanilla_goal(
+            &mut self,
+            _: &'static str,
+            _: &'static str,
+            priority: i32,
+            goal: VanillaGoal,
+        ) {
+            let name = match goal {
+                VanillaGoal::LookAtPlayer { .. } => "vanilla:look_at_player",
+                VanillaGoal::RandomLookAround => "vanilla:random_look_around",
+                VanillaGoal::Float => "vanilla:float",
+                VanillaGoal::Panic { .. } => "vanilla:panic",
+                VanillaGoal::WaterAvoidingRandomStroll { .. } => {
+                    "vanilla:water_avoiding_random_stroll"
+                }
+            };
+            self.goals.push((priority, name));
         }
         fn add_target_goal(
             &mut self,
@@ -430,8 +516,18 @@ mod tests {
         let mut goals = GoalRegistrar::new(&mut backend);
         goals.add_goal(3, Probe);
         goals.add_target_goal(2, Probe);
+        goals.vanilla_goal(
+            4,
+            VanillaGoal::LookAtPlayer {
+                distance: 8.0,
+                chance: 0.02,
+            },
+        );
+        let mark = goals.checkpoint();
+        goals.vanilla_goal(5, VanillaGoal::Float);
+        goals.rollback(mark);
         assert_eq!(goals.mob().id(), "minecraft:zombie");
-        assert_eq!(backend.goals, [(3, "Probe")]);
+        assert_eq!(backend.goals, [(3, "Probe"), (4, "vanilla:look_at_player")]);
         assert_eq!(backend.targets, [(2, "Probe")]);
     }
 

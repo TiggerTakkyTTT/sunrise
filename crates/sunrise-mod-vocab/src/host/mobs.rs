@@ -303,6 +303,12 @@ pub trait MobsBackendMut {
     /// the dragon, or on a client.
     fn mob_set_pathfinding_malus(&mut self, mob: MobRef, kind: PathType, malus: f32) -> bool;
     /// Side: server.
+    /// Dry-run `PathNavigation.createPath(target, accuracy)` reachability check
+    /// (`path != null && path.canReach()`) without starting or modifying the mob's active path.
+    /// Returns `None` for a stale or unavailable mob, the dragon, on a client, or for
+    /// non-finite/out-of-range coordinates or non-finite/negative `accuracy`.
+    fn mob_can_path_to(&mut self, mob: MobRef, at: [f64; 3], accuracy: f32) -> Option<bool>;
+    /// Side: server.
     /// `Mob.setTarget`; None clears it. Only mobs and players whose binding
     /// can be stored in the current level are supported; armor stands are
     /// refused. The dragon stores a mob or a player, which its flight ignores

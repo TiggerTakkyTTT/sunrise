@@ -88,6 +88,29 @@ impl crate::game::ServerGame<'_> {
         )
     }
 
+    /// `PathNavigation.createPath(target, accuracy)` reachability check without starting or
+    /// mutating the mob's active path.
+    pub(in crate::game) fn mob_can_path_to(
+        &mut self,
+        mob: MobRef,
+        at: [f64; 3],
+        accuracy: f32,
+    ) -> Option<bool> {
+        if !navigation_move_accepts(at, 1.0) || !accuracy.is_finite() || accuracy < 0.0 {
+            return None;
+        }
+        let Target::Mob(id) = self.native_entity_target(mob.entity())? else {
+            return None;
+        };
+        let mob = self
+            .common
+            .entities
+            .mobs
+            .iter()
+            .find(|m| m.core.id == id && !m.removed)?;
+        Some(mob.can_path_to(&self.mob_world_base(&[]), at, accuracy))
+    }
+
     /// `PathNavigation.moveTo(Path, speed)`: follow a path the mod computed.
     /// Each node is floored to its block, classified by the engine on submit
     /// (the classification never filters the path), trimmed as every `moveTo`

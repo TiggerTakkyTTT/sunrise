@@ -129,6 +129,16 @@ impl crate::game::ServerGame<'_> {
                 return Ok(());
             }
             if let Some(buffer) = staged.take() {
+                if buffer.enables_float()
+                    && matches!(
+                        mob.ai.nav.kind,
+                        sunrise_sim::mobs::nav::NavKind::Ground
+                            | sunrise_sim::mobs::nav::NavKind::WallClimber
+                            | sunrise_sim::mobs::nav::NavKind::Flying
+                    )
+                {
+                    mob.ai.nav.can_float = true;
+                }
                 buffer.apply_to(&mut mob.ai.goals, &mut mob.ai.targets);
             }
             Ok::<(), ()>(())

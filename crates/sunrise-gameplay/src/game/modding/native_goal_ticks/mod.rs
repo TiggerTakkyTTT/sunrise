@@ -430,6 +430,74 @@ impl GoalCxBackend for GoalCx<'_, '_> {
         }
     }
 
+    fn look_at_with(&mut self, at: [f64; 3], yaw_speed: f32, pitch_speed: f32) {
+        if super::native_mob_navigation::navigation_look_accepts(at)
+            && yaw_speed.is_finite()
+            && pitch_speed.is_finite()
+            && yaw_speed >= 0.0
+            && pitch_speed >= 0.0
+        {
+            self.m.look_at_speed(at, yaw_speed, pitch_speed);
+        }
+    }
+
+    fn look_at_entity(&mut self, at: LivingRef, yaw_speed: f32, pitch_speed: f32) {
+        if !yaw_speed.is_finite()
+            || !pitch_speed.is_finite()
+            || yaw_speed < 0.0
+            || pitch_speed < 0.0
+        {
+            return;
+        }
+        let entity = at.entity();
+        let eye = if self.is_game_entity(entity) {
+            if self.host.living(entity).is_none() {
+                return;
+            }
+            mod_api::__private::backend_read(self.host, |backend| {
+                backend.entity_eye_position(entity)
+            })
+            .flatten()
+        } else {
+            if self.lookup_living(entity).is_none() {
+                return;
+            }
+            self.r_entity_eye_position(entity)
+        };
+        if let Some(eye) = eye
+            && super::native_mob_navigation::navigation_look_accepts(eye)
+        {
+            self.m.look_at_speed(eye, yaw_speed, pitch_speed);
+        }
+    }
+
+    fn snap_to(&mut self, at: [f64; 3], yaw: f32, pitch: f32) -> bool {
+        if !super::native_mob_navigation::navigation_move_accepts(at, 1.0)
+            || !yaw.is_finite()
+            || !pitch.is_finite()
+        {
+            return false;
+        }
+        sunrise_sim::mobs::living::teleports::snap_to_with(
+            self.m,
+            sunrise_core::geometry::Vec3::new(at[0], at[1], at[2]),
+            self.w.section_writer.clone(),
+        );
+        let yaw = yaw % 360.0;
+        let pitch = pitch.clamp(-90.0, 90.0);
+        self.m.yaw = yaw;
+        self.m.body_yaw = yaw;
+        self.m.head_yaw = yaw;
+        self.m.head_pitch = pitch;
+        self.m.previous_yaw = yaw;
+        self.m.previous_body_yaw = yaw;
+        self.m.previous_head_yaw = yaw;
+        self.m.previous_head_pitch = pitch;
+        self.m.needs_sync = true;
+        self.m.nav_stop();
+        true
+    }
+
     fn set_target(&mut self, target: Option<LivingRef>) -> bool {
         // The write handle's own setter refusals, the one rule it asks too
         // (#1175): the brain-backed species and the three whose setter side

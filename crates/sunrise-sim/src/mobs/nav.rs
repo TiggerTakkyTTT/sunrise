@@ -389,6 +389,41 @@ impl Mob {
         ];
         self.create_path_to(w, p, reach)
     }
+    /// Dry-run `PathNavigation.createPath(target, accuracy)` reachability check (`path != null &&
+    /// path.canReach()`) without mutating active navigation state (`path`, `target_pos`,
+    /// `reach_range`, `climb_to`, or stuck timeout).
+    pub fn can_path_to(&self, w: &MobWorld, at: [f64; 3], accuracy: f32) -> bool {
+        if !at.iter().all(|v| v.is_finite()) || !accuracy.is_finite() || accuracy < 0.0 {
+            return false;
+        }
+        if self.navigation_position().y < f64::from(w.world.bottom_y()) || !self.can_update_path() {
+            return false;
+        }
+        let mut p = [
+            at[0].floor() as i32,
+            at[1].floor() as i32,
+            at[2].floor() as i32,
+        ];
+        match self.ai.nav.kind {
+            NavKind::Ground | NavKind::WallClimber => {
+                if !w.world.loaded(p[0], p[2]) {
+                    return false;
+                }
+                if !self.ai.nav.below_surface {
+                    p = self.surface_position(w, p);
+                }
+            }
+            _ => {}
+        }
+        let reach = accuracy.floor().min(i32::MAX as f32) as i32;
+        let max_len = self.max_path_length();
+        let pm = self.path_mob();
+        let max_visited =
+            (self.ai.nav.max_visited_nodes as f32 * self.ai.nav.max_visited_multiplier) as i32;
+        Finder::new(w, &pm, self.ai.nav.evaluator())
+            .find(&[p], max_len, reach, max_visited)
+            .is_some_and(|path| path.reached)
+    }
     /// `PathNavigation.moveTo(Path, speed)`: `trimPath` runs before the
     /// node count is checked, so a path the trim empties is refused.
     pub fn nav_move_to_path(&mut self, w: &MobWorld, path: Option<Path>, speed: f64) -> bool {
@@ -1377,5 +1412,53 @@ mod supplied_path_tests {
             assert!(m.ai.nav.path.is_some(), "the path survives its follow tick");
             assert!(!m.ai.nav.is_done(), "the node is still to reach");
         });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn can_path_to_probes_without_mutating_active_navigation() {
+        with_test_world(&[], |w, types| {
+            let mut m = Mob::new(1, cow(types), Vec3::new(0.5, 64.0, 0.5), 0.0);
+            m.ground.on_ground = true;
+            m.ai.speed = 0.5;
+            assert!(m.nav_move_to(w, [4.5, 64.0, 0.5], 0.5));
+            let before_target = m.ai.nav.target_pos;
+            let before_reach = m.ai.nav.reach_range;
+            let before_climb = m.ai.nav.climb_to;
+            let before_nodes = m.ai.nav.path.as_ref().map(|p| p.nodes.len());
+
+            assert!(m.can_path_to(w, [8.5, 64.0, 0.5], 0.0));
+            assert!(!m.can_path_to(w, [f64::NAN, 64.0, 0.5], 0.0));
+            assert!(!m.can_path_to(w, [8.5, 64.0, 0.5], -1.0));
+            assert!(!m.can_path_to(w, [8.5, 64.0, 0.5], f32::INFINITY));
+
+            assert_eq!(m.ai.nav.target_pos, before_target);
+            assert_eq!(m.ai.nav.reach_range, before_reach);
+            assert_eq!(m.ai.nav.climb_to, before_climb);
+            assert_eq!(m.ai.nav.path.as_ref().map(|p| p.nodes.len()), before_nodes);
+
+            m.set_malus(PathType::Walkable, -1.0);
+            assert!(!m.can_path_to(w, [8.5, 64.0, 0.5], 0.0));
+        });
+
+        // A solid wall blocks exact reachability (accuracy 0) while a wider accuracy succeeds.
+        with_built_test_world(
+            &[],
+            |world, registry| {
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for y in [64, 65, 66] {
+                    for z in -4..=4 {
+                        world.set(5, y, z, stone).unwrap();
+                    }
+                }
+            },
+            |w, types| {
+                let mut m = Mob::new(2, cow(types), Vec3::new(0.5, 64.0, 0.5), 0.0);
+                m.ground.on_ground = true;
+                m.ai.speed = 0.5;
+                assert!(!m.can_path_to(w, [6.5, 64.0, 0.5], 0.0));
+                assert!(m.can_path_to(w, [6.5, 64.0, 0.5], 3.0));
+            },
+        );
     }
 }
