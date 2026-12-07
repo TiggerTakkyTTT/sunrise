@@ -37,10 +37,10 @@ pub use mod_api::{
     ClientMiningPrediction, ClientReloadListeners, ColorResolvers, EnchantmentEffects,
     EnchantmentInfo, EntityLayers, EntityRef, EntityRenderers, ExperienceOrbRef, GuiLayerRegistrar,
     HandDrawContext, HandRender, InsideEffects, InteractionAttempt, InteractionKey, ItemEntityRef,
-    LifecycleContext, LivingRef, NoteBlockChange, ParticleProviders, PathComputationType,
-    Placement, PlayerRef, PoiTypeExtensions, RecipeBookCategory, ScreenOpening, ScreenWidgets,
-    ScreenshotImage, ServerReloadListeners, ServerTickPhase, SpecialModelRenderers, ToolUse,
-    VillagerProfessions,
+    LifecycleContext, LivingRef, MapDecorationRenderers, NoteBlockChange, ParticleProviders,
+    PathComputationType, Placement, PlayerRef, PoiTypeExtensions, RecipeBookCategory,
+    ScreenOpening, ScreenWidgets, ScreenshotImage, ServerReloadListeners, ServerTickPhase,
+    SpecialModelRenderers, ToolUse, VillagerProfessions,
 };
 pub use mod_api::{
     ActiveEffect, AttachmentStore, BlockClick, BlockUpdateFlags, BonemealSource, ChunkRef,
@@ -546,6 +546,7 @@ pub mod register_item_models;
 pub mod register_item_tint_sources;
 pub mod register_json_animation_types;
 pub mod register_layer_definitions;
+pub mod register_map_decoration_renderers;
 pub mod register_model_loaders;
 pub mod register_particle_groups;
 pub mod register_particle_providers;
@@ -698,6 +699,8 @@ pub use register_item_tint_sources::native_register_item_tint_sources;
 pub use register_json_animation_types::native_register_json_animation_types;
 #[allow(unused_imports)]
 pub use register_layer_definitions::native_register_layer_definitions;
+#[allow(unused_imports)]
+pub use register_map_decoration_renderers::native_register_map_decoration_renderers;
 #[allow(unused_imports)]
 pub use register_model_loaders::native_register_model_loaders;
 #[allow(unused_imports)]

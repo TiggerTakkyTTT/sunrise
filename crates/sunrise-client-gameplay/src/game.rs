@@ -541,6 +541,9 @@ pub(in crate::game) use client_side::native_local_player_writes;
 pub(in crate::game) use client_side::native_local_sounds;
 #[cfg(feature = "client")]
 #[allow(unused_imports)]
+pub(in crate::game) use client_side::native_map_decoration_renderers;
+#[cfg(feature = "client")]
+#[allow(unused_imports)]
 pub(in crate::game) use client_side::native_mapping_presses;
 #[cfg(feature = "client")]
 #[allow(unused_imports)]

@@ -440,6 +440,9 @@ pub(in crate::game) mod native_fluid_render;
 #[path = "modding/native_level_tick_rate.rs"]
 pub(in crate::game) mod native_level_tick_rate;
 #[cfg(feature = "client")]
+#[path = "modding/native_map_decoration_renderers.rs"]
+pub(in crate::game) mod native_map_decoration_renderers;
+#[cfg(feature = "client")]
 #[path = "modding/native_player_attack_client.rs"]
 pub(in crate::game) mod native_player_attack_client;
 #[cfg(feature = "client")]
