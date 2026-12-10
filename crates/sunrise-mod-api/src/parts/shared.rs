@@ -154,6 +154,7 @@ pub struct PartRegistrar {
     pub(crate) chunk_generators: Vec<ChunkGeneratorInfo>,
     pub(crate) biome_sources: Vec<BiomeSourceInfo>,
     pub(crate) refused: Vec<String>,
+    pub(crate) failed_mods: Vec<String>,
 }
 
 impl PartRegistrar {
@@ -223,6 +224,7 @@ impl PartRegistrar {
             chunk_generators: Vec::new(),
             biome_sources: Vec::new(),
             refused: Vec::new(),
+            failed_mods: Vec::new(),
         }
     }
     /// `part`, of kind `kind`, for tag `tag`; none if it is refused.
@@ -337,6 +339,7 @@ pub(crate) fn register_all(
             for reason in registrar.refused[first_refusal..].iter().chain(&refusals) {
                 log::warn!("mod {} hook register refused: {reason}", registrar.mod_id);
             }
+            registrar.failed_mods.push(registrar.mod_id.to_owned());
             rollback(&mut registrar);
             continue;
         }

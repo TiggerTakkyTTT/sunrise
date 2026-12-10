@@ -70,10 +70,11 @@ After a fresh clone, run `cargo sunrise-mod check` once before opening the proje
 cargo sunrise-mod check
 ```
 
-`check` validates the package. For this starter mod, it uses `rustc` to check your code against the pinned SDK's
-compiled API metadata for this computer. It also fetches the API source for your editor. Look for the summary
-naming your mod, what it uses from the API, and the build it was made for. Run `check` after an edit to catch
-mistakes without linking against the game.
+`check` validates the package and runs your registration hooks through the same collector the game uses, without
+starting the game. It reports refused registrations with the mod ID, then uses `rustc` to check your code against
+the pinned SDK's compiled API metadata for this computer. It also fetches the API source for your editor. Look for
+the summary naming your mod, what it uses from the API, and the build it was made for. Run `check` after an edit to
+catch mistakes without linking against the game.
 
 ## 5. Build against the prebuilt game
 
@@ -81,7 +82,8 @@ mistakes without linking against the game.
 cargo sunrise-mod build
 ```
 
-`build` compiles the crate against the prebuilt game of the pinned build and then packs the source `.smod`. It ends
+`build` runs registration first, then compiles the crate against the prebuilt game of the pinned build and packs
+the source `.smod`. It ends
 with the library it made, the build log's path and the packed `.smod` path:
 
 ```text

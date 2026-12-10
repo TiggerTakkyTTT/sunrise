@@ -20,7 +20,13 @@ const COMMANDS: &[Command] = &[
         name: "build",
         everyday: true,
         usage: "build [--update-lock] [--with <path>]… [--timings] [--verbose | -v]",
-        summary: "Compiles a native mod with its required libraries and any optional libraries supplied with --with, then packs only the mod into target/sunrise-mod/<id>.smod, and its page.toml and screenshots, if it has them, into target/sunrise-mod/<id>.page.tar. Use --with for local folders or .smod files; the Sunrise mod registry supplies other required libraries. --update-lock resolves its Cargo.lock again. For native mods only, --timings reports Cargo's HTML timings when Cargo builds the mod, and --verbose (or -v) shows compiler stderr live as well as keeping the build log.",
+        summary: "Runs a native mod's registration hooks through the SDK collector before compiling it, then packs the mod into target/sunrise-mod/<id>.smod with its page bundle if it has one. Use --with for local folders or .smod files; the Sunrise mod registry supplies other required libraries. --update-lock resolves its Cargo.lock again. For native mods only, --timings reports Cargo's HTML timings when Cargo builds the mod, and --verbose (or -v) shows compiler stderr live as well as keeping the build log.",
+    },
+    Command {
+        name: "test",
+        everyday: true,
+        usage: "test [-- <test args>]",
+        summary: "Runs a native mod's tests against its pinned SDK with mod_api::testing enabled. Pass test-harness options after --.",
     },
     Command {
         name: "run",
@@ -32,7 +38,7 @@ const COMMANDS: &[Command] = &[
         name: "check",
         everyday: true,
         usage: "check [--release <tag>] [--uses] [--with <path>]… | check <file> [--kind <kind>] [--attestation <bundle>] [--repository <id>] [--json] | check [<file.smod>] --build <name> [--build <name>]…",
-        summary: "Checks the mod in this folder, including native Rust code with the same libraries as build, or validates a release file, or reports fit for the builds named by --build. Folder checks report missing page requirements; --release requires a valid page and matching version tag, and compiles native code. A .smod must have its .sigstore.json bundle beside it unless --attestation names another path. --repository requires the attestation to name that GitHub repository ID. Repeat --with for local libraries; --uses lists what the mod uses of its pinned build. Fit mode takes no other options and exits 0 if all fit, 1 if one does not, or 2 if it cannot tell.",
+        summary: "Checks the mod in this folder, including native registration and Rust code with the same libraries as build, or validates a release file, or reports fit for the builds named by --build. Folder checks report missing page requirements; --release requires a valid page and matching version tag, and compiles native code. A .smod must have its .sigstore.json bundle beside it unless --attestation names another path. --repository requires the attestation to name that GitHub repository ID. Repeat --with for local libraries; --uses lists what the mod uses of its pinned build. Fit mode takes no other options and exits 0 if all fit, 1 if one does not, or 2 if it cannot tell.",
     },
     Command {
         name: "pin",

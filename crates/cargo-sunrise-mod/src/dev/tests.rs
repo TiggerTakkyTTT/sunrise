@@ -1,6 +1,21 @@
 use super::*;
 use std::fs;
 
+#[test]
+fn testing_feature_uses_the_cargo_dependency_key() {
+    let default_api: toml::Table =
+        toml::from_str("[dependencies]\nsunrise-mod-api = { path = 'api' }\n").unwrap();
+    assert_eq!(
+        testing_feature(&default_api).unwrap(),
+        "sunrise-mod-api/testing"
+    );
+
+    let aliased_api: toml::Table =
+        toml::from_str("[dependencies]\nmod_api = { package = 'sunrise-mod-api', path = 'api' }\n")
+            .unwrap();
+    assert_eq!(testing_feature(&aliased_api).unwrap(), "mod_api/testing");
+}
+
 fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
     move |name| {
         pairs

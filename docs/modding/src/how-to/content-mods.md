@@ -838,7 +838,8 @@ can set a registered type with a JSON value, such as `"sample:charge": {"charge"
 JSON values become NBT values. Values must fit the network NBT limits and
 round-trip through saved NBT; negative zero is not supported. A key such as
 `"!sample:charge": {}` removes the template's default. Unknown types fail when Sunrise builds the content root;
-`cargo sunrise-mod check` cannot check native registrations.
+`cargo sunrise-mod check` does not load native mods while checking this content package. It checks the current
+native mod's own registrations when run from that mod's project folder.
 
 `crafting_remainder` names what the item leaves in the crafting grid when a
 recipe uses it, as a milk bucket leaves a bucket (vanilla's

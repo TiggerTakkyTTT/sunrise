@@ -34,6 +34,35 @@ pub fn with_registered_mods<R>(mods: crate::Mods, f: impl FnOnce() -> R) -> Resu
     mod_vocab::testing::with_registered_parts(mods, crate::parts::tests::install_parts_fixture, f)
 }
 
+/// The result of running a set of mods through the game's registration collector without
+/// installing their Parts or resolving them against game registries.
+pub struct RegistrationReport {
+    /// The Parts and registrations collected by the same registrar used at game startup.
+    pub parts: crate::Parts,
+    /// Accepted Part attachments, in registration order.
+    pub registrations: usize,
+    /// Every refusal recorded while the mods registered.
+    pub refused: Vec<String>,
+    /// Mod IDs whose `Hooks::register` callback did not complete.
+    pub failed_mods: Vec<String>,
+}
+
+/// Collect registrations for `mods` without starting a game or installing their Parts.
+///
+/// This runs `Hooks::register` in the supplied order and reports refusals from the game's
+/// registration collector. It does not resolve registry keys or validate dimension shapes against
+/// a running game's registries and rules.
+pub fn collect_registration(mods: &[crate::ModEntry]) -> RegistrationReport {
+    initialize_platform();
+    let registrar = crate::parts::register_all(mods, |_| true);
+    RegistrationReport {
+        parts: registrar.parts.into(),
+        registrations: registrar.registered,
+        refused: registrar.refused,
+        failed_mods: registrar.failed_mods,
+    }
+}
+
 /// Install explicit raw serializer/type pairs for resource-loader fixtures.
 /// Each listed ID is declared in both independent registries by its namespace owner.
 pub fn with_recipe_types<R>(ids: &[&'static str], f: impl FnOnce() -> R) -> R {
@@ -189,4 +218,51 @@ fn with_registered_mods_restores_prior_parts_on_exit_refusal_and_unwind() {
     })
     .unwrap();
     assert!(mod_vocab::__private::custom_stat_declarations().is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn collect_registration_returns_refusals_from_the_game_collector() {
+    struct Duplicate;
+    #[mod_api::__subscriptions]
+    impl crate::Hooks for Duplicate {
+        fn register(&self, r: &mut dyn crate::Registrar, _: &crate::RegistrationContext) {
+            let _ = r.register_custom_stat("duplicate");
+            let _ = r.register_custom_stat("duplicate");
+            r.add_dimension("pocket", crate::DimensionSettings::default());
+        }
+    }
+
+    let mods = [crate::ModEntry::new(
+        "test_registration",
+        Box::new(Duplicate),
+    )];
+    let report = collect_registration(&mods);
+
+    assert!(
+        report.refused.iter().any(|refusal| {
+            refusal.contains("test_registration") && refusal.contains("duplicate")
+        })
+    );
+    assert!(
+        report
+            .refused
+            .iter()
+            .all(|refusal| !refusal.contains("build height the game refuses"))
+    );
+
+    struct Panicking;
+    #[mod_api::__subscriptions]
+    impl crate::Hooks for Panicking {
+        fn register(&self, _: &mut dyn crate::Registrar, _: &crate::RegistrationContext) {
+            panic!("registration failed");
+        }
+    }
+
+    let mods = [crate::ModEntry::new(
+        "test_panicking_registration",
+        Box::new(Panicking),
+    )];
+    let report = collect_registration(&mods);
+    assert_eq!(report.failed_mods, ["test_panicking_registration"]);
 }

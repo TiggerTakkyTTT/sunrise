@@ -11,6 +11,8 @@
 //! - `internals add <path>… [--kind <kind>]`: declare internals from the prebuilt catalog.
 //! - `build [--update-lock] [--timings] [--verbose]`: the `.smod` in `target/sunrise-mod/`, with the mod's `assets/`
 //!   and `data/`; a native mod is compiled first (`dev.rs`).
+//! - `test [-- <test args>]`: run a native mod's tests against its pinned SDK, with
+//!   `mod_api::testing` enabled.
 //! - `release [<version>|patch|minor|major] [--check] [--pull-request]`, `release setup`: prepare or publish a tagged
 //!   release using the registry's shared workflow (`author_release.rs`).
 //! - `collection [--check]`: check a registry collection kept in this folder and propose it from the
@@ -100,6 +102,7 @@ fn main() -> ExitCode {
     let result = match command {
         Some("new") => new(&args[1..], &sdk_fetch::fetch_pinned),
         Some("build") => build_command(entry, &args[1..]).map(drop),
+        Some("test") => test_command(&args[1..]),
         Some("release") => author_release::run(entry, Path::new("."), &args[1..]),
         Some("collection") => collection::run(Path::new("."), &args[1..]),
         Some("run") => run(&args[1..]).map_err(|e| e.to_string()),
@@ -215,6 +218,35 @@ fn build_args(args: &[String]) -> Result<BuildArgs<'_>, String> {
         with,
         diagnostics: BuildDiagnostics { timings, stderr },
     })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TestArgs<'a> {
+    extra: &'a [String],
+}
+
+fn test_args(args: &[String]) -> Result<TestArgs<'_>, String> {
+    let mut options = Options::new("test", args, &[]);
+    let parsed = TestArgs {
+        extra: options.rest(),
+    };
+    options.finish()?;
+    Ok(parsed)
+}
+
+fn test_command(args: &[String]) -> Result<(), String> {
+    let TestArgs { extra } = test_args(args)?;
+    let root = Path::new(".");
+    let package = Package::read(root)?;
+    if !package.is_native() {
+        return Err("test runs tests for native mods".into());
+    }
+    let bundle = dev::project_bundle(root, &package)?;
+    let cargo =
+        sunrise_native_build::api::Project::read(&bundle).map_err(|error| error.to_string())?;
+    let testing_feature = dev::testing_feature(&cargo.cargo)?;
+    fetched(root)?;
+    dev::test(&bundle.dir, &package, &testing_feature, extra)
 }
 
 /// Compile once through native-build, then write the source package.
@@ -1651,6 +1683,12 @@ mod tests {
             BuildDiagnostics::default(),
         );
         assert!(build_args(&argv("-- --timings")).is_err());
+        assert_eq!(test_args(&[]), Ok(TestArgs { extra: &[] }));
+        let line = argv("-- --nocapture greeting");
+        assert_eq!(test_args(&line), Ok(TestArgs { extra: &line[1..] }));
+        assert!(test_args(&argv("-- --nocapture")).is_ok());
+        assert!(test_args(&argv("--with ../library")).is_err());
+        assert!(test_args(&argv("--typo")).is_err());
         let line = argv("--game g --resources r --jars j --with library -- --with");
         assert_eq!(
             run_args(&line),

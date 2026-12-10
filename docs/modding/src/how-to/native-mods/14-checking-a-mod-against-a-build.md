@@ -2,8 +2,8 @@
 
 In a mod folder, `cargo sunrise-mod` does this for you from the SDK it fetched into `.sunrise/sdk/`:
 
-- `cargo sunrise-mod check` runs `cargo check` for this computer, checks the package rules,
-  and prints what the mod uses: `Greeter uses 14 items of the API (6 hooks, 5 methods, 3 types). Made for
+- `cargo sunrise-mod check` runs the mod's registration hooks through the game's collector, checks the package
+  rules and Rust code for this computer, and prints what the mod uses: `Greeter uses 14 items of the API (6 hooks, 5 methods, 3 types). Made for
   nightly-2026-11-13 (afe471c).` With `--uses` it lists each item with the line that brought it in.
 - `cargo sunrise-mod build` packs the list into the package as `uses.json`, with each item's fingerprint at the
   pinned build, and each mixin target, loop and internal the manifest declares with its fingerprint there. A mod

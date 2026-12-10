@@ -388,6 +388,7 @@ struct Prepared {
     route: Route,
     id: String,
     crate_name: String,
+    cargo_package: String,
     mixins: String,
     origins: BTreeMap<String, PathBuf>,
     // The builder keeps its outputs and generated workspace here. Keep the lock through run's
@@ -450,6 +451,7 @@ fn prepare(
     let build = bundle.native().sunrise.clone();
     let id = bundle.manifest.id.clone();
     let crate_name = cargo.crate_name();
+    let cargo_package = cargo.package.clone();
     let registry = matches!(Route::of(std::slice::from_ref(cargo)), Route::Registry);
     let side = sunrise_native_build::prebuilt::side(target.into());
     let cache = cache_dir()?;
@@ -568,6 +570,7 @@ fn prepare(
         route,
         id,
         crate_name,
+        cargo_package,
         mixins,
         origins,
         _lock: work_lock,
@@ -583,8 +586,180 @@ pub(crate) fn check(cargo: &Project<'_>, package: &Package, with: &[&Path]) -> R
         contract::TargetName::Client,
         false,
     )?;
+    check_registration(&prepared)?;
     contract::check_rust(&prepared.plan, BuildDiagnostics::default().with_env())
         .map_err(|error| prepared.failed(error))
+}
+
+/// Run the mod's tests with the SDK's testing API enabled.
+pub(crate) fn test(
+    project: &Path,
+    package: &Package,
+    testing_feature: &str,
+    test_args: &[String],
+) -> Result<(), String> {
+    let native = package
+        .manifest
+        .native
+        .as_ref()
+        .ok_or_else(|| "test runs tests for native mods".to_owned())?;
+    let sdk = native_sdk(&cache_dir()?, &native.sunrise)?;
+    run_cargo_tests(
+        &sdk.rust,
+        &package.manifest.id,
+        project,
+        project,
+        None,
+        Some(testing_feature),
+        test_args,
+        None,
+    )
+}
+
+pub(crate) fn testing_feature(cargo: &toml::Table) -> Result<String, String> {
+    let dependencies = cargo
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .ok_or_else(|| "Cargo.toml: native mod has no [dependencies] table".to_owned())?;
+    let alias = dependencies.iter().find_map(|(alias, value)| {
+        let package = value
+            .as_table()
+            .and_then(|dependency| dependency.get("package"))
+            .and_then(toml::Value::as_str)
+            .unwrap_or(alias);
+        (package == "sunrise-mod-api").then_some(alias.as_str())
+    });
+    alias.map_or_else(
+        || Err("Cargo.toml: native mod has no sunrise-mod-api dependency".to_owned()),
+        |alias| Ok(format!("{alias}/testing")),
+    )
+}
+
+/// Compile and run a temporary integration test that calls the mod's generated `hooks()` factory.
+/// Cargo and the test harness are child processes so registration code runs outside the game and
+/// cannot leave its process-wide test registration state behind.
+fn check_registration(prepared: &Prepared) -> Result<(), String> {
+    let probe = RegistrationProbe::create(prepared)?;
+    let target_dir = prepared.plan.work.join("registration-target");
+    run_cargo_tests(
+        &prepared.sdk.rust,
+        &prepared.id,
+        prepared.origins.get(&prepared.id).ok_or_else(|| {
+            format!(
+                "mod {}: source folder was not staged for its registration check",
+                prepared.id
+            )
+        })?,
+        probe.dir.path(),
+        Some("registration"),
+        None,
+        &[],
+        Some(&target_dir),
+    )
+}
+
+struct RegistrationProbe {
+    dir: tempfile::TempDir,
+}
+
+impl RegistrationProbe {
+    fn create(prepared: &Prepared) -> Result<Self, String> {
+        let root = prepared.origins.get(&prepared.id).ok_or_else(|| {
+            format!(
+                "mod {}: source folder was not staged for its registration check",
+                prepared.id
+            )
+        })?;
+        let dir = tempfile::tempdir_in(&prepared.plan.work)
+            .map_err(|error| format!("{}: {error}", prepared.plan.work.display()))?;
+        let tests_dir = dir.path().join("tests");
+        fs::create_dir(&tests_dir).map_err(|error| format!("{}: {error}", tests_dir.display()))?;
+        let api_path = root.join(".sunrise/sdk/api/crates/sunrise-mod-api");
+        let manifest = format!(
+            "[package]\nname = \"sunrise_registration_probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n[workspace]\n\n[dependencies]\nmod_api = {{ package = \"sunrise-mod-api\", path = {}, features = [\"testing\"] }}\nsunrise_mod_under_test = {{ package = {}, path = {} }}\n",
+            toml_edit::Value::from(api_path.to_string_lossy().into_owned()),
+            toml_edit::Value::from(prepared.cargo_package.clone()),
+            toml_edit::Value::from(root.to_string_lossy().into_owned()),
+        );
+        let mod_id = &prepared.id;
+        let source = format!(
+            r#"const MOD_ID: &str = {mod_id:?};
+
+#[test]
+fn registration_has_no_refusals() {{
+    let mods = [mod_api::ModEntry::new(MOD_ID, sunrise_mod_under_test::hooks())];
+    let report = mod_api::testing::collect_registration(&mods);
+    for refusal in &report.refused {{
+        eprintln!("error: mod {{}}: {{}}", MOD_ID, refusal);
+    }}
+    for mod_id in &report.failed_mods {{
+        eprintln!("error: mod {{mod_id}}: register hook did not complete");
+    }}
+    assert!(
+        report.refused.is_empty(),
+        "mod {{}} has refused registrations: {{:?}}",
+        MOD_ID,
+        report.refused
+    );
+    assert!(
+        report.failed_mods.is_empty(),
+        "mod {{}} register hook did not complete: {{:?}}",
+        MOD_ID,
+        report.failed_mods
+    );
+}}
+"#
+        );
+        fs::write(dir.path().join("Cargo.toml"), manifest)
+            .map_err(|error| format!("{}: {error}", dir.path().display()))?;
+        fs::write(tests_dir.join("registration.rs"), source)
+            .map_err(|error| format!("{}: {error}", tests_dir.display()))?;
+        let lock = root.join("Cargo.lock");
+        if lock.is_file() {
+            fs::copy(&lock, dir.path().join("Cargo.lock"))
+                .map_err(|error| format!("{}: {error}", lock.display()))?;
+        }
+        Ok(Self { dir })
+    }
+}
+
+fn run_cargo_tests(
+    rust: &Unpacked,
+    mod_id: &str,
+    project_root: &Path,
+    root: &Path,
+    test_target: Option<&str>,
+    testing_feature: Option<&str>,
+    test_args: &[String],
+    target_dir: Option<&Path>,
+) -> Result<(), String> {
+    let mut command = sunrise_native_build::cargo(rust, root, "test");
+    if project_root != root {
+        let config = project_root.join(".cargo/config.toml");
+        if config.is_file() {
+            command.arg("--config").arg(config);
+        }
+    }
+    if let Some(testing_feature) = testing_feature {
+        command.args(["--features", testing_feature]);
+    }
+    if let Some(target_dir) = target_dir {
+        command.env("CARGO_TARGET_DIR", target_dir);
+    }
+    if let Some(target) = test_target {
+        command.args(["--test", target]);
+    }
+    if !test_args.is_empty() {
+        command.arg("--").args(test_args);
+    }
+    let status = command
+        .status()
+        .map_err(|error| format!("mod {mod_id}: could not start cargo test: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("mod {mod_id}: cargo test failed with {status}"))
+    }
 }
 
 /// Compiles the project and its libraries against the project's pinned SDK.
@@ -598,6 +773,7 @@ pub(crate) fn build(
     diagnostics: BuildDiagnostics,
 ) -> Result<Built, String> {
     let prepared = prepare(cargo, package, with, update_lock, target, release_check)?;
+    check_registration(&prepared)?;
     let id = &prepared.id;
     let failed = |error| prepared.failed(error);
     let mut events = Events::default();

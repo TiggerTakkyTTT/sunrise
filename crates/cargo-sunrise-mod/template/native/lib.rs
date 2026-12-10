@@ -21,7 +21,8 @@ fn greeting(player: &str) -> String {
     format!("{id} says hello, {player}!")
 }
 
-// `cargo test` runs this without the game: keep the logic a hook uses in plain functions.
+// `cargo sunrise-mod test` runs these tests against the pinned SDK without starting the game.
+// Keep hook logic that does not need the SDK in plain functions.
 #[cfg(test)]
 mod tests {
     #[test]

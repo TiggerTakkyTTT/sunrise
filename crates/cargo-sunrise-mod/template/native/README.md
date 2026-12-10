@@ -1,6 +1,9 @@
 # {name}
 
-Build and check this native mod with `cargo sunrise-mod build` and `cargo sunrise-mod check`.
+Build, check and test this native mod with `cargo sunrise-mod build`, `cargo sunrise-mod check` and
+`cargo sunrise-mod test`. The check and build commands run the mod's registration hooks through the
+SDK's registration collector before their native compile; test runs Cargo tests against the pinned
+SDK with `mod_api::testing` enabled.
 
 ## Releases
 
