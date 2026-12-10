@@ -214,6 +214,15 @@ impl GameLevel<'_> {
             priority,
         )
     }
+    /// Cancel a waiting scheduled block tick in this level's block queue.
+    pub(in crate::game) fn native_cancel_block_tick(
+        &self,
+        ticks: &mut Ticks,
+        pos: [i32; 3],
+        block: BlockKey,
+    ) -> bool {
+        crate::game::api_values::cancel_block_tick(ticks, self.behaviours, pos, block)
+    }
     /// Schedules a tick of `fluid` (`minecraft:water`, `minecraft:lava`,
     /// `minecraft:flowing_water`...) at `pos` in `delay` game ticks, as a
     /// waterlogged block's shape update schedules its water in 5

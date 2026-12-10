@@ -1052,10 +1052,11 @@ fn world_data_and_tick_queries_take_their_hosts(
     }
 }
 
-/// Compile-only: an in-line level writer (`neighbor_changed`, `tick_block`) schedules a tick at a
-/// priority with the same `TickPriority` as `LevelRef::schedule_block_tick`.
+/// Compile-only: an in-line level writer (`neighbor_changed`, `tick_block`) can cancel a waiting
+/// tick and schedule one at a priority with the same `TickPriority` as `LevelRef`.
 #[allow(dead_code)]
-fn in_line_writers_schedule_ticks_at_a_priority(level: &mut dyn LevelWriteHost) {
+fn in_line_writers_cancel_and_schedule_ticks_at_a_priority(level: &mut dyn LevelWriteHost) {
+    let _: bool = level.cancel_block_tick([0, 64, 0], BlockKey(0));
     let _: bool = level.schedule_block_tick([0, 64, 0], BlockKey(0), 1);
     let _: bool =
         level.schedule_block_tick_with_priority([0, 64, 0], BlockKey(0), 1, TickPriority::High);

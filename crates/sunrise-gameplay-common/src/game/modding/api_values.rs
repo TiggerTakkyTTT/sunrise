@@ -148,6 +148,19 @@ pub fn schedule_block_tick(
     ticks.schedule_block(game_time, pos, block, delay, engine_tick_priority(priority))
         != sunrise_core::ticks::ScheduleResult::MissingChunk
 }
+/// Cancel a waiting scheduled block tick. False when the block has no world form or no tick is
+/// waiting in its loaded chunk.
+pub fn cancel_block_tick(
+    ticks: &mut sunrise_world::level::Ticks,
+    behaviours: &sunrise_world::level::Behaviours,
+    [x, y, z]: [i32; 3],
+    block: mod_api::BlockKey,
+) -> bool {
+    let Some(block) = behavior_block(block, behaviours) else {
+        return false;
+    };
+    ticks.cancel_block_tick(sunrise_core::position::BlockPos::new(x, y, z), block)
+}
 /// `ScheduledTickAccess.scheduleTick(pos, fluid, delay, priority)` into the level's fluid queue,
 /// as [`schedule_block_tick`].
 pub fn schedule_fluid_tick(

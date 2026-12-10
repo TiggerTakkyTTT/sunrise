@@ -1550,6 +1550,7 @@ sunrise-client cut_layout::game::server_side::native_level_events::tests::a_queu
 sunrise-client cut_layout::game::server_side::native_level_events::tests::with_the_rule_off_a_global_level_event_reaches_a_player_in_range_as_a_plain_one lib daily resources
 sunrise-client cut_layout::game::server_side::native_level_items::tests::a_level_pops_spawns_and_awards_as_vanilla lib daily resources
 sunrise-client cut_layout::game::server_side::native_level_items::tests::an_orb_awarded_in_a_merge_hook_is_merged_by_a_later_scan lib daily resources
+sunrise-gameplay game::server_side::native_level_notify_tests::block_tick_cancellation_commits_only_with_the_level_write lib daily resources
 sunrise-gameplay game::server_side::native_level_notify_tests::biome_negative_min_y_and_unwind_restore_without_publication lib daily resources
 sunrise-gameplay game::server_side::native_level_notify_tests::biome_writes_roll_back_and_only_the_root_commit_notifies_clients lib daily resources
 sunrise-gameplay game::server_side::native_level_notify_tests::bone_meal_on_an_invalid_block_changes_nothing lib daily resources

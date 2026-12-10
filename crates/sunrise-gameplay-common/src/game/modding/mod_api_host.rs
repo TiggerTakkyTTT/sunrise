@@ -1431,6 +1431,10 @@ impl<
     T: std::ops::DerefMut<Target = Ticks>,
 > mod_api::LevelTicksHost for LevelTicks<'b, L, T>
 {
+    fn cancel_block_tick(&mut self, pos: [i32; 3], block: mod_api::BlockKey) -> bool {
+        self.level
+            .native_cancel_block_tick(&mut self.ticks, pos, block)
+    }
     fn schedule_block_tick(&mut self, pos: [i32; 3], block: mod_api::BlockKey, delay: i32) -> bool {
         self.level
             .native_schedule_block_tick(&mut self.ticks, pos, block, delay)

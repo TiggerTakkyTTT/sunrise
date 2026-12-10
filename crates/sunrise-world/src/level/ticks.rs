@@ -250,6 +250,15 @@ impl Ticks {
         };
         self.blocks.schedule(tick)
     }
+    /// Cancel waiting ticks of `block` at `pos`. Returns false when the live queues cannot be
+    /// changed (a placement preview or tick capture) or when no matching tick is waiting.
+    pub fn cancel_block_tick(&mut self, pos: BlockPos, block: BlockId) -> bool {
+        if self.placement.is_some() || self.capture.is_some() {
+            return false;
+        }
+        self.blocks
+            .cancel_scheduled(pos, TickTypeId(u32::from(block.0)))
+    }
     /// `scheduleTick(pos, fluid, delay)`: [`Self::schedule_fluid_with_priority`] at `NORMAL`.
     pub fn schedule_fluid(
         &mut self,

@@ -1,8 +1,76 @@
 //! #968/#3720: crack effects wait for commit; explicit block-update requests survive abort.
+use crate::game::journal_level_write::JournalLevelWrite;
 use crate::game::native_entity_refs::tests::with_game;
-use mod_api::{HostTransaction, TransactionError};
+use mod_api::{HostTransaction, LevelTicksHost, TransactionError};
 use std::sync::Arc;
+use sunrise_core::{
+    position::ChunkPos,
+    ticks::{ScheduleResult, TickPriority, TickTypeId},
+};
+use sunrise_gameplay_common::game::{
+    chat_common::ChatCommonGameExt1 as _, transactions::TransactionsGameExt as _,
+};
 use sunrise_level::chunk::Chunk;
+
+#[test]
+#[ignore = "daily"]
+fn block_tick_cancellation_commits_only_with_the_level_write() {
+    with_game(|game| {
+        game.build_registries();
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        game.common
+            .block_ticks
+            .add_empty_chunk(ChunkPos::new(0, 0))
+            .unwrap();
+        let pos = sunrise_core::position::BlockPos::new(0, 64, 0);
+        let block_key =
+            mod_api::__private::block_key("minecraft:stone").expect("stone has a block key");
+        let block = sunrise_gameplay_common::game::api_values::behavior_block(
+            block_key,
+            game.res.behaviours(),
+        )
+        .expect("stone has a world block");
+        assert_eq!(
+            game.common.block_ticks.schedule_block(
+                game.common.world.game_time,
+                pos,
+                block,
+                100,
+                TickPriority::Normal,
+            ),
+            ScheduleResult::Added
+        );
+        let level = game.level(game.dim.id()).expect("the active level");
+        let has_tick = |game: &crate::game::ServerGame<'_>| {
+            game.common
+                .block_ticks
+                .blocks
+                .has_scheduled(pos, TickTypeId(u32::from(block.0)))
+        };
+
+        let aborted = game.storage_transaction(|game, _| {
+            {
+                let mut writer =
+                    JournalLevelWrite::new(game, level).expect("open level transaction");
+                assert!(writer.cancel_block_tick([0, 64, 0], block_key));
+            }
+            assert!(has_tick(game), "cancellation remains deferred until commit");
+            Err::<(), ()>(())
+        });
+        assert!(aborted.is_err());
+        assert!(has_tick(game), "aborting the transaction keeps the tick");
+
+        game.storage_transaction(|game, _| {
+            let mut writer = JournalLevelWrite::new(game, level).expect("open level transaction");
+            assert!(writer.cancel_block_tick([0, 64, 0], block_key));
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+        assert!(!has_tick(game), "root commit removes the tick");
+    });
+}
 
 #[test]
 #[ignore = "daily"]

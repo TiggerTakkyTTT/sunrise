@@ -316,6 +316,18 @@ impl LevelRandomHost for JournalLevelWrite<'_, '_> {
 }
 
 impl LevelTicksHost for JournalLevelWrite<'_, '_> {
+    fn cancel_block_tick(&mut self, [x, y, z]: [i32; 3], block: BlockKey) -> bool {
+        let pos = BlockPos::new(x, y, z);
+        let Some(block) = sunrise_gameplay_common::game::api_values::behavior_block(
+            block,
+            self.game.res.behaviours(),
+        ) else {
+            return false;
+        };
+        let level = super::Dim::from_id(self.level.dimension_id());
+        self.game.block_ticks.blocks.chunk(pos.chunk()).is_some()
+            && self.queue(PendingWrite::CancelBlockTick(level, pos, block))
+    }
     #[inline]
     fn schedule_block_tick(&mut self, pos: [i32; 3], block: BlockKey, delay: i32) -> bool {
         self.schedule_block_tick_with_priority(pos, block, delay, mod_api::TickPriority::Normal)
@@ -608,6 +620,11 @@ impl ServerGame<'_> {
                         delay,
                         priority,
                     );
+                });
+            }
+            PendingWrite::CancelBlockTick(level, pos, block) => {
+                let _ = self.with_effect_level(level, |game| {
+                    game.common.block_ticks.cancel_block_tick(pos, block);
                 });
             }
             PendingWrite::FluidTick(level, pos, fluid, delay, priority) => {
