@@ -128,6 +128,7 @@ sunrise-sim mobs::ai::same_vehicle_push_tests::sleeping_fox_vetoes_pushes_receiv
 sunrise-sim mobs::ai::same_vehicle_push_tests::sleeping_villager_vetoes_only_pushes_received_during_other_mobs_ticks lib daily resources
 sunrise-sim mobs::ai::silverfish_walk_target_tests::a_silverfish_prefers_a_block_on_an_infested_host lib daily resources
 sunrise-sim mobs::ai::step::tests::a_loaded_sulfur_cube_walks_silently lib daily resources
+sunrise-sim mobs::ai::step::tests::frostbite_uses_its_own_step_sound lib daily resources
 sunrise-sim mobs::ai::villager_ambient_tests::a_villager_is_silent_asleep_and_noisy_while_trading lib daily resources
 sunrise-sim mobs::ai::walk_target_tests::a_stroll_scores_its_ground_the_way_the_jar_does lib daily resources
 sunrise-sim mobs::ai::warden_push_tests::a_warden_in_the_ground_does_not_take_collision_pushes lib daily resources
@@ -341,10 +342,14 @@ sunrise-sim mobs::trader::trade_start_tests::a_trader_stops_trading_when_hurt_or
 sunrise-sim mobs::turtle::tests::laying_an_egg_posts_block_place_with_the_level_s_pitch_and_its_own_eggs lib daily resources
 sunrise-sim mobs::undead::conversion_tests::a_drowning_zombie_keeps_its_gear_and_name_tag lib daily resources
 sunrise-sim mobs::undead::conversion_tests::a_husk_turns_into_a_zombie_with_its_flags lib daily resources
+sunrise-sim mobs::undead::conversion_tests::zombie_variants_convert_to_vanillas_freezing_targets_and_frostbite_drowns_to_zombie lib daily resources
+sunrise-sim mobs::undead::conversion_tests::zombie_freezing_conversion_starts_at_140_ticks_and_converts_on_tick_301 lib daily resources
+sunrise-sim mobs::undead::conversion_tests::leather_armor_blocks_freezing_conversion_and_frostbite_does_not_self_convert lib daily resources
 sunrise-sim mobs::undead::creative_target_tests::an_angry_zombified_piglin_drops_a_creative_player lib daily resources
 sunrise-sim mobs::undead::go_to_water_tests::a_drowned_goes_to_water_blocks_not_kelp lib daily resources
 sunrise-sim mobs::undead::trident_continue_tests::a_drowned_that_loses_its_trident_stops_the_trident_attack lib daily resources
 sunrise-sim mobs::undead::trident_continue_tests::drowned_and_husk_conversion_starts_at_301_ticks_and_converts_on_tick_301 lib daily resources
+sunrise-sim mobs::undead::trident_continue_tests::frostbite_drowning_starts_at_600_ticks_and_converts_on_tick_301 lib daily resources
 sunrise-sim mobs::undead::turtle_egg_tests::the_egg_break_pitch_draws_from_the_level_random lib daily resources
 sunrise-sim mobs::undead::wither_arrow_tests::a_piglin_angry_at_a_mob_does_not_target_the_player lib daily resources
 sunrise-sim mobs::undead::wither_arrow_tests::a_wither_skeletons_shot_leaves_with_the_ignite lib daily resources
@@ -466,3 +471,4 @@ sunrise-sim ticket_levels::tiled_tests::tiles_match_scalar_levels_with_overlaps_
 sunrise-client-lib title::tests::f5_reloads_the_server_list lib daily network
 sunrise-sim vanillagen::structure_mobs::tests::structure_maps_reload_without_cross_world_bleed lib daily resources
 sunrise-sim mobs::ai::burn_and_rose_tests::a_mob_in_a_lava_cauldron_burns lib daily resources
+sunrise-sim entity_nbt::sheep_nbt_tests::zombie_variant_conversion_trackers_round_trip_separately lib daily resources

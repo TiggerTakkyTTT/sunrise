@@ -53,6 +53,63 @@ fn a_sheep_keeps_its_dyed_and_sheared_wool() {
 }
 
 #[test]
+#[ignore = "daily"]
+fn zombie_variant_conversion_trackers_round_trip_separately() {
+    let root = crate::prepared_test_root::prepared_root(&[&[
+        "attributes.json",
+        "entity-types.json",
+        "data/minecraft/tags/item/freeze_immune_wearables.json",
+    ]]);
+    let data = crate::mobs::MobTypes::load(&root).unwrap();
+    let types: HashMap<String, Arc<MobType>> = data
+        .types
+        .iter()
+        .map(|(kind, value)| (kind.clone(), Arc::new(value.clone())))
+        .collect();
+    let mut zombie = Mob::new(Arc::new(data.types["minecraft:zombie"].clone()), 0.0);
+    zombie.in_powder_snow = true;
+    zombie.extra.freezing_time = 140;
+    zombie.extra.freezing_conversion_time = 301;
+    let tag = mob_to_nbt(
+        &zombie,
+        &body(&zombie, [1, 2, 3, 4]),
+        MobSyncedWork::for_mob(&zombie, None).read(),
+        None,
+        None,
+        |_| None,
+        &Default::default(),
+    );
+    assert_eq!(number(tag.get("FreezingTime")), Some(140));
+    assert_eq!(number(tag.get("FrostbiteConversionTime")), Some(300));
+    let (_, back, _) = mob_from_nbt(&tag, &types, 2, None).unwrap();
+    assert_eq!(
+        (
+            back.extra.freezing_time,
+            back.extra.freezing_conversion_time
+        ),
+        (140, 301)
+    );
+
+    let mut frostbite = Mob::new(Arc::new(data.types["minecraft:frostbite"].clone()), 0.0);
+    frostbite.fluids.eye_in_water = true;
+    frostbite.extra.counter = 600;
+    frostbite.extra.counter2 = 301;
+    let tag = mob_to_nbt(
+        &frostbite,
+        &body(&frostbite, [4, 3, 2, 1]),
+        MobSyncedWork::for_mob(&frostbite, None).read(),
+        None,
+        None,
+        |_| None,
+        &Default::default(),
+    );
+    assert_eq!(number(tag.get("InWaterTime")), Some(600));
+    assert_eq!(number(tag.get("DrownedConversionTime")), Some(300));
+    let (_, back, _) = mob_from_nbt(&tag, &types, 2, None).unwrap();
+    assert_eq!((back.extra.counter, back.extra.counter2), (600, 301));
+}
+
+#[test]
 fn a_snow_golem_keeps_its_pumpkin_state() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../.local/sunrise-client")

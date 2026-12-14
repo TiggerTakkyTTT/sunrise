@@ -96,6 +96,8 @@ pub struct RangedAttack {
     max: i32,
     radius: f32,
     fire: Fire,
+    intervals: Option<fn(u8) -> (i32, i32)>,
+    stop_when_in_range: bool,
     attack_time: i32,
     see_time: i32,
 }
@@ -107,9 +109,26 @@ impl RangedAttack {
             max,
             radius,
             fire,
+            intervals: None,
+            stop_when_in_range: true,
             attack_time: -1,
             see_time: 0,
         }
+    }
+    /// Set difficulty-specific interval bounds, sampled when an attack is scheduled.
+    pub fn intervals_by(mut self, intervals: fn(u8) -> (i32, i32)) -> Self {
+        self.intervals = Some(intervals);
+        self
+    }
+    /// Set `RangedAttackGoal.stopWhenInRange`; ranged zombies can keep moving
+    /// while their target is inside the projectile radius.
+    pub fn stop_when_in_range(mut self, stop: bool) -> Self {
+        self.stop_when_in_range = stop;
+        self
+    }
+    fn interval_bounds(&self, difficulty: u8) -> (i32, i32) {
+        self.intervals
+            .map_or((self.min, self.max), |intervals| intervals(difficulty))
     }
 }
 impl Goal for RangedAttack {
@@ -148,7 +167,10 @@ impl Goal for RangedAttack {
         } else {
             self.see_time = 0;
         }
-        if d2 <= f64::from(self.radius * self.radius) && self.see_time >= 5 {
+        if self.stop_when_in_range
+            && d2 <= f64::from(self.radius * self.radius)
+            && self.see_time >= 5
+        {
             m.nav_stop();
         } else {
             m.nav_move_to_entity(
@@ -169,12 +191,12 @@ impl Goal for RangedAttack {
             let dist = (d2.sqrt() as f32) / self.radius;
             let power = dist.clamp(0.1, 1.0);
             (self.fire)(m, who, power, cx);
-            self.attack_time =
-                (dist * (self.max - self.min) as f32 + self.min as f32).floor() as i32;
+            let (min, max) = self.interval_bounds(cx.w.difficulty.id);
+            self.attack_time = (dist * (max - min) as f32 + min as f32).floor() as i32;
         } else if self.attack_time < 0 {
             let f = d2.sqrt() / f64::from(self.radius);
-            self.attack_time =
-                (f64::from(self.min) + f * f64::from(self.max - self.min)).floor() as i32;
+            let (min, max) = self.interval_bounds(cx.w.difficulty.id);
+            self.attack_time = (f64::from(min) + f * f64::from(max - min)).floor() as i32;
         }
     }
 }

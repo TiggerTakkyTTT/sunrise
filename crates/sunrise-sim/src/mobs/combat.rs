@@ -129,6 +129,13 @@ pub fn do_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
             amplifier: 0,
             ambient: false,
         }),
+        // Frostbite.doHurtTarget applies Freezing to living targets when the hit lands.
+        Species::Frostbite => cx.events.push(MobEvent::EffectPlayer {
+            effect: "minecraft:freezing",
+            ticks: 60,
+            amplifier: 0,
+            ambient: false,
+        }),
         _ => {}
     }
     if amount <= 0.0 {

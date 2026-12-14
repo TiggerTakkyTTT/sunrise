@@ -737,6 +737,10 @@ pub struct Extra {
     /// modifier changes.
     pub phantom_move_speed: f32,
     pub counter: i32,
+    /// `ConversionTracker.timeOnIce` for Zombie, Husk and Drowned.
+    pub freezing_time: i32,
+    /// The freezing conversion tracker’s remaining time plus one; 0 is inactive.
+    pub freezing_conversion_time: i32,
     /// Nautilus ATTACK_TARGET_COOLDOWN saved slot: None is absent,
     /// Some(MAX) is permanent, otherwise the remaining lifetime. The value is `counter`.
     pub nautilus_attack_cooldown_ttl: Option<i64>,
@@ -2263,6 +2267,23 @@ use hurt_handoff::{HurtStage, MobHurt, ReducedHurt};
 pub use hurt_handoff::{MobHurtAction, PausedMobHurt};
 
 impl Mob {
+    /// `ConversionTracker.isWearingFreezeImmuneWearables`: test armor slots
+    /// against the vanilla item tag, excluding body and hand equipment.
+    pub(crate) fn wears_freeze_immune_armor(&self, items: &crate::items::Items) -> bool {
+        let Some(immune) = items.item_tags.get("minecraft:freeze_immune_wearables") else {
+            return false;
+        };
+        [
+            self.extra.head_id(),
+            self.extra.slot_id(sunrise_items::equipment::CHEST),
+            self.extra.slot_id(sunrise_items::equipment::LEGS),
+            self.extra.slot_id(sunrise_items::equipment::FEET),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|item| immune.contains(item))
+    }
+
     pub(crate) fn hurt_needs_owner(&self) -> bool {
         self.protected_hurt.is_some()
             || self.hurt_paused

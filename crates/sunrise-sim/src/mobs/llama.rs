@@ -45,7 +45,11 @@ pub fn inventory_columns(m: &Mob, synced: MobSyncedRef<'_>) -> i32 {
 fn is_zombie(s: &Seen) -> bool {
     matches!(
         s.species,
-        Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager
+        Species::Zombie
+            | Species::Frostbite
+            | Species::Husk
+            | Species::Drowned
+            | Species::ZombieVillager
     )
 }
 /// The mob is an illager (`AbstractIllager.class`).

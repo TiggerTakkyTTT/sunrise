@@ -815,9 +815,9 @@ fn mob_from_nbt_at(
     // affliction time (0 when absent) and starts a conversion from a saved time
     // other than -1, -1 stopping one (`setConverting(false)`).
     let tracker = match m.species() {
-        crate::mobs::Species::Zombie | crate::mobs::Species::Husk => {
-            Some(("InWaterTime", "DrownedConversionTime"))
-        }
+        crate::mobs::Species::Zombie
+        | crate::mobs::Species::Husk
+        | crate::mobs::Species::Frostbite => Some(("InWaterTime", "DrownedConversionTime")),
         crate::mobs::Species::Skeleton => Some(("FreezingTime", "StrayConversionTime")),
         _ => None,
     };
@@ -827,6 +827,16 @@ fn mob_from_nbt_at(
         // Any other time starts a conversion (`startConversion`), a negative
         // one spent on the next tick.
         m.extra.counter2 = if time == -1 { 0 } else { time.max(0) + 1 };
+    }
+    if matches!(
+        m.species(),
+        crate::mobs::Species::Zombie
+            | crate::mobs::Species::Husk
+            | crate::mobs::Species::Drowned
+    ) {
+        m.extra.freezing_time = number(tag.get("FreezingTime")).unwrap_or(0) as i32;
+        let time = number(tag.get("FrostbiteConversionTime")).unwrap_or(-1) as i32;
+        m.extra.freezing_conversion_time = if time == -1 { 0 } else { time.max(0) + 1 };
     }
     // SpellcasterIllager.readAdditionalSaveData: this is the same timer used
     // by casting goals and the existing customServerAiStep countdown.

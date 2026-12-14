@@ -83,6 +83,27 @@ fn raw_brightness<L: SpawnLevel>(l: &L, x: i32, y: i32, z: i32, darkening: i32) 
 fn can_see_sky<L: SpawnLevel>(l: &L, x: i32, y: i32, z: i32) -> bool {
     l.sky_light(x, y, z) >= 15
 }
+/// `Monster.checkColdVariantSpawnRules`: use the cold-underground biome tag
+/// directly, otherwise check sky exposure above any powder-snow column.
+fn cold_variant_rules<L: SpawnLevel>(
+    s: Species,
+    l: &L,
+    reason: Reason,
+    random: &mut impl RandomSource,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> bool {
+    let can_spawn = monster_rules(s, l, reason, random, x, y, z);
+    if l.biome_tag("minecraft:spawns_cold_variants_underground", x, y, z) {
+        return can_spawn;
+    }
+    let mut sky = y + 1;
+    while name(l, x, sky, z) == "minecraft:powder_snow" {
+        sky += 1;
+    }
+    can_spawn && (is_spawner(reason) || can_see_sky(l, x, sky - 1, z))
+}
 /// `LevelReader.canSeeSkyFromBelowWater`.
 fn can_see_sky_from_below_water<L: SpawnLevel>(l: &L, x: i32, y: i32, z: i32) -> bool {
     let sea = l.sea_level();
@@ -608,6 +629,7 @@ fn placement_predicate<L: SpawnLevel>(
         }
         S::Blaze | S::Breeze | S::Zoglin => mob_rules(s, l, reason, x, y, z),
         S::Camel => tag(l, "minecraft:camels_spawnable_on", x, y - 1, z) && bright(l, x, y, z),
+        S::Frostbite => cold_variant_rules(s, l, reason, random, x, y, z),
         S::CamelHusk | S::Husk | S::Parched => {
             monster_rules(s, l, reason, random, x, y, z)
                 && (is_spawner(reason) || can_see_sky(l, x, y, z))
@@ -1038,6 +1060,7 @@ mod mod_spawn_rule_tests {
     const AIR: BlockStateId = BlockStateId(0);
     const GRASS: BlockStateId = BlockStateId(1);
     const STONE: BlockStateId = BlockStateId(2);
+    const POWDER_SNOW: BlockStateId = BlockStateId(3);
 
     // java.util.Random(7).nextInt(), in order.
     const JAVA_DRAWS: [i32; 7] = [
@@ -1122,6 +1145,8 @@ mod mod_spawn_rule_tests {
         facts: BlockFacts,
         data: data::MobData,
         sky: i32,
+        sky_starts_at: Option<i32>,
+        powder_snow: Option<(i32, i32)>,
         bright_block: Option<BlockPos>,
         peaceful: bool,
         /// The biome tags the spot's biome is in.
@@ -1137,6 +1162,7 @@ mod mod_spawn_rule_tests {
                     state("minecraft:air", false),
                     state("minecraft:grass_block", true),
                     state("minecraft:stone", true),
+                    state("minecraft:powder_snow", false),
                 ],
                 air: AIR,
                 woods: Default::default(),
@@ -1159,6 +1185,8 @@ mod mod_spawn_rule_tests {
                 facts,
                 data,
                 sky: 15,
+                sky_starts_at: None,
+                powder_snow: None,
                 bright_block: None,
                 peaceful: false,
                 biome_tags: vec!["test:haunted"],
@@ -1224,6 +1252,59 @@ mod mod_spawn_rule_tests {
         assert_eq!(random.next_int(), JAVA_DRAWS[0]);
     }
 
+    #[test]
+    fn frostbite_spawn_checks_cold_underground_and_powder_snow_sky_rules() {
+        let mut level = Flat::new(&[]);
+        level.sky = 15;
+        level.sky_starts_at = Some(2);
+        level.powder_snow = Some((2, 4));
+        let mut random = LegacyRandom::new(7);
+        assert!(cold_variant_rules(
+            Species::Frostbite,
+            &level,
+            Reason::Natural,
+            &mut random,
+            0,
+            1,
+            0,
+        ));
+
+        level.powder_snow = None;
+        assert!(!cold_variant_rules(
+            Species::Frostbite,
+            &level,
+            Reason::Natural,
+            &mut random,
+            0,
+            1,
+            0,
+        ));
+        level.sky_starts_at = None;
+        level.sky = 0;
+        level
+            .biome_tags
+            .push("minecraft:spawns_cold_variants_underground");
+        assert!(cold_variant_rules(
+            Species::Frostbite,
+            &level,
+            Reason::Natural,
+            &mut random,
+            0,
+            1,
+            0,
+        ));
+        level.biome_tags.pop();
+        assert!(cold_variant_rules(
+            Species::Frostbite,
+            &level,
+            Reason::Spawner,
+            &mut random,
+            0,
+            1,
+            0,
+        ));
+    }
+
     fn mob_kind(entity: &str, species: Species) -> MobType {
         let mut kind = (*super::super::sensor_scan_tests::kind()).clone();
         kind.id = entity.into();
@@ -1233,6 +1314,12 @@ mod mod_spawn_rule_tests {
     }
     impl SpawnLevel for Flat {
         fn state(&self, x: i32, y: i32, _: i32) -> BlockStateId {
+            if self
+                .powder_snow
+                .is_some_and(|(min, max)| (min..=max).contains(&y))
+            {
+                return POWDER_SNOW;
+            }
             match (x, y) {
                 (5, ..=1) => STONE,
                 (_, 0) => GRASS,
@@ -1251,8 +1338,12 @@ mod mod_spawn_rule_tests {
         fn biome_tag(&self, tag: &str, _: i32, _: i32, _: i32) -> bool {
             self.biome_tags.contains(&tag)
         }
-        fn sky_light(&self, _: i32, _: i32, _: i32) -> i32 {
-            self.sky
+        fn sky_light(&self, _: i32, y: i32, _: i32) -> i32 {
+            if self.sky_starts_at.is_some_and(|at| y < at) {
+                0
+            } else {
+                self.sky
+            }
         }
         fn block_light(&self, x: i32, y: i32, z: i32) -> i32 {
             if self.bright_block == Some(BlockPos::new(x, y, z)) {

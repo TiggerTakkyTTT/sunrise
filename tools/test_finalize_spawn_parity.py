@@ -35,7 +35,7 @@ REASONS = ['NATURAL', 'CHUNK_GENERATION', 'SPAWNER', 'STRUCTURE', 'BREEDING', 'M
            'CONVERSION', 'REINFORCEMENT', 'TRIGGERED', 'BUCKET', 'SPAWN_ITEM_USE', 'COMMAND', 'DISPENSER', 'PATROL',
            'TRIAL_SPAWNER', 'LOAD', 'DIMENSION_TRAVEL']
 # Mobs whose finalizeSpawn draws, by how often the corpus picks them.
-GEARED = ['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'skeleton', 'stray', 'bogged', 'parched',
+GEARED = ['zombie', 'frostbite', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin', 'skeleton', 'stray', 'bogged', 'parched',
           'wither_skeleton', 'pillager', 'vindicator', 'piglin', 'piglin_brute', 'vex', 'fox', 'spider', 'illusioner',
           'evoker', 'ravager', 'witch']
 OTHERS = ['pig', 'cow', 'mooshroom', 'sheep', 'chicken', 'rabbit', 'horse', 'donkey', 'mule', 'llama', 'trader_llama',
@@ -53,7 +53,7 @@ BIOMES = ['minecraft:plains', 'minecraft:desert', 'minecraft:snowy_plains', 'min
           'minecraft:mushroom_fields', 'minecraft:river', 'minecraft:frozen_river', 'minecraft:ocean',
           'minecraft:warm_ocean', 'minecraft:lukewarm_ocean', 'minecraft:cold_ocean', 'minecraft:frozen_ocean',
           'minecraft:ice_spikes', 'minecraft:cherry_grove', 'minecraft:pale_garden', 'minecraft:dripstone_caves',
-          'minecraft:lush_caves', 'minecraft:deep_dark', 'minecraft:nether_wastes', 'minecraft:crimson_forest',
+          'minecraft:lush_caves', 'minecraft:ice_caves', 'minecraft:deep_dark', 'minecraft:nether_wastes', 'minecraft:crimson_forest',
           'minecraft:soul_sand_valley', 'minecraft:the_end', 'minecraft:snowy_slopes', 'minecraft:frozen_peaks',
           'minecraft:wooded_badlands', 'minecraft:beach', 'minecraft:snowy_beach', 'minecraft:meadow',
           'minecraft:sulfur_caves']
@@ -70,11 +70,11 @@ def dimension(biome):
     return 'minecraft:overworld'
 
 
-def corpus():
+def corpus(only=None):
     rng = random.Random(0x46494E414C)
     cases = []
     for k in range(int(os.environ.get('FINALIZE_SPAWN_CASES', '24000'))):
-        kind = rng.choice(GEARED) if rng.random() < 0.55 else rng.choice(OTHERS)
+        kind = only or (rng.choice(GEARED) if rng.random() < 0.55 else rng.choice(OTHERS))
         reason = rng.choice(['NATURAL'] * 10 + ['CHUNK_GENERATION', 'SPAWNER', 'STRUCTURE', 'COMMAND', 'SPAWN_ITEM_USE',
                                                 'TRIAL_SPAWNER', 'PATROL', 'EVENT', 'JOCKEY'] * 2 + REASONS)
         biome = rng.choice(BIOMES)
@@ -110,6 +110,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare', action='store_true')
     parser.add_argument('--java-only', action='store_true', help='run the oracle and stop')
+    parser.add_argument('--only', choices=sorted(set(GEARED + OTHERS)),
+                        help='run cases for one entity type')
     args = parser.parse_args()
     build = lab.LOCAL / 'rust-finalize-spawn-parity'
     build.mkdir(parents=True, exist_ok=True)
@@ -122,7 +124,7 @@ def main():
                lab.ROOT / 'crates/sunrise-sim/src/mobs/finalize.rs']
     tested = base.source_hashes([s for s in sources if s.exists()])
     inputs = build / 'inputs.txt'
-    cases = corpus()
+    cases = corpus(args.only)
     inputs.write_text(''.join(line + '\n' for line in cases), encoding='utf-8')
     classes = build / 'classes'
     classes.mkdir(exist_ok=True)

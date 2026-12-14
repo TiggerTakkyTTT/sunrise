@@ -34,6 +34,7 @@ pub fn is_zombie(s: Species) -> bool {
     matches!(
         s,
         Species::Zombie
+            | Species::Frostbite
             | Species::Husk
             | Species::Drowned
             | Species::ZombieVillager

@@ -364,7 +364,7 @@ fn variant(
     }
     if matches!(
         s,
-        S::Zombie | S::Husk | S::Drowned | S::ZombieVillager | S::ZombifiedPiglin
+        S::Zombie | S::Frostbite | S::Husk | S::Drowned | S::ZombieVillager | S::ZombifiedPiglin
     ) {
         v.push(format!("doors={}", m.extra.can_break_doors));
     }

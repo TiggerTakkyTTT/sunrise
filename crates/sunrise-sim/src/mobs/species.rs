@@ -62,6 +62,7 @@ pub enum Species {
     SnowGolem,
     CopperGolem,
     Zombie,
+    Frostbite,
     Husk,
     Drowned,
     ZombieVillager,
@@ -681,6 +682,20 @@ pub const ALL: &[Def] = &[
             "entity.zombie.death"
         ],
         Some("entity.zombie.step"),
+        Baby::Abs(0.49, 0.98, 0.775)
+    ),
+    def!(
+        Frostbite,
+        "frostbite",
+        "frostbite#main",
+        "entity/zombie/frostbite",
+        A::Zombie,
+        [
+            "entity.frostbite.ambient",
+            "entity.frostbite.hurt",
+            "entity.frostbite.death"
+        ],
+        Some("entity.frostbite.step"),
         Baby::Abs(0.49, 0.98, 0.775)
     ),
     def!(
@@ -1363,6 +1378,7 @@ pub fn can_be_a_baby(s: Species) -> bool {
             | S::Dolphin
             | S::Donkey
             | S::Drowned
+            | S::Frostbite
             | S::Fox
             | S::GlowSquid
             | S::Goat
@@ -1486,6 +1502,7 @@ impl Def {
             Species::Dolphin => &["dolphin_baby"],
             Species::Villager => &["villager_baby", "villager_no_hat", "villager_baby_no_hat"],
             Species::Zombie => &["zombie_baby"],
+            Species::Frostbite => &["frostbite_baby"],
             Species::Husk => &["husk_baby"],
             Species::Drowned => &["drowned_baby"],
             Species::ZombieVillager => &[
@@ -1516,6 +1533,7 @@ impl Def {
         let undead = matches!(
             s,
             S::Zombie
+                | S::Frostbite
                 | S::Husk
                 | S::Drowned
                 | S::ZombieVillager
@@ -1599,6 +1617,7 @@ impl Def {
             not_in_peaceful: matches!(
                 s,
                 S::Blaze
+                    | S::Frostbite
                     | S::Bogged
                     | S::Breeze
                     | S::CaveSpider
@@ -1644,6 +1663,7 @@ impl Def {
         matches!(
             self.species,
             S::Zombie
+                | S::Frostbite
                 | S::Husk
                 | S::Drowned
                 | S::ZombieVillager
@@ -1819,9 +1839,11 @@ impl Def {
     pub fn brain(&self) -> Brain {
         match self.species {
             Species::Chicken => Brain::Chicken,
-            Species::Zombie | Species::Husk | Species::Drowned | Species::ZombieVillager => {
-                Brain::Zombie
-            }
+            Species::Zombie
+            | Species::Frostbite
+            | Species::Husk
+            | Species::Drowned
+            | Species::ZombieVillager => Brain::Zombie,
             Species::Skeleton | Species::Stray | Species::Bogged | Species::Parched => {
                 Brain::Skeleton
             }

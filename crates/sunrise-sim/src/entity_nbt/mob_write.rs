@@ -118,6 +118,7 @@ impl crate::store::codec::FamilyCodec<MobFields> for MobCodec {
         "InWaterTime",
         "StrayConversionTime",
         "FreezingTime",
+        "FrostbiteConversionTime",
         "CanJoinRaid",
         "PatrolLeader",
         "Patrolling",
@@ -740,7 +741,7 @@ pub fn write_mob(
             Tag::Byte(i8::from(m.extra.can_break_doors)),
         );
         // ConversionTracker writes the conversion time before the affliction time.
-        if matches!(species, S::Zombie | S::Husk) {
+        if matches!(species, S::Zombie | S::Husk | S::Frostbite) {
             map.insert("DrownedConversionTime".into(), Tag::Int(conversion_time(m)));
         } else {
             map.entry("DrownedConversionTime".into())
@@ -748,7 +749,7 @@ pub fn write_mob(
         }
         if !m.fluids.eye_in_water {
             map.insert("InWaterTime".into(), Tag::Int(-1));
-        } else if matches!(species, S::Zombie | S::Husk) {
+        } else if matches!(species, S::Zombie | S::Husk | S::Frostbite) {
             map.insert("InWaterTime".into(), Tag::Int(m.extra.counter));
         } else {
             // Not counting for this kind: the drowning tracker writes its time as loaded, 0 by default.
@@ -1337,6 +1338,18 @@ pub fn write_mob(
             map.insert("StrayConversionTime".into(), Tag::Int(conversion_time(m)));
             let time = if m.in_powder_snow {
                 m.extra.counter
+            } else {
+                -1
+            };
+            map.insert("FreezingTime".into(), Tag::Int(time));
+        }
+        "minecraft:zombie" | "minecraft:husk" | "minecraft:drowned" => {
+            map.insert(
+                "FrostbiteConversionTime".into(),
+                Tag::Int(frostbite_conversion_time(m)),
+            );
+            let time = if m.in_powder_snow && !m.wears_freeze_immune_armor(items) {
+                m.extra.freezing_time
             } else {
                 -1
             };

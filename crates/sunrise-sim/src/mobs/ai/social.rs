@@ -855,6 +855,7 @@ pub fn after_hurt(
         }
         Species::Nautilus | Species::ZombieNautilus => crate::mobs::nautilus::after_hurt(m, source),
         Species::Zombie
+        | Species::Frostbite
         | Species::Husk
         | Species::Drowned
         | Species::ZombieVillager

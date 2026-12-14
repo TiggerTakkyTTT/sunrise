@@ -612,6 +612,14 @@ fn conversion_time(m: &Mob) -> i32 {
         -1
     }
 }
+/// `ConversionTracker.addAdditionalSaveData` for Zombie's freezing tracker.
+fn frostbite_conversion_time(m: &Mob) -> i32 {
+    if m.extra.freezing_conversion_time > 0 {
+        m.extra.freezing_conversion_time - 1
+    } else {
+        -1
+    }
+}
 /// `BlockState.CODEC`: the block's name when the state is that block's
 /// default, `{id, properties}` for any other state.
 pub fn state_to_nbt(registry: &BlockRegistry, state: BlockStateId) -> Tag {

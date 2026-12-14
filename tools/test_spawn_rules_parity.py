@@ -62,6 +62,8 @@ SCENARIOS = {
     'snow-block': dict(b=dict(m1='minecraft:snow_block'), sky=15, darken=11, y=70, surface=70, biome='minecraft:snowy_plains'),
     'snow-layer': dict(b=dict(m1='minecraft:grass_block[snowy=true]', p0='minecraft:snow'), sky=15, y=70, surface=71, biome='minecraft:snowy_taiga'),
     'powder-snow-stray': dict(b=dict(m1='minecraft:snow_block', p1='minecraft:powder_snow', p2='minecraft:powder_snow'), sky=15, darken=11, y=90, surface=93, biome='minecraft:frozen_peaks'),
+    'powder-snow-cold-variant': dict(b=dict(m1='minecraft:snow_block', p1='minecraft:powder_snow', p2='minecraft:powder_snow'), sky=15, darken=15, y=90, surface=93, biome='minecraft:frozen_peaks'),
+    'ice-caves-cold-variant': dict(only=('frostbite',), b=dict(m1='minecraft:stone'), sky=0, y=20, surface=80, biome='minecraft:ice_caves'),
     'sand-beach': dict(b=dict(m1='minecraft:sand'), sky=15, y=63, surface=64, biome='minecraft:beach'),
     'sand-desert': dict(b=dict(m1='minecraft:sand'), sky=15, darken=11, y=70, surface=70, biome='minecraft:desert'),
     'red-sand': dict(b=dict(m1='minecraft:red_sand'), sky=15, y=80, surface=80, biome='minecraft:badlands'),
@@ -103,8 +105,10 @@ def corpus(types):
     for t in types:
         n = t.split(':')[1]
         for name, s in SCENARIOS.items():
+            if 'only' in s and n not in s['only']:
+                continue
             for k in range(3):
-                kv = {k2: v for k2, v in s.items() if k2 != 'b'}
+                kv = {k2: v for k2, v in s.items() if k2 not in ('b', 'only')}
                 kv.setdefault('y', 64)
                 for key, block in s['b'].items():
                     kv['at' + ('-' if key[0] == 'm' else '') + key[1:]] = block

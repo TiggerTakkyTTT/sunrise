@@ -2582,7 +2582,10 @@ mod tests {
             (tag == "minecraft:stone_tool_materials" && id == "minecraft:cobblestone")
                 || (tag == "minecraft:sulfur_cube_archetype/explosive" && id == "minecraft:tnt")
                 || (tag == "minecraft:is_projectile"
-                    && matches!(id, "minecraft:fireball" | "minecraft:arrow"))
+                    && matches!(
+                        id,
+                        "minecraft:fireball" | "minecraft:arrow" | "minecraft:thrown"
+                    ))
         }
     }
     /// `BlockPredicate.matchesBlockEntity`: an `nbt` test needs a block
@@ -2911,6 +2914,54 @@ mod tests {
         };
         assert!(!damage_source(&blow, &arrow, &Flat, [0.0; 3]));
         assert!(damage_source(&Value::Null, &sword, &Flat, [0.0; 3]));
+    }
+    /// The 26.4 `What Goes Around Comes Around` criterion requires both a
+    /// Frostbite victim and an Ice Ball direct entity on a projectile damage
+    /// source; another projectile and melee do not qualify.
+    #[test]
+    fn ice_ball_kill_advancement_requires_a_frostbite_and_ice_ball_projectile() {
+        let conditions = serde_json::json!({
+            "entity": {"minecraft:entity_type": "minecraft:frostbite"},
+            "killing_blow": {
+                "direct_entity": {"minecraft:entity_type": "minecraft:ice_ball"},
+                "tags": [{"expected": true, "id": "#minecraft:is_projectile"}]
+            }
+        });
+        let player = mob("minecraft:player");
+        let frostbite = mob("minecraft:frostbite");
+        let ice_ball = DamageView {
+            kind: "minecraft:thrown".into(),
+            direct: Some(mob("minecraft:ice_ball")),
+            source: Some(player.clone()),
+            is_direct: false,
+            ..Default::default()
+        };
+        assert!(killed(
+            &conditions,
+            &player,
+            &frostbite,
+            Some(&ice_ball),
+            &Flat
+        ));
+
+        let snowball = DamageView {
+            direct: Some(mob("minecraft:snowball")),
+            ..ice_ball.clone()
+        };
+        assert!(!killed(
+            &conditions,
+            &player,
+            &frostbite,
+            Some(&snowball),
+            &Flat
+        ));
+        assert!(!killed(
+            &conditions,
+            &player,
+            &mob("minecraft:zombie"),
+            Some(&ice_ball),
+            &Flat
+        ));
     }
     fn mob(kind: &str) -> EntityView {
         EntityView {

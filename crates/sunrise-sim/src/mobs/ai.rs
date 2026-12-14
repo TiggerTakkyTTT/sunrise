@@ -117,6 +117,8 @@ pub struct Ai {
     pub zza: f32,
     pub speed: f32,
     pub target: Option<Who>,
+    /// `RangedZombie.isRanged`: Frostbite's active ranged distance threshold.
+    pub ranged_mode: bool,
     pub last_hurt_by: Option<Who>,
     pub last_hurt_by_time: i32,
     /// The bare UUID of an unresolved `lastHurtByMob` (see `hurt_by`).
@@ -282,6 +284,7 @@ pub fn family(s: Species) -> Family {
     match s {
         S::Pig | S::Cow | S::Mooshroom | S::Sheep | S::Chicken => Family::Farm,
         S::Zombie
+        | S::Frostbite
         | S::Husk
         | S::Drowned
         | S::ZombieVillager
@@ -412,6 +415,10 @@ fn constructor_maluses(m: &mut Mob) {
         S::Goat | S::Wolf => {
             m.set_malus(P::PowderSnow, -1.0);
             m.set_malus(P::OnTopOfPowderSnow, -1.0);
+        }
+        S::Frostbite => {
+            m.set_malus(P::PowderSnow, 0.0);
+            m.set_malus(P::OnTopOfPowderSnow, 0.0);
         }
         S::CopperGolem => m.set_malus(P::DamagingInNeighbor, 16.0),
         S::Blaze => {
@@ -662,6 +669,7 @@ pub fn is_monster(s: Species) -> bool {
     matches!(
         s,
         S::Zombie
+            | S::Frostbite
             | S::Husk
             | S::Drowned
             | S::ZombieVillager

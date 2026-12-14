@@ -53,6 +53,28 @@ def scenarios():
         add(f'{species}_alone', 200, [
             f'mob minecraft:{species} 0.5 -60 0.5 90 {seed * 7 + 1} persistent',
         ])
+    # Frostbite switches from melee to Ice Balls at vanilla's ranged threshold
+    # and uses its ranged goal only while carrying the preferred weapon.
+    add('frostbite_ice_ball_player', 120, [
+        'player 6.5 -60 0.5',
+        'mob minecraft:frostbite 0.5 -60 0.5 0 351 persistent hand=ice_ball*1',
+    ], 'time=18000')
+    add('frostbite_melee_player', 120, [
+        'player 2.0 -60 0.5',
+        'mob minecraft:frostbite 0.5 -60 0.5 0 352 persistent hand=ice_ball*1',
+    ], 'time=18000')
+    add('frostbite_switches_range', 160, [
+        'player 4.0 -60 0.5',
+        'mob minecraft:frostbite 0.5 -60 0.5 0 353 persistent hand=ice_ball*1',
+    ], 'time=18000')
+    add('frostbite_no_ammo', 120, [
+        'player 6.5 -60 0.5',
+        'mob minecraft:frostbite 0.5 -60 0.5 0 354 persistent',
+    ], 'time=18000')
+    add('frostbite_hard', 160, [
+        'player 6.5 -60 0.5',
+        'mob minecraft:frostbite 0.5 -60 0.5 0 355 persistent hand=ice_ball*1',
+    ], 'difficulty=3 time=18000')
     # A zombie holding a spear (Mob.isWithinMeleeAttackRange): the spear's attack_range times its
     # mob_factor, 0.5 to 2.25, instead of the default reach; a player too close is out of range.
     add('zombie_spear_player', 200, ['player 6.5 -60 0.5',

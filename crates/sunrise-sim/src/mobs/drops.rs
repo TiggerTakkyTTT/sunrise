@@ -44,6 +44,7 @@ pub fn is_monster(s: Species) -> bool {
             | S::Enderman
             | S::Endermite
             | S::Evoker
+            | S::Frostbite
             | S::Giant
             | S::Guardian
             | S::Husk
@@ -147,7 +148,7 @@ fn zombie_family(s: Species) -> bool {
     use Species as S;
     matches!(
         s,
-        S::Zombie | S::Husk | S::Drowned | S::ZombieVillager | S::ZombifiedPiglin
+        S::Zombie | S::Frostbite | S::Husk | S::Drowned | S::ZombieVillager | S::ZombifiedPiglin
     )
 }
 fn is_raider(s: Species) -> bool {
@@ -570,6 +571,20 @@ mod tests {
         let body = slot_item(&zombie, "body").unwrap();
         assert_eq!(&*body.item, "minecraft:iron_helmet");
         assert!(slot_item(&zombie, "head").is_none());
+    }
+
+    #[test]
+    fn frostbite_uses_monster_loot_and_baby_zombie_experience_rules() {
+        let mut frostbite = mob("minecraft:frostbite", Species::Frostbite);
+        assert!(is_monster(frostbite.species()));
+        assert!(drops_experience(&frostbite));
+        assert_eq!(
+            death_loot_table(&frostbite, true).as_deref(),
+            Some("minecraft:entities/frostbite")
+        );
+        frostbite.extra.age = -24_000;
+        assert!(drops_experience(&frostbite));
+        assert_eq!(base_experience(&mut frostbite), 12);
     }
 
     /// `GetEquipmentDropChanceEvent`: a slot is asked at its own point of `Mob.dropCustomDeathLoot` (with the stack, the original chance and the preserved flag), the chance a mod chooses replaces vanilla's, and the roll is drawn from the mob's random either way.

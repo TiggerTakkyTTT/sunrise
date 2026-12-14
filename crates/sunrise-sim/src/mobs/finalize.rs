@@ -488,6 +488,7 @@ pub fn transient(m: &Mob, a: Attr) -> Option<(f64, Op)> {
     }
     match m.species() {
         Species::Zombie
+        | Species::Frostbite
         | Species::Husk
         | Species::Drowned
         | Species::ZombieVillager
@@ -1498,8 +1499,9 @@ pub fn ageable(s: Species) -> bool {
     )
 }
 /// The `Zombie` class (not `#minecraft:zombies`, which adds the undead mounts and the zoglin).
-const ZOMBIE_CLASS: [Species; 5] = [
+const ZOMBIE_CLASS: [Species; 6] = [
     Species::Zombie,
+    Species::Frostbite,
     Species::Husk,
     Species::Drowned,
     Species::ZombieVillager,
@@ -2169,6 +2171,11 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
                         "minecraft:fishing_rod"
                     };
                     set_item(m, MAINHAND, weapon);
+                }
+            }
+            S::Frostbite => {
+                if self.float() > 0.75 {
+                    set_item(m, MAINHAND, "minecraft:ice_ball");
                 }
             }
             S::ZombifiedPiglin => {
@@ -3190,7 +3197,9 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
                 m.extra.variant3 = c;
                 Some(g)
             }
-            S::Zombie | S::ZombifiedPiglin => self.zombie(m, base, synced, g, reason),
+            S::Zombie | S::Frostbite | S::ZombifiedPiglin => {
+                self.zombie(m, base, synced, g, reason)
+            }
             S::ZombieVillager => {
                 // `ZombieVillager.finalizeSpawn` chooses the villager type and
                 // nothing else: the profession came from the constructor.

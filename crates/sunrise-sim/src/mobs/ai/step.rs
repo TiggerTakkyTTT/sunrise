@@ -86,6 +86,7 @@ pub fn inherited_step_sound(
         S::Silverfish => quiet("entity.silverfish.step"),
         S::Endermite => quiet("entity.endermite.step"),
         S::Zombie | S::ZombifiedPiglin => quiet("entity.zombie.step"),
+        S::Frostbite => quiet("entity.frostbite.step"),
         S::Husk => quiet("entity.husk.step"),
         S::Drowned => quiet("entity.drowned.step"),
         S::ZombieVillager => quiet("entity.zombie_villager.step"),
@@ -129,6 +130,31 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use sunrise_core::geometry::Vec3;
+
+    #[test]
+    #[ignore = "daily"]
+    fn frostbite_uses_its_own_step_sound() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                world
+                    .chunks
+                    .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+                world.set(0, 63, 0, stone).unwrap();
+            },
+            |w, types| {
+                let kind = Arc::new(types.types["minecraft:frostbite"].clone());
+                let m = crate::mobs::TestMob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                let state = w.world.block(0, 63, 0);
+                assert_eq!(
+                    inherited_step_sound(&m.mob, &m.base, m.synced.read(), w, [0, 63, 0], state),
+                    Some((Cow::Borrowed("entity.frostbite.step"), 0.15, 1.0))
+                );
+            },
+        );
+        assert!(ran, "vanilla data is missing");
+    }
 
     /// `SulfurCube.playStepSound`: a cube carrying a block in its body returns
     /// before the block's sound, so it walks silently, while an empty cube takes
