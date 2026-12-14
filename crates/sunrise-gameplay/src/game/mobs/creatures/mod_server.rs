@@ -6045,6 +6045,7 @@ impl crate::game::ServerGame<'_> {
                 ProjectileKind::LargeFireball { .. } => 6.0,
                 ProjectileKind::ShulkerBullet { .. } => 4.0,
                 ProjectileKind::LlamaSpit => 1.0,
+                ProjectileKind::IceBall => sunrise_sim::projectiles::ice_ball_damage(vel),
                 ProjectileKind::Thrown(t) => t.damage,
                 _ => 0.0,
             };
@@ -6080,6 +6081,7 @@ impl crate::game::ServerGame<'_> {
                 ProjectileKind::EnderPearl
                     | ProjectileKind::Egg
                     | ProjectileKind::Snowball
+                    | ProjectileKind::IceBall
                     | ProjectileKind::Thrown(_)
                     | ProjectileKind::LargeFireball { .. }
             ) {
@@ -6180,6 +6182,60 @@ impl crate::game::ServerGame<'_> {
                 }
                 self.projectile_hit_landed_event(lp, shot, p.owner, hit);
                 self.thrown_break_event(lp, shot, atp);
+            }
+            (ProjectileKind::IceBall, hit) => {
+                let amount = sunrise_sim::projectiles::ice_ball_damage(vel);
+                match hit {
+                    Hit::Entity {
+                        who: Who::Player, ..
+                    } => {
+                        self.mob_hits_player(
+                            lp,
+                            amount,
+                            [p.previous.x, p.previous.y, p.previous.z],
+                            "minecraft:thrown",
+                        );
+                    }
+                    Hit::Entity {
+                        who: Who::Mob(id), ..
+                    } if self.is_special_target(lp, id) => {
+                        // The dragon part or crystal was already handled above.
+                    }
+                    Hit::Entity {
+                        who: Who::Mob(id), ..
+                    } if self.mob_object(lp, id).is_some() => {
+                        if self.damage_projectile_with_weapon(lp, shot, p, id, amount, source, aim)
+                        {
+                            self.thrown_hurt_mob(lp, key, p, id, "minecraft:ice_ball", amount);
+                        }
+                    }
+                    Hit::Entity {
+                        who: Who::Mob(id), ..
+                    } => {
+                        let info = ProjectileHitInfo::from_projectile(
+                            &base,
+                            p,
+                            self.projectile_damage_type(lp, p),
+                            amount,
+                            None,
+                        );
+                        let _ = self.projectile_hurts_non_mob(lp, &info, id);
+                    }
+                    _ => {}
+                }
+                self.projectile_hit_landed_event(lp, shot, p.owner, hit);
+                self.thrown_break_event(lp, shot, atp);
+                if !base.synced().silent() {
+                    let pitch =
+                        0.4 / (lp.common.lv.world.random.get_mut().next_float() * 0.4 + 0.8);
+                    self.server_play_sound_on(
+                        mod_api::SoundSource::Neutral.index(),
+                        "minecraft:entity.ice_ball.break",
+                        atp,
+                        0.5,
+                        pitch,
+                    );
+                }
             }
             // a mod's copy of Snowball: its damage to anything it hits.
             (ProjectileKind::Thrown(t), hit) => {
@@ -6849,6 +6905,7 @@ impl crate::game::ServerGame<'_> {
         let item = &*stack.item;
         let kind = match item {
             "minecraft:snowball" => ProjectileKind::Snowball,
+            "minecraft:ice_ball" => ProjectileKind::IceBall,
             "minecraft:egg" | "minecraft:blue_egg" | "minecraft:brown_egg" => ProjectileKind::Egg,
             "minecraft:ender_pearl" => ProjectileKind::EnderPearl,
             "minecraft:wind_charge" => {
@@ -6874,6 +6931,25 @@ impl crate::game::ServerGame<'_> {
         let on_ground = p.ground.on_ground;
         let velocity = self.known_player_movement(lp);
         let start = Vec3::new(eye[0], eye[1] - 0.1, eye[2]);
+        let ice_ball = kind == ProjectileKind::IceBall;
+        let sound = match kind {
+            ProjectileKind::IceBall => "minecraft:entity.ice_ball.throw",
+            ProjectileKind::Snowball | ProjectileKind::Thrown(_) => {
+                "minecraft:entity.snowball.throw"
+            }
+            ProjectileKind::Egg => "minecraft:entity.egg.throw",
+            _ => "minecraft:entity.ender_pearl.throw",
+        };
+        if ice_ball {
+            let pitch = 0.4 / (lp.common.lv.world.random.get_mut().next_float() * 0.4 + 0.8);
+            self.server_play_sound_on(
+                mod_api::SoundSource::Players.index(),
+                sound,
+                eye,
+                0.5,
+                pitch,
+            );
+        }
         let mut proj = Projectile::new(kind.clone(), start, Some(Who::Player));
         proj.set_thrown_item(Some(stack.clone()));
         let mut own = sunrise_sim::save::Constructed::fresh();
@@ -6895,15 +6971,10 @@ impl crate::game::ServerGame<'_> {
         // ItemStack.use's applyAfterUseComponentSideEffects: the pearl's
         // second is the `use_cooldown` component, as for any thrown item.
         self.apply_use_cooldown(lp, stack);
-        let sound = match kind {
-            ProjectileKind::Snowball | ProjectileKind::Thrown(_) => {
-                "minecraft:entity.snowball.throw"
-            }
-            ProjectileKind::Egg => "minecraft:entity.egg.throw",
-            _ => "minecraft:entity.ender_pearl.throw",
-        };
-        let pitch = 0.4 / (lp.common.lv.world.random.get_mut().next_float() * 0.4 + 0.8);
-        self.server_play_sound(sound, eye, 0.5, pitch);
+        if !ice_ball {
+            let pitch = 0.4 / (lp.common.lv.world.random.get_mut().next_float() * 0.4 + 0.8);
+            self.server_play_sound(sound, eye, 0.5, pitch);
+        }
         self.swing_arm(lp);
         self.consume_held(lp);
         if kind == ProjectileKind::Egg

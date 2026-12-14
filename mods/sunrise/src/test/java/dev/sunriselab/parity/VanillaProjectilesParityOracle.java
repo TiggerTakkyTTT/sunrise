@@ -82,6 +82,7 @@ import net.minecraft.world.entity.projectile.FireworkRocketEntity;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.entity.projectile.arrow.ThrownTrident;
+import net.minecraft.world.entity.projectile.throwableitemprojectile.IceBall;
 import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.ChunkPos;
@@ -106,7 +107,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.phys.Vec3;
 
-// Witnesses projectile parity gaps #120-#124 in a real vanilla 26.3 ServerLevel.
+// Witnesses projectile parity gaps #120-#124 and Ice Ball behavior in a real vanilla 26.4 ServerLevel.
 public final class VanillaProjectilesParityOracle {
     static final long PROJ_SEED = 12345L;
     static final long LEVEL_SEED = 67890L;
@@ -183,7 +184,7 @@ public final class VanillaProjectilesParityOracle {
         Server(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packs, WorldStem stem, Path output) {
             super(thread, access, packs, stem, Optional.of(new GameRules(WorldDataConfiguration.DEFAULT.enabledFeatures())), Proxy.NO_PROXY,
                 DataFixers.getDataFixer(), new Services(null, ServicesKeySet.EMPTY, null, new Resolver(), new Resolver()),
-                LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager());
+                LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager(), DEFAULT_MIN_REKEY_TIME_MS);
             this.output = output;
         }
 
@@ -389,11 +390,50 @@ public final class VanillaProjectilesParityOracle {
             root.add("gap_123_piercing", run123(level));
             root.add("gap_124_fireworks", run124(level));
             root.add("review_round1", runReviewRound1(level));
+            root.add("ice_ball", runIceBall(level));
 
             Files.createDirectories(output.getParent());
             Gson gson = new GsonBuilder().serializeNulls().create();
             Files.writeString(output, gson.toJson(root) + "\n", StandardCharsets.UTF_8);
             System.out.println("Wrote #120-#124 witness to " + output);
+        }
+
+        JsonArray runIceBall(ServerLevel level) throws Exception {
+            JsonArray out = new JsonArray();
+            for (boolean silent : new boolean[] {false, true}) {
+                clearArena(level, 10);
+                level.getRandom().setSeed(LEVEL_SEED);
+
+                Set<Integer> beforePig = entityIds(level);
+                cmd("summon minecraft:pig 3.5 64.5 4.5 {NoAI:1b,NoGravity:1b,Silent:1b}");
+                Pig pig = findNew(level, beforePig, Pig.class);
+                Set<Integer> beforeBall = entityIds(level);
+                cmd("summon minecraft:ice_ball 1.5 65.0 4.5 {Motion:[1.5d,0.0d,0.0d],Silent:" + (silent ? "1b" : "0b") + "}");
+                IceBall ball = findNew(level, beforeBall, IceBall.class);
+                seedProj(ball);
+
+                JsonArray events = new JsonArray();
+                JsonArray sounds = new JsonArray();
+                for (int tick = 1; tick <= 8 && !ball.isRemoved(); tick++) {
+                    tickGameEvents.clear();
+                    tickSounds.clear();
+                    stepTick();
+                    drainChannel();
+                    if (ball.isRemoved()) {
+                        events = snapEvents();
+                        sounds = snapSounds();
+                    }
+                }
+
+                JsonObject rec = new JsonObject();
+                rec.addProperty("silent", silent);
+                rec.addProperty("projectile_removed", ball.isRemoved());
+                rec.addProperty("target_health", pig.getHealth());
+                rec.add("game_events", events);
+                rec.add("sounds", sounds);
+                out.add(rec);
+            }
+            return out;
         }
 
         // #120: spectator vs survival host player as projectile target.

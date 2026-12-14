@@ -204,6 +204,8 @@ pub enum ProjectileKind {
         critical: bool,
     },
     Snowball,
+    /// Minecraft 26.4's `ThrowableBallProjectile`: a thrown ice ball.
+    IceBall,
     Egg,
     EnderPearl,
     SmallFireball,
@@ -267,6 +269,7 @@ impl ProjectileKind {
     pub fn default_thrown_item(&self) -> Option<&'static str> {
         match self {
             Self::Snowball => Some("minecraft:snowball"),
+            Self::IceBall => Some("minecraft:ice_ball"),
             Self::Egg => Some("minecraft:egg"),
             Self::EnderPearl => Some("minecraft:ender_pearl"),
             Self::ExperienceBottle => Some("minecraft:experience_bottle"),
@@ -293,6 +296,7 @@ impl ProjectileKind {
         match self {
             Self::Arrow { .. } | Self::SpectralArrow { .. } => 0.5,
             Self::Snowball
+            | Self::IceBall
             | Self::Egg
             | Self::EnderPearl
             | Self::LlamaSpit
@@ -312,6 +316,7 @@ impl ProjectileKind {
         let eye = match self {
             Self::Arrow { .. } | Self::SpectralArrow { .. } => 0.13,
             Self::Snowball
+            | Self::IceBall
             | Self::Egg
             | Self::EnderPearl
             | Self::LlamaSpit
@@ -333,6 +338,7 @@ impl ProjectileKind {
             Self::Arrow { .. } => "minecraft:arrow",
             Self::SpectralArrow { .. } => "minecraft:spectral_arrow",
             Self::Snowball => "minecraft:snowball",
+            Self::IceBall => "minecraft:ice_ball",
             Self::Egg => "minecraft:egg",
             Self::EnderPearl => "minecraft:ender_pearl",
             Self::SmallFireball => "minecraft:small_fireball",
@@ -377,6 +383,7 @@ impl ProjectileKind {
             Self::Arrow { .. } => types::ARROW,
             Self::SpectralArrow { .. } => types::SPECTRAL_ARROW,
             Self::Snowball => types::SNOWBALL,
+            Self::IceBall => types::ICE_BALL,
             Self::Egg => types::EGG,
             Self::EnderPearl => types::ENDER_PEARL,
             Self::SmallFireball => types::SMALL_FIREBALL,
@@ -778,6 +785,54 @@ impl crate::entity_rules::EntityRules for Projectile {
         }
     }
 }
+
+/// `IceBall.getDamage`: ceil the current speed times its float base damage,
+/// clamped to Java's `int` range before converting the ceiling result to the float damage amount.
+pub fn ice_ball_damage(velocity: Vec3) -> f32 {
+    let scaled = ((velocity.length() as f32) * 1.3_f32).clamp(0.0, 2.147_483_6e9_f32);
+    sunrise_core::mth::ceil_f32(scaled) as f32
+}
+
+#[cfg(test)]
+mod ice_ball_tests {
+    use super::*;
+
+    #[test]
+    fn entity_uses_vanilla_ice_ball_type_shape_and_item() {
+        let kind = ProjectileKind::IceBall;
+        let mut projectile = Projectile::new(kind.clone(), Vec3::ZERO, None);
+        projectile.set_thrown_item(None);
+
+        assert_eq!(kind.id(), "minecraft:ice_ball");
+        assert_eq!(kind.type_key(), mod_api::__private::entity_types::ICE_BALL);
+        assert_eq!(kind.dimensions(), [0.25, 0.25, 0.2125]);
+        assert_eq!(kind.default_thrown_item(), Some("minecraft:ice_ball"));
+        assert!(projectile.is_thrown());
+        assert_eq!(projectile.item_sprite(), Some("item/ice_ball"));
+        assert_eq!(
+            projectile
+                .thrown_item
+                .as_deref()
+                .map(|item| item.item.as_ref()),
+            Some("minecraft:ice_ball")
+        );
+    }
+
+    #[test]
+    fn damage_uses_velocity_magnitude_float_scaling_and_vanilla_ceiling() {
+        for (velocity, expected) in [
+            (Vec3::ZERO, 0.0),
+            (Vec3::new(0.5, 0.0, 0.0), 1.0),
+            (Vec3::new(0.6, 0.8, 0.0), 2.0),
+            (Vec3::new(1.5, 0.0, 0.0), 2.0),
+            (Vec3::new(2.0, 0.0, 0.0), 3.0),
+            (Vec3::new(1.0e30, 0.0, 0.0), i32::MAX as f32),
+        ] {
+            assert_eq!(ice_ball_damage(velocity), expected, "{velocity:?}");
+        }
+    }
+}
+
 /// `AbstractHurtingProjectile.applyInertia` / `ThrowableProjectile.applyInertia`:
 /// four bubble particles at `position - movement * 0.25`, moving with `movement`.
 pub(crate) fn water_bubble_at(position: [f64; 3], movement: [f64; 3]) -> ([f64; 3], [f64; 3]) {
@@ -1104,6 +1159,7 @@ impl Projectile {
         matches!(
             self.kind,
             ProjectileKind::Snowball
+                | ProjectileKind::IceBall
                 | ProjectileKind::Egg
                 | ProjectileKind::EnderPearl
                 | ProjectileKind::LlamaSpit
@@ -1278,6 +1334,7 @@ impl Projectile {
         let throwable = matches!(
             self.kind,
             ProjectileKind::Snowball
+                | ProjectileKind::IceBall
                 | ProjectileKind::Egg
                 | ProjectileKind::EnderPearl
                 | ProjectileKind::Potion(..)
@@ -2487,6 +2544,7 @@ impl Projectile {
         }
         Some(match &self.kind {
             ProjectileKind::Snowball => "item/snowball",
+            ProjectileKind::IceBall => "item/ice_ball",
             ProjectileKind::Egg => "item/egg",
             ProjectileKind::EnderPearl => "item/ender_pearl",
             ProjectileKind::SmallFireball | ProjectileKind::LargeFireball { .. } => {
@@ -2677,6 +2735,7 @@ mod tests {
     fn a_throwable_is_drawn_as_the_item_it_carries() {
         for kind in [
             ProjectileKind::Snowball,
+            ProjectileKind::IceBall,
             ProjectileKind::Egg,
             ProjectileKind::EnderPearl,
         ] {

@@ -673,7 +673,7 @@ impl crate::game::ClientGame<'_> {
                 }
                 _ => false,
             },
-            ClassId::Snowball | ClassId::ThrownEgg => match p.event {
+            ClassId::IceBall | ClassId::Snowball | ClassId::ThrownEgg => match p.event {
                 3 => {
                     self.remote_projectile_crumbs(lp, p.id);
                     true
@@ -988,6 +988,7 @@ impl crate::game::ClientGame<'_> {
             })
             .and_then(|(pr, at)| {
                 let item = match pr.kind {
+                    sunrise_sim::projectiles::ProjectileKind::IceBall => "minecraft:ice_ball",
                     sunrise_sim::projectiles::ProjectileKind::Snowball => "minecraft:snowball",
                     sunrise_sim::projectiles::ProjectileKind::Egg => "minecraft:egg",
                     sunrise_sim::projectiles::ProjectileKind::Thrown(t) => t.item,

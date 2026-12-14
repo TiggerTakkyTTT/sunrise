@@ -60,6 +60,16 @@ pub(crate) struct Witness {
     pub(in crate::game) gap_123_piercing: Vec<Case123>,
     pub(in crate::game) gap_124_fireworks: Vec<Case124>,
     pub(in crate::game) review_round1: Vec<ReviewCase>,
+    pub(in crate::game) ice_ball: Vec<IceBallCase>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct IceBallCase {
+    pub(in crate::game) silent: bool,
+    pub(in crate::game) projectile_removed: bool,
+    pub(in crate::game) target_health: f32,
+    pub(in crate::game) game_events: Vec<GameEventSnap>,
+    pub(in crate::game) sounds: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -218,8 +228,7 @@ pub(crate) fn load_witness() -> Witness {
             path.display()
         )
     });
-    let witness: Witness = serde_json::from_str(&raw).expect("valid 26.3 witness JSON");
-    assert_eq!(witness.game_version, "26.3");
+    let witness: Witness = serde_json::from_str(&raw).expect("valid projectile witness JSON");
     witness
 }
 
@@ -251,6 +260,7 @@ pub(crate) fn setup_game<'a>(
             1,
             (413u128 << 96) | 1,
         );
+        game.hold_console_body(lp, Box::new(player));
         game.level.health = 20.0;
         lp.common.pl.creative = false;
         game.build_registries();
@@ -430,6 +440,92 @@ pub(crate) fn land_positions_match(
     } else {
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "run by tools/test_projectile_targets_parity.py with 26.4 resources"]
+fn witness_ice_ball_hit_matches_vanilla_26_4() {
+    run_witness_ice_ball_hit_matches_vanilla_26_4();
+}
+
+pub(crate) fn run_witness_ice_ball_hit_matches_vanilla_26_4() {
+    let witness = load_witness();
+    assert!(
+        witness.game_version.starts_with("26.4"),
+        "{}",
+        witness.game_version
+    );
+    let mut resources = None;
+    let mut fixture = setup_game(&mut resources);
+    let game = fixture.game_mut();
+    let mut failures = Vec::new();
+
+    game.with_turn(|game, lp| {
+        for case in &witness.ice_ball {
+            clear_arena(game, lp, 10);
+            lp.common
+                .lv
+                .world
+                .random
+                .get_mut()
+                .set_seed(witness.level_seed);
+            assert!(game.run_command(
+                lp,
+                "summon minecraft:pig 3.5 64.5 4.5 {NoAI:1b,NoGravity:1b,Silent:1b}"
+            ));
+            let target_id = newest_id(lp, &lp.common.lv.bodies.mobs);
+            let cmd = format!(
+                "summon minecraft:ice_ball 1.5 65.0 4.5 {{Motion:[1.5d,0.0d,0.0d],Silent:{}b}}",
+                u8::from(case.silent)
+            );
+            assert!(game.run_command(lp, &cmd), "{cmd}");
+            let projectile_id = newest_id(lp, &lp.common.lv.bodies.projectiles);
+            seed_entity_random(lp, projectile_id, witness.proj_seed);
+
+            let mut landed = false;
+            let mut events = Vec::new();
+            let mut sounds = BTreeMap::new();
+            for _ in 0..8 {
+                let (tick_events, tick_sounds) = step_recording(game, lp);
+                if live(lp, &lp.common.lv.bodies.projectiles, projectile_id).is_none() {
+                    landed = true;
+                    events = tick_events;
+                    sounds = tick_sounds;
+                    break;
+                }
+            }
+            let target_health = live_mob(lp, target_id).map_or(0.0, |m| m.synced.health());
+            if landed != case.projectile_removed {
+                failures.push(format!(
+                    "silent={}: projectile_removed expected {} got {landed}",
+                    case.silent, case.projectile_removed
+                ));
+            }
+            if target_health.to_bits() != case.target_health.to_bits() {
+                failures.push(format!(
+                    "silent={}: target_health expected {} got {target_health}",
+                    case.silent, case.target_health
+                ));
+            }
+            if let Err(e) = land_positions_match(&events, &case.game_events) {
+                failures.push(format!("silent={}: {e}", case.silent));
+            }
+            let mut got_sounds: Vec<String> = sounds
+                .into_iter()
+                .flat_map(|(sound, count)| std::iter::repeat_n(sound, count))
+                .collect();
+            let mut expected_sounds = case.sounds.clone();
+            got_sounds.sort();
+            expected_sounds.sort();
+            if got_sounds != expected_sounds {
+                failures.push(format!(
+                    "silent={}: sounds expected {expected_sounds:?} got {got_sounds:?}",
+                    case.silent
+                ));
+            }
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]

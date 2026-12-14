@@ -8370,6 +8370,19 @@ mod family_body_coverage_tests {
             assert_eq!(find(&bare, index).map(|slot| slot.index), Some(index));
         }
         assert!(find(&bare, 8).is_none());
+    #[test]
+    fn ice_ball_projectile_uses_the_26_4_item_registry_id() {
+        let kind = KINDS
+            .iter()
+            .find(|spec| spec.id == "minecraft:ice_ball")
+            .expect("26.4 Ice Ball entity type is in the generated registry")
+            .kind;
+        let body = FamilyBody::for_kind(kind);
+        let item = body
+            .projectile_item()
+            .and_then(|item| item.stack())
+            .expect("Ice Ball has the vanilla throwable-item synced slot");
+        assert_eq!(item.item, 1156);
     }
 
     #[test]

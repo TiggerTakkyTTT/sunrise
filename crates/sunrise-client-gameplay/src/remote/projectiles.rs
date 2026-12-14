@@ -92,6 +92,7 @@ pub fn projectile_kind(kind: &str) -> Option<ProjectileKind> {
             critical: false,
         },
         "minecraft:snowball" => ProjectileKind::Snowball,
+        "minecraft:ice_ball" => ProjectileKind::IceBall,
         "minecraft:egg" => ProjectileKind::Egg,
         "minecraft:ender_pearl" => ProjectileKind::EnderPearl,
         "minecraft:small_fireball" => ProjectileKind::SmallFireball,
@@ -227,5 +228,18 @@ pub fn remote_projectile_power(
         && power.is_finite()
     {
         p.acceleration = power;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ProjectileKind, projectile_kind};
+
+    #[test]
+    fn ice_ball_entity_packets_create_the_ice_ball_kind() {
+        assert!(matches!(
+            projectile_kind("minecraft:ice_ball"),
+            Some(ProjectileKind::IceBall)
+        ));
     }
 }
