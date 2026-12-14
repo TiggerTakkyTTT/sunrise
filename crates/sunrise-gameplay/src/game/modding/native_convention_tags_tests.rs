@@ -333,9 +333,9 @@ fn two_mods_interoperate_through_c_convention_tags_and_all_ten_registries() {
 /// API key resolution.
 #[test]
 #[ignore = "daily"]
-fn all_builtin_convention_tags_bind_cleanly_against_26_3() {
+fn all_builtin_convention_tags_bind_cleanly_against_26_4() {
     if run_fresh_cases(
-        "game::server_side::native_convention_tags_tests::all_builtin_convention_tags_bind_cleanly_against_26_3",
+        "game::server_side::native_convention_tags_tests::all_builtin_convention_tags_bind_cleanly_against_26_4",
         "SUNRISE_TEST_CONVENTION_TAGS_INTEGRITY",
         &["integrity"],
     ) {
@@ -411,14 +411,14 @@ fn all_builtin_convention_tags_bind_cleanly_against_26_3() {
                 };
                 assert!(
                     ok,
-                    "convention tag {tag_id} in registry {registry} failed to bind cleanly against 26.3"
+                    "convention tag {tag_id} in registry {registry} failed to bind cleanly against 26.4"
                 );
                 total_checked += 1;
             }
         }
         assert_eq!(
-            total_checked, 540,
-            "expected all 540 NeoForge convention tags, checked {total_checked}"
+            total_checked, 543,
+            "expected all 543 NeoForge convention tags, checked {total_checked}"
         );
 
         // Spot-check const-built typed constants match dynamic TagKey lookup across all 9 modules.

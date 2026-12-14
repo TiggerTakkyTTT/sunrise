@@ -8,11 +8,10 @@ pub fn has_registered() -> bool {
     REGISTERED.get().is_some_and(|v| !v.is_empty())
 }
 
-/// The built-in tables exported by `RenderPipelines.requiredPipelines` and `optionalPipelines`.
+/// The built-in pipeline locations exported from Minecraft 26.4's `RenderPipelines` class.
 #[derive(serde::Deserialize)]
 pub(super) struct VanillaPipelines {
-    pub(super) required: HashSet<String>,
-    pub(super) optional: HashSet<String>,
+    pub(super) all: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -29,7 +28,6 @@ pub enum RegistrationError {
     VanillaCollision {
         owner: String,
         id: Identifier,
-        optional: bool,
     },
     DuplicateModId {
         earlier: String,
@@ -79,15 +77,10 @@ impl std::fmt::Display for RegistrationError {
                 "invalid pipeline ID table in {}; prepare the client resources again",
                 path.display()
             ),
-            Self::VanillaCollision {
-                owner,
-                id,
-                optional,
-            } => {
-                let kind = if *optional { "optional" } else { "required" };
+            Self::VanillaCollision { owner, id } => {
                 write!(
                     f,
-                    "mod {owner}: {kind} pipeline {id} collides with vanilla {kind} pipeline"
+                    "mod {owner}: pipeline {id} collides with a vanilla pipeline"
                 )
             }
             Self::DuplicateModId { earlier, owner, id } => write!(
@@ -152,29 +145,20 @@ pub fn register(
             path: path.clone(),
             error,
         })?;
-    if [&vanilla.required, &vanilla.optional]
-        .into_iter()
-        .any(|ids| {
-            ids.is_empty()
-                || ids
-                    .iter()
-                    .any(|id| Identifier::parse_namespaced(id).is_none())
-        })
+    if vanilla.all.is_empty()
+        || vanilla
+            .all
+            .iter()
+            .any(|id| Identifier::parse_namespaced(id).is_none())
     {
         return Err(RegistrationError::InvalidIdTable(path));
     }
     let mut seen = BTreeMap::new();
     for pipeline in &pipelines {
-        let table = if pipeline.optional {
-            &vanilla.optional
-        } else {
-            &vanilla.required
-        };
-        if table.contains(&pipeline.id.to_string()) {
+        if vanilla.all.contains(&pipeline.id.to_string()) {
             return Err(RegistrationError::VanillaCollision {
                 owner: pipeline.owner().to_owned(),
                 id: pipeline.id.clone(),
-                optional: pipeline.optional,
             });
         }
         if let Some(earlier) = seen.insert(&pipeline.id, pipeline.owner()) {
@@ -593,9 +577,8 @@ pub(super) fn validate_render_types(
             )));
         }
         let pipeline_str = setup.pipeline.to_string();
-        let known_pipeline = mod_ids.contains(&setup.pipeline)
-            || vanilla.required.contains(&pipeline_str)
-            || vanilla.optional.contains(&pipeline_str);
+        let known_pipeline =
+            mod_ids.contains(&setup.pipeline) || vanilla.all.contains(&pipeline_str);
         if !known_pipeline {
             return Err(RegistrationError::UnknownRenderTypePipeline {
                 owner: setup.owner().to_owned(),
@@ -626,14 +609,11 @@ pub fn register_render_types(
             path: path.clone(),
             error,
         })?;
-    if [&vanilla.required, &vanilla.optional]
-        .into_iter()
-        .any(|ids| {
-            ids.is_empty()
-                || ids
-                    .iter()
-                    .any(|id| Identifier::parse_namespaced(id).is_none())
-        })
+    if vanilla.all.is_empty()
+        || vanilla
+            .all
+            .iter()
+            .any(|id| Identifier::parse_namespaced(id).is_none())
     {
         return Err(RegistrationError::InvalidIdTable(path));
     }

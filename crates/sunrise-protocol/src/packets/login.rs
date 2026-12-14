@@ -89,7 +89,12 @@ packet_enum!(Serverbound, crate::ids::login::serverbound {
 });
 
 // Generated retained-allocation traversals; regenerate with protocol-retained-gen.
-
+impl crate::retained::OwnedHeap for PropertyCodec {
+    fn owned_heap_bytes(&self) -> usize {
+        let Self = self;
+        0usize
+    }
+}
 // End generated retained traversals.
 
 #[cfg(test)]

@@ -35,73 +35,14 @@ pub struct CommandNode {
     /// Custom suggestion provider (`minecraft:ask_server`).
     pub suggestions: Option<String>,
 }
-/// The `minecraft:command_argument_type` registry of 26.3 in id order
-/// (ArgumentTypeInfos.bootstrap).
-pub const ARGUMENT_TYPES: &[&str] = &[
-    "brigadier:bool",
-    "brigadier:float",
-    "brigadier:double",
-    "brigadier:integer",
-    "brigadier:long",
-    "brigadier:string",
-    "minecraft:entity",
-    "minecraft:game_profile",
-    "minecraft:block_pos",
-    "minecraft:column_pos",
-    "minecraft:vec3",
-    "minecraft:vec2",
-    "minecraft:block_state",
-    "minecraft:block_predicate",
-    "minecraft:item_stack",
-    "minecraft:item_predicate",
-    "minecraft:team_color",
-    "minecraft:hex_color",
-    "minecraft:component",
-    "minecraft:style",
-    "minecraft:message",
-    "minecraft:nbt_compound_tag",
-    "minecraft:nbt_tag",
-    "minecraft:nbt_path",
-    "minecraft:objective",
-    "minecraft:objective_criteria",
-    "minecraft:operation",
-    "minecraft:particle",
-    "minecraft:angle",
-    "minecraft:rotation",
-    "minecraft:scoreboard_slot",
-    "minecraft:score_holder",
-    "minecraft:swizzle",
-    "minecraft:team",
-    "minecraft:item_slot",
-    "minecraft:item_slots",
-    "minecraft:resource_location",
-    "minecraft:function",
-    "minecraft:entity_anchor",
-    "minecraft:int_range",
-    "minecraft:float_range",
-    "minecraft:dimension",
-    "minecraft:gamemode",
-    "minecraft:time",
-    "minecraft:resource_or_tag",
-    "minecraft:resource_or_tag_key",
-    "minecraft:resource",
-    "minecraft:resource_key",
-    "minecraft:resource_selector",
-    "minecraft:template_mirror",
-    "minecraft:template_rotation",
-    "minecraft:heightmap",
-    "minecraft:loot_table",
-    "minecraft:loot_predicate",
-    "minecraft:loot_modifier",
-    "minecraft:context_float_provider",
-    "minecraft:context_int_provider",
-    "minecraft:slot_source",
-    "minecraft:dialog",
-    "minecraft:feature",
-    "minecraft:swing_animation",
-    "minecraft:uuid",
-];
-
+/// 26.4's command argument registry in protocol ID order, generated from the
+/// prepared vanilla registry report by `tools/generate_command_argument_types.py`.
+pub static ARGUMENT_TYPES: std::sync::LazyLock<Vec<&'static str>> =
+    std::sync::LazyLock::new(|| {
+        include_str!("../../../data/command_argument_types.txt")
+            .lines()
+            .collect()
+    });
 /// The properties of an argument parser (`ArgumentTypeInfo.Template`) as
 /// one of the 26.3 parsers decoded from the network.
 #[derive(Clone, Debug, PartialEq)]
@@ -123,18 +64,25 @@ pub enum ArgumentProperties {
         min: Option<f64>,
         max: Option<f64>,
     },
-    /// StringArgumentType.StringType: 0 word, 1 phrase, 2 greedy.
-    String(i32),
     Entity {
         single: bool,
         players_only: bool,
+    },
+    Vec2 {
+        center: bool,
+    },
+    Vec3 {
+        center: bool,
     },
     ScoreHolder {
         multiple: bool,
     },
     Time {
-        min: i32,
+        min: Option<i32>,
+        max: Option<i32>,
     },
+    /// A command parser property containing a synchronized context-key-set ID.
+    ContextKeySet(i32),
     /// The resource arguments' registry.
     Registry(String),
 }
@@ -151,31 +99,30 @@ impl ArgumentProperties {
             Ok((f & 1 != 0, f & 2 != 0))
         };
         Ok(match *name {
-            "brigadier:integer" => {
+            "minecraft:integer" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.i32()?) } else { None };
                 let max = if max { Some(r.i32()?) } else { None };
                 Self::Integer { min, max }
             }
-            "brigadier:long" => {
+            "minecraft:long" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.i64()?) } else { None };
                 let max = if max { Some(r.i64()?) } else { None };
                 Self::Long { min, max }
             }
-            "brigadier:float" => {
+            "minecraft:float" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.f32()?) } else { None };
                 let max = if max { Some(r.f32()?) } else { None };
                 Self::Float { min, max }
             }
-            "brigadier:double" => {
+            "minecraft:double" => {
                 let (min, max) = flagged(r)?;
                 let min = if min { Some(r.f64()?) } else { None };
                 let max = if max { Some(r.f64()?) } else { None };
                 Self::Double { min, max }
             }
-            "brigadier:string" => Self::String(r.varint()?),
             "minecraft:entity" => {
                 let f = r.u8()?;
                 Self::Entity {
@@ -184,15 +131,87 @@ impl ArgumentProperties {
                 }
             }
             "minecraft:score_holder" => Self::ScoreHolder {
-                multiple: r.u8()? & 1 != 0,
+                multiple: r.bool()?,
             },
-            "minecraft:time" => Self::Time { min: r.i32()? },
-            "minecraft:resource"
-            | "minecraft:resource_key"
-            | "minecraft:resource_or_tag"
-            | "minecraft:resource_or_tag_key"
-            | "minecraft:resource_selector" => Self::Registry(r.string(32767)?),
-            _ => Self::None,
+            "minecraft:vec2" => Self::Vec2 { center: r.bool()? },
+            "minecraft:vec3" => Self::Vec3 { center: r.bool()? },
+            "minecraft:time" => {
+                let flags = r.u8()?;
+                let min = (flags & 1 != 0).then(|| r.i32()).transpose()?;
+                let max = (flags & 2 != 0).then(|| r.i32()).transpose()?;
+                Self::Time { min, max }
+            }
+            "minecraft:resource" | "minecraft:resource_or_tag" | "minecraft:resource_selector" => {
+                Self::Registry(r.string(32767)?)
+            }
+            "minecraft:context_float_provider"
+            | "minecraft:context_int_provider"
+            | "minecraft:loot_modifier"
+            | "minecraft:loot_predicate"
+            | "minecraft:loot_table"
+            | "minecraft:slot_source" => {
+                let id = r.varint()?;
+                if id < 0 {
+                    return Err(crate::Error::new("negative context-key-set registry ID"));
+                }
+                Self::ContextKeySet(id)
+            }
+            "minecraft:pattern" => {
+                let _pattern = r.string(32767)?;
+                if r.bool()? {
+                    let _error_message = r.nbt()?;
+                }
+                Self::None
+            }
+            "minecraft:angle"
+            | "minecraft:block_pos"
+            | "minecraft:block_predicate"
+            | "minecraft:block_state"
+            | "minecraft:bool"
+            | "minecraft:column_pos"
+            | "minecraft:component"
+            | "minecraft:dialog"
+            | "minecraft:dimension"
+            | "minecraft:entity_anchor"
+            | "minecraft:feature"
+            | "minecraft:float_range"
+            | "minecraft:function"
+            | "minecraft:game_profile"
+            | "minecraft:gamemode"
+            | "minecraft:greedy_string"
+            | "minecraft:heightmap"
+            | "minecraft:hex_color"
+            | "minecraft:int_range"
+            | "minecraft:item_predicate"
+            | "minecraft:item_slot"
+            | "minecraft:item_slots"
+            | "minecraft:item_stack"
+            | "minecraft:message"
+            | "minecraft:nbt_compound_tag"
+            | "minecraft:nbt_path"
+            | "minecraft:nbt_tag"
+            | "minecraft:objective"
+            | "minecraft:objective_criteria"
+            | "minecraft:operation"
+            | "minecraft:particle"
+            | "minecraft:quoted_string"
+            | "minecraft:resource_location"
+            | "minecraft:rotation"
+            | "minecraft:scoreboard_slot"
+            | "minecraft:style"
+            | "minecraft:swing_animation"
+            | "minecraft:swizzle"
+            | "minecraft:team"
+            | "minecraft:team_color"
+            | "minecraft:template_mirror"
+            | "minecraft:template_rotation"
+            | "minecraft:uuid"
+            | "minecraft:word" => Self::None,
+            _ => {
+                return Err(crate::Error::new(format!(
+                    "unsupported command argument type {name}"
+                )));
+            }
         })
     }
     /// Decodes a node's raw `parser` bytes.
@@ -386,20 +405,26 @@ impl crate::retained::OwnedHeap for ArgumentProperties {
             Self::Double { min, max } => 0usize
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(min))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(max)),
-            Self::String(field_0) => {
-                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
-            }
             Self::Entity {
                 single,
                 players_only,
             } => 0usize
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(single))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(players_only)),
+            Self::Vec2 { center } => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(center))
+            }
+            Self::Vec3 { center } => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(center))
+            }
             Self::ScoreHolder { multiple } => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(multiple))
             }
-            Self::Time { min } => {
-                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(min))
+            Self::Time { min, max } => 0usize
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(min))
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(max)),
+            Self::ContextKeySet(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
             }
             Self::Registry(field_0) => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))

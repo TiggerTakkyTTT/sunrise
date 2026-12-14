@@ -119,3 +119,51 @@ impl Codec<TrackedWaypoint> for TrackedWaypoint {
         }
     }
 }
+
+// Generated retained-allocation traversals; regenerate with protocol-retained-gen.
+impl crate::retained::OwnedHeap for WaypointId {
+    fn owned_heap_bytes(&self) -> usize {
+        match self {
+            Self::Uuid(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
+            Self::Name(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
+        }
+    }
+}
+impl crate::retained::OwnedHeap for WaypointTarget {
+    fn owned_heap_bytes(&self) -> usize {
+        match self {
+            Self::Empty => 0usize,
+            Self::Block(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
+            Self::Chunk(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
+            Self::Azimuth(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
+        }
+    }
+}
+impl crate::retained::OwnedHeap for TrackedWaypoint {
+    fn owned_heap_bytes(&self) -> usize {
+        let Self {
+            operation,
+            id,
+            style,
+            color,
+            target,
+        } = self;
+        0usize
+            .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(operation))
+            .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(id))
+            .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(style))
+            .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(color))
+            .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(target))
+    }
+}
+// End generated retained traversals.

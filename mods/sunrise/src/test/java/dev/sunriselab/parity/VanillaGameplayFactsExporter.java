@@ -11,7 +11,7 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.SoundType;
+import net.minecraft.world.level.block.sounds.BlockSoundSets;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.Shapes;
 
@@ -21,14 +21,15 @@ import net.minecraft.world.phys.shapes.Shapes;
  * vanilla data generator's component reports.
  */
 public final class VanillaGameplayFactsExporter {
-    private static JsonObject sound(SoundEvent event) {
+    private static JsonElement sound(String event) {
+        if (event == null) return JsonNull.INSTANCE;
         var result = new JsonObject();
-        result.addProperty("id", event.location().toString());
+        result.addProperty("id", event);
         return result;
     }
 
     /** Writes each state as it is read: the whole file (56 MB) never sits in memory. */
-    private static void states(Gson gson, com.google.gson.stream.JsonWriter out) throws java.io.IOException {
+    private static void states(Gson gson, com.google.gson.stream.JsonWriter out, Path resourceRoot) throws java.io.IOException {
         var level = EmptyBlockGetter.INSTANCE;
         for (var state : Block.BLOCK_STATE_REGISTRY) {
             var o = new JsonObject();
@@ -81,22 +82,31 @@ public final class VanillaGameplayFactsExporter {
             o.addProperty("jump_factor", block.getJumpFactor());
             o.addProperty("explosion_resistance", block.getExplosionResistance());
             o.addProperty("item", BuiltInRegistries.ITEM.getKey(block.asItem()).toString());
-            var sound = state.getSoundType();
             var sounds = new JsonObject();
-            // AbstractHorse.isWoodSoundType compares these constants by identity, not their events.
-            if (sound == SoundType.WOOD) sounds.addProperty("identity", "wood");
-            else if (sound == SoundType.NETHER_WOOD) sounds.addProperty("identity", "nether_wood");
-            else if (sound == SoundType.STEM) sounds.addProperty("identity", "stem");
-            else if (sound == SoundType.CHERRY_WOOD) sounds.addProperty("identity", "cherry_wood");
-            else if (sound == SoundType.BAMBOO_WOOD) sounds.addProperty("identity", "bamboo_wood");
-            else sounds.addProperty("identity", "other");
-            sounds.addProperty("volume", sound.getVolume());
-            sounds.addProperty("pitch", sound.getPitch());
-            sounds.add("break", sound(sound.getBreakSound()));
-            sounds.add("step", sound(sound.getStepSound()));
-            sounds.add("place", sound(sound.getPlaceSound()));
-            sounds.add("hit", sound(sound.getHitSound()));
-            sounds.add("fall", sound(sound.getFallSound()));
+            var soundKey = state.getSounds();
+            if (soundKey.isPresent()) {
+                var key = soundKey.get();
+                var set = VanillaBlockSoundSets.read(resourceRoot, key);
+                // AbstractHorse.isWoodSoundType compares this registry key by identity.
+                if (key.equals(BlockSoundSets.WOOD)) sounds.addProperty("identity", "wood");
+                else if (key.equals(BlockSoundSets.NETHER_WOOD)) sounds.addProperty("identity", "nether_wood");
+                else if (key.equals(BlockSoundSets.STEM)) sounds.addProperty("identity", "stem");
+                else if (key.equals(BlockSoundSets.CHERRY_WOOD)) sounds.addProperty("identity", "cherry_wood");
+                else if (key.equals(BlockSoundSets.BAMBOO_WOOD)) sounds.addProperty("identity", "bamboo_wood");
+                else sounds.addProperty("identity", "other");
+                sounds.addProperty("volume", VanillaBlockSoundSets.number(set, "volume", 1.0F));
+                sounds.addProperty("pitch", VanillaBlockSoundSets.number(set, "pitch", 1.0F));
+                sounds.add("break", sound(VanillaBlockSoundSets.sound(set, "break")));
+                sounds.add("step", sound(VanillaBlockSoundSets.sound(set, "step")));
+                sounds.add("place", sound(VanillaBlockSoundSets.sound(set, "place")));
+                sounds.add("hit", sound(VanillaBlockSoundSets.sound(set, "hit")));
+                sounds.add("fall", sound(VanillaBlockSoundSets.sound(set, "fall")));
+            } else {
+                sounds.addProperty("identity", "other");
+                sounds.addProperty("volume", 1.0F);
+                sounds.addProperty("pitch", 1.0F);
+                for (String event : new String[] {"break", "step", "place", "hit", "fall"}) sounds.add(event, JsonNull.INSTANCE);
+            }
             o.add("sound", sounds);
             gson.toJson(o, out);
         }
@@ -113,7 +123,7 @@ public final class VanillaGameplayFactsExporter {
         var partial = target.resolveSibling(target.getFileName() + ".partial");
         try (var out = gson.newJsonWriter(Files.newBufferedWriter(partial, StandardCharsets.UTF_8))) {
             out.beginObject().name("states").beginArray();
-            states(gson, out);
+            states(gson, out, target.toAbsolutePath().getParent());
             out.endArray().endObject();
         }
         Files.move(partial, target, StandardCopyOption.REPLACE_EXISTING);

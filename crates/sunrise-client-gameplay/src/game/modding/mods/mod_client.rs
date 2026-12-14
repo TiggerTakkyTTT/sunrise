@@ -1046,30 +1046,30 @@ mod startup_registration_tests {
             || {
                 assert!(matches!(failure(), PipelineError::Read { path, error }
                     if path == table && error.kind() == std::io::ErrorKind::NotFound));
-                std::fs::write(&table, r#"{"required":["INVALID"],"optional":[]}"#).unwrap();
+                std::fs::write(&table, r#"{"all":["INVALID"]}"#).unwrap();
                 assert!(matches!(failure(), PipelineError::InvalidIdTable(path) if path == table));
                 assert!(mod_pipelines::registered().is_empty());
             },
         );
         std::fs::write(
             &table,
-            r#"{"required":["minecraft:pipeline/solid_block"],"optional":["minecraft:pipeline/wireframe"]}"#,
+            r#"{"all":["fixture:built_in_pipeline_a","fixture:built_in_pipeline_b"]}"#,
         )
         .unwrap();
 
-        // Vanilla collisions apply in the corresponding policy table.
+        // Every built-in pipeline location is reserved in 26.4, regardless of a mod's load policy.
         const VANILLA_COLLISIONS: &[&[(&str, bool)]] = &[
-            &[("minecraft:pipeline/solid_block", false)],
-            &[("minecraft:pipeline/wireframe", true)],
+            &[("fixture:built_in_pipeline_a", false)],
+            &[("fixture:built_in_pipeline_b", true)],
         ];
         for &colliding in VANILLA_COLLISIONS {
             mod_platform::testing::with_mods(
                 vec![ModEntry::new("bad", Box::new(PipeMod(colliding)))].into(),
                 || {
-                    let (expected_id, expected_optional) = colliding[0];
+                    let (expected_id, _) = colliding[0];
                     assert!(
-                        matches!(failure(), PipelineError::VanillaCollision { owner, id, optional }
-                        if owner == "bad" && id == Identifier::parse(expected_id).unwrap() && optional == expected_optional)
+                        matches!(failure(), PipelineError::VanillaCollision { owner, id }
+                        if owner == "bad" && id == Identifier::parse(expected_id).unwrap())
                     );
                     assert!(mod_pipelines::registered().is_empty());
                 },
@@ -1093,21 +1093,34 @@ mod startup_registration_tests {
             );
         }
 
-        // A mod ID may match the opposite vanilla table, but cannot name two mod pipelines.
+        // An optional mod pipeline cannot claim a vanilla location.
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new(
+                "bad",
+                Box::new(PipeMod(&[("fixture:built_in_pipeline_a", true)])),
+            )]
+            .into(),
+            || {
+                assert!(matches!(failure(), PipelineError::VanillaCollision { .. }));
+                assert!(mod_pipelines::registered().is_empty());
+            },
+        );
+
+        // Distinct mod IDs remain available regardless of their load policies.
         mod_platform::testing::with_mods(
             vec![
                 ModEntry::new(
                     "first",
                     Box::new(PipeMod(&[
                         ("shared:glow", false),
-                        ("minecraft:pipeline/wireframe", false),
+                        ("first:custom_pipeline", false),
                     ])),
                 ),
                 ModEntry::new(
                     "second",
                     Box::new(PipeMod(&[
                         ("shared:other_glow", true),
-                        ("minecraft:pipeline/solid_block", true),
+                        ("second:optional_pipeline", true),
                     ])),
                 ),
             ]

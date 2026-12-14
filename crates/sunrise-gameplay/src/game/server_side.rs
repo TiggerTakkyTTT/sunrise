@@ -2227,7 +2227,11 @@ impl<'a> ServerGame<'a> {
         let now = Instant::now();
         // Until a world is opened the streamer is idle.
         let mut streaming = sunrise_level::chunk_streamer::ChunkStreamer::new(
-            Arc::new(TestTerrain::new(registry, res.biomes())?),
+            Arc::new(TestTerrain::new(
+                registry,
+                res.biomes(),
+                sunrise_level::chunk::LevelShape::OVERWORLD,
+            )?),
             pack.chunk_context.clone(),
             1,
         );

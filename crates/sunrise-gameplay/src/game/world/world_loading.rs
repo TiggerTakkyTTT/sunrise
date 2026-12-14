@@ -1117,10 +1117,10 @@ pub fn make_streaming(
             pack.chunk_context_with(biomes.clone()),
             res.threads(),
         )
-    } else if options.test_terrain && dim == Dim::Overworld {
-        // The test terrain stands in for the noise generator its stem names.
+    } else if options.test_terrain && matches!(dim, Dim::Overworld | Dim::Nether | Dim::End) {
+        // The test terrain stands in for the noise generator each vanilla stem names.
         generator_type = Identifier::parse("minecraft:noise").unwrap();
-        let inner = Arc::new(TestTerrain::new(pack.assets.registry, &biomes)?);
+        let inner = Arc::new(TestTerrain::new(pack.assets.registry, &biomes, shape)?);
         ChunkStreamer::new(
             Arc::new(Persistent {
                 inner,

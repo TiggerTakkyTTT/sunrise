@@ -900,6 +900,9 @@
             "minecraft:ice",
             "minecraft:packed_ice",
             "minecraft:blue_ice",
+            "minecraft:brittle_ice",
+            "minecraft:packed_ice",
+            "minecraft:chiseled_packed_ice",
             "minecraft:frosted_ice"
           ]
         },
@@ -2213,30 +2216,6 @@
               "id": "#minecraft:beds",
               "required": false
             },
-            "minecraft:white_bundle",
-            "minecraft:orange_bundle",
-            "minecraft:magenta_bundle",
-            "minecraft:light_blue_bundle",
-            "minecraft:yellow_bundle",
-            "minecraft:lime_bundle",
-            "minecraft:pink_bundle",
-            "minecraft:gray_bundle",
-            "minecraft:light_gray_bundle",
-            "minecraft:cyan_bundle",
-            "minecraft:purple_bundle",
-            "minecraft:blue_bundle",
-            "minecraft:brown_bundle",
-            "minecraft:green_bundle",
-            "minecraft:red_bundle",
-            "minecraft:black_bundle",
-            {
-              "id": "#minecraft:cushions",
-              "required": false
-            },
-            {
-              "id": "#minecraft:harnesses",
-              "required": false
-            },
             {
               "id": "#minecraft:wool",
               "required": false
@@ -2268,19 +2247,43 @@
             "minecraft:brown_shulker_box",
             "minecraft:green_shulker_box",
             "minecraft:red_shulker_box",
-            "minecraft:black_shulker_box"
+            "minecraft:black_shulker_box",
+            "minecraft:white_bundle",
+            "minecraft:orange_bundle",
+            "minecraft:magenta_bundle",
+            "minecraft:light_blue_bundle",
+            "minecraft:yellow_bundle",
+            "minecraft:lime_bundle",
+            "minecraft:pink_bundle",
+            "minecraft:gray_bundle",
+            "minecraft:light_gray_bundle",
+            "minecraft:cyan_bundle",
+            "minecraft:purple_bundle",
+            "minecraft:blue_bundle",
+            "minecraft:brown_bundle",
+            "minecraft:green_bundle",
+            "minecraft:red_bundle",
+            "minecraft:black_bundle",
+            {
+              "id": "#minecraft:cushions",
+              "required": false
+            },
+            {
+              "id": "#minecraft:harnesses",
+              "required": false
+            }
           ]
         },
         {
           "const": "DYEABLE_UNDYED_SIMPLE",
           "id": "c:dyeable/simple/undyed",
           "values": [
-            "minecraft:bundle",
             "minecraft:candle",
             "minecraft:glass",
             "minecraft:glass_pane",
             "minecraft:shulker_box",
-            "minecraft:terracotta"
+            "minecraft:terracotta",
+            "minecraft:bundle"
           ]
         },
         {
@@ -3362,7 +3365,10 @@
           "values": [
             "minecraft:ice",
             "minecraft:packed_ice",
-            "minecraft:blue_ice"
+            "minecraft:blue_ice",
+            "minecraft:brittle_ice",
+            "minecraft:packed_ice",
+            "minecraft:chiseled_packed_ice"
           ]
         },
         {
@@ -3442,7 +3448,8 @@
             "minecraft:music_disc_precipice",
             "minecraft:music_disc_tears",
             "minecraft:music_disc_lava_chicken",
-            "minecraft:music_disc_bounce"
+            "minecraft:music_disc_bounce",
+            "minecraft:music_disc_flurry"
           ]
         },
         {
@@ -3470,12 +3477,7 @@
         {
           "const": "OVERWORLD_NATURAL_LOGS",
           "id": "c:natural_logs/overworld",
-          "values": [
-            {
-              "id": "#minecraft:overworld_natural_logs",
-              "required": false
-            }
-          ]
+          "values": []
         },
         {
           "const": "NATURAL_WOODS",
@@ -4477,9 +4479,13 @@
           "const": "LAVA",
           "id": "c:lava",
           "values": [
-            "minecraft:lava",
-            "minecraft:flowing_lava"
+            "minecraft:lava"
           ]
+        },
+        {
+          "const": "LIGHTER_THAN_AIR",
+          "id": "c:lighter_than_air",
+          "values": []
         },
         {
           "const": "MILK",
@@ -4487,10 +4493,6 @@
           "values": [
             {
               "id": "minecraft:milk",
-              "required": false
-            },
-            {
-              "id": "minecraft:flowing_milk",
               "required": false
             }
           ]
@@ -4519,8 +4521,21 @@
           "const": "WATER",
           "id": "c:water",
           "values": [
-            "minecraft:water",
-            "minecraft:flowing_water"
+            "minecraft:water"
+          ]
+        },
+        {
+          "const": "CONVERTS_ZOMBIES_TO_DROWNED",
+          "id": "neoforge:converts_zombies_to_drowned",
+          "values": [
+            "#minecraft:water"
+          ]
+        },
+        {
+          "const": "DISMOUNTS_ENTITIES",
+          "id": "neoforge:dismounts_entities",
+          "values": [
+            "minecraft:water"
           ]
         }
       ]
@@ -4647,7 +4662,8 @@
             "minecraft:lush_caves",
             "minecraft:dripstone_caves",
             "minecraft:sulfur_caves",
-            "minecraft:deep_dark"
+            "minecraft:deep_dark",
+            "minecraft:ice_caves"
           ]
         },
         {
@@ -4698,7 +4714,8 @@
             "minecraft:cold_ocean",
             "minecraft:frozen_ocean",
             "minecraft:deep_cold_ocean",
-            "minecraft:deep_frozen_ocean"
+            "minecraft:deep_frozen_ocean",
+            "minecraft:ice_caves"
           ]
         },
         {
@@ -4891,7 +4908,8 @@
           "id": "c:is_icy",
           "values": [
             "minecraft:ice_spikes",
-            "minecraft:frozen_peaks"
+            "minecraft:frozen_peaks",
+            "minecraft:ice_caves"
           ]
         },
         {

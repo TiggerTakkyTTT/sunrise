@@ -972,6 +972,8 @@ pub mod c {
         pub const HONEY: TagKey<FluidKey> = TagKey::from_static("c:honey");
         /// Convention tag `c:lava`.
         pub const LAVA: TagKey<FluidKey> = TagKey::from_static("c:lava");
+        /// Convention tag `c:lighter_than_air`.
+        pub const LIGHTER_THAN_AIR: TagKey<FluidKey> = TagKey::from_static("c:lighter_than_air");
         /// Convention tag `c:milk`.
         pub const MILK: TagKey<FluidKey> = TagKey::from_static("c:milk");
         /// Convention tag `c:mushroom_stew`.
@@ -984,6 +986,12 @@ pub mod c {
         pub const SUSPICIOUS_STEW: TagKey<FluidKey> = TagKey::from_static("c:suspicious_stew");
         /// Convention tag `c:water`.
         pub const WATER: TagKey<FluidKey> = TagKey::from_static("c:water");
+        /// Convention tag `neoforge:converts_zombies_to_drowned`.
+        pub const CONVERTS_ZOMBIES_TO_DROWNED: TagKey<FluidKey> =
+            TagKey::from_static("neoforge:converts_zombies_to_drowned");
+        /// Convention tag `neoforge:dismounts_entities`.
+        pub const DISMOUNTS_ENTITIES: TagKey<FluidKey> =
+            TagKey::from_static("neoforge:dismounts_entities");
     }
     /// Built-in `c:` entity type convention tags.
     pub mod entity_types {

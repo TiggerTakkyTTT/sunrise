@@ -93,7 +93,7 @@ fn main() {
         fs::write(
             path,
             format!(
-                "{before}\n\n{MARKER}\n{}\n// End generated retained traversals.\n{after}\n",
+                "{before}\n\n{MARKER}\n{}\n// End generated retained traversals.\n{after}",
                 quote! { #(#generated)* }
             ),
         )

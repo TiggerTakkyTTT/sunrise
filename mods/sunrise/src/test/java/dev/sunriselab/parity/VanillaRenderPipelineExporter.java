@@ -1,26 +1,39 @@
 package dev.sunriselab.parity;
 
 import com.google.gson.Gson;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
-import net.minecraft.client.renderer.RenderPipelines;
+import java.util.TreeSet;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 
-/** Read the two registries NeoForge extends rather than maintaining a copy of their keys. */
+/** Read Minecraft 26.4's built-in pipeline locations without maintaining a copy of their keys. */
 public final class VanillaRenderPipelineExporter {
-    private static List<String> locations(List<RenderPipeline> pipelines) {
-        return pipelines.stream().map(pipeline -> pipeline.getLocation().toString()).sorted().toList();
+    private static List<String> locations() throws ReflectiveOperationException {
+        var locations = new TreeSet<String>();
+        for (Field field : RenderPipelines.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) && field.getType() == RenderPipeline.class) {
+                if (!field.trySetAccessible()) {
+                    throw new IllegalAccessException("Cannot read built-in pipeline " + field.getName());
+                }
+                RenderPipeline pipeline = (RenderPipeline) field.get(null);
+                if (pipeline.getLocation() == null) {
+                    throw new IllegalStateException("Built-in pipeline has no location: " + field.getName());
+                }
+                locations.add(pipeline.getLocation().toString());
+            }
+        }
+        if (locations.isEmpty()) {
+            throw new IllegalStateException("Minecraft 26.4 has no built-in render pipeline locations");
+        }
+        return List.copyOf(locations);
     }
 
     public static void main(String[] args) throws Exception {
-        // Map.of iterates in an order that changes from one JVM to the next; the file must not.
-        var registries = new TreeMap<>(Map.of(
-            "required", locations(RenderPipelines.requiredPipelines()),
-            "optional", locations(RenderPipelines.optionalPipelines())
-        ));
-        Files.writeString(Path.of(args[0]), new Gson().toJson(registries));
+        Files.writeString(Path.of(args[0]), new Gson().toJson(Map.of("all", locations())));
     }
 }

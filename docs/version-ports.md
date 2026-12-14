@@ -41,7 +41,8 @@ to players. Players still prepare their own copy from their official launcher (`
   | `crates/sunrise-core/src/version.rs` | `gen_version_consts.py` | the client jar's `version.json` |
   | `crates/sunrise-protocol/src/ids.rs` | `generate_packet_ids.py` | `packets.json` report |
   | `crates/sunrise-world/src/component_value/component.rs` | `generate_component_ids.py` | `registries.json` report (`minecraft:data_component_type`) |
-  | `crates/sunrise-client/src/lan/tracking.rs` | `generate_entity_tracking.py` | decompiled `EntityTypes` |
+  | `crates/sunrise-mod-runtime/src/vanilla_entity_types.rs`, `crates/sunrise-mod-vocab/src/entity/vanilla_types.rs` | `generate_entity_registry.py` | decompiled `EntityTypeIds` and `EntityTypes` |
+  | `crates/sunrise-sim/src/store/classes_generated.rs` | `generate_entity_classes.py` | decompiled entity sources on both sides |
   | `crates/sunrise-client/src/lan/command_suggestions.rs` | `generate_command_suggestions.py` | `VanillaCommandSuggestionsExporter` |
   | `crates/sunrise-client/src/lan/command_order.rs` | `generate_lan_command_order.py` | vanilla's command tree |
   | `crates/sunrise-command/src/vanilla_order.rs` | `generate_command_order.py` | command-parse harness export |
@@ -182,11 +183,12 @@ neither, is reported as such.
    jar and its libraries, verified by sha1) into `versions/NEW/game`, so the candidate's jars, libraries and
    manifest are exactly what a player's install gives. `datagen/out/reports` links to NEW's reports, `tools` to the
    shared tools. Nothing is written into `shared-local/`.
-3. **Decompiled sources**: only the classes a generator parses (`EntityTypes`, `BlockStateData`), each decompiled
-   alone with the full jar and its libraries on Vineflower's path, into `versions/NEW/sources/` (seconds instead of
-   a 10-minute full run). The source is not the full run's text (inner classes of the jar's other classes are
-   imported, chained calls are not wrapped), but what the generators read from it is: from 26.3's they write the
-   committed tables byte for byte.
+3. **Decompiled sources**: small generators get only the classes they parse (`EntityTypeIds`, `EntityTypes`,
+   `BlockStateData`), each decompiled alone with the full jar and its libraries on Vineflower's path, into
+   `versions/NEW/sources/`. The entity-class generator reads the full client and server source trees because it
+   validates entity ancestry, synced-data callbacks, and interpolation rules across those trees. The source is not
+   the full run's text (inner classes of the jar's other classes are imported, chained calls are not wrapped), but
+   every generator validates the source details it consumes before writing a table.
 4. **The generators**, every row of the table above, each recorded in `diff-OLD-NEW/regen.json` as unchanged,
    regenerated (with its `--numstat`) or failed (with the end of its output and, when an exporter or oracle no
    longer compiles, javac's errors one per line: they name the vanilla API that changed). Rust outputs are

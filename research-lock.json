@@ -1,15 +1,15 @@
 {
   "minecraft": {
-    "version": "26.3",
-    "manifest_sha1": "8696584e8d2da5726487597e6c5777480387ec22",
+    "version": "26.4",
+    "manifest_sha1": "3a6156214e8e872d28b5b9e8a0ec6d668db7508c",
     "accepted_manifest_sha1": [],
-    "accepted_manifest_note": "Other 26.3 version JSONs Mojang re-issued for the asset index alone, with the pinned libraries; none since the 25 Nov 2026 re-issue pinned above. The launcher (sunrise-launcher's src/sources.rs `Pins::read`) accepts a launcher's version JSON by its sha1: the pinned one or one of these; any other it downloads from Mojang, so offline it cannot prepare. sunrise-prepare and tools/lab.py accept by content (`libraries_sha256` below) and do not read this list. The files before 8696584e (11f1aefe, 4fe1aa1e, 702fe591, 61fff131, 5df1795e, 80608ff6, 9f67e10e, 969f7ab0, ead839cb) list lwjgl-freetype 3.4.3, which Mojang replaced for a security fix, so they are no longer accepted: the launcher downloads 8696584e instead, and sunrise-prepare refuses them.",
-    "client_sha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
-    "server_sha1": "33680f5f2ac32864d6d7cf5e56a705fdb3e05f4c",
-    "libraries_sha256": "a7cd2a4fa972711a8a4c8e16a2032614e71b842ab3eb462caf63f6e0224262d3",
-    "libraries_note": "The sha256 of the version JSON's library downloads, each artifact's and classifier's `path sha1`, sorted, one per line (tools/lab.py libraries_digest). A version JSON with this entry's version, jars, Java major and libraries is the pinned one whatever its own sha1, so sunrise-prepare needs no change for a re-issue for the asset index alone; the launcher still needs its sha1 in `accepted_manifest_sha1`. Since the 25 Nov 2026 re-issue (8696584e) the libraries have Mojang's patched org.lwjgl:lwjgl-freetype:3.4.3-mojang-2.15.0 (the jar and its five natives) in place of 3.4.3, a security fix; the earlier set was 979d985b. A library change is a new pin, not an accepted re-issue: Sunrise does not keep accepting the library a security fix replaced.",
+    "accepted_manifest_note": "The Mojang launcher accepts only this version JSON hash and hashes listed here. Add a re-issued hash only after verifying its pinned content; sunrise-prepare and tools/lab.py also check the client and server jars, Java major and library digest.",
+    "client_sha1": "4c2bf9e253762186ec9d85a4583ace96caa2a82e",
+    "server_sha1": "61082a6d523bb729ae1e775a0c3c74bdee576c27",
+    "libraries_sha256": "e2a9e65c50a68988c3dfbbe1f41e19ca931a9697fa4c1c02bf5ccfb8a07cc458",
+    "libraries_note": "SHA-256 of the 26.4 version JSON's sorted library artifact and classifier path/SHA-1 pairs, one per line (tools/lab.py libraries_digest). A library change requires a new pin; an asset-index-only re-issue keeps this content pin.",
     "java_component": "java-runtime-epsilon",
-    "java_index_sha1": "8265deaae99e5af99970dc19aabcd02695b32a56",
+    "java_index_sha1": "0d928e40da1139593e5d251f289778fcb307c1c4",
     "java_major": 25
   },
   "vineflower": {

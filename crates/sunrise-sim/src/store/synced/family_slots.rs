@@ -45,15 +45,16 @@ const DEFAULT_VILLAGER_DATA: SlotVillagerData = SlotVillagerData {
     level: 1,
 };
 
-const DEFAULT_ITEM_SNOWBALL: i32 = 1132;
-const DEFAULT_ITEM_EGG: i32 = 1148;
-const DEFAULT_ITEM_ENDER_PEARL: i32 = 1265;
-const DEFAULT_ITEM_ENDER_EYE: i32 = 1278;
-const DEFAULT_ITEM_EXPERIENCE_BOTTLE: i32 = 1368;
-const DEFAULT_ITEM_FIRE_CHARGE: i32 = 1369;
-const DEFAULT_ITEM_FIREWORK_ROCKET: i32 = 1393;
-const DEFAULT_ITEM_SPLASH_POTION: i32 = 1442;
-const DEFAULT_ITEM_LINGERING_POTION: i32 = 1445;
+const DEFAULT_ITEM_SNOWBALL: i32 = 1155;
+const DEFAULT_ITEM_ICE_BALL: i32 = 1156;
+const DEFAULT_ITEM_EGG: i32 = 1172;
+const DEFAULT_ITEM_ENDER_PEARL: i32 = 1289;
+const DEFAULT_ITEM_ENDER_EYE: i32 = 1302;
+const DEFAULT_ITEM_EXPERIENCE_BOTTLE: i32 = 1393;
+const DEFAULT_ITEM_FIRE_CHARGE: i32 = 1394;
+const DEFAULT_ITEM_FIREWORK_ROCKET: i32 = 1418;
+const DEFAULT_ITEM_SPLASH_POTION: i32 = 1467;
+const DEFAULT_ITEM_LINGERING_POTION: i32 = 1470;
 
 macro_rules! plain_slots_rw {
     ($read:ident, $write:ident, $ty:ty, $( $idx:literal => $field:ident ),+ $(,)?) => {
@@ -845,6 +846,7 @@ fn default_zombie() -> ZombieSlots {
         data_baby_id: false,
         data_special_type_id: 0,
         data_drowned_conversion_id: false,
+        data_frostbite_conversion_id: false,
     }
 }
 
@@ -3610,6 +3612,14 @@ impl ProjectileBody {
                 ProjectileSlots::ThrowableItem(ThrowableItemProjectileSlots {
                     data_item_stack: Identified::fresh(SlotItemStack::new(
                         DEFAULT_ITEM_SNOWBALL,
+                        1,
+                    )),
+                })
+            }
+            entity_types::ICE_BALL => {
+                ProjectileSlots::ThrowableItem(ThrowableItemProjectileSlots {
+                    data_item_stack: Identified::fresh(SlotItemStack::new(
+                        DEFAULT_ITEM_ICE_BALL,
                         1,
                     )),
                 })

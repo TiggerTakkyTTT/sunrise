@@ -22,6 +22,9 @@ public final class VanillaFaceVisibilityOracle {
                 return switch(type.getSimpleName()) {
                     case "BlockBehaviour" -> "never";
                     case "HalfTransparentBlock", "PowderSnowBlock" -> "same_block";
+                    // IceBlock's override adds FACE_OCCLUDING_ICE_BLOCKS to the inherited
+                    // same-block rule; export both conditions below as data rules.
+                    case "IceBlock" -> "never";
                     case "IronBarsBlock" -> "bars";
                     case "LeavesBlock" -> "leaves";
                     case "LiquidBlock" -> "liquid";
@@ -45,8 +48,12 @@ public final class VanillaFaceVisibilityOracle {
             for(var block:BuiltInRegistries.BLOCK) {
                 var state=block.defaultBlockState();var ids=new ArrayList<Integer>();
                 for(var value:block.getStateDefinition().getPossibleStates())ids.add(Block.getId(value));
-                definitions.put(BuiltInRegistries.BLOCK.getKey(block).toString(),Map.of("rule",rule(block),
-                    "can_occlude",state.canOcclude(),"bars_tag",state.is(BlockTags.BARS),"default",Block.getId(state),"states",ids));
+                var definition=new LinkedHashMap<String,Object>();
+                definition.put("rule",rule(block));definition.put("can_occlude",state.canOcclude());
+                definition.put("bars_tag",state.is(BlockTags.BARS));definition.put("default",Block.getId(state));definition.put("states",ids);
+                if(block instanceof IceBlock)definition.put("skip_rendering",List.of(
+                    Map.of("neighbor","self"),Map.of("neighbor","#"+BlockTags.FACE_OCCLUDING_ICE_BLOCKS.location())));
+                definitions.put(BuiltInRegistries.BLOCK.getKey(block).toString(),definition);
             }
             Files.writeString(directory.resolve("definitions.json"),JSON.toJson(definitions));return;
         }

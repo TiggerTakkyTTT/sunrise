@@ -32,7 +32,10 @@ sys.path.insert(0, str(ROOT))
 from tools import lab
 
 # Classes whose decompiled source a generator parses: (side, class).
-SOURCES = [("client", "net/minecraft/world/entity/EntityTypes")]
+SOURCES = [
+    ("client", "net/minecraft/world/entity/EntityTypeIds"),
+    ("client", "net/minecraft/world/entity/EntityTypes"),
+]
 PARITY = "mods/sunrise/src/test/java/dev/sunriselab/parity"
 
 
@@ -202,6 +205,41 @@ def decompile_classes(root, version, store):
             shutil.move(scratch / "out" / f"{name}.java", target)
 
 
+def decompile_entity_sources(root, version):
+    """Supply the entity-class generator's complete client and server Java source trees."""
+    local = root / ".local" / "minecraft" / version
+    sources = local / "sources"
+    sides = [sources / "client", sources / "server"]
+    if all(path.is_dir() for path in sides):
+        return
+    if any(path.exists() for path in sides):
+        raise RuntimeError(f"incomplete decompiled source tree at {sources}; move it aside before retrying")
+
+    build = root / ".local" / "port-regen"
+    build.mkdir(parents=True, exist_ok=True)
+    log = build / "entity-classes-decompile.log"
+    command = [python(), "tools/lab.py", "decompile", "--side", "both"]
+    result = subprocess.run(command, cwd=root, capture_output=True, text=True)
+    log.write_text(result.stdout + result.stderr)
+    reports = local / "reports"
+    missing = []
+    for side in ("client", "server"):
+        report_path = reports / f"{side}-coverage.json"
+        if not report_path.is_file():
+            missing.append(f"{side} coverage report")
+            continue
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        if report.get("missing_source_files"):
+            missing.extend(f"{side}/{path}" for path in report["missing_source_files"])
+    if result.returncode not in (0, 2) or missing or not all(path.is_dir() for path in sides):
+        raise RuntimeError(
+            f"full entity-source decompile failed (exit {result.returncode}; missing={missing}); see {log}"
+        )
+    if result.returncode == 2:
+        print(f"  decompile: Vineflower marked non-entity sources; complete trees and no missing files verified ({log})",
+              flush=True)
+
+
 # --- the generators ------------------------------------------------------------------------------------------
 
 def compile_oracle(root, version, classpath, sources, build):
@@ -254,9 +292,14 @@ GENERATORS = [
      lambda root, version, store, build: [python(), "tools/generate_packet_ids.py"]),
     ("component_ids", ["crates/sunrise-world/src/component_value/component.rs"],
      lambda root, version, store, build: [python(), "tools/generate_component_ids.py"]),
-    ("entity_tracking", ["crates/sunrise-sim/src/lan/tracking.rs"],
-     lambda root, version, store, build: [python(), "tools/generate_entity_tracking.py", "--sources",
+    ("entity_registry", ["crates/sunrise-mod-runtime/src/vanilla_entity_types.rs",
+                          "crates/sunrise-mod-vocab/src/entity/vanilla_types.rs"],
+     lambda root, version, store, build: [python(), "tools/generate_entity_registry.py", "--sources",
                                           store / "sources" / "client"]),
+    ("entity_classes", ["crates/sunrise-sim/src/store/classes_generated.rs"],
+     lambda root, version, store, build: [python(), "tools/generate_entity_classes.py", "--client-sources",
+                                          root / ".local" / "minecraft" / version / "sources" / "client" / "net" / "minecraft",
+                                          "--server-sources", root / ".local" / "minecraft" / version / "sources" / "server" / "net" / "minecraft"]),
     ("lan_command_order", ["crates/sunrise-sim/src/lan/command_order.rs"],
      lambda root, version, store, build: [python(), "tools/generate_lan_command_order.py"]),
     ("command_suggestions", ["crates/sunrise-sim/src/lan/command_suggestions.rs"], gen_suggestions),
@@ -277,6 +320,8 @@ def run_generators(root, version, store, names=None):
     """Every generator in the candidate: {name: {status, outputs, stat | error}}."""
     build = root / ".local" / "port-regen"
     build.mkdir(parents=True, exist_ok=True)
+    if names is None or "entity_classes" in names:
+        decompile_entity_sources(root, version)
     results = {}
     for name, outputs, command in GENERATORS:
         if names and name not in names:

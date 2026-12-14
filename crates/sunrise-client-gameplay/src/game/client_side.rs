@@ -3025,7 +3025,11 @@ impl<'a> ClientGame<'a> {
         };
         // Until a world is opened the streamer is idle.
         let mut streaming = sunrise_client_render::streaming::MeshStreamer::new(
-            Arc::new(TestTerrain::new(registry, res.biomes())?),
+            Arc::new(TestTerrain::new(
+                registry,
+                res.biomes(),
+                sunrise_level::chunk::LevelShape::OVERWORLD,
+            )?),
             client_pack.context.clone(),
             1,
         );

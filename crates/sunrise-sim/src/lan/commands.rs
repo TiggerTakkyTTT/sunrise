@@ -292,8 +292,12 @@ impl CommandGraph {
                     redirect: redirects[n].and_then(|target| ids[target]),
                     name: node.name,
                     parser: node.parser.map(|(parser, props)| {
-                        let id = argument_types.and_then(|t| t.id(&parser)).unwrap_or(0);
-                        (id, properties(&parser, &props))
+                        let types = argument_types
+                            .expect("the vanilla command argument registry must be loaded");
+                        let id = types.id(&parser).unwrap_or_else(|| {
+                            panic!("unregistered command argument type {parser}")
+                        });
+                        (id, properties(&parser, &props, builtin))
                     }),
                     suggestions: node.suggestions,
                 }
@@ -413,12 +417,7 @@ fn fill(
             restricted: required > 0,
             children: Vec::new(),
             redirect: redirect(child),
-            parser: argument.then(|| {
-                (
-                    child["parser"].as_str().unwrap_or_default().to_owned(),
-                    child["properties"].clone(),
-                )
-            }),
+            parser: argument.then(|| command_argument(child)),
             suggestions: if argument {
                 // A mod's argument type the client does not know asks the server, like a vanilla
                 // argument whose provider is `ask_server`; vanilla's own providers are the
@@ -468,13 +467,78 @@ fn redirect(node: &Value) -> Option<Vec<String>> {
 }
 
 /// ArgumentTypeInfo.serializeToNetwork for the report's properties.
-fn properties(parser: &str, p: &Value) -> Vec<u8> {
+fn command_argument(child: &Value) -> (String, Value) {
+    if let Some(argument) = child.get("argument").and_then(Value::as_object) {
+        let parser = argument["type"]
+            .as_str()
+            .expect("vanilla command argument must name its type");
+        return (parser.to_owned(), Value::Object(argument.clone()));
+    }
+
+    // Native command registrations use the engine's pre-wire shape. Convert it
+    // to the 26.4 vanilla shape before looking up the registry ID or encoding.
+    let parser = child["parser"]
+        .as_str()
+        .expect("native command argument must name its parser");
+    let properties = child["properties"].clone();
+    let object = properties.as_object().cloned().unwrap_or_default();
+    match parser {
+        "brigadier:bool" => ("minecraft:bool".into(), Value::Object(object)),
+        "brigadier:integer" => ("minecraft:integer".into(), Value::Object(object)),
+        "brigadier:long" => ("minecraft:long".into(), Value::Object(object)),
+        "brigadier:float" => ("minecraft:float".into(), Value::Object(object)),
+        "brigadier:double" => ("minecraft:double".into(), Value::Object(object)),
+        "brigadier:string" => {
+            let parser = match properties["type"].as_str() {
+                Some("phrase") => "minecraft:quoted_string",
+                Some("greedy") => "minecraft:greedy_string",
+                _ => "minecraft:word",
+            };
+            (parser.into(), Value::Object(Default::default()))
+        }
+        "minecraft:resource_key" => ("minecraft:resource".into(), Value::Object(object)),
+        "minecraft:resource_or_tag_key" => {
+            ("minecraft:resource_or_tag".into(), Value::Object(object))
+        }
+        "minecraft:entity" if !object.contains_key("single_result") => {
+            let mut converted = serde_json::Map::new();
+            converted.insert(
+                "single_result".into(),
+                (properties["amount"] == "single").into(),
+            );
+            converted.insert(
+                "players_only".into(),
+                (properties["type"] == "players").into(),
+            );
+            (parser.into(), Value::Object(converted))
+        }
+        "minecraft:score_holder" if !object.contains_key("multiple") => {
+            let mut converted = serde_json::Map::new();
+            converted.insert(
+                "multiple".into(),
+                (properties["amount"] == "multiple").into(),
+            );
+            (parser.into(), Value::Object(converted))
+        }
+        "minecraft:vec2" | "minecraft:vec3" if !object.contains_key("auto_center") => {
+            let mut converted = serde_json::Map::new();
+            converted.insert(
+                "auto_center".into(),
+                (!child["uncentered"].as_bool().unwrap_or(false)).into(),
+            );
+            (parser.into(), Value::Object(converted))
+        }
+        _ => (parser.to_owned(), Value::Object(object)),
+    }
+}
+
+fn properties(parser: &str, p: &Value, builtin: &Builtin) -> Vec<u8> {
     let mut w = Writer::new();
     let flags = |w: &mut Writer| {
         w.u8(u8::from(p.get("min").is_some()) | u8::from(p.get("max").is_some()) << 1);
     };
     match parser {
-        "brigadier:integer" => {
+        "minecraft:integer" => {
             flags(&mut w);
             for key in ["min", "max"] {
                 if let Some(v) = p[key].as_i64() {
@@ -482,7 +546,7 @@ fn properties(parser: &str, p: &Value) -> Vec<u8> {
                 }
             }
         }
-        "brigadier:long" => {
+        "minecraft:long" => {
             flags(&mut w);
             for key in ["min", "max"] {
                 if let Some(v) = p[key].as_i64() {
@@ -490,7 +554,7 @@ fn properties(parser: &str, p: &Value) -> Vec<u8> {
                 }
             }
         }
-        "brigadier:float" => {
+        "minecraft:float" => {
             flags(&mut w);
             for key in ["min", "max"] {
                 if let Some(v) = p[key].as_f64() {
@@ -498,7 +562,7 @@ fn properties(parser: &str, p: &Value) -> Vec<u8> {
                 }
             }
         }
-        "brigadier:double" => {
+        "minecraft:double" => {
             flags(&mut w);
             for key in ["min", "max"] {
                 if let Some(v) = p[key].as_f64() {
@@ -506,23 +570,60 @@ fn properties(parser: &str, p: &Value) -> Vec<u8> {
                 }
             }
         }
-        "brigadier:string" => w.varint(match p["type"].as_str() {
-            Some("phrase") => 1,
-            Some("greedy") => 2,
-            _ => 0,
-        }),
         "minecraft:entity" => {
-            let single = u8::from(p["amount"] == "single");
-            let players = u8::from(p["type"] == "players");
+            let single = u8::from(p["single_result"] == true);
+            let players = u8::from(p["players_only"] == true);
             w.u8(single | players << 1);
         }
-        "minecraft:score_holder" => w.u8(u8::from(p["amount"] == "multiple")),
-        "minecraft:time" => w.i32(p["min"].as_i64().unwrap_or(0) as i32),
-        "minecraft:resource"
-        | "minecraft:resource_key"
-        | "minecraft:resource_or_tag"
-        | "minecraft:resource_or_tag_key"
-        | "minecraft:resource_selector" => w.string(p["registry"].as_str().unwrap_or_default()),
+        "minecraft:score_holder" => w.bool(p["multiple"] == true),
+        "minecraft:time" => {
+            flags(&mut w);
+            for key in ["min", "max"] {
+                if let Some(value) = p[key].as_i64() {
+                    w.i32(value as i32);
+                }
+            }
+        }
+        "minecraft:vec2" | "minecraft:vec3" => {
+            let auto_center = p["auto_center"]
+                .as_bool()
+                .expect("26.4 vector command arguments require auto_center");
+            w.bool(auto_center);
+        }
+        "minecraft:resource" | "minecraft:resource_or_tag" | "minecraft:resource_selector" => {
+            w.string(
+                p["registry"]
+                    .as_str()
+                    .expect("registry command argument must name its registry"),
+            );
+        }
+        "minecraft:context_float_provider"
+        | "minecraft:context_int_provider"
+        | "minecraft:loot_modifier"
+        | "minecraft:loot_predicate"
+        | "minecraft:loot_table"
+        | "minecraft:slot_source" => {
+            let context = p["context"]
+                .as_str()
+                .expect("context command argument must name its context key set");
+            let id = builtin
+                .get("minecraft:context_key_set")
+                .and_then(|registry| registry.id(context))
+                .unwrap_or_else(|| panic!("unregistered command context key set {context}"));
+            w.varint(id);
+        }
+        "minecraft:pattern" => {
+            w.string(
+                p["pattern"]
+                    .as_str()
+                    .expect("pattern command argument must name its pattern"),
+            );
+            assert!(
+                p.get("error_message").is_none(),
+                "pattern error messages need text NBT encoding"
+            );
+            w.bool(false);
+        }
         _ => {}
     }
     w.data
@@ -619,25 +720,69 @@ mod tests {
 
     #[test]
     fn integer_bounds_and_entity_flags() {
+        let builtin = Builtin::default();
         let p: Value = serde_json::from_str(r#"{"min": 1, "max": 1000}"#).unwrap();
         assert_eq!(
-            properties("brigadier:integer", &p),
+            properties("minecraft:integer", &p, &builtin),
             vec![3, 0, 0, 0, 1, 0, 0, 3, 0xE8]
         );
-        let p: Value = serde_json::from_str(r#"{"amount": "single", "type": "players"}"#).unwrap();
-        assert_eq!(properties("minecraft:entity", &p), vec![3]);
-        let p: Value = serde_json::from_str(r#"{"type": "greedy"}"#).unwrap();
-        assert_eq!(properties("brigadier:string", &p), vec![2]);
+        let p = serde_json::json!({"single_result": true, "players_only": true});
+        assert_eq!(properties("minecraft:entity", &p, &builtin), vec![3]);
     }
 
-    /// `StringArgumentSerializer` writes the `StringType` ordinal as a varint: `SINGLE_WORD` 0,
-    /// `QUOTABLE_PHRASE` 1, `GREEDY_PHRASE` 2; the report names them `word`, `phrase`, `greedy`.
+    /// 26.4 has separate, property-free parser registry entries for each string mode.
     #[test]
-    fn string_modes_are_brigadiers_ordinals() {
-        for (mode, wire) in [("word", 0), ("phrase", 1), ("greedy", 2)] {
-            let p = serde_json::json!({ "type": mode });
-            assert_eq!(properties("brigadier:string", &p), vec![wire], "{mode}");
+    fn string_modes_use_their_26_4_parser_ids_without_properties() {
+        let builtin = Builtin::default();
+        for (mode, parser) in [
+            ("word", "minecraft:word"),
+            ("phrase", "minecraft:quoted_string"),
+            ("greedy", "minecraft:greedy_string"),
+        ] {
+            let child = serde_json::json!({
+                "type": "argument",
+                "parser": "brigadier:string",
+                "properties": {"type": mode},
+            });
+            let (actual, props) = command_argument(&child);
+            assert_eq!(actual, parser, "{mode}");
+            assert!(properties(&actual, &props, &builtin).is_empty(), "{mode}");
         }
+    }
+
+    #[test]
+    fn command_report_26_4_argument_properties_use_registry_names() {
+        let mut builtin = Builtin::default();
+        builtin.registries.insert(
+            "minecraft:context_key_set".into(),
+            sunrise_protocol::registry::Ids::from_names(vec![
+                "minecraft:empty".into(),
+                "minecraft:command_predicate".into(),
+            ]),
+        );
+
+        let child = serde_json::json!({
+            "type": "argument",
+            "argument": {
+                "type": "minecraft:loot_predicate",
+                "context": "minecraft:command_predicate",
+            },
+        });
+        let (parser, properties_json) = command_argument(&child);
+        assert_eq!(parser, "minecraft:loot_predicate");
+        assert_eq!(
+            properties(&parser, &properties_json, &builtin),
+            vec![1],
+            "the context field is a context_key_set registry id"
+        );
+
+        let child = serde_json::json!({
+            "type": "argument",
+            "argument": {"type": "minecraft:vec3", "auto_center": true},
+        });
+        let (parser, properties_json) = command_argument(&child);
+        assert_eq!(parser, "minecraft:vec3");
+        assert_eq!(properties(&parser, &properties_json, &builtin), vec![1]);
     }
 
     /// A mod's root of a vanilla name merges into vanilla's node, as NeoForge's
@@ -800,9 +945,9 @@ mod tests {
         let (id, properties) = mode_node.parser.as_ref().unwrap();
         assert_eq!(
             sunrise_protocol::packets::play::ARGUMENT_TYPES[*id as usize],
-            "brigadier:string"
+            "minecraft:word"
         );
-        let expected = sunrise_protocol::packets::play::ArgumentProperties::String(0);
+        let expected = sunrise_protocol::packets::play::ArgumentProperties::None;
         assert_eq!(
             sunrise_protocol::packets::play::ArgumentProperties::decode(*id, properties),
             Ok(expected),

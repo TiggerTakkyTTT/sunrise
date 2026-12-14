@@ -167,8 +167,7 @@
             WorldDepth::Tested,
         );
         let vanilla = VanillaPipelines {
-            required: HashSet::from(["minecraft:pipeline/solid".to_owned()]),
-            optional: HashSet::new(),
+            all: HashSet::from(["fixture:built_in_pipeline".to_owned()]),
         };
 
         let custom = vec![

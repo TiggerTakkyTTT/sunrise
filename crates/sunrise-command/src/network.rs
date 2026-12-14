@@ -123,8 +123,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         return ArgType::Word;
     };
     let p = ArgumentProperties::decode(id, props).unwrap_or(ArgumentProperties::None);
-    // The property decoder reads the name in vanilla's STRING_UTF8 frame. An invalid name
-    // resolves no registry entries, just like a missing registry property.
+    // Resource argument properties use vanilla's STRING_UTF8 registry key frame.
     let registry = || {
         let parsed = match &p {
             ArgumentProperties::Registry(name) => RegistryId::parse(name),
@@ -133,8 +132,8 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         parsed.unwrap_or_else(|| RegistryId::from_static(""))
     };
     match *name {
-        "brigadier:bool" => ArgType::Bool,
-        "brigadier:integer" => match p {
+        "minecraft:bool" => ArgType::Bool,
+        "minecraft:integer" => match p {
             ArgumentProperties::Integer { min, max } => ArgType::Integer {
                 min: min.unwrap_or(i32::MIN),
                 max: max.unwrap_or(i32::MAX),
@@ -144,7 +143,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: i32::MAX,
             },
         },
-        "brigadier:long" => match p {
+        "minecraft:long" => match p {
             ArgumentProperties::Long { min, max } => ArgType::Long {
                 min: min.unwrap_or(i64::MIN),
                 max: max.unwrap_or(i64::MAX),
@@ -154,7 +153,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: i64::MAX,
             },
         },
-        "brigadier:float" => match p {
+        "minecraft:float" => match p {
             ArgumentProperties::Float { min, max } => ArgType::Float {
                 min: min.unwrap_or(f32::MIN),
                 max: max.unwrap_or(f32::MAX),
@@ -164,7 +163,7 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: f32::MAX,
             },
         },
-        "brigadier:double" => match p {
+        "minecraft:double" => match p {
             ArgumentProperties::Double { min, max } => ArgType::Double {
                 min: min.unwrap_or(f64::MIN),
                 max: max.unwrap_or(f64::MAX),
@@ -174,11 +173,9 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
                 max: f64::MAX,
             },
         },
-        "brigadier:string" => match p {
-            ArgumentProperties::String(1) => ArgType::Str,
-            ArgumentProperties::String(2) => ArgType::Greedy,
-            _ => ArgType::Word,
-        },
+        "minecraft:word" => ArgType::Word,
+        "minecraft:quoted_string" => ArgType::Str,
+        "minecraft:greedy_string" => ArgType::Greedy,
         "minecraft:entity" => match p {
             ArgumentProperties::Entity {
                 single,
@@ -195,8 +192,12 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         "minecraft:game_profile" => ArgType::GameProfile,
         "minecraft:block_pos" => ArgType::BlockPos,
         "minecraft:column_pos" => ArgType::ColumnPos,
-        "minecraft:vec3" => ArgType::Vec3 { center: true },
-        "minecraft:vec2" => ArgType::Vec2 { center: true },
+        "minecraft:vec3" => ArgType::Vec3 {
+            center: matches!(p, ArgumentProperties::Vec3 { center: true }),
+        },
+        "minecraft:vec2" => ArgType::Vec2 {
+            center: matches!(p, ArgumentProperties::Vec2 { center: true }),
+        },
         "minecraft:block_state" => ArgType::BlockState,
         "minecraft:block_predicate" => ArgType::BlockPredicate,
         "minecraft:item_stack" => ArgType::Item,
@@ -232,14 +233,12 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         "minecraft:gamemode" => ArgType::GameMode,
         "minecraft:time" => ArgType::Time {
             min: match p {
-                ArgumentProperties::Time { min } => min,
+                ArgumentProperties::Time { min, .. } => min.unwrap_or_default(),
                 _ => 0,
             },
         },
         "minecraft:resource_or_tag" => ArgType::ResOrTag(registry()),
-        "minecraft:resource_or_tag_key" => ArgType::ResOrTagKey(registry()),
         "minecraft:resource" => ArgType::Res(registry()),
-        "minecraft:resource_key" => ArgType::ResKey(registry()),
         "minecraft:resource_selector" => ArgType::ResourceSelector(registry()),
         "minecraft:template_mirror" => ArgType::Enum(&["none", "front_back", "left_right"]),
         "minecraft:template_rotation" => {
@@ -371,7 +370,7 @@ mod tests {
                 literal("give", vec![2], false),
                 literal("warp", vec![3], false),
                 argument("targets", "minecraft:entity", vec![2], false),
-                argument("count", "brigadier:integer", range.data, true),
+                argument("count", "minecraft:integer", range.data, true),
                 CommandNode {
                     kind: 0,
                     executable: false,
@@ -583,7 +582,7 @@ mod tests {
                     parser: None,
                     suggestions: None,
                 },
-                argument("total", "brigadier:long", bounds.data, true),
+                argument("total", "minecraft:long", bounds.data, true),
             ],
             root: 1,
         };
@@ -647,14 +646,48 @@ mod tests {
         for (id, name) in ARGUMENT_TYPES.iter().enumerate() {
             let mut w = Writer::new();
             match *name {
-                "brigadier:integer" | "brigadier:long" | "brigadier:float" | "brigadier:double" => {
-                    w.u8(0)
+                "minecraft:integer" => {
+                    w.u8(3);
+                    w.i32(-4);
+                    w.i32(17);
                 }
-                "brigadier:string" => w.varint(2),
-                "minecraft:entity" | "minecraft:score_holder" => w.u8(1),
-                "minecraft:time" => w.i32(0),
-                n if n.starts_with("minecraft:resource") && n != "minecraft:resource_location" => {
-                    w.string("minecraft:item")
+                "minecraft:long" => {
+                    w.u8(3);
+                    w.i64(-4);
+                    w.i64(17);
+                }
+                "minecraft:float" => {
+                    w.u8(3);
+                    w.f32(-4.0);
+                    w.f32(17.0);
+                }
+                "minecraft:double" => {
+                    w.u8(3);
+                    w.f64(-4.0);
+                    w.f64(17.0);
+                }
+                "minecraft:time" => {
+                    w.u8(3);
+                    w.i32(0);
+                    w.i32(20);
+                }
+                "minecraft:vec2" | "minecraft:vec3" => w.bool(true),
+                "minecraft:context_float_provider"
+                | "minecraft:context_int_provider"
+                | "minecraft:loot_modifier"
+                | "minecraft:loot_predicate"
+                | "minecraft:loot_table"
+                | "minecraft:slot_source" => w.varint(0),
+                "minecraft:pattern" => {
+                    w.string(".*");
+                    w.bool(false);
+                }
+                "minecraft:entity" => w.u8(3),
+                "minecraft:score_holder" => w.bool(true),
+                "minecraft:resource"
+                | "minecraft:resource_or_tag"
+                | "minecraft:resource_selector" => {
+                    w.string("minecraft:item");
                 }
                 _ => {}
             }

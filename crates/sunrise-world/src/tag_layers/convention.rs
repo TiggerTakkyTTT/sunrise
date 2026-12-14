@@ -138,10 +138,10 @@ mod tests {
     use std::io::Read;
     use std::path::Path;
 
-    const NEOFORGE_COMMIT: &str = "bfed31772c6bc92db201d36421b1a90e428227af";
-    const NEOFORGE_TARBALL_URL: &str = "https://github.com/neoforged/NeoForge/archive/bfed31772c6bc92db201d36421b1a90e428227af.tar.gz";
+    const NEOFORGE_COMMIT: &str = "e4cf8ae849483a74e9fca97af466dda8ea23cbfe";
+    const NEOFORGE_TARBALL_URL: &str = "https://github.com/neoforged/NeoForge/archive/e4cf8ae849483a74e9fca97af466dda8ea23cbfe.tar.gz";
     const NEOFORGE_TARBALL_SHA256: &str =
-        "d1717a220ed3c4c897a6f37d85a749945c8e0733f1b3b7ac36259e8bb248cb0c";
+        "e527eb9f5f31f48c48bdd6fa254c76afdb2a9ad0b8b37104904e7130c45262a2";
 
     type TagValuesMap = BTreeMap<(String, String), Vec<serde_json::Value>>;
 
@@ -286,21 +286,21 @@ mod tests {
         out
     }
 
-    /// Compares `crates/sunrise-world/data/convention_tags.json` against NeoForge 26.3's
-    /// generated `data/{c,neoforge}/tags/` files at pinned commit `bfed31772c6b`: exact
+    /// Compares `crates/sunrise-world/data/convention_tags.json` against NeoForge 26.4's
+    /// generated `data/{c,neoforge}/tags/` files at pinned commit `e4cf8ae84948`: exact
     /// id set, exact values (`#` references and `required: false` objects preserved), and
     /// exact entry order.
     #[test]
     #[ignore = "daily"]
-    fn convention_tags_match_neoforge_26_3_generated_data() {
+    fn convention_tags_match_neoforge_26_4_generated_data() {
         let expected = match std::env::var_os("SUNRISE_NEOFORGE_ROOT") {
             Some(root) => load_from_local_root(Path::new(&root)),
             None => load_from_pinned_tarball(),
         };
         assert_eq!(
             expected.len(),
-            540,
-            "expected 540 generated convention tags in NeoForge {NEOFORGE_COMMIT}"
+            543,
+            "expected 543 generated convention tags in NeoForge {NEOFORGE_COMMIT}"
         );
 
         let mut actual = BTreeMap::new();

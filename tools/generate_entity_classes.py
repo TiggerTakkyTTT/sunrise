@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 import argparse
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_CLIENT = ROOT / ".local/minecraft/26.3/sources/client/net/minecraft"
-DEFAULT_SERVER = ROOT / ".local/minecraft/26.3/sources/server/net/minecraft"
+MC_VERSION = json.loads((ROOT / "research-lock.json").read_text(encoding="utf-8"))["minecraft"]["version"]
+DEFAULT_CLIENT = ROOT / ".local" / "minecraft" / MC_VERSION / "sources/client/net/minecraft"
+DEFAULT_SERVER = ROOT / ".local" / "minecraft" / MC_VERSION / "sources/server/net/minecraft"
 DEFAULT_OUT = ROOT / "crates/sunrise-sim/src/store/classes_generated.rs"
 VANILLA_TYPES_RS = ROOT / "crates/sunrise-mod-vocab/src/entity/vanilla_types.rs"
 
 MAX_ALLOWED_INDEX = 71
 
-# Maps every 26.3 EntityDataSerializers constant to (Rust type, EqRule, imported synced::types names).
+# Maps every EntityDataSerializers constant to (Rust type, EqRule, imported synced::types names).
 SERIALIZER_SPEC = {
     "BYTE": ("i8", "Equals", ()),
     "INT": ("i32", "Equals", ()),
@@ -134,7 +136,7 @@ LATCH_VARIANTS = [
     "DisplayUpdateRenderState",
 ]
 
-# Maps every 26.3 onSyncedDataUpdated(EntityDataAccessor) override to (target_slot_name, on_set, on_assign, consumer).
+# Maps every pinned onSyncedDataUpdated(EntityDataAccessor) override to (target_slot_name, on_set, on_assign, consumer).
 ON_SYNCED_DATA_UPDATED_MAP = {
     "net.minecraft.world.entity.Entity": [
         ("DATA_POSE", ["RefreshDimensions"], ["RefreshDimensions"], ("Immediate", "RefreshDimensions")),
@@ -277,7 +279,7 @@ ON_SYNCED_DATA_UPDATED_MAP = {
     ],
 }
 
-# Reviewed SHA-256 digests of comment- and whitespace-stripped onSyncedDataUpdated bodies shared identically by server and client.
+# Reviewed SHA-256 digests of whitespace-stripped onSyncedDataUpdated bodies shared identically by server and client.
 SHARED_ON_SYNCED_DATA_UPDATED_DIGESTS = {
     ("net.minecraft.world.entity.AgeableMob", "EntityDataAccessor"): "249208304f9068a759d288fcd146640809a11477c92b683804c1447226100aa2",
     ("net.minecraft.world.entity.AreaEffectCloud", "EntityDataAccessor"): "977c5c4ce7973055ef0ab2c0bcc72ced7b83a9394f837587b83f07b4eda417b5",
@@ -301,7 +303,7 @@ SHARED_ON_SYNCED_DATA_UPDATED_DIGESTS = {
     ("net.minecraft.world.entity.decoration.ArmorStand", "EntityDataAccessor"): "8cc5f89eca05b34a2652e625c8791ae9c51058dbfbfd6a0958cdf5ce5b0e1602",
     ("net.minecraft.world.entity.decoration.HangingEntity", "EntityDataAccessor"): "268c1db274e90ff611c0198c3da0ec7b87733c187fb39e24ca2093f1a8618ae1",
     ("net.minecraft.world.entity.decoration.ItemFrame", "EntityDataAccessor"): "f544b3ff5ee9decf7dcf3d402b0ad10d914bec744ac266cf3c160c0623186330",
-    ("net.minecraft.world.entity.decoration.painting.Painting", "EntityDataAccessor"): "a48148d7061a8f88d8936818e044fa959d56bde9491111f6d5ed87b801f99ed6",
+    ("net.minecraft.world.entity.decoration.painting.Painting", "EntityDataAccessor"): "3118981e5103c0e419b68a803fe9acab9b9809f36464a5bc555d3697fc8b263b",
     ("net.minecraft.world.entity.monster.Enderman", "EntityDataAccessor"): "98b9053284728cc90b050e4a3e6dee2514c8ff05718bdb1befbd1b70ff397b0a",
     ("net.minecraft.world.entity.monster.Guardian", "EntityDataAccessor"): "060fae7aefd49b13c99bfce14a16c32e984d9be9358ed9878d8e43370c7544d0",
     ("net.minecraft.world.entity.monster.Phantom", "EntityDataAccessor"): "ede4c6c95b13f5391fb1f12d211876e1ec2a76641cbd36a7483c92e0e610db93",
@@ -314,7 +316,7 @@ SHARED_ON_SYNCED_DATA_UPDATED_DIGESTS = {
     ("net.minecraft.world.entity.monster.piglin.Piglin", "EntityDataAccessor"): "57e3eb14de9915b10927a249ac1d1cd238ed0202acc9c2b00e8b544fac96e09a",
     ("net.minecraft.world.entity.monster.warden.Warden", "EntityDataAccessor"): "cea9cbe803cdf3ca4db37b550014db3a0f0f2b5a259a6c41182dcd7b8d88339d",
     ("net.minecraft.world.entity.monster.zombie.Zombie", "EntityDataAccessor"): "249208304f9068a759d288fcd146640809a11477c92b683804c1447226100aa2",
-    ("net.minecraft.world.entity.projectile.FishingHook", "EntityDataAccessor"): "8173d49f5ef3f54675b28f946377e749b9ebf89a2a196122b48da7058840dd38",
+    ("net.minecraft.world.entity.projectile.FishingHook", "EntityDataAccessor"): "5f5b3ae277ac390156d0ffc64fa63dcb9a44b9110e14f5fb89e0618f673e1ca1",
     ("net.minecraft.world.entity.projectile.arrow.AbstractArrow", "EntityDataAccessor"): "ef23b31ff0be9934419dd67e337dc01e453b98f41ecc9ef32af71b81221cdb31",
     ("net.minecraft.world.entity.vehicle.minecart.MinecartCommandBlock", "EntityDataAccessor"): "07b74a0a8338524baa9f055b65ffb3635d792b083219960cee0be14a1b129669",
 }
@@ -676,6 +678,8 @@ def parse_interp_overrides(all_cls):
         if body == "return InterpolationHandler.NO_OP;":
             overrides[fq] = "InterpRule::NoOp"
         elif body == "return SteppedInterpolationHandler.create(this);":
+            overrides[fq] = "InterpRule::Stepped"
+        elif body == "return SteppedInterpolationHandler.create(this, 3);":
             overrides[fq] = "InterpRule::Stepped"
         elif body == "return LinearInterpolationHandler.create(this);":
             overrides[fq] = "InterpRule::Linear { steps: 3 }"
@@ -1462,7 +1466,7 @@ def emit_rust(
         )
 
     lines = []
-    lines.append("// Generated by tools/generate_entity_classes.py from Minecraft 26.3 sources; do not edit by hand.")
+    lines.append(f"// Generated by tools/generate_entity_classes.py from Minecraft {MC_VERSION} sources; do not edit by hand.")
     lines.append("")
     lines.append("use mod_api::EntityTypeKey;")
     lines.append("use mod_api::__private::entity_types;")
@@ -1897,7 +1901,7 @@ def emit_rust(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate K13 concrete entity class schema from Minecraft 26.3 sources.")
+    parser = argparse.ArgumentParser(description=f"Generate K13 concrete entity class schema from Minecraft {MC_VERSION} sources.")
     parser.add_argument("--client-sources", type=Path, default=DEFAULT_CLIENT)
     parser.add_argument("--server-sources", type=Path, default=DEFAULT_SERVER)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)

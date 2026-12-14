@@ -173,10 +173,11 @@ pub fn decode_distance(value: &serde_json::value::RawValue) -> Result<f32, Strin
         .parse()
         .map_err(|error| format!("invalid distance: {error}"))
 }
-/// Registry lookup is part of the sound codec, before file installation.
+/// Registry lookup is part of the sound codec, before file installation. The intentionally-empty
+/// sound is a SoundManager sentinel, so it needs no sound-event registry entry.
 pub fn decode_sound(value: &Value, known: impl Fn(&str) -> bool) -> Result<&'static str, String> {
     let id = resource(value, "sound")?;
-    if !known(&id) {
+    if id != EMPTY_SOUND && !known(&id) {
         return Err(format!("unknown sound {id}"));
     }
     Ok(if id == EMPTY_SOUND {
@@ -474,6 +475,17 @@ impl NeoForgeMobMaps {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_parrot_sound_is_a_valid_sentinel_without_a_sound_event_entry() {
+        let empty = serde_json::json!({"sound": EMPTY_SOUND});
+        assert_eq!(decode_sound(&empty, |_| false), Ok(""));
+
+        let unknown = serde_json::json!({"sound": "test:missing"});
+        assert_eq!(
+            decode_sound(&unknown, |_| false),
+            Err("unknown sound test:missing".into())
+        );
+    }
     #[test]
     fn numeric_codecs_use_java_truncation_and_unrestricted_float_distance() {
         let raw = |text: &str| serde_json::value::RawValue::from_string(text.to_owned()).unwrap();
