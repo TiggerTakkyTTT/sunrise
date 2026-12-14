@@ -63,7 +63,7 @@ pub use sunrise_core::prepared_profile::SCHEMA;
 /// the preparer and fails when the output is not the one output-versions.txt gives this number
 /// (`python3 tools/prepare_output.py check`). The launcher reads this line from the version
 /// folder's sources: keep it on one line, as it is.
-pub const OUTPUT_VERSION: u32 = 10;
+pub const OUTPUT_VERSION: u32 = 11;
 
 /// Independent output pin for the dedicated server profile.
 pub const SERVER_OUTPUT_VERSION: u32 = 2;
