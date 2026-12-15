@@ -479,11 +479,6 @@ pub trait ChatCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         reg.blocks = BlockProperties::clone(&block_properties(common.pack.assets.registry));
         reg.summonable = summonable_entities(&ids.entity_types, common.res.mob_types().keys());
         reg.entity_types.clone_from(&ids.entity_types);
-        // The mob effect registry for `/effect` and `mob_effect` resource arguments.
-        reg.effects = sunrise_level::brewing::all_effects()
-            .map(|e| sunrise_level::brewing::namespaced(e.id).to_owned())
-            .collect();
-        reg.effects.sort();
         reg.enchantments = ids.enchantments.clone();
         reg.structures = ids.structures.clone();
         reg.biomes = ids.biomes.clone();
@@ -507,6 +502,13 @@ pub trait ChatCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             }
         }
         let reg = &mut common.ui.registries;
+        // The exported vanilla registry predates newer built-in entries such as 26.4's
+        // freezing effect, so refresh both views after filling it. Its mob effect tags remain
+        // authoritative.
+        reg.set_effect_ids(
+            sunrise_level::brewing::all_effects()
+                .map(|e| sunrise_level::brewing::namespaced(e.id).to_owned()),
+        );
         let particles: Vec<_> = mod_api::__private::particle_ids()
             .map(str::to_owned)
             .collect();

@@ -379,6 +379,19 @@ impl Registries {
             .or_default()
             .ids = ids;
     }
+    /// The live mob effect ids (vanilla's and content mods') in both views the command resolver
+    /// reads: `effects` and `by_registry`'s `minecraft:mob_effect`. The export's registry map can
+    /// otherwise shadow a newer effect catalog, while its tags remain authoritative.
+    pub fn set_effect_ids(&mut self, ids: impl IntoIterator<Item = String>) {
+        let mut ids: Vec<String> = ids.into_iter().collect();
+        ids.sort();
+        ids.dedup();
+        self.effects = ids.clone();
+        self.by_registry
+            .entry("minecraft:mob_effect".into())
+            .or_default()
+            .ids = ids;
+    }
     /// The world's enchantment ids (vanilla's, content mods' and the world's packs'), in both
     /// views the codecs read: `enchantments` and `by_registry`'s `minecraft:enchantment`, which
     /// [`Self::ids`] reads first and the export fills with vanilla's alone. Sorted and
@@ -487,6 +500,33 @@ mod tests {
         assert_eq!(
             registries.by_registry["minecraft:enchantment"].tags,
             ["minecraft:curse"]
+        );
+    }
+
+    #[test]
+    fn set_effect_ids_replace_an_exported_registry_view_and_keep_tags() {
+        let mut exported = Registries::default();
+        exported.by_registry.insert(
+            "minecraft:mob_effect".into(),
+            super::RegistryIds {
+                ids: vec!["minecraft:speed".into()],
+                tags: vec!["minecraft:some_effect_tag".into()],
+            },
+        );
+        let mut registries = Registries::default();
+        registries.fill_from_exported(&exported);
+        registries.set_effect_ids(["minecraft:speed".into(), "minecraft:freezing".into()]);
+        assert_eq!(
+            registries.ids("minecraft:mob_effect"),
+            ["minecraft:freezing", "minecraft:speed"]
+        );
+        assert_eq!(
+            registries.effects,
+            ["minecraft:freezing", "minecraft:speed"]
+        );
+        assert_eq!(
+            registries.tags("minecraft:mob_effect"),
+            ["minecraft:some_effect_tag"]
         );
     }
 

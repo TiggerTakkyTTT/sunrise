@@ -58,6 +58,30 @@ pub(super) fn tick_simple(
             p.velocity[1] *= f64::from(0.9f32);
             p.velocity[2] *= f64::from(0.95f32);
         }
+        Behaviour::Freezing {
+            rot_speed,
+            mut landed,
+        } => {
+            p.previous = p.position;
+            let age = p.age;
+            p.age = p.age.wrapping_add(1);
+            if age >= p.lifetime {
+                p.removed = true;
+                return Simple::Done;
+            }
+            p.o_roll = p.roll;
+            let exp_arg = f64::from(p.age as f32 / -8.0f32);
+            let exp = sunrise_core::jmath::exp(exp_arg) as f32;
+            p.roll += std::f32::consts::PI * rot_speed * 2.0 * exp;
+            if p.on_ground && !landed {
+                p.lifetime = p.age + 20;
+                landed = true;
+            }
+            p.move_by(level, p.velocity);
+            p.velocity[1] -= f64::from(0.003f32);
+            p.velocity[1] = p.velocity[1].max(f64::from(-0.14f32));
+            p.behaviour = Behaviour::Freezing { rot_speed, landed };
+        }
         Behaviour::Crit => {
             p.base_tick(level);
             p.rgba[1] *= 0.96;

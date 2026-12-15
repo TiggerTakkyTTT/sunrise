@@ -45,6 +45,7 @@ pub(crate) fn particle_of(
     // entity effect in their colour (faint if ambient).
     let (name, data) = match effect {
         "trial_omen" | "raid_omen" => (effect, None),
+        "freezing" => ("freezing", None),
         "wind_charged" => ("small_gust", None),
         "weaving" => ("item_cobweb", None),
         "oozing" => ("item_slime", None),

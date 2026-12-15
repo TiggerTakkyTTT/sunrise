@@ -347,6 +347,27 @@ pub(crate) mod tests {
                         );
 
                         lp.common.pl.potion_effects = PlayerEffects::default();
+                        lp.common.pl.player.as_mut().unwrap().ticks_frozen = 100;
+                        lp.common
+                            .pl
+                            .potion_effects
+                            .add(EffectInstance::new("freezing", 2, 0));
+                        game.tick_mob_effects(lp);
+                        let player = lp.common.pl.player.as_ref().unwrap();
+                        assert_eq!(player.ticks_frozen, 101, "the effect adds one frozen tick");
+                        assert!(player.freezing_effect_active);
+                        game.tick_mob_effects(lp);
+                        let player = lp.common.pl.player.as_ref().unwrap();
+                        assert_eq!(
+                            player.ticks_frozen, 102,
+                            "the last effect tick still applies"
+                        );
+                        assert!(
+                            !player.freezing_effect_active,
+                            "the expired effect stops the freeze"
+                        );
+
+                        lp.common.pl.potion_effects = PlayerEffects::default();
                         lp.common.pl.potion_effects.add(EffectInstance::new(
                             "test:nourishment",
                             20,

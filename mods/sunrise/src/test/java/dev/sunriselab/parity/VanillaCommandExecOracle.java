@@ -138,7 +138,7 @@ public final class VanillaCommandExecOracle {
         Server(Thread thread, LevelStorageSource.LevelStorageAccess access, PackRepository packs, WorldStem stem, Path script, Path output) {
             super(thread, access, packs, stem, Optional.of(new GameRules(WorldDataConfiguration.DEFAULT.enabledFeatures())), Proxy.NO_PROXY,
                 DataFixers.getDataFixer(), new Services(null, ServicesKeySet.EMPTY, null, new Resolver(), new Resolver()),
-                LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager());
+                LoggingLevelLoadListener.forDedicatedServer(), false, new NotificationManager(), DEFAULT_MIN_REKEY_TIME_MS);
             this.script = script;
             this.output = output;
         }
@@ -1608,7 +1608,7 @@ public final class VanillaCommandExecOracle {
 
         static JsonArray spans(Component message) {
             JsonArray out = new JsonArray();
-            message.visit((style, text) -> {
+            message.visitWithoutResult((style, text) -> {
                 if (text.isEmpty()) {
                     return Optional.empty();
                 }

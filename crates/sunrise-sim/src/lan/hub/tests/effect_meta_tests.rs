@@ -9,6 +9,7 @@ const PARTICLE_TYPES: &[&str] = &[
     "minecraft:entity_effect",
     "minecraft:trial_omen",
     "minecraft:raid_omen",
+    "minecraft:freezing",
 ];
 
 fn particle_type_id(name: &str) -> Option<i32> {
@@ -16,6 +17,14 @@ fn particle_type_id(name: &str) -> Option<i32> {
         .iter()
         .position(|known| *known == name)
         .map(|i| i as i32)
+}
+
+#[test]
+fn freezing_effect_syncs_vanillas_freezing_particle() {
+    assert_eq!(
+        particle_of("freezing", false, particle_type_id),
+        Some(Particle { id: 3, data: None })
+    );
 }
 
 #[test]

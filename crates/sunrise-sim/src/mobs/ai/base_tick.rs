@@ -394,6 +394,7 @@ pub(super) fn continue_base_tick(
                     m,
                     base,
                     synced,
+                    Some(w),
                     w.loop_context,
                     level,
                     w.mod_effects,
@@ -447,12 +448,113 @@ pub(super) fn freeze_tick(
         return;
     }
     let can_freeze = can_freeze(m, w);
-    if !in_snow || !can_freeze {
+    let freezing_effect_active = m.has_effect("minecraft:freezing");
+    if !can_freeze || (!in_snow && !freezing_effect_active) {
         synced.set_ticks_frozen(synced.ticks_frozen().wrapping_sub(2).max(0));
     }
     if base.tick_count.is_multiple_of(40) && synced.is_fully_frozen() && can_freeze {
-        m.damage(base, synced, level, 1.0, Damage::of(DamageKind::Freeze));
+        let damage = if freezing_effect_active { 1.5 } else { 1.0 };
+        m.damage(base, synced, level, damage, Damage::of(DamageKind::Freeze));
         // Enderman.hurtServer and Shulker.hurtServer teleport inside the hurt (#1697).
         hurt_teleports(m, base, synced, w, events);
+    }
+}
+
+#[cfg(test)]
+mod freezing_effect_tests {
+    use super::*;
+    use crate::mobs::MobTypes;
+    use crate::mobs::world::with_test_world;
+    use std::sync::Arc;
+
+    fn effect_tick(m: &mut Mob, base: &mut EntityBase, synced: &mut MobSyncedWork, w: &MobWorld<'_>) {
+        let mut level = crate::health::TestLevel::new(0);
+        let pass = EffectPass::new(m);
+        assert!(tick_effects_until_hurt(
+            m,
+            base,
+            synced,
+            Some(w),
+            w.loop_context,
+            &mut level.level(),
+            w.mod_effects,
+            &mut |_, _, _| {},
+            true,
+            pass,
+        )
+        .is_none());
+    }
+
+    fn mob(types: &MobTypes, id: &str, entity_id: u32) -> (Mob, EntityBase, MobSyncedWork) {
+        let mob = Mob::new(Arc::new(types.types[id].clone()), 0.0);
+        let base = crate::mobs::living::test_base(&mob, entity_id, Vec3::ZERO);
+        let synced = MobSyncedWork::for_mob(&mob, None);
+        (mob, base, synced)
+    }
+
+    #[test]
+    fn freezing_effect_ticks_accumulate_through_expiry_then_thaw_and_respect_freeze_immune_wearables() {
+        assert!(with_test_world(&[], |w, types| {
+            let (mut pig, mut pig_base, mut pig_synced) = mob(types, "minecraft:pig", 8100);
+            pig_synced.set_ticks_frozen(100);
+            pig.add_effect(&mut pig_synced, "minecraft:freezing", 2, 0);
+
+            effect_tick(&mut pig, &mut pig_base, &mut pig_synced, w);
+            assert_eq!(pig_synced.ticks_frozen(), 101);
+            freeze_tick(
+                &mut pig,
+                &mut pig_base,
+                &mut pig_synced,
+                w,
+                &mut crate::health::TestLevel::new(0).level(),
+                &mut Vec::new(),
+            );
+            assert_eq!(pig_synced.ticks_frozen(), 101, "active effect prevents thawing");
+
+            effect_tick(&mut pig, &mut pig_base, &mut pig_synced, w);
+            assert!(pig.extra.effects.is_empty(), "the last effect tick expires");
+            freeze_tick(
+                &mut pig,
+                &mut pig_base,
+                &mut pig_synced,
+                w,
+                &mut crate::health::TestLevel::new(0).level(),
+                &mut Vec::new(),
+            );
+            assert_eq!(
+                pig_synced.ticks_frozen(),
+                100,
+                "the final effect tick adds one, then vanilla aiStep thaws two"
+            );
+
+            let (mut horse, mut horse_base, mut horse_synced) =
+                mob(types, "minecraft:horse", 8101);
+            horse.extra.set_body(Some("minecraft:leather_horse_armor".into()));
+            horse.add_effect(&mut horse_synced, "minecraft:freezing", 2, 0);
+            effect_tick(&mut horse, &mut horse_base, &mut horse_synced, w);
+            assert_eq!(horse_synced.ticks_frozen(), 0, "immune armor blocks accumulation");
+        }));
+    }
+
+    #[test]
+    fn freezing_effect_keeps_full_freeze_and_deals_vanilla_damage() {
+        assert!(with_test_world(&[], |w, types| {
+            let (mut pig, mut base, mut synced) = mob(types, "minecraft:pig", 8102);
+            pig.add_effect(&mut synced, "minecraft:freezing", 2, 0);
+            synced.set_ticks_frozen(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+            let mut level = crate::health::TestLevel::new(0);
+            effect_tick(&mut pig, &mut base, &mut synced, w);
+            let health_before = synced.health();
+            freeze_tick(
+                &mut pig,
+                &mut base,
+                &mut synced,
+                w,
+                &mut level.level(),
+                &mut Vec::new(),
+            );
+            assert_eq!(synced.ticks_frozen(), 140);
+            assert_eq!(synced.health(), health_before - 1.5);
+        }));
     }
 }

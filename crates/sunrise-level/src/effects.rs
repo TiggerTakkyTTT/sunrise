@@ -229,6 +229,8 @@ pub enum EffectAction {
     Hurt(&'static str, f32),
     /// PoisonMobEffect: one magic damage while above one health.
     Poison,
+    /// FreezingMobEffect: add one frozen tick if the living entity can freeze.
+    Freeze,
     Exhaust(f32),
     /// FoodData.eat(nutrition, saturation modifier).
     Eat(i32, f32),
@@ -251,6 +253,8 @@ pub fn periodic(id: &str, tick: i32, amp: i32) -> Option<EffectAction> {
         "regeneration" if every(50) => Some(EffectAction::Heal(1.0)),
         "poison" if every(25) => Some(EffectAction::Poison),
         "wither" if every(40) => Some(EffectAction::Hurt("minecraft:wither", 1.0)),
+        // FreezingMobEffect.shouldApplyEffectTickThisTick always returns true.
+        "freezing" => Some(EffectAction::Freeze),
         "hunger" => Some(EffectAction::Exhaust(0.005 * (amp + 1) as f32)),
         "saturation" if tick >= 1 => Some(EffectAction::Eat(amp + 1, 1.0)),
         "instant_health" if tick >= 1 => Some(EffectAction::Heal(
@@ -1205,5 +1209,11 @@ mod tests {
                 Operation::AddValue,
             )]
         );
+    }
+
+    #[test]
+    fn freezing_applies_on_every_active_tick_including_the_last() {
+        assert_eq!(periodic("freezing", 1, 0), Some(EffectAction::Freeze));
+        assert_eq!(periodic("freezing", 60, 0), Some(EffectAction::Freeze));
     }
 }

@@ -29,6 +29,7 @@ pub(super) fn tick_effects_hurting(
         m,
         base,
         synced,
+        None,
         context,
         level,
         mods,
@@ -128,6 +129,7 @@ pub(super) fn tick_effects_until_hurt(
     m: &mut Mob,
     base: &mut EntityBase,
     synced: &mut MobSyncedWork,
+    world: Option<&MobWorld>,
     context: &LoopContext,
     level: &mut DamageLevel<'_>,
     mods: Option<&dyn crate::mobs::ModEffectTicks>,
@@ -261,6 +263,14 @@ pub(super) fn tick_effects_until_hurt(
                     if count % interval(50) == 0 && !m.kind.flags.undead && synced.alive() =>
                 {
                     m.heal(base, synced, context, &|| level.reads(), 1.0);
+                }
+                "minecraft:freezing" if world.is_some_and(|w| can_freeze(m, w)) => {
+                    synced.set_ticks_frozen(
+                        synced
+                            .ticks_frozen()
+                            .wrapping_add(1)
+                            .min(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE),
+                    );
                 }
                 // AbsorptionMobEffect.applyEffectTick (asked on every tick): false once the absorption is used up, so tickServer drops the effect before it counts down.
                 "minecraft:absorption" if m.absorption <= 0.0 => {

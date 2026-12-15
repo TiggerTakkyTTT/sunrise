@@ -99,6 +99,11 @@ enum Behaviour {
     },
     /// BaseAshSmokeParticle / Explode / Dust / Snowflake / EmissiveRising: base tick, sprite from age.
     Animated,
+    /// `FreezingParticle`: fluttering opaque ice crystal with a one-time ground landing extension.
+    Freezing {
+        rot_speed: f32,
+        landed: bool,
+    },
     Lava,
     Drip {
         fluid: Fluid,
@@ -2827,6 +2832,27 @@ impl ParticleEngine {
                 q.set = set;
                 q
             }
+            T::Freezing => {
+                // FreezingParticle extends SingleQuadParticle with random initial motion.
+                let mut q = Particle::moving(r, ty, p, v);
+                q.velocity = [
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01),
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01 * 0.25),
+                    f64::from((r.next_float() * 2.0 - 1.0) * 0.01),
+                ];
+                q.gravity = 0.125;
+                q.friction = 1.0;
+                q.size *= 0.809_999_94;
+                let base_lifetime = (32.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
+                q.lifetime = ((base_lifetime as f32 * 0.9).max(10.0)) as i32;
+                let rot_speed = (r.next_float() - 0.5) * 0.1;
+                q.roll = rot_speed * 5.0;
+                q.behaviour = Behaviour::Freezing {
+                    rot_speed,
+                    landed: false,
+                };
+                q
+            }
             T::Explosion | T::SonicBoom => {
                 let mut q = Particle::moving(r, ty, p, [0.0; 3]);
                 q.lifetime = 6 + r.next_int_bound(4).unwrap_or(0);
@@ -3815,6 +3841,7 @@ impl ParticleEngine {
             | Behaviour::Mod { .. }
             | Behaviour::Animated
             | Behaviour::Snowflake
+            | Behaviour::Freezing { .. }
             | Behaviour::Crit
             | Behaviour::Spark { .. } => {
                 let simple = tick_simple(&self.set_sprites, p, level);
@@ -6615,6 +6642,74 @@ mod tests {
         }
         assert_eq!(ParticleType::from_name("minecraft:not_a_particle"), None);
     }
+
+    #[test]
+    fn freezing_particle_uses_its_vanilla_tick_and_static_sprite() {
+        let mut engine = ParticleEngine::new(
+            &ResourceSource::indexed(Default::default()),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        engine.sets.insert(ParticleType::Freezing, 0);
+        engine.set_sprites.push(vec![17, 23]);
+        let mut particle = engine
+            .make(
+                &ParticleOptions::simple(ParticleType::Freezing),
+                [0.5, 64.0, 0.5],
+                [0.0; 3],
+                37,
+            )
+            .expect("the freezing sprite set creates a particle");
+        assert!(matches!(
+            particle.behaviour,
+            Behaviour::Freezing {
+                rot_speed: _,
+                landed: false
+            }
+        ));
+        assert_eq!(
+            particle.set, None,
+            "FreezingParticle selects one static sprite"
+        );
+        assert!(matches!(&particle.sprite, Sprite::Index(17 | 23)));
+        assert!(
+            !ParticleType::Freezing.translucent_layer(),
+            "FreezingParticle uses the opaque particle layer"
+        );
+        assert_eq!(particle.gravity, 0.125);
+        assert_eq!(particle.friction, 1.0);
+        assert!(particle.lifetime >= 10);
+        let sprite_index = match &particle.sprite {
+            Sprite::Index(index) => *index,
+            _ => unreachable!("the freezing sprite set resolves an atlas sprite"),
+        };
+
+        with_empty_particle_level(|level| {
+            let start = particle.position;
+            let velocity = particle.velocity;
+            let initial_roll = particle.roll;
+            assert!(matches!(
+                tick_simple(&engine.set_sprites, &mut particle, level),
+                simple::Simple::Done
+            ));
+            assert_eq!(particle.age, 1);
+            assert_eq!(particle.previous, start);
+            assert_ne!(
+                particle.position, start,
+                "FreezingParticle moves each active tick"
+            );
+            assert_eq!(particle.velocity[0], velocity[0]);
+            assert_eq!(particle.velocity[1], velocity[1] - f64::from(0.003f32));
+            assert_eq!(particle.velocity[2], velocity[2]);
+            assert_eq!(particle.o_roll, initial_roll);
+            assert_ne!(particle.roll, initial_roll);
+            assert!(
+                matches!(&particle.sprite, Sprite::Index(index) if *index == sprite_index),
+                "the selected sprite does not animate by age"
+            );
+        });
+    }
+
     #[test]
     fn terrain_crumb_samples_a_mirrored_quarter() {
         let mut r = LegacyRandom::new(1);

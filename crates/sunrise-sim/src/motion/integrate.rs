@@ -364,7 +364,9 @@ impl MotionWorld<'_, '_, '_> {
         // ServerLevel`): a client's player gets its frost slowdown from the
         // server's attributes and its frozen ticks from the server's entity data.
         if !self.player.client_side {
-            if !self.player.in_powder_snow || !self.player.can_freeze() {
+            if !self.player.can_freeze()
+                || (!self.player.in_powder_snow && !self.player.freezing_effect_active)
+            {
                 self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
             }
             self.player.remove_frost()?;
@@ -383,7 +385,11 @@ impl MotionWorld<'_, '_, '_> {
             && self.player.is_fully_frozen()
             && self.player.can_freeze()
         {
-            self.freeze_damage()?;
+            self.freeze_damage(if self.player.freezing_effect_active {
+                1.5
+            } else {
+                1.0
+            })?;
         }
         if self.player.auto_spin_attack_ticks > 0 {
             self.player.auto_spin_attack_ticks -= 1;
@@ -473,8 +479,8 @@ impl MotionWorld<'_, '_, '_> {
             p.auto_spin_attack_ticks = 0;
         }
     }
-    /// `hurtServer(damageSources().freeze(), 1)` for a fully frozen player.
-    fn freeze_damage(&mut self) -> Result<()> {
+    /// `hurtServer(damageSources().freeze(), damage)` for a fully frozen player.
+    fn freeze_damage(&mut self, amount: f32) -> Result<()> {
         let id = self
             .resources
             .health
@@ -482,7 +488,7 @@ impl MotionWorld<'_, '_, '_> {
             .id("minecraft:freeze")
             .ok_or("missing freeze damage type")?;
         self.player.events.push(MotionEvent::Health(
-            crate::health::HealthEvent::FreezeDamage(1.0),
+            crate::health::HealthEvent::FreezeDamage(amount),
         ));
         let rules = self.health_rules;
         self.player.hurt(
@@ -501,7 +507,7 @@ impl MotionWorld<'_, '_, '_> {
             self.health,
             rules,
             id,
-            1.0,
+            amount,
         )?;
         Ok(())
     }
@@ -591,14 +597,20 @@ impl MotionWorld<'_, '_, '_> {
     /// server player's inside-block collector has flushed.
     pub fn finish_server_block_damage_freezing(&mut self) -> Result<()> {
         // LivingEntity.aiStep "freezing" (server).
-        if !self.player.in_powder_snow || !self.player.can_freeze() {
+        if !self.player.can_freeze()
+            || (!self.player.in_powder_snow && !self.player.freezing_effect_active)
+        {
             self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
         }
         if self.player.health.tick_count % 40 == 0
             && self.player.is_fully_frozen()
             && self.player.can_freeze()
         {
-            self.freeze_damage()?;
+            self.freeze_damage(if self.player.freezing_effect_active {
+                1.5
+            } else {
+                1.0
+            })?;
         }
         Ok(())
     }
@@ -712,7 +724,9 @@ impl MotionWorld<'_, '_, '_> {
             self.apply_effects_from_blocks()?;
         }
         // LivingEntity.aiStep "freezing" (server), as the client predicts it on foot.
-        if !self.player.in_powder_snow || !self.player.can_freeze() {
+        if !self.player.can_freeze()
+            || (!self.player.in_powder_snow && !self.player.freezing_effect_active)
+        {
             self.player.ticks_frozen = (self.player.ticks_frozen - 2).max(0);
         }
         // The vehicle moves the passenger between ticks: the next sweep starts here.

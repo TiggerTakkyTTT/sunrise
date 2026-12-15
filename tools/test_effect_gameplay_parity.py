@@ -87,11 +87,45 @@ def cases():
         cmd('/execute if entity @e[tag=effect_zero,limit=1] unless data entity '
             '@e[tag=effect_zero,limit=1] active_effects[0]', expect_result=1),
     ]
+    yield 'freezing effect accumulates through its last tick', [
+        *setup('/forceload add 0 0', '/fill 4 199 4 12 199 12 stone', '/tp @s 8.5 200 8.5'),
+        cmd('/summon minecraft:pig 6.5 200 6.5 {NoAI:1b,Tags:["freezing_effect"],TicksFrozen:100,active_effects:[{id:"minecraft:freezing",amplifier:0,duration:2}]}',
+            expect_result=1),
+        {'op': 'tick', 'n': 1},
+        cmd('/data get entity @e[tag=freezing_effect,limit=1] TicksFrozen', expect_result=101),
+        {'op': 'tick', 'n': 1},
+        cmd('/data get entity @e[tag=freezing_effect,limit=1] TicksFrozen', expect_result=100),
+    ]
+
+    freezing_damage = []
+    for _ in range(40):
+        freezing_damage.extend([
+            {'op': 'tick', 'n': 1},
+            cmd('/data get entity @e[tag=freezing_damage,limit=1] Health'),
+        ])
+    yield 'freezing effect preserves full freeze and deals 1.5 damage', [
+        *setup('/forceload add 0 0', '/fill 4 199 4 12 199 12 stone', '/tp @s 8.5 200 8.5'),
+        cmd('/summon minecraft:pig 6.5 200 6.5 {NoAI:1b,Tags:["freezing_damage"],TicksFrozen:140}',
+            expect_result=1),
+        # Keep checking the command result, but its vanilla and translated feedback use different
+        # wording; the health samples below are the behavioral parity signal for this case.
+        cmd('/effect give @e[tag=freezing_damage,limit=1] minecraft:freezing 100',
+            record=False, expect_result=1),
+        *freezing_damage,
+    ]
 
 
 def main():
     runner.corpus_module.groups = lambda: [('setup', runner.corpus_module.group_setup()), *cases()]
     runner.corpus_module.function_return_fixtures = lambda _groups: FUNCTIONS
+    run_game = runner.run_game
+
+    def run_game_on_test_terrain(command, **kwargs):
+        # The Frostbite cases fill their own stone platform. Skip 26.4's changed
+        # worldgen schema so this parity run reaches effect ticking directly.
+        return run_game([*command, '--test-terrain'], **kwargs)
+
+    runner.run_game = run_game_on_test_terrain
     if '--work-dir' not in sys.argv:
         sys.argv += ['--work-dir', str(runner.lab.LOCAL / 'effect-gameplay-parity')]
     return runner.main()

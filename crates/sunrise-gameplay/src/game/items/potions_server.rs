@@ -199,6 +199,10 @@ impl crate::game::ServerGame<'_> {
             g: &mut *self,
             lp: &mut *lp,
         });
+        let freezing_effect_active = lp.common.pl.potion_effects.get("freezing").is_some();
+        if let Some(player) = lp.common.pl.player.as_mut() {
+            player.freezing_effect_active = freezing_effect_active;
+        }
         self.turtle_helmet_tick(lp);
         self.apply_effect_status(lp);
     }
@@ -838,6 +842,7 @@ impl crate::game::ServerGame<'_> {
                     self.finish_guest_damage(lp);
                 }
             }
+            EffectAction::Freeze => p.freeze_for_ticks(1),
             EffectAction::Exhaust(amount) => {
                 p.cause_food_exhaustion(amount);
             }

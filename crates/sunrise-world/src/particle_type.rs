@@ -147,6 +147,7 @@ particle_types! {
     PauseMobGrowth = "pause_mob_growth",
     ResetMobGrowth = "reset_mob_growth",
     BlockMarker = "block_marker",
+    Freezing = "freezing",
 }
 impl ParticleType {
     /// The breaking-item crumbs (`BreakingItemParticle`), which take their colour from the

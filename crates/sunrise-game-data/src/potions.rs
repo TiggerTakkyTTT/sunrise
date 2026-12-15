@@ -114,6 +114,7 @@ pub const EFFECTS: &[EffectDef] = &[
     fx(37, "oozing", 10092451, H),
     fx(38, "infested", 9214860, H),
     fx(39, "breath_of_the_nautilus", 65518, B),
+    fx(40, "freezing", 10415854, H),
 ];
 /// The effects content mods declare, registered after vanilla's.
 static MOD_EFFECTS: OnceLock<Vec<EffectDef>> = OnceLock::new();
@@ -544,6 +545,20 @@ mod tests {
         assert_eq!(sprite("speed"), "mob_effect/speed");
         assert_eq!(sprite("minecraft:speed"), "mob_effect/speed");
         assert_eq!(sprite("ruby:curse/dark"), "ruby:mob_effect/curse/dark");
+    }
+
+    #[test]
+    fn freezing_is_registered_with_vanilla_264_metadata() {
+        let effect = effect("minecraft:freezing").expect("26.4 freezing effect");
+        assert_eq!(effect.index, 40);
+        assert_eq!(effect.color, 10_415_854);
+        assert_eq!(effect.category, Category::Harmful);
+        assert!(!effect.instant);
+        assert!(all_effects().any(|entry| entry.index == 40 && entry.id == "freezing"));
+        assert_eq!(
+            effect_by_index(40).map(|effect| effect.id),
+            Some("freezing")
+        );
     }
 
     /// `PotionContents.getColorOptional`: each visible effect's colour weighted by its

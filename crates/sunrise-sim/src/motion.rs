@@ -592,6 +592,9 @@ pub struct PlayerMotion {
     pub was_in_powder_snow: bool,
     /// `Entity.DATA_TICKS_FROZEN`.
     pub ticks_frozen: i32,
+    /// Whether `MobEffects.FREEZING` remains active after this tick's effect pass.
+    /// The server's freezing phase uses this after the effect's final tick too.
+    pub freezing_effect_active: bool,
     /// Leather boots on the feet (`PowderSnowBlock.canEntityWalkOnPowderSnow`).
     pub leather_boots: bool,
     /// An armor piece in `#freeze_immune_wearables` (`LivingEntity.canFreeze`).
@@ -784,6 +787,15 @@ impl PlayerMotion {
     }
     /// `Entity.getTicksRequiredToFreeze`.
     pub const TICKS_REQUIRED_TO_FREEZE: i32 = 140;
+    /// `Entity.freezeForTicks`, called by FreezingMobEffect once per active tick.
+    pub fn freeze_for_ticks(&mut self, ticks: i32) {
+        if self.can_freeze() {
+            self.ticks_frozen = self
+                .ticks_frozen
+                .wrapping_add(ticks)
+                .min(Self::TICKS_REQUIRED_TO_FREEZE);
+        }
+    }
     /// `Entity.getPercentFrozen`.
     pub fn percent_frozen(&self) -> f32 {
         self.ticks_frozen.min(Self::TICKS_REQUIRED_TO_FREEZE) as f32
@@ -3157,6 +3169,58 @@ mod tests {
         tick(&mut player, &mut scene);
         assert!(!player.in_powder_snow);
         assert_eq!(player.ticks_frozen, 8);
+
+        player.block_effects = true;
+        player.position = clear;
+        player.old_position = clear;
+        player.ticks_frozen = 10;
+        player.freezing_effect_active = true;
+        tick(&mut player, &mut scene);
+        assert_eq!(
+            player.ticks_frozen, 10,
+            "the active effect prevents thawing"
+        );
+        player.freezing_effect_active = false;
+        tick(&mut player, &mut scene);
+        assert_eq!(player.ticks_frozen, 8, "an expired effect thaws normally");
+
+        player.ticks_frozen = 139;
+        player.freeze_for_ticks(1);
+        assert_eq!(player.ticks_frozen, 140, "the effect caps at fully frozen");
+        player.freeze_immune = true;
+        player.ticks_frozen = 139;
+        player.freeze_for_ticks(1);
+        assert_eq!(
+            player.ticks_frozen, 139,
+            "freeze-immune armor blocks the effect"
+        );
+
+        player.freeze_immune = false;
+        player.client_side = false;
+        player.freezing_effect_active = true;
+        player.ticks_frozen = PlayerMotion::TICKS_REQUIRED_TO_FREEZE;
+        player.health.tick_count = 40;
+        let health_before = player.health.health();
+        MotionWorld {
+            side: crate::motion::dry_side(),
+            tag_items: Some(&crate::motion::TEST_ITEMS),
+            block_registries: None,
+            loop_context: crate::test_resources::server_loop_context(),
+            damage_hooks: &crate::health::DamageHooks::NONE,
+            damage_tags: &crate::motion::TEST_DAMAGE_TAGS,
+            entities: &[],
+            player: &mut player,
+            scene: &mut scene,
+            game_time: 0,
+            health_rules: crate::world::HealthRules::default(),
+            assets,
+            collision_binding: binding,
+            resources,
+            health: &resources.health,
+        }
+        .finish_server_block_damage_freezing()
+        .unwrap();
+        assert_eq!(player.health.health(), health_before - 1.5);
     }
 
     #[test]
