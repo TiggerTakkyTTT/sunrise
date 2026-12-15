@@ -8371,6 +8371,35 @@ mod family_body_coverage_tests {
         }
         assert!(find(&bare, 8).is_none());
     #[test]
+    fn zombie_villager_slots_follow_the_26_4_zombie_data_layout() {
+        use sunrise_protocol::entity_data::Value;
+
+        let zombie_villager = KINDS
+            .iter()
+            .find(|spec| spec.id == "minecraft:zombie_villager")
+            .expect("26.4 Zombie Villager is in the generated registry");
+        let mut body = FamilyBody::for_kind(zombie_villager.kind);
+        assert_eq!(body.read_plain(19), Some(Value::Bool(false)));
+        assert_eq!(body.read_plain(20), Some(Value::Bool(false)));
+        assert!(matches!(body.read_plain(21), Some(Value::Ids(ids)) if ids.len() == 3));
+        assert_eq!(body.read_plain(22), Some(Value::Bool(false)));
+
+        assert!(body.write_plain(19, Value::Bool(true)).is_some());
+        assert!(body.write_plain(20, Value::Bool(true)).is_some());
+        assert!(body.write_plain(22, Value::Bool(true)).is_some());
+
+        let FamilyBody::Mob(mob) = &body else {
+            panic!("Zombie Villager uses the mob family body");
+        };
+        let Some(MobSpeciesSlots::ZombieVillager(zombie, villager)) = mob.species() else {
+            panic!("Zombie Villager uses its class-specific synced slots");
+        };
+        assert!(zombie.data_frostbite_conversion_id);
+        assert!(villager.data_converting_id);
+        assert!(villager.data_villager_data_finalized);
+    }
+
+    #[test]
     fn ice_ball_projectile_uses_the_26_4_item_registry_id() {
         let kind = KINDS
             .iter()

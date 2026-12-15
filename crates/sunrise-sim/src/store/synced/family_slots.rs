@@ -461,14 +461,15 @@ plain_slots_rw!(
     16 => data_baby_id,
     17 => data_special_type_id,
     18 => data_drowned_conversion_id,
+    19 => data_frostbite_conversion_id,
 );
 plain_slots_rw!(
     read_zombie_villager_plain,
     write_zombie_villager_plain,
     ZombieVillagerSlots,
-    19 => data_converting_id,
-    20 => data_villager_data,
-    21 => data_villager_data_finalized,
+    20 => data_converting_id,
+    21 => data_villager_data,
+    22 => data_villager_data_finalized,
 );
 plain_slots_rw!(
     read_allay_plain,
@@ -1225,6 +1226,7 @@ impl MobSpeciesSlots {
             entity_types::ZOMBIE
             | entity_types::DROWNED
             | entity_types::HUSK
+            | entity_types::FROSTBITE
             | entity_types::ZOMBIFIED_PIGLIN => Self::Zombie(default_zombie()),
             entity_types::ZOMBIE_VILLAGER => Self::ZombieVillager(
                 default_zombie(),
@@ -1546,8 +1548,8 @@ impl MobSpeciesSlots {
             },
             Self::Zombie(z) => read_zombie_plain(z, index),
             Self::ZombieVillager(z, s) => match index {
-                16..=18 => read_zombie_plain(z, index),
-                19..=21 => read_zombie_villager_plain(s, index),
+                16..=19 => read_zombie_plain(z, index),
+                20..=22 => read_zombie_villager_plain(s, index),
                 _ => None,
             },
             Self::Allay(s) => read_allay_plain(s, index),
@@ -1814,8 +1816,8 @@ impl MobSpeciesSlots {
             },
             Self::Zombie(z) => write_zombie_plain(z, index, value),
             Self::ZombieVillager(z, s) => match index {
-                16..=18 => write_zombie_plain(z, index, value),
-                19..=21 => write_zombie_villager_plain(s, index, value),
+                16..=19 => write_zombie_plain(z, index, value),
+                20..=22 => write_zombie_villager_plain(s, index, value),
                 _ => None,
             },
             Self::Allay(s) => write_allay_plain(s, index, value),

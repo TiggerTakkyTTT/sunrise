@@ -828,6 +828,8 @@ fn mob_from_nbt_at(
         // one spent on the next tick.
         m.extra.counter2 = if time == -1 { 0 } else { time.max(0) + 1 };
     }
+    // Only Zombie-class members of `#minecraft:zombies` with a freezing conversion tracker.
+    // tag: minecraft:zombies
     if matches!(
         m.species(),
         crate::mobs::Species::Zombie
