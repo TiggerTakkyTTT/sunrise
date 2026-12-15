@@ -368,6 +368,21 @@ pub(crate) mod tests {
                         );
 
                         lp.common.pl.potion_effects = PlayerEffects::default();
+                        let player = lp.common.pl.player.as_mut().unwrap();
+                        player.fire_ticks = 20;
+                        player.ticks_frozen = 0;
+                        lp.common
+                            .pl
+                            .potion_effects
+                            .add(EffectInstance::new("freezing", 2, 0));
+                        game.tick_mob_effects(lp);
+                        assert_eq!(
+                            lp.common.pl.player.as_ref().unwrap().ticks_frozen,
+                            0,
+                            "burning players cannot freeze"
+                        );
+
+                        lp.common.pl.potion_effects = PlayerEffects::default();
                         lp.common.pl.potion_effects.add(EffectInstance::new(
                             "test:nourishment",
                             20,

@@ -22,7 +22,7 @@ pub const UI: usize = 10;
 pub fn sound_source_for_event(event: &str) -> usize {
     let e = event.trim_start_matches("minecraft:");
     let index = |name: &str| SOUND_SOURCES.iter().position(|n| *n == name).unwrap_or(0);
-    const HOSTILE: [&str; 34] = [
+    const HOSTILE: [&str; 35] = [
         "zombie",
         "skeleton",
         "creeper",
@@ -35,6 +35,7 @@ pub fn sound_source_for_event(event: &str) -> usize {
         "blaze",
         "ghast",
         "drowned",
+        "frostbite",
         "husk",
         "stray",
         "phantom",
@@ -93,6 +94,29 @@ pub fn sound_source_for_event(event: &str) -> usize {
         }
     } else {
         index("master")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SOUND_SOURCES, sound_source_for_event};
+
+    #[test]
+    fn frostbite_entity_sounds_use_the_hostile_source() {
+        let hostile = SOUND_SOURCES
+            .iter()
+            .position(|source| *source == "hostile")
+            .unwrap();
+        for event in [
+            "entity.frostbite.ambient",
+            "entity.frostbite.hurt",
+            "entity.frostbite.death",
+            "entity.frostbite.step",
+            "entity.frostbite.throw",
+            "entity.frostbite.converted_to_zombie",
+        ] {
+            assert_eq!(sound_source_for_event(event), hostile, "{event}");
+        }
     }
 }
 

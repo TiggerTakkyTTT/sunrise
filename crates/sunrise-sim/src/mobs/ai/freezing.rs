@@ -1,8 +1,8 @@
 //! `LivingEntity.canFreeze`.
 use super::{Mob, MobWorld};
 
-/// `LivingEntity.canFreeze`: not a `#freeze_immune_entity_types` mob and no
-/// worn piece in `#freeze_immune_wearables`.
+/// `LivingEntity.canFreeze`: rejects burning entities, `#freeze_immune_entity_types` mobs,
+/// and entities wearing a piece in `#freeze_immune_wearables`.
 pub fn can_freeze(m: &Mob, w: &MobWorld) -> bool {
     // Skeleton.canFreeze: a skeleton never freezes, so powder snow builds no
     // frozen ticks on it and deals it no freeze damage. Only `Skeleton`
@@ -15,6 +15,11 @@ pub fn can_freeze(m: &Mob, w: &MobWorld) -> bool {
     // SulfurCube.canFreeze: a cube carrying a block in its body does not freeze
     // either; without one it takes the tags below like any other mob.
     if m.species() == super::Species::SulfurCube && crate::mobs::sulfur_cube::has_body(m) {
+        return false;
+    }
+    // Entity.canFreeze first rejects Entity.isOnFire, which ignores fire ticks
+    // for entities that are fire immune.
+    if crate::motion::entity_is_on_fire(m.fire_ticks, m.fire_immune()) {
         return false;
     }
     if w.entity_tag_bit(&m.kind, crate::items::EntityTypeTags::FREEZE_IMMUNE) {

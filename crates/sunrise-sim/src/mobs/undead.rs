@@ -431,12 +431,11 @@ fn frostbite_should_do_ranged(m: &mut Mob, cx: &mut Cx) -> bool {
         t.position.y.floor() as i32,
         t.position.z.floor() as i32,
     ];
-    let path =
-        m.ai.nav
-            .path
-            .clone()
-            .or_else(|| m.create_path_to_entity(cx.base, cx.synced.read(), cx.w, target_at, 0));
-    path.is_some_and(|path| path.target == target_block && !path.reached)
+    if let Some(path) = m.ai.nav.path.as_ref() {
+        return path.target == target_block && !path.reached;
+    }
+    m.create_path_to_entity(cx.base, cx.synced.read(), cx.w, target_at, 0)
+        .is_some_and(|path| path.target == target_block && !path.reached)
 }
 /// `RangedZombie.performRangedAttack` using the held Ice Ball and its exact
 /// ranged-projectile launch geometry.
@@ -996,6 +995,8 @@ pub fn custom_server_ai_step(m: &mut Mob, cx: &mut Cx) {
     if m.species() == Species::ZombifiedPiglin {
         return zombified_piglin_step(m, cx);
     }
+    // These Zombie-class members of `#minecraft:zombies` enable water conversion.
+    // tag: minecraft:zombies
     if matches!(
         m.species(),
         Species::Zombie | Species::Husk | Species::Frostbite
@@ -1053,6 +1054,8 @@ pub fn custom_server_ai_step(m: &mut Mob, cx: &mut Cx) {
             m.extra.counter = -1;
         }
     }
+    // Frostbite opts out; the other listed Zombie-class members of the tag convert when freezing.
+    // tag: minecraft:zombies
     if matches!(
         m.species(),
         Species::Zombie | Species::Husk | Species::Drowned
@@ -1846,7 +1849,7 @@ impl Goal for AttackTurtleEgg {
 mod conversion_tests {
     use super::*;
     use crate::store::synced::types::SlotComponent;
-    use crate::{items::ItemStack, mobs::world::with_test_world};
+    use crate::{items::ItemStack, mobs::world::with_resource_test_world};
     use std::sync::Arc;
     use sunrise_core::nbt::Tag;
 
@@ -1894,80 +1897,95 @@ mod conversion_tests {
     /// under water turns the mob into `into`; what comes out (None only
     /// without the extracted vanilla data).
     fn drown(
+        root: &std::path::Path,
         kind: &str,
         dress: impl FnOnce(&mut crate::mobs::TestMob),
     ) -> Option<crate::mobs::TestMob> {
         let mut out = None;
-        with_test_world(&[], |w, types| {
-            let mut m = crate::mobs::TestMob::new(
-                1,
-                Arc::new(types.types[kind].clone()),
-                Vec3::new(0.5, 64.0, 0.5),
-                30.0,
-            );
-            dress(&mut m);
-            m.fluids.eye_in_water = true;
-            m.extra.counter2 = 1;
-            let mut test_level = crate::health::TestLevel::new(0);
-            let level = &mut test_level.level();
-            let mut events = Vec::new();
-            let mut cx = Cx {
-                base: &mut m.base,
-                synced: &mut m.synced,
-                w,
-                level,
-                events: &mut events,
-            };
-            custom_server_ai_step(&mut m.mob, &mut cx);
-            assert!(m.is_removed(), "the {kind} is discarded");
-            if kind == "minecraft:frostbite" {
-                assert_level_event_sound(&events, "entity.frostbite.converted_to_zombie", 0.1);
-            }
-            let new = events.iter().find_map(|e| resolve(e, types));
-            out = Some(new.expect("the conversion makes a new mob"));
-        });
+        with_resource_test_world(
+            root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                let mut m = crate::mobs::TestMob::new(
+                    1,
+                    Arc::new(types.types[kind].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    30.0,
+                );
+                dress(&mut m);
+                m.fluids.eye_in_water = true;
+                m.extra.counter2 = 1;
+                let mut test_level = crate::health::TestLevel::new(0);
+                let level = &mut test_level.level();
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    base: &mut m.base,
+                    synced: &mut m.synced,
+                    w,
+                    level,
+                    events: &mut events,
+                };
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert!(m.removed, "the {kind} is discarded");
+                if kind == "minecraft:frostbite" {
+                    assert_level_event_sound(&events, "entity.frostbite.converted_to_zombie", 0.1);
+                }
+                let new = events.iter().find_map(|e| resolve(e, types));
+                out = Some(new.expect("the conversion makes a new mob"));
+            },
+        );
         out
     }
 
     /// `Zombie.freezingTracker` at the conversion boundary.
-    fn freeze(kind: &str) -> Option<crate::mobs::TestMob> {
+    fn freeze(root: &std::path::Path, kind: &str) -> Option<crate::mobs::TestMob> {
         let mut out = None;
-        with_test_world(&[], |w, types| {
-            let mut m = crate::mobs::TestMob::new(
-                1,
-                Arc::new(types.types[kind].clone()),
-                Vec3::new(0.5, 64.0, 0.5),
-                30.0,
-            );
-            m.mob.in_powder_snow = true;
-            m.extra.freezing_time = 140;
-            m.extra.freezing_conversion_time = 1;
-            let mut test_level = crate::health::TestLevel::new(0);
-            let level = &mut test_level.level();
-            let mut events = Vec::new();
-            let mut cx = Cx {
-                base: &mut m.base,
-                synced: &mut m.synced,
-                w,
-                level,
-                events: &mut events,
-            };
-            custom_server_ai_step(&mut m.mob, &mut cx);
-            assert!(m.removed, "the frozen {kind} is discarded");
-            let (sound, spread) = match kind {
-                "minecraft:zombie" => ("entity.zombie.converted_to_frostbite", 0.1),
-                "minecraft:husk" => ("entity.husk.converted_to_zombie", 0.2),
-                "minecraft:drowned" => ("entity.drowned.converted_to_zombie", 0.2),
-                _ => panic!("unexpected freezing conversion source {kind}"),
-            };
-            assert_level_event_sound(&events, sound, spread);
-            out = Some(
-                events
-                    .iter()
-                    .find_map(|event| resolve(event, types))
-                    .expect("conversion creates the vanilla target"),
-            );
-        });
+        with_resource_test_world(
+            root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                let mut m = crate::mobs::TestMob::new(
+                    1,
+                    Arc::new(types.types[kind].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    30.0,
+                );
+                m.mob.in_powder_snow = true;
+                m.extra.freezing_time = 140;
+                m.extra.freezing_conversion_time = 1;
+                let mut test_level = crate::health::TestLevel::new(0);
+                let level = &mut test_level.level();
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    base: &mut m.base,
+                    synced: &mut m.synced,
+                    w,
+                    level,
+                    events: &mut events,
+                };
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert!(m.removed, "the frozen {kind} is discarded");
+                let (sound, spread) = match kind {
+                    "minecraft:zombie" => ("entity.zombie.converted_to_frostbite", 0.1),
+                    "minecraft:husk" => ("entity.husk.converted_to_zombie", 0.2),
+                    "minecraft:drowned" => ("entity.drowned.converted_to_zombie", 0.2),
+                    _ => panic!("unexpected freezing conversion source {kind}"),
+                };
+                assert_level_event_sound(&events, sound, spread);
+                out = Some(
+                    events
+                        .iter()
+                        .find_map(|event| resolve(event, types))
+                        .expect("conversion creates the vanilla target"),
+                );
+            },
+        );
         out
     }
 
@@ -1993,7 +2011,8 @@ mod conversion_tests {
     #[test]
     #[ignore = "daily"]
     fn a_drowning_zombie_keeps_its_gear_and_name_tag() {
-        let Some(d) = drown("minecraft:zombie", |m| {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let Some(d) = drown(&root, "minecraft:zombie", |m| {
             m.synced
                 .set_custom_name(Some(SlotComponent(Tag::String("Bob".into()))));
             m.synced.set_name_visible(true);
@@ -2031,7 +2050,8 @@ mod conversion_tests {
     #[test]
     #[ignore = "daily"]
     fn a_husk_turns_into_a_zombie_with_its_flags() {
-        let Some(z) = drown("minecraft:husk", |m| {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let Some(z) = drown(&root, "minecraft:husk", |m| {
             m.synced
                 .set_custom_name(Some(SlotComponent(Tag::String("Dusty".into()))));
             m.synced.set_no_ai(false);
@@ -2057,17 +2077,18 @@ mod conversion_tests {
     #[test]
     #[ignore = "daily"]
     fn zombie_variants_convert_to_vanillas_freezing_targets_and_frostbite_drowns_to_zombie() {
+        let root = crate::prepared_test_root::prepared_root(&[]);
         for (kind, expected) in [
             ("minecraft:zombie", Species::Frostbite),
             ("minecraft:husk", Species::Zombie),
             ("minecraft:drowned", Species::Zombie),
         ] {
-            let Some(converted) = freeze(kind) else {
+            let Some(converted) = freeze(&root, kind) else {
                 return;
             };
             assert_eq!(converted.species(), expected, "{kind} freezing conversion");
         }
-        let Some(converted) = drown("minecraft:frostbite", |_| {}) else {
+        let Some(converted) = drown(&root, "minecraft:frostbite", |_| {}) else {
             return;
         };
         assert_eq!(converted.species(), Species::Zombie);
@@ -2076,55 +2097,65 @@ mod conversion_tests {
     #[test]
     #[ignore = "daily"]
     fn zombie_freezing_conversion_starts_at_140_ticks_and_converts_on_tick_301() {
-        with_test_world(&[], |w, types| {
-            let mut zombie = crate::mobs::TestMob::new(
-                1,
-                Arc::new(types.types["minecraft:zombie"].clone()),
-                Vec3::new(0.5, 64.0, 0.5),
-                0.0,
-            );
-            zombie.mob.in_powder_snow = true;
-            zombie.extra.freezing_time = 139;
-            let mut test_level = crate::health::TestLevel::new(0);
-            let mut events = Vec::new();
-            let mut cx = Cx {
-                base: &mut zombie.base,
-                synced: &mut zombie.synced,
-                w,
-                level: &mut test_level.level(),
-                events: &mut events,
-            };
-            custom_server_ai_step(&mut zombie.mob, &mut cx);
-            assert_eq!(zombie.mob.extra.freezing_time, 140);
-            assert_eq!(zombie.mob.extra.freezing_conversion_time, 301);
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let ran = with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                let mut zombie = crate::mobs::TestMob::new(
+                    1,
+                    Arc::new(types.types["minecraft:zombie"].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    0.0,
+                );
+                zombie.mob.in_powder_snow = true;
+                zombie.extra.freezing_time = 139;
+                let mut test_level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    base: &mut zombie.base,
+                    synced: &mut zombie.synced,
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                custom_server_ai_step(&mut zombie.mob, &mut cx);
+                assert_eq!(zombie.mob.extra.freezing_time, 140);
+                assert_eq!(zombie.mob.extra.freezing_conversion_time, 301);
 
-            for remaining in (2..=301).rev() {
-                assert_eq!(zombie.mob.extra.freezing_conversion_time, remaining);
+                for remaining in (2..=301).rev() {
+                    assert_eq!(zombie.mob.extra.freezing_conversion_time, remaining);
+                    cx.events.clear();
+                    custom_server_ai_step(&mut zombie.mob, &mut cx);
+                    assert!(
+                        cx.events.is_empty(),
+                        "tick {remaining} should not convert yet"
+                    );
+                }
+                assert_eq!(zombie.mob.extra.freezing_conversion_time, 1);
                 cx.events.clear();
                 custom_server_ai_step(&mut zombie.mob, &mut cx);
-                assert!(
-                    cx.events.is_empty(),
-                    "tick {remaining} should not convert yet"
-                );
-            }
-            assert_eq!(zombie.mob.extra.freezing_conversion_time, 1);
-            cx.events.clear();
-            custom_server_ai_step(&mut zombie.mob, &mut cx);
-            assert_eq!(zombie.mob.extra.freezing_conversion_time, 0);
-            assert!(cx.events.iter().any(|event| matches!(
-                event,
-                MobEvent::Convert {
-                    kind: "minecraft:frostbite",
-                    ..
-                }
-            )));
-            assert_level_event_sound(cx.events, "entity.zombie.converted_to_frostbite", 0.1);
-        });
+                assert_eq!(zombie.mob.extra.freezing_conversion_time, 0);
+                assert!(cx.events.iter().any(|event| matches!(
+                    event,
+                    MobEvent::Convert {
+                        kind: "minecraft:frostbite",
+                        ..
+                    }
+                )));
+                assert_level_event_sound(cx.events, "entity.zombie.converted_to_frostbite", 0.1);
+            },
+        );
+        assert!(ran, "vanilla data is missing");
     }
 
     #[test]
     #[ignore = "daily"]
     fn leather_armor_blocks_freezing_conversion_and_frostbite_does_not_self_convert() {
+        let root = crate::prepared_test_root::prepared_root(&[]);
         for (kind, slot, armor) in [
             (
                 "minecraft:zombie",
@@ -2147,17 +2178,64 @@ mod conversion_tests {
                 "minecraft:leather_boots",
             ),
         ] {
-            with_test_world(&[], |w, types| {
+            let ran = with_resource_test_world(
+                &root,
+                &[],
+                true,
+                true,
+                |_, _| {},
+                |w, types| {
+                    let mut m = crate::mobs::TestMob::new(
+                        1,
+                        Arc::new(types.types[kind].clone()),
+                        Vec3::new(0.5, 64.0, 0.5),
+                        30.0,
+                    );
+                    m.mob.in_powder_snow = true;
+                    m.extra.freezing_time = 140;
+                    m.extra.freezing_conversion_time = 1;
+                    m.extra.set_slot_stack(slot, Some(ItemStack::new(armor, 1)));
+                    let mut test_level = crate::health::TestLevel::new(0);
+                    let level = &mut test_level.level();
+                    let mut events = Vec::new();
+                    let mut cx = Cx {
+                        base: &mut m.base,
+                        synced: &mut m.synced,
+                        w,
+                        level,
+                        events: &mut events,
+                    };
+                    custom_server_ai_step(&mut m.mob, &mut cx);
+                    assert!(!m.removed, "{armor} on {kind} prevents conversion");
+                    assert!(
+                        events
+                            .iter()
+                            .all(|event| !matches!(event, MobEvent::Convert { .. }))
+                    );
+                    if kind == "minecraft:zombie" {
+                        assert_eq!(m.extra.freezing_time, -1);
+                        assert_eq!(m.extra.freezing_conversion_time, 0);
+                    }
+                },
+            );
+            assert!(ran, "vanilla data is missing");
+        }
+        let ran = with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
                 let mut m = crate::mobs::TestMob::new(
                     1,
-                    Arc::new(types.types[kind].clone()),
+                    Arc::new(types.types["minecraft:frostbite"].clone()),
                     Vec3::new(0.5, 64.0, 0.5),
                     30.0,
                 );
                 m.mob.in_powder_snow = true;
                 m.extra.freezing_time = 140;
                 m.extra.freezing_conversion_time = 1;
-                m.extra.set_slot_stack(slot, Some(ItemStack::new(armor, 1)));
                 let mut test_level = crate::health::TestLevel::new(0);
                 let level = &mut test_level.level();
                 let mut events = Vec::new();
@@ -2169,48 +2247,17 @@ mod conversion_tests {
                     events: &mut events,
                 };
                 custom_server_ai_step(&mut m.mob, &mut cx);
-                assert!(!m.removed, "{armor} on {kind} prevents conversion");
+                assert!(!m.removed, "Frostbite does not convert to itself");
+                assert_eq!(m.extra.freezing_time, 140);
+                assert_eq!(m.extra.freezing_conversion_time, 1);
                 assert!(
                     events
                         .iter()
                         .all(|event| !matches!(event, MobEvent::Convert { .. }))
                 );
-                if kind == "minecraft:zombie" {
-                    assert_eq!(m.extra.freezing_time, -1);
-                    assert_eq!(m.extra.freezing_conversion_time, 0);
-                }
-            });
-        }
-        with_test_world(&[], |w, types| {
-            let mut m = crate::mobs::TestMob::new(
-                1,
-                Arc::new(types.types["minecraft:frostbite"].clone()),
-                Vec3::new(0.5, 64.0, 0.5),
-                30.0,
-            );
-            m.mob.in_powder_snow = true;
-            m.extra.freezing_time = 140;
-            m.extra.freezing_conversion_time = 1;
-            let mut test_level = crate::health::TestLevel::new(0);
-            let level = &mut test_level.level();
-            let mut events = Vec::new();
-            let mut cx = Cx {
-                base: &mut m.base,
-                synced: &mut m.synced,
-                w,
-                level,
-                events: &mut events,
-            };
-            custom_server_ai_step(&mut m.mob, &mut cx);
-            assert!(!m.removed, "Frostbite does not convert to itself");
-            assert_eq!(m.extra.freezing_time, 140);
-            assert_eq!(m.extra.freezing_conversion_time, 1);
-            assert!(
-                events
-                    .iter()
-                    .all(|event| !matches!(event, MobEvent::Convert { .. }))
-            );
-        });
+            },
+        );
+        assert!(ran, "vanilla data is missing");
     }
 }
 
@@ -2634,66 +2681,74 @@ mod trident_continue_tests {
     #[test]
     #[ignore = "daily"]
     fn frostbite_drowning_starts_at_600_ticks_and_converts_on_tick_301() {
-        let ran = with_test_world(&[], |w, types| {
-            let kind = Arc::new(types.types["minecraft:frostbite"].clone());
-            let mut t = crate::mobs::TestMob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
-            t.fluids.eye_in_water = true;
-            t.extra.counter = 599;
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let ran = crate::mobs::world::with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                let kind = Arc::new(types.types["minecraft:frostbite"].clone());
+                let mut t = crate::mobs::TestMob::new(1, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+                t.fluids.eye_in_water = true;
+                t.extra.counter = 599;
 
-            let mut level = crate::health::TestLevel::new(0);
-            let mut events = Vec::new();
-            let mut cx = Cx {
-                base: &mut t.base,
-                synced: &mut t.synced,
-                w,
-                level: &mut level.level(),
-                events: &mut events,
-            };
+                let mut level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    base: &mut t.base,
+                    synced: &mut t.synced,
+                    w,
+                    level: &mut level.level(),
+                    events: &mut events,
+                };
 
-            // Frostbite's inherited Zombie drowning tracker starts at 600.
-            custom_server_ai_step(&mut t.mob, &mut cx);
-            assert_eq!(t.mob.extra.counter, 600);
-            assert_eq!(t.mob.extra.counter2, 301);
+                // Frostbite's inherited Zombie drowning tracker starts at 600.
+                custom_server_ai_step(&mut t.mob, &mut cx);
+                assert_eq!(t.mob.extra.counter, 600);
+                assert_eq!(t.mob.extra.counter2, 301);
 
-            for remaining in (2..=301).rev() {
-                assert_eq!(t.mob.extra.counter2, remaining);
+                for remaining in (2..=301).rev() {
+                    assert_eq!(t.mob.extra.counter2, remaining);
+                    cx.events.clear();
+                    custom_server_ai_step(&mut t.mob, &mut cx);
+                    assert!(
+                        cx.events.is_empty(),
+                        "tick {remaining} should not convert yet"
+                    );
+                }
+
+                assert_eq!(t.mob.extra.counter2, 1);
                 cx.events.clear();
                 custom_server_ai_step(&mut t.mob, &mut cx);
-                assert!(
-                    cx.events.is_empty(),
-                    "tick {remaining} should not convert yet"
-                );
-            }
-
-            assert_eq!(t.mob.extra.counter2, 1);
-            cx.events.clear();
-            custom_server_ai_step(&mut t.mob, &mut cx);
-            assert_eq!(t.mob.extra.counter2, 0);
-            assert!(cx.events.iter().any(|event| matches!(
-                event,
-                MobEvent::Convert {
-                    kind: "minecraft:zombie",
-                    ..
-                }
-            )));
-            let (sound, at, volume, spread) = cx
-                .events
-                .iter()
-                .find_map(|event| match event {
-                    MobEvent::LevelEventSound {
-                        sound,
-                        at,
-                        volume,
-                        spread,
-                    } => Some((*sound, *at, *volume, *spread)),
-                    _ => None,
-                })
-                .expect("conversion emits its vanilla level-event sound");
-            assert_eq!(sound, "entity.frostbite.converted_to_zombie");
-            assert_eq!(at, [0.0, 64.0, 0.0]);
-            assert_eq!(volume, 2.0);
-            assert_eq!(spread, 0.1);
-        });
+                assert_eq!(t.mob.extra.counter2, 0);
+                assert!(cx.events.iter().any(|event| matches!(
+                    event,
+                    MobEvent::Convert {
+                        kind: "minecraft:zombie",
+                        ..
+                    }
+                )));
+                let (sound, at, volume, spread) = cx
+                    .events
+                    .iter()
+                    .find_map(|event| match event {
+                        MobEvent::LevelEventSound {
+                            sound,
+                            at,
+                            volume,
+                            spread,
+                        } => Some((*sound, *at, *volume, *spread)),
+                        _ => None,
+                    })
+                    .expect("conversion emits its vanilla level-event sound");
+                assert_eq!(sound, "entity.frostbite.converted_to_zombie");
+                assert_eq!(at, [0.0, 64.0, 0.0]);
+                assert_eq!(volume, 2.0);
+                assert_eq!(spread, 0.1);
+            },
+        );
         assert!(ran, "vanilla data is missing");
     }
 }

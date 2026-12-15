@@ -96,6 +96,13 @@ def cases():
         {'op': 'tick', 'n': 1},
         cmd('/data get entity @e[tag=freezing_effect,limit=1] TicksFrozen', expect_result=100),
     ]
+    yield 'freezing effect cannot freeze a burning mob', [
+        *setup('/forceload add 0 0', '/fill 4 199 4 12 199 12 stone', '/tp @s 8.5 200 8.5'),
+        cmd('/summon minecraft:pig 6.5 200 6.5 {NoAI:1b,Fire:100,Tags:["freezing_burning"],active_effects:[{id:"minecraft:freezing",amplifier:0,duration:2}]}',
+            expect_result=1),
+        {'op': 'tick', 'n': 1},
+        cmd('/data get entity @e[tag=freezing_burning,limit=1] TicksFrozen', expect_result=0),
+    ]
 
     freezing_damage = []
     for _ in range(40):

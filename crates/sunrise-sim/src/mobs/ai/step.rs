@@ -134,8 +134,12 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn frostbite_uses_its_own_step_sound() {
-        let ran = crate::mobs::world::with_built_test_world(
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let ran = crate::mobs::world::with_resource_test_world(
+            &root,
             &[],
+            true,
+            true,
             |world, registry| {
                 let stone = registry.default_state("minecraft:stone").unwrap();
                 world

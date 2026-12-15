@@ -345,6 +345,8 @@ sunrise-sim mobs::undead::conversion_tests::a_husk_turns_into_a_zombie_with_its_
 sunrise-sim mobs::undead::conversion_tests::zombie_variants_convert_to_vanillas_freezing_targets_and_frostbite_drowns_to_zombie lib daily resources
 sunrise-sim mobs::undead::conversion_tests::zombie_freezing_conversion_starts_at_140_ticks_and_converts_on_tick_301 lib daily resources
 sunrise-sim mobs::undead::conversion_tests::leather_armor_blocks_freezing_conversion_and_frostbite_does_not_self_convert lib daily resources
+sunrise-sim mobs::ai::freezing_effect_tests::freezing_ticks_accumulate_through_expiry_then_thaw_and_respect_freeze_immune_wearables lib daily resources
+sunrise-sim mobs::ai::freezing_effect_tests::freezing_effect_keeps_full_freeze_and_deals_vanilla_damage lib daily resources
 sunrise-sim mobs::undead::creative_target_tests::an_angry_zombified_piglin_drops_a_creative_player lib daily resources
 sunrise-sim mobs::undead::go_to_water_tests::a_drowned_goes_to_water_blocks_not_kelp lib daily resources
 sunrise-sim mobs::undead::trident_continue_tests::a_drowned_that_loses_its_trident_stops_the_trident_attack lib daily resources

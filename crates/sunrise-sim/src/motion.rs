@@ -805,9 +805,11 @@ impl PlayerMotion {
     pub fn is_fully_frozen(&self) -> bool {
         self.ticks_frozen >= Self::TICKS_REQUIRED_TO_FREEZE
     }
-    /// `LivingEntity.canFreeze`: not a spectator, no freeze-immune armor.
+    /// `LivingEntity.canFreeze`: not a spectator, not wearing freeze-immune armor, and not on fire.
     pub fn can_freeze(&self) -> bool {
-        !self.spectator && !self.freeze_immune
+        !self.spectator
+            && !self.freeze_immune
+            && !entity_is_on_fire(self.fire_ticks, self.mod_fire_immune)
     }
     /// What powder snow's contextual collision asks of the player.
     pub fn powder_snow_subject(&self) -> crate::collisions::PowderSnowSubject<'static> {
@@ -1082,6 +1084,11 @@ impl PlayerMotion {
         }
         Ok(())
     }
+}
+
+/// Whether a positive fire timer makes this entity count as burning.
+pub(crate) const fn entity_is_on_fire(fire_ticks: i32, fire_immune: bool) -> bool {
+    fire_ticks > 0 && !fire_immune
 }
 
 /// Which `Entity.applyEffectsFromBlocks` a sweep of the moves stands for.
@@ -6239,5 +6246,28 @@ mod tests {
                 assert_eq!(player.health.food.exhaustion, expected, "{name}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod freeze_fire_tests {
+    #[test]
+    fn player_freezing_rejects_fire_unless_fire_immune() {
+        let mut player = super::PlayerMotion::for_test_at(sunrise_core::geometry::Vec3::ZERO);
+        player.fire_ticks = 1;
+
+        player.freeze_for_ticks(1);
+        assert_eq!(player.ticks_frozen, 0);
+
+        player.mod_fire_immune = true;
+        player.freeze_for_ticks(1);
+        assert_eq!(player.ticks_frozen, 1);
+    }
+
+    #[test]
+    fn fire_immunity_controls_vanillas_on_fire_answer() {
+        assert!(!super::entity_is_on_fire(0, false));
+        assert!(super::entity_is_on_fire(1, false));
+        assert!(!super::entity_is_on_fire(1, true));
     }
 }
