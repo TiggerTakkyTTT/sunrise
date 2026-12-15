@@ -14,13 +14,7 @@ pub(crate) fn install_shared_parts(mock_subjects: bool) -> crate::Mods {
     crate::__private::install(mods.clone());
     install_parts(&mods, &crate::parts::tests::rule_schema(), |_| false).unwrap();
     mod_vocab::__private::resolve_fluids(
-        &[
-            "minecraft:water",
-            "minecraft:lava",
-            "minecraft:flowing_water",
-            "minecraft:flowing_lava",
-            "minecraft:empty",
-        ],
+        &["minecraft:empty", "minecraft:water", "minecraft:lava"],
         &[],
     )
     .unwrap();

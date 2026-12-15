@@ -2175,6 +2175,11 @@ mod tests {
             serde_json::to_vec(&block_tags).unwrap(),
         )
         .unwrap();
+        std::fs::write(
+            worldgen.join("fluid_tags.json"),
+            json!({"minecraft:water": r#"{"values":["minecraft:water"]}"#}).to_string(),
+        )
+        .unwrap();
         let (defaults, states): (BTreeMap<_, _>, Vec<_>) = block_ids
             .into_iter()
             .enumerate()
@@ -2316,7 +2321,11 @@ mod tests {
         let (root, base, blocks, stack) = biome_registry_fixture();
         std::fs::write(
             root.path().join("worldgen/fluid_tags.json"),
-            json!({"demo:wet": r#"{"values":["minecraft:water"]}"#}).to_string(),
+            json!({
+                "minecraft:water": r#"{"values":["minecraft:water"]}"#,
+                "demo:wet": r#"{"values":["minecraft:water"]}"#
+            })
+            .to_string(),
         )
         .unwrap();
         let feature = json!({"type":"minecraft:no_op", "config": {}});

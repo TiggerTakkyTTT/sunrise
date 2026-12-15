@@ -64,29 +64,36 @@ mod tests {
         let root = std::env::temp_dir().join(format!("hz-datapack-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (dir, world) = (root.join("mcworld"), root.join("world"));
+        let current_format = sunrise_core::version::DATA_PACK_FORMAT.0;
+        let current_meta = serde_json::json!({
+            "pack": {
+                "description": "fixture",
+                "min_format": current_format,
+                "max_format": current_format
+            }
+        });
+        let current_meta = serde_json::to_string(&current_meta).unwrap();
         let write = |pack: &str, p: &str, t: &str| {
             let path = dir.join(pack).join(p);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, t).unwrap();
         };
-        write(
-            "fns",
-            "pack.mcmeta",
-            r#"{"pack":{"description":"fixture","min_format":121,"max_format":121}}"#,
-        );
+        write("fns", "pack.mcmeta", &current_meta);
         write("fns", "data/x/function/f.mcfunction", "say hi");
-        write(
-            "off",
-            "pack.mcmeta",
-            r#"{"pack":{"description":"fixture","min_format":121,"max_format":121}}"#,
-        );
+        write("off", "pack.mcmeta", &current_meta);
         std::fs::create_dir_all(&dir).unwrap();
         let mut zip = zip::ZipWriter::new(std::fs::File::create(dir.join("old.zip")).unwrap());
         zip.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default())
             .unwrap();
+        let old_meta = serde_json::json!({
+            "pack": {
+                "description": "old",
+                "pack_format": 48
+            }
+        });
         std::io::Write::write_all(
             &mut zip,
-            br#"{"pack":{"description":"old","pack_format":48}}"#,
+            serde_json::to_string(&old_meta).unwrap().as_bytes(),
         )
         .unwrap();
         zip.finish().unwrap();

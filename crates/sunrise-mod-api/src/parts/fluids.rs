@@ -176,7 +176,8 @@ pub mod tests {
         );
         assert_eq!(registrar.declare_fluid("Bad Name"), sentinel);
         assert_eq!(registrar.declare_fluid("minecraft:water"), sentinel);
-        assert_eq!(registrar.declare_fluid("minecraft:flowing_lava"), sentinel);
+        // 26.4 merged flowing fluids into their source registry entries.
+        assert_ne!(registrar.declare_fluid("minecraft:flowing_lava"), sentinel);
         assert_eq!(
             registrar.declare_world_fluid("minecraft:water", crate::WorldFluid::default()),
             sentinel
@@ -192,12 +193,11 @@ pub mod tests {
         );
         assert_eq!(registrar.world_fluids[0].0, "maker");
         assert_eq!(registrar.world_fluids[0].1.0, "other:oil");
-        assert_eq!(registrar.refused.len(), 5, "{:?}", registrar.refused);
+        assert_eq!(registrar.refused.len(), 4, "{:?}", registrar.refused);
         assert!(registrar.refused[0].contains("maker"));
         assert!(registrar.refused[1].contains("minecraft:water"));
-        assert!(registrar.refused[2].contains("minecraft:flowing_lava"));
-        assert!(registrar.refused[3].contains("minecraft:water"));
-        assert!(registrar.refused[4].contains("maker:chocolate"));
+        assert!(registrar.refused[2].contains("minecraft:water"));
+        assert!(registrar.refused[3].contains("maker:chocolate"));
     }
 
     #[test]
@@ -807,13 +807,7 @@ pub mod tests {
 }
 
 /// Built-in fluids (`BuiltInRegistries.FLUID`), which no mod can replace.
-const VANILLA_FLUIDS: [&str; 5] = [
-    "minecraft:empty",
-    "minecraft:water",
-    "minecraft:flowing_water",
-    "minecraft:lava",
-    "minecraft:flowing_lava",
-];
+const VANILLA_FLUIDS: [&str; 3] = ["minecraft:empty", "minecraft:water", "minecraft:lava"];
 
 impl PartRegistrar {
     fn is_builtin_fluid(&self, id: &str) -> bool {

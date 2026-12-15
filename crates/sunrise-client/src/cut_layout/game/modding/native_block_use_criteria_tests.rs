@@ -365,7 +365,14 @@ fn block_use_resolves_saved_event_block_without_requiring_the_location_neighbour
                 save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
                 let mut streamer = Streaming::new(
                     Arc::new(Persistent {
-                        inner: Arc::new(TestTerrain::new(registry, biomes).unwrap()),
+                        inner: Arc::new(
+                            TestTerrain::new(
+                                registry,
+                                biomes,
+                                sunrise_level::chunk::LevelShape::OVERWORLD,
+                            )
+                            .unwrap(),
+                        ),
                         save,
                         registry: g.pack.assets.clone(),
                         biomes: biomes.clone(),

@@ -22,24 +22,12 @@ pub fn register_game_keys(
             registrar.block_key(id);
         }
         super::install_registrar(registrar, schema)?;
-        let mut fluids = vec![
-            "minecraft:empty",
-            "minecraft:water",
-            "minecraft:flowing_water",
-            "minecraft:lava",
-            "minecraft:flowing_lava",
-        ];
+        let mut fluids = vec!["minecraft:empty", "minecraft:water", "minecraft:lava"];
         fluids.extend(mod_fluids);
         mod_vocab::__private::resolve_fluids(
             &fluids,
             // The engine's world fluids in vanilla registry order, as the game resolves them.
-            &[
-                "minecraft:empty",
-                "minecraft:flowing_water",
-                "minecraft:water",
-                "minecraft:flowing_lava",
-                "minecraft:lava",
-            ],
+            &["minecraft:empty", "minecraft:water", "minecraft:lava"],
         )
         .unwrap();
         Ok::<(), Vec<String>>(())

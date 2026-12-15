@@ -118,13 +118,15 @@ class PortReportTests(unittest.TestCase):
         kinds = [(i["rank"], i["kind"]) for i in built["items"]]
         self.assertEqual(sorted(k for r, k in kinds if r == 1),
                          ["components", "facts", "protocol", "regenerate", "regenerate", "regenerate",
-                          "regenerate", "report-format", "save-format"])
+                          "regenerate", "regenerate", "regenerate", "report-format", "save-format"])
         self.assertEqual([i["id"] for i in built["items"]], list(range(1, len(kinds) + 1)))
         self.assertEqual(kinds, sorted(kinds, key=lambda k: k[0]))
         regenerated = {i["files"][0] for i in built["items"] if i["kind"] == "regenerate"}
         self.assertEqual(regenerated, {"crates/sunrise-core/src/version.rs", "crates/sunrise-protocol/src/ids.rs",
                                        "crates/sunrise-world/src/component_value/component.rs",
-                                       "crates/sunrise-sim/src/lan/tracking.rs"})
+                                       "crates/sunrise-mod-runtime/src/vanilla_entity_types.rs",
+                                       "crates/sunrise-mod-vocab/src/entity/vanilla_types.rs",
+                                       "crates/sunrise-sim/src/store/classes_generated.rs"})
 
     def test_save_format_lists_new_schemas_and_fixes(self):
         save = next(i for i in self.build()["items"] if i["kind"] == "save-format")

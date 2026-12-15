@@ -187,7 +187,7 @@ fn a_table_built_without_a_fluid_or_state_answers_nothing() {
     // A fluid registered after the table was built is past the end of its rows.
     let short = FluidTable::new(2, vec![0x3Fu8; 3 * 2]);
     assert_eq!(short.get(BESIDE, FluidKind::FlowingWater), Some(0x3F));
-    assert_eq!(short.get(BESIDE, FluidKind::Water), None);
+    assert_eq!(short.get(BESIDE, FluidKind::Lava), None);
     assert_eq!(FluidTable::<u8>::EMPTY.get(BESIDE, FluidKind::Water), None);
 }
 

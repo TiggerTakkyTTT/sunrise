@@ -2767,8 +2767,12 @@ mod tests {
                 let reopen = |game: &mut sunrise_gameplay::game::ServerGame<'_>,
                               lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
                               slot_of: fn(&str) -> Option<u32>| {
-                    let terrain =
-                        TestTerrain::new(game.pack.assets.registry, game.res.biomes()).unwrap();
+                    let terrain = TestTerrain::new(
+                        game.pack.assets.registry,
+                        game.res.biomes(),
+                        sunrise_level::chunk::LevelShape::OVERWORLD,
+                    )
+                    .unwrap();
                     lp.lv.streaming = ChunkStreamer::new(
                         Arc::new(terrain),
                         game.pack.chunk_context_with(game.res.biomes().clone()),

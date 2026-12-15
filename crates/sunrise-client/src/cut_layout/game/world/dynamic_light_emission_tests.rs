@@ -615,7 +615,14 @@ fn a_full_read_prepares_a_saved_columns_dynamic_light() {
                 save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
                 let mut streaming = ChunkStreamer::new(
                     Arc::new(Persistent {
-                        inner: Arc::new(TestTerrain::new(registry, biomes).unwrap()),
+                        inner: Arc::new(
+                            TestTerrain::new(
+                                registry,
+                                biomes,
+                                sunrise_level::chunk::LevelShape::OVERWORLD,
+                            )
+                            .unwrap(),
+                        ),
                         save,
                         registry: game.pack.assets.clone(),
                         biomes: biomes.clone(),

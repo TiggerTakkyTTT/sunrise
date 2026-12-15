@@ -2496,21 +2496,21 @@ mod tests {
 
     #[test]
     fn overlays_and_filters() {
-        let v = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
-        let meta = v(r#"{"overlays":{"entries":[
-            {"formats":[90,96],"directory":"old"},
-            {"formats":{"min_inclusive":97,"max_inclusive":97},"directory":"new"},
-            {"min_format":97,"max_format":[97,5],"directory":"also"},
-            {"formats":50,"directory":"no"}]}}"#);
+        let format = RESOURCE_FORMAT.0;
+        let meta = serde_json::json!({"overlays":{"entries":[
+            {"formats":[format - 7, format - 1],"directory":"old"},
+            {"formats":{"min_inclusive":format,"max_inclusive":format},"directory":"new"},
+            {"min_format":format,"max_format":[format,5],"directory":"also"},
+            {"formats":format - 54,"directory":"no"}]}});
         assert_eq!(overlays_of(&meta, &Default::default()), ["new", "also"]);
         // Only one plain folder of the pack, as vanilla's DIR_VALIDATOR has it.
-        let meta = v(r#"{"overlays":{"entries":[
-            {"formats":97,"directory":".."},
-            {"formats":97,"directory":"../outside"},
-            {"formats":97,"directory":"/etc"},
-            {"formats":97,"directory":"a/b"},
-            {"formats":97,"directory":"C:"},
-            {"formats":97,"directory":"ok_1.21-x"}]}}"#);
+        let meta = serde_json::json!({"overlays":{"entries":[
+            {"formats":format,"directory":".."},
+            {"formats":format,"directory":"../outside"},
+            {"formats":format,"directory":"/etc"},
+            {"formats":format,"directory":"a/b"},
+            {"formats":format,"directory":"C:"},
+            {"formats":format,"directory":"ok_1.21-x"}]}});
         assert_eq!(overlays_of(&meta, &Default::default()), ["ok_1.21-x"]);
         let base = std::env::temp_dir().join(format!("sunrise-packs-ov-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
@@ -2529,11 +2529,17 @@ mod tests {
         let dir = base.join("packs/P");
         fs::create_dir_all(dir.join("new/assets/minecraft/textures/block")).unwrap();
         fs::create_dir_all(dir.join("old/assets/minecraft/textures/block")).unwrap();
+        let pack_meta = serde_json::json!({
+            "pack": {"description": "p", "pack_format": format},
+            "overlays": {"entries": [
+                {"formats": format, "directory": "new"},
+                {"formats": format - 1, "directory": "old"}
+            ]},
+            "filter": {"block": [{"path": r"textures/block/dirt\.png"}]}
+        });
         fs::write(
             dir.join("pack.mcmeta"),
-            br#"{"pack":{"description":"p","pack_format":97},
-            "overlays":{"entries":[{"formats":97,"directory":"new"},{"formats":1,"directory":"old"}]},
-            "filter":{"block":[{"path":"textures/block/dirt\\.png"}]}}"#,
+            serde_json::to_vec(&pack_meta).unwrap(),
         )
         .unwrap();
         fs::write(
