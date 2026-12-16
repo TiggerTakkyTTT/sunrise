@@ -87,8 +87,12 @@ fn a_skeleton_never_freezes() {
 #[test]
 #[ignore = "daily"]
 fn freezing_effect_accumulates_damages_and_respects_fire_and_immune_wearables() {
-    crate::mobs::world::with_built_test_world(
+    let root = crate::prepared_test_root::prepared_root(&[]);
+    let ran = crate::mobs::world::with_resource_test_world(
+        &root,
         &[],
+        true,
+        true,
         |_, _| {},
         |w, types| {
             let make_mob = |kind: &str, id: u32| {
@@ -161,5 +165,9 @@ fn freezing_effect_accumulates_damages_and_respects_fire_and_immune_wearables() 
             effect_tick(&mut armored, &mut armored_base, &mut armored_synced);
             assert_eq!(armored_synced.ticks_frozen(), 0);
         },
+    );
+    assert!(
+        ran,
+        "freezing behavior test needs prepared vanilla resources"
     );
 }
