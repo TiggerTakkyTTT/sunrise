@@ -44,6 +44,10 @@ TESTS = [
     'cut_layout::game::creatures::projectiles_120_124_tests::witness_firework_rocket_targets_124',
     'cut_layout::game::creatures::projectiles_120_124_tests::witness_review_round1_regressions',
     'cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_hit_matches_vanilla_26_4',
+    'cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_block_impact_matches_vanilla_26_4',
+    'cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_player_use_matches_vanilla_26_4',
+    'cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_dispenser_matches_vanilla_26_4',
+    'cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_frostbite_kill_and_advancement_match_vanilla_26_4',
 ]
 
 

@@ -1478,5 +1478,37 @@
     "path": "crates/sunrise-client/src/cut_layout/game/mobs/creatures/projectiles_120_124_tests.rs",
     "reason": "run by tools/test_projectile_targets_parity.py with 26.4 resources",
     "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_projectile_targets_parity.py records the vanilla 26.4 Ice Ball witness into .local and runs this test against it, so the generated witness stays out of the repository."
+  },
+  {
+    "package": "sunrise-client",
+    "target": "lib",
+    "test": "cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_block_impact_matches_vanilla_26_4",
+    "path": "crates/sunrise-client/src/cut_layout/game/mobs/creatures/projectiles_120_124_tests.rs",
+    "reason": "run by tools/test_projectile_targets_parity.py with 26.4 resources",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_projectile_targets_parity.py records the vanilla 26.4 Ice Ball witness into .local and runs this test against it, so the generated witness stays out of the repository."
+  },
+  {
+    "package": "sunrise-client",
+    "target": "lib",
+    "test": "cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_player_use_matches_vanilla_26_4",
+    "path": "crates/sunrise-client/src/cut_layout/game/mobs/creatures/projectiles_120_124_tests.rs",
+    "reason": "run by tools/test_projectile_targets_parity.py with 26.4 resources",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_projectile_targets_parity.py records the vanilla 26.4 Ice Ball item-use witness into .local and runs this test against it, so the generated witness stays out of the repository."
+  },
+  {
+    "package": "sunrise-client",
+    "target": "lib",
+    "test": "cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_dispenser_matches_vanilla_26_4",
+    "path": "crates/sunrise-client/src/cut_layout/game/mobs/creatures/projectiles_120_124_tests.rs",
+    "reason": "run by tools/test_projectile_targets_parity.py with 26.4 resources",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_projectile_targets_parity.py records the vanilla 26.4 Ice Ball dispenser witness into .local and runs this test against it, so the generated witness stays out of the repository."
+  },
+  {
+    "package": "sunrise-client",
+    "target": "lib",
+    "test": "cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_frostbite_kill_and_advancement_match_vanilla_26_4",
+    "path": "crates/sunrise-client/src/cut_layout/game/mobs/creatures/projectiles_120_124_tests.rs",
+    "reason": "run by tools/test_projectile_targets_parity.py with 26.4 resources",
+    "rationale": "Parity-harness step in tools/ci/ignored-tests/parity-harness.txt; tools/test_projectile_targets_parity.py records the vanilla 26.4 Frostbite direct-hit and advancement witness into .local and runs this test against it, so the generated witness stays out of the repository."
   }
 ]

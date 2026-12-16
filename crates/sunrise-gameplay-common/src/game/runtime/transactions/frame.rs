@@ -679,6 +679,11 @@ pub enum After {
         facing: sunrise_core::geometry::Direction,
         event: i32,
     },
+    /// Vanilla projectile dispensers play the behavior's sound directly and emit only the smoke level event.
+    ProjectileDispenserFeedback {
+        pos: Pos,
+        facing: sunrise_core::geometry::Direction,
+    },
     /// `BlockEntity.setChanged`.
     Changed(Pos),
     /// `BlockEntity.setChanged` dirty/comparator updates without reentering `contents_changed`.
@@ -855,6 +860,7 @@ impl After {
             | Self::FluidEffects(_)
             | Self::DispenserDrop { .. }
             | Self::DispenserFeedback { .. }
+            | Self::ProjectileDispenserFeedback { .. }
             | Self::Changed(_)
             | Self::ChangedWithoutHook(_)
             | Self::ChangedHolder { .. }

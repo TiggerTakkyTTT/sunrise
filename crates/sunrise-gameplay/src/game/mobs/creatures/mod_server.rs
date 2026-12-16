@@ -6930,7 +6930,7 @@ impl crate::game::ServerGame<'_> {
         // Projectile.shootFromRotation adds getKnownMovement: what the thrower last moved.
         let on_ground = p.ground.on_ground;
         let velocity = self.known_player_movement(lp);
-        let start = Vec3::new(eye[0], eye[1] - 0.1, eye[2]);
+        let start = Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]);
         let ice_ball = kind == ProjectileKind::IceBall;
         let sound = match kind {
             ProjectileKind::IceBall => "minecraft:entity.ice_ball.throw",
@@ -8541,25 +8541,18 @@ impl crate::game::ServerGame<'_> {
                 .map(|r| self.mob_entity(lp, r.mob, r.base, r.synced)),
             None => None,
         };
-        let projectile = match d.kind {
-            DamageKind::Arrow => Some("minecraft:arrow"),
-            DamageKind::Fireball => Some("minecraft:fireball"),
-            DamageKind::WitherSkull => Some("minecraft:wither_skull"),
-            DamageKind::Fireworks => Some("minecraft:firework_rocket"),
-            _ => None,
-        };
-        let direct = match projectile {
-            Some(kind) => Some(sunrise_sim::advancements::EntityView {
+        let direct = d
+            .direct
+            .map(|kind| sunrise_sim::advancements::EntityView {
                 kind: kind.into(),
                 position: d.from.unwrap_or_default(),
                 ..Default::default()
-            }),
-            None => source.clone(),
-        };
+            })
+            .or_else(|| source.clone());
         sunrise_sim::advancements::DamageView {
             kind: source_damage_type(d).to_owned(),
             // DamageSource.isDirect: the causing entity is the direct one.
-            is_direct: projectile.is_none(),
+            is_direct: d.direct.is_none(),
             direct,
             source,
             ..Default::default()

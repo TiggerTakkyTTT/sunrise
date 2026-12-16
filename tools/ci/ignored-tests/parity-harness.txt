@@ -77,6 +77,10 @@ sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_p
 sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_firework_rocket_targets_124 tools/test_projectile_targets_parity.py harness
 sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_review_round1_regressions tools/test_projectile_targets_parity.py harness
 sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_hit_matches_vanilla_26_4 tools/test_projectile_targets_parity.py harness
+sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_block_impact_matches_vanilla_26_4 tools/test_projectile_targets_parity.py harness
+sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_player_use_matches_vanilla_26_4 tools/test_projectile_targets_parity.py harness
+sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_dispenser_matches_vanilla_26_4 tools/test_projectile_targets_parity.py harness
+sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_frostbite_kill_and_advancement_match_vanilla_26_4 tools/test_projectile_targets_parity.py harness
 sunrise-client cut_layout::game::server_side::commands::data::eye_item_tests::a_summoned_eye_saves_its_normalised_item_live_and_after_a_reload tools/test_eye_item_parity.py harness
 sunrise-sim projectiles::tests::a_shulker_bullet_turns_halfway_towards_its_motion_26_3 tools/test_shulker_bullet_parity.py harness
 sunrise-client cut_layout::game::server_side::commands::data::rotation_tests::a_cloud_and_a_falling_block_save_the_rotation_they_were_loaded_with tools/test_cloud_falling_loaded_rotation_parity.py harness

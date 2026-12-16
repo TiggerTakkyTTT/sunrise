@@ -300,6 +300,28 @@ impl crate::game::ServerGame<'_> {
         self.dispenser_event(lp, 2000, pos, data_value(facing));
     }
 
+    /// `ShootProjectileDispenseBehavior.playSuccessSound` and its default smoke animation.
+    pub(in crate::game) fn commit_projectile_dispense_feedback(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+    ) {
+        let center = Self::center(pos);
+        let direction = step(facing);
+        self.server_play_sound(
+            "minecraft:block.dispenser.launch",
+            [
+                center[0] + f64::from(direction[0]) * 0.5,
+                center[1] + f64::from(direction[1]) * 0.5,
+                center[2] + f64::from(direction[2]) * 0.5,
+            ],
+            1.0,
+            1.2,
+        );
+        self.dispenser_event(lp, 2000, pos, data_value(facing));
+    }
+
     /// `DefaultDispenseItemBehavior.execute`: drop one item.
     pub(in crate::game) fn default_execute(
         &mut self,
@@ -669,6 +691,7 @@ impl crate::game::ServerGame<'_> {
         let item = stack.item.to_string();
         // A stack able to `shears_harvest` is dispensed as shears are, whatever its item.
         let shears = self.stack_shears(lp, &stack, ability::SHEARS_HARVEST);
+        let mut projectile_sound = false;
         let (left, event) = match item.as_str() {
             _ if shears => self.dispense_shears(lp, pos, facing, stack)?,
 
@@ -685,7 +708,11 @@ impl crate::game::ServerGame<'_> {
             | "minecraft:lingering_potion"
             | "minecraft:firework_rocket"
             | "minecraft:fire_charge"
-            | "minecraft:wind_charge" => self.dispense_projectile(lp, pos, facing, stack),
+            | "minecraft:wind_charge" => {
+                let dispensed = self.dispense_projectile(lp, pos, facing, stack);
+                projectile_sound = dispensed.1 == LAUNCH;
+                dispensed
+            }
             "minecraft:armor_stand" => self.dispense_armor_stand(lp, pos, facing, stack),
             "minecraft:chest" => self.dispense_chest(lp, pos, facing, stack),
             "minecraft:lava_bucket"
@@ -735,14 +762,19 @@ impl crate::game::ServerGame<'_> {
                 &item,
             );
         }
-        self.after_commit(
-            lp,
+        let feedback = if projectile_sound {
+            sunrise_gameplay_common::game::transactions::After::ProjectileDispenserFeedback {
+                pos,
+                facing,
+            }
+        } else {
             sunrise_gameplay_common::game::transactions::After::DispenserFeedback {
                 pos,
                 facing,
                 event,
-            },
-        );
+            }
+        };
+        self.after_commit(lp, feedback);
         Ok(ControlFlow::Continue(left))
     }
     /// `DispenserBlock.getDefaultDispenseMethod`: equipment, spawn eggs, or a drop.
@@ -1206,13 +1238,13 @@ impl crate::game::ServerGame<'_> {
             "minecraft:experience_bottle"
             | "minecraft:splash_potion"
             | "minecraft:lingering_potion" => (
-                Self::dispense_position(pos, facing, 0.7, [0.0, 0.1, 0.0]),
+                Self::dispense_position(pos, facing, f64::from(0.7_f32), [0.0, 0.1, 0.0]),
                 3.0,
                 1.375,
                 LAUNCH,
             ),
             _ => (
-                Self::dispense_position(pos, facing, 0.7, [0.0, 0.1, 0.0]),
+                Self::dispense_position(pos, facing, f64::from(0.7_f32), [0.0, 0.1, 0.0]),
                 6.0,
                 1.1,
                 LAUNCH,

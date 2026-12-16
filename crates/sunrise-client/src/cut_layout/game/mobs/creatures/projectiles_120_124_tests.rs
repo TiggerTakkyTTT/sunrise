@@ -61,15 +61,72 @@ pub(crate) struct Witness {
     pub(in crate::game) gap_124_fireworks: Vec<Case124>,
     pub(in crate::game) review_round1: Vec<ReviewCase>,
     pub(in crate::game) ice_ball: Vec<IceBallCase>,
+    pub(in crate::game) ice_ball_block: Vec<IceBallBlockCase>,
+    pub(in crate::game) ice_ball_player_use: Vec<IceBallPlayerUseCase>,
+    pub(in crate::game) ice_ball_dispenser: Vec<IceBallDispenserCase>,
+    pub(in crate::game) ice_ball_frostbite_kill: Vec<IceBallFrostbiteKillCase>,
 }
 
 #[derive(Deserialize)]
 pub(in crate::game) struct IceBallCase {
+    pub(in crate::game) speed: f64,
     pub(in crate::game) silent: bool,
     pub(in crate::game) projectile_removed: bool,
     pub(in crate::game) target_health: f32,
+    pub(in crate::game) target_velocity_bits: [String; 3],
     pub(in crate::game) game_events: Vec<GameEventSnap>,
     pub(in crate::game) sounds: Vec<String>,
+    pub(in crate::game) entity_events: Vec<i8>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct IceBallBlockCase {
+    pub(in crate::game) silent: bool,
+    pub(in crate::game) projectile_removed: bool,
+    pub(in crate::game) game_events: Vec<GameEventSnap>,
+    pub(in crate::game) sounds: Vec<String>,
+    pub(in crate::game) entity_events: Vec<i8>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct IceBallPlayerUseCase {
+    pub(in crate::game) use_succeeded: bool,
+    pub(in crate::game) held_count: u32,
+    pub(in crate::game) projectile_position_bits: [String; 3],
+    pub(in crate::game) projectile_moves_forward: bool,
+    pub(in crate::game) sounds: Vec<SoundDetailCase>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct IceBallDispenserCase {
+    pub(in crate::game) remaining_count: u32,
+    pub(in crate::game) projectile_position_bits: [String; 3],
+    pub(in crate::game) projectile_moves_forward: bool,
+    pub(in crate::game) sounds: Vec<SoundDetailCase>,
+    pub(in crate::game) level_events: Vec<LevelEventCase>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct IceBallFrostbiteKillCase {
+    pub(in crate::game) target_alive: bool,
+    pub(in crate::game) target_health: f32,
+    pub(in crate::game) projectile_removed: bool,
+    pub(in crate::game) advancement_done: bool,
+    pub(in crate::game) projectile_entity_events: Vec<i8>,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct SoundDetailCase {
+    pub(in crate::game) event: String,
+    pub(in crate::game) source: String,
+    pub(in crate::game) volume_bits: String,
+    pub(in crate::game) pitch_bits: String,
+}
+
+#[derive(Deserialize)]
+pub(in crate::game) struct LevelEventCase {
+    pub(in crate::game) r#type: i32,
+    pub(in crate::game) data: i32,
 }
 
 #[derive(Deserialize)]
@@ -418,6 +475,80 @@ pub(crate) fn step_recording(
     (events, sounds)
 }
 
+pub(crate) fn step_recording_with_entity_events(
+    game: &mut sunrise_gameplay::game::ServerGame<'_>,
+    lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+) -> (
+    Vec<(&'static str, [f64; 3], Option<Who>)>,
+    BTreeMap<String, usize>,
+    Vec<(i32, i8)>,
+) {
+    use sunrise_gameplay_common::game::side_ops::events::TEST_POSTED_EVENTS;
+
+    game.start_audio_capture();
+    TEST_POSTED_EVENTS.with(|e| *e.borrow_mut() = Some(Vec::new()));
+    game.tick_server(lp, false).unwrap();
+    let events = TEST_POSTED_EVENTS.with(|e| e.borrow_mut().take().unwrap_or_default());
+    let entity_events = std::mem::take(&mut lp.lv.lan_queues.entity_events);
+    let mut sounds = BTreeMap::new();
+    for sound in std::mem::take(&mut game.server.pending_sounds) {
+        *sounds.entry(sound.event).or_insert(0) += 1;
+    }
+    game.stop_audio_capture();
+    (events, sounds, entity_events)
+}
+
+fn sound_details_match(
+    got: &[sunrise_game_data::sound_source::ServerSound],
+    expected: &[SoundDetailCase],
+) -> Result<(), String> {
+    if got.len() != expected.len() {
+        return Err(format!(
+            "sounds expected {} entries got {}",
+            expected.len(),
+            got.len()
+        ));
+    }
+    for (index, (sound, expected)) in got.iter().zip(expected).enumerate() {
+        let source = sunrise_game_data::sound_source::SOUND_SOURCES
+            .get(sound.source)
+            .copied()
+            .unwrap_or("invalid");
+        let actual = (
+            sound.event.as_str(),
+            source,
+            fbits(sound.volume),
+            fbits(sound.pitch),
+        );
+        let wanted = (
+            expected.event.as_str(),
+            expected.source.as_str(),
+            expected.volume_bits.as_str(),
+            expected.pitch_bits.as_str(),
+        );
+        if actual.0 != wanted.0
+            || actual.1 != wanted.1
+            || actual.2 != wanted.2
+            || actual.3 != wanted.3
+        {
+            return Err(format!("sound[{index}] expected {wanted:?} got {actual:?}"));
+        }
+    }
+    Ok(())
+}
+
+fn level_events_match(got: &[(i32, i32)], expected: &[LevelEventCase]) -> Result<(), String> {
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|event| (event.r#type, event.data))
+        .collect();
+    if got == expected {
+        Ok(())
+    } else {
+        Err(format!("level events expected {expected:?} got {got:?}"))
+    }
+}
+
 pub(crate) fn land_positions_match(
     events: &[(&'static str, [f64; 3], Option<Who>)],
     expected: &[GameEventSnap],
@@ -475,6 +606,110 @@ pub(crate) fn run_witness_ice_ball_hit_matches_vanilla_26_4() {
             ));
             let target_id = newest_id(lp, &lp.common.lv.bodies.mobs);
             let cmd = format!(
+                "summon minecraft:ice_ball 1.5 65.0 4.5 {{Motion:[{}d,0.0d,0.0d],Silent:{}b}}",
+                case.speed,
+                u8::from(case.silent)
+            );
+            assert!(game.run_command(lp, &cmd), "{cmd}");
+            let projectile_id = newest_id(lp, &lp.common.lv.bodies.projectiles);
+            seed_entity_random(lp, projectile_id, witness.proj_seed);
+
+            let mut landed = false;
+            let mut events = Vec::new();
+            let mut sounds = BTreeMap::new();
+            let mut entity_events = Vec::new();
+            for _ in 0..8 {
+                let (tick_events, tick_sounds, tick_entity_events) =
+                    step_recording_with_entity_events(game, lp);
+                if live(lp, &lp.common.lv.bodies.projectiles, projectile_id).is_none() {
+                    landed = true;
+                    events = tick_events;
+                    sounds = tick_sounds;
+                    entity_events = tick_entity_events
+                        .into_iter()
+                        .filter_map(|(id, event)| (id == projectile_id as i32).then_some(event))
+                        .collect();
+                    break;
+                }
+            }
+            let target_health = live_mob(lp, target_id).map_or(0.0, |m| m.synced.health());
+            let target_velocity_bits = live(lp, &lp.common.lv.bodies.mobs, target_id)
+                .map(|(base, _)| vec_bits(base.velocity))
+                .unwrap_or_else(|| vec_bits(Vec3::ZERO));
+            if landed != case.projectile_removed {
+                failures.push(format!(
+                    "speed={}: silent={}: projectile_removed expected {} got {landed}",
+                    case.speed, case.silent, case.projectile_removed
+                ));
+            }
+            if target_health.to_bits() != case.target_health.to_bits() {
+                failures.push(format!(
+                    "speed={}: silent={}: target_health expected {} got {target_health}",
+                    case.speed, case.silent, case.target_health
+                ));
+            }
+            if target_velocity_bits != case.target_velocity_bits {
+                failures.push(format!(
+                    "speed={}: silent={}: target_velocity_bits expected {:?} got {target_velocity_bits:?}",
+                    case.speed, case.silent, case.target_velocity_bits
+                ));
+            }
+            if let Err(e) = land_positions_match(&events, &case.game_events) {
+                failures.push(format!("speed={}: silent={}: {e}", case.speed, case.silent));
+            }
+            if entity_events != case.entity_events {
+                failures.push(format!(
+                    "speed={}: silent={}: entity_events expected {:?} got {entity_events:?}",
+                    case.speed, case.silent, case.entity_events
+                ));
+            }
+            let mut got_sounds: Vec<String> = sounds
+                .into_iter()
+                .flat_map(|(sound, count)| std::iter::repeat_n(sound, count))
+                .collect();
+            let mut expected_sounds = case.sounds.clone();
+            got_sounds.sort();
+            expected_sounds.sort();
+            if got_sounds != expected_sounds {
+                failures.push(format!(
+                    "speed={}: silent={}: sounds expected {expected_sounds:?} got {got_sounds:?}",
+                    case.speed, case.silent
+                ));
+            }
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "run by tools/test_projectile_targets_parity.py with 26.4 resources"]
+fn witness_ice_ball_block_impact_matches_vanilla_26_4() {
+    run_witness_ice_ball_block_impact_matches_vanilla_26_4();
+}
+
+pub(crate) fn run_witness_ice_ball_block_impact_matches_vanilla_26_4() {
+    let witness = load_witness();
+    assert!(
+        witness.game_version.starts_with("26.4"),
+        "{}",
+        witness.game_version
+    );
+    let mut resources = None;
+    let mut fixture = setup_game(&mut resources);
+    let game = fixture.game_mut();
+    let mut failures = Vec::new();
+
+    game.with_turn(|game, lp| {
+        for case in &witness.ice_ball_block {
+            clear_arena(game, lp, 0);
+            lp.common
+                .lv
+                .world
+                .random
+                .get_mut()
+                .set_seed(witness.level_seed);
+            assert!(game.run_command(lp, "setblock 4 65 4 minecraft:stone"));
+            let cmd = format!(
                 "summon minecraft:ice_ball 1.5 65.0 4.5 {{Motion:[1.5d,0.0d,0.0d],Silent:{}b}}",
                 u8::from(case.silent)
             );
@@ -485,30 +720,35 @@ pub(crate) fn run_witness_ice_ball_hit_matches_vanilla_26_4() {
             let mut landed = false;
             let mut events = Vec::new();
             let mut sounds = BTreeMap::new();
+            let mut entity_events = Vec::new();
             for _ in 0..8 {
-                let (tick_events, tick_sounds) = step_recording(game, lp);
+                let (tick_events, tick_sounds, tick_entity_events) =
+                    step_recording_with_entity_events(game, lp);
                 if live(lp, &lp.common.lv.bodies.projectiles, projectile_id).is_none() {
                     landed = true;
                     events = tick_events;
                     sounds = tick_sounds;
+                    entity_events = tick_entity_events
+                        .into_iter()
+                        .filter_map(|(id, event)| (id == projectile_id as i32).then_some(event))
+                        .collect();
                     break;
                 }
             }
-            let target_health = live_mob(lp, target_id).map_or(0.0, |m| m.synced.health());
             if landed != case.projectile_removed {
                 failures.push(format!(
                     "silent={}: projectile_removed expected {} got {landed}",
                     case.silent, case.projectile_removed
                 ));
             }
-            if target_health.to_bits() != case.target_health.to_bits() {
-                failures.push(format!(
-                    "silent={}: target_health expected {} got {target_health}",
-                    case.silent, case.target_health
-                ));
-            }
             if let Err(e) = land_positions_match(&events, &case.game_events) {
                 failures.push(format!("silent={}: {e}", case.silent));
+            }
+            if entity_events != case.entity_events {
+                failures.push(format!(
+                    "silent={}: entity_events expected {:?} got {entity_events:?}",
+                    case.silent, case.entity_events
+                ));
             }
             let mut got_sounds: Vec<String> = sounds
                 .into_iter()
@@ -521,6 +761,278 @@ pub(crate) fn run_witness_ice_ball_hit_matches_vanilla_26_4() {
                 failures.push(format!(
                     "silent={}: sounds expected {expected_sounds:?} got {got_sounds:?}",
                     case.silent
+                ));
+            }
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "run by tools/test_projectile_targets_parity.py with 26.4 resources"]
+fn witness_ice_ball_player_use_matches_vanilla_26_4() {
+    run_witness_ice_ball_player_use_matches_vanilla_26_4();
+}
+
+pub(crate) fn run_witness_ice_ball_player_use_matches_vanilla_26_4() {
+    let witness = load_witness();
+    assert!(
+        witness.game_version.starts_with("26.4"),
+        "{}",
+        witness.game_version
+    );
+    let mut resources = None;
+    let mut fixture = setup_game(&mut resources);
+    let game = fixture.game_mut();
+    let mut failures = Vec::new();
+
+    game.with_turn(|game, lp| {
+        for case in &witness.ice_ball_player_use {
+            clear_arena(game, lp, 0);
+            lp.common
+                .lv
+                .world
+                .random
+                .get_mut()
+                .set_seed(witness.level_seed);
+            lp.common.pl.yaw = -90.0;
+            lp.common.pl.pitch = 0.0;
+            if let Some(player) = lp.common.pl.player.as_mut() {
+                player.position = Vec3::new(0.5, 64.0, 4.5);
+                player.velocity = Vec3::ZERO;
+            }
+            lp.common.pl.inventory[lp.common.pl.selected] = Some(
+                sunrise_items::items::ItemStack::new("minecraft:ice_ball", 2),
+            );
+            lp.lv.lan_events.clear();
+            lp.lv.lan_queues.entity_events.clear();
+            game.start_audio_capture();
+            let use_succeeded = game.use_item_as_player(lp).is_ok_and(|hand| hand.is_some());
+            let sounds = std::mem::take(&mut game.server.pending_sounds);
+            game.stop_audio_capture();
+            let held_count = lp.common.pl.inventory[lp.common.pl.selected]
+                .as_ref()
+                .map_or(0, |stack| stack.count);
+            let projectile_id = newest_id(lp, &lp.common.lv.bodies.projectiles);
+            let projectile = live(lp, &lp.common.lv.bodies.projectiles, projectile_id)
+                .expect("player use should add an Ice Ball");
+            let position_bits = vec_bits(projectile.0.position());
+            let projectile_moves_forward = projectile.0.velocity.x > 0.0;
+            if !use_succeeded {
+                failures.push("player item use did not succeed".to_owned());
+            }
+            if case.use_succeeded != use_succeeded {
+                failures.push(format!(
+                    "use_succeeded expected {} got {use_succeeded}",
+                    case.use_succeeded,
+                ));
+            }
+            if held_count != case.held_count {
+                failures.push(format!(
+                    "held_count expected {} got {held_count}",
+                    case.held_count
+                ));
+            }
+            if position_bits != case.projectile_position_bits {
+                failures.push(format!(
+                    "projectile_position_bits expected {:?} got {position_bits:?}",
+                    case.projectile_position_bits
+                ));
+            }
+            if projectile_moves_forward != case.projectile_moves_forward {
+                failures.push(format!(
+                    "projectile_moves_forward expected {} got {projectile_moves_forward}",
+                    case.projectile_moves_forward
+                ));
+            }
+            if let Err(e) = sound_details_match(&sounds, &case.sounds) {
+                failures.push(e);
+            }
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "run by tools/test_projectile_targets_parity.py with 26.4 resources"]
+fn witness_ice_ball_dispenser_matches_vanilla_26_4() {
+    run_witness_ice_ball_dispenser_matches_vanilla_26_4();
+}
+
+pub(crate) fn run_witness_ice_ball_dispenser_matches_vanilla_26_4() {
+    let witness = load_witness();
+    assert!(
+        witness.game_version.starts_with("26.4"),
+        "{}",
+        witness.game_version
+    );
+    let mut resources = None;
+    let mut fixture = setup_game(&mut resources);
+    let game = fixture.game_mut();
+    let mut failures = Vec::new();
+
+    game.with_turn(|game, lp| {
+        for case in &witness.ice_ball_dispenser {
+            clear_arena(game, lp, 0);
+            lp.common
+                .lv
+                .world
+                .random
+                .get_mut()
+                .set_seed(witness.level_seed);
+            lp.lv.lan_events.clear();
+            lp.lv.lan_queues.entity_events.clear();
+            game.start_audio_capture();
+            let remainder = game
+                .dispense_item(
+                    lp,
+                    (1, 64, 4),
+                    sunrise_core::geometry::Direction::East,
+                    sunrise_items::items::ItemStack::new("minecraft:ice_ball", 2),
+                )
+                .expect("Ice Ball dispenser behavior should run");
+            let sounds = std::mem::take(&mut game.server.pending_sounds);
+            let level_events: Vec<(i32, i32)> = std::mem::take(&mut lp.lv.lan_events)
+                .into_iter()
+                .map(|event| (event.kind, event.data))
+                .collect();
+            game.stop_audio_capture();
+            let remaining_count = match remainder {
+                std::ops::ControlFlow::Continue(Some(stack)) => stack.count,
+                other => {
+                    failures.push(format!(
+                        "dispenser returned unexpected stack result {other:?}"
+                    ));
+                    0
+                }
+            };
+            let projectile_id = newest_id(lp, &lp.common.lv.bodies.projectiles);
+            let projectile = live(lp, &lp.common.lv.bodies.projectiles, projectile_id)
+                .expect("dispenser should add an Ice Ball");
+            let position_bits = vec_bits(projectile.0.position());
+            let projectile_moves_forward = projectile.0.velocity.x > 0.0;
+            if remaining_count != case.remaining_count {
+                failures.push(format!(
+                    "remaining_count expected {} got {remaining_count}",
+                    case.remaining_count
+                ));
+            }
+            if position_bits != case.projectile_position_bits {
+                failures.push(format!(
+                    "dispenser projectile_position_bits expected {:?} got {position_bits:?}",
+                    case.projectile_position_bits
+                ));
+            }
+            if projectile_moves_forward != case.projectile_moves_forward {
+                failures.push(format!(
+                    "dispenser projectile_moves_forward expected {} got {projectile_moves_forward}",
+                    case.projectile_moves_forward
+                ));
+            }
+            if let Err(e) = sound_details_match(&sounds, &case.sounds) {
+                failures.push(e);
+            }
+            if let Err(e) = level_events_match(&level_events, &case.level_events) {
+                failures.push(e);
+            }
+        }
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+#[ignore = "run by tools/test_projectile_targets_parity.py with 26.4 resources"]
+fn witness_ice_ball_frostbite_kill_and_advancement_match_vanilla_26_4() {
+    run_witness_ice_ball_frostbite_kill_and_advancement_match_vanilla_26_4();
+}
+
+pub(crate) fn run_witness_ice_ball_frostbite_kill_and_advancement_match_vanilla_26_4() {
+    let witness = load_witness();
+    assert!(
+        witness.game_version.starts_with("26.4"),
+        "{}",
+        witness.game_version
+    );
+    let mut resources = None;
+    let mut fixture = setup_game(&mut resources);
+    let game = fixture.game_mut();
+    let mut failures = Vec::new();
+
+    game.with_turn(|game, lp| {
+        for case in &witness.ice_ball_frostbite_kill {
+            clear_arena(game, lp, 0);
+            lp.common.lv.world.random.get_mut().set_seed(witness.level_seed);
+            lp.common.pl.yaw = -90.0;
+            lp.common.pl.pitch = 0.0;
+            let player_position = Vec3::new(0.5, 64.0, 4.5);
+            if let Some(player) = lp.common.pl.player.as_mut() {
+                player.position = player_position;
+                player.velocity = Vec3::ZERO;
+                player.yaw = -90.0;
+                player.head_yaw = -90.0;
+                player.body_yaw = -90.0;
+                player.pitch = 0.0;
+            }
+            // A teleport does not inherit motion from the fixture's previous spawn point.
+            game.common.previous_position = player_position;
+            assert!(game.run_command(
+                lp,
+                "summon minecraft:frostbite 3.5 64.0 4.5 {NoAI:1b,NoGravity:1b,Silent:1b,Health:1.0f}"
+            ));
+            let frostbite_id = newest_id(lp, &lp.common.lv.bodies.mobs);
+            lp.common.pl.inventory[lp.common.pl.selected] =
+                Some(sunrise_items::items::ItemStack::new("minecraft:ice_ball", 1));
+            assert!(game.use_item_as_player(lp).is_ok_and(|hand| hand.is_some()));
+            let projectile_id = newest_id(lp, &lp.common.lv.bodies.projectiles);
+            let mut entity_events = Vec::new();
+            let mut projectile_removed = false;
+            for _ in 0..8 {
+                let (_, _, tick_entity_events) = step_recording_with_entity_events(game, lp);
+                entity_events.extend(
+                    tick_entity_events
+                        .into_iter()
+                        .filter_map(|(id, event)| (id == projectile_id as i32).then_some(event)),
+                );
+                if live(lp, &lp.common.lv.bodies.projectiles, projectile_id).is_none() {
+                    projectile_removed = true;
+                    break;
+                }
+            }
+            let target_alive = live_mob(lp, frostbite_id).is_some_and(|mob| mob.synced.alive());
+            let target_health = live_mob(lp, frostbite_id).map_or(0.0, |mob| mob.synced.health());
+            let advancement_done = adv_done(
+                game,
+                lp,
+                "minecraft:adventure/what_goes_around_comes_around",
+            );
+            if target_alive != case.target_alive {
+                failures.push(format!(
+                    "target_alive expected {} got {target_alive}",
+                    case.target_alive
+                ));
+            }
+            if target_health.to_bits() != case.target_health.to_bits() {
+                failures.push(format!(
+                    "target_health expected {} got {target_health}",
+                    case.target_health
+                ));
+            }
+            if projectile_removed != case.projectile_removed {
+                failures.push(format!(
+                    "projectile_removed expected {} got {projectile_removed}",
+                    case.projectile_removed
+                ));
+            }
+            if advancement_done != case.advancement_done {
+                failures.push(format!(
+                    "advancement_done expected {} got {advancement_done}",
+                    case.advancement_done
+                ));
+            }
+            if entity_events != case.projectile_entity_events {
+                failures.push(format!(
+                    "projectile entity events expected {:?} got {entity_events:?}",
+                    case.projectile_entity_events
                 ));
             }
         }
