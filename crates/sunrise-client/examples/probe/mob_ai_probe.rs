@@ -1613,7 +1613,14 @@ pub fn main() -> sunrise_client::Result<()> {
             };
         }
         let mut dropped_leads = 0;
+        // The probe applies damage to its scenario player but does not run a
+        // LivingEntity effect container. Track the one player effect whose
+        // add-sound is observable in the Frostbite scenarios so a successful
+        // hit emits vanilla's withSoundOnAdded event exactly when the effect
+        // is first added, not on every refresh.
+        let mut player_freezing_ticks = 0_u32;
         for t in 1..=s.ticks {
+            player_freezing_ticks = player_freezing_ticks.saturating_sub(1);
             game_time += 1;
             if s.daycycle {
                 day_time = s.time + i64::from(t);
@@ -2208,6 +2215,21 @@ pub fn main() -> sunrise_client::Result<()> {
                         out,
                         "{t} sound minecraft:entity.player.{sound} 3f800000 3f800000"
                     );
+                }
+                if let MobEvent::AttackPlayerWithEffect {
+                    effect: "minecraft:freezing",
+                    ticks,
+                    ..
+                } = e
+                    && player_hurt(player.as_ref(), e)
+                {
+                    if player_freezing_ticks == 0 {
+                        let _ = writeln!(
+                            out,
+                            "{t} sound minecraft:event.mob_effect.freezing 3f800000 3f800000"
+                        );
+                    }
+                    player_freezing_ticks = player_freezing_ticks.max((*ticks).max(0) as u32);
                 }
             }
             for (at, h) in &hearts {

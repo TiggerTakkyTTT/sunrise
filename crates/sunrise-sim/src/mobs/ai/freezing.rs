@@ -1,9 +1,10 @@
 //! `LivingEntity.canFreeze`.
 use super::{Mob, MobWorld};
+use crate::store::base::EntityBase;
 
 /// `LivingEntity.canFreeze`: rejects burning entities, `#freeze_immune_entity_types` mobs,
 /// and entities wearing a piece in `#freeze_immune_wearables`.
-pub fn can_freeze(m: &Mob, w: &MobWorld) -> bool {
+pub fn can_freeze(m: &Mob, base: &EntityBase, w: &MobWorld) -> bool {
     // Skeleton.canFreeze: a skeleton never freezes, so powder snow builds no
     // frozen ticks on it and deals it no freeze damage. Only `Skeleton`
     // overrides it: the bogged, parched and wither skeleton extend
@@ -19,7 +20,7 @@ pub fn can_freeze(m: &Mob, w: &MobWorld) -> bool {
     }
     // Entity.canFreeze first rejects Entity.isOnFire, which ignores fire ticks
     // for entities that are fire immune.
-    if crate::motion::entity_is_on_fire(m.fire_ticks, m.fire_immune()) {
+    if crate::motion::entity_is_on_fire(base.fire_ticks, m.fire_immune()) {
         return false;
     }
     if w.entity_tag_bit(&m.kind, crate::items::EntityTypeTags::FREEZE_IMMUNE) {

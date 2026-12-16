@@ -532,6 +532,9 @@ public final class VanillaMobAiOracle {
                     method(player.connection.getClass(), "markClientLoaded").invoke(player.connection);
                 }
                 player.setGameMode(s.creative ? GameType.CREATIVE : GameType.SURVIVAL);
+                // Scenarios reuse the fake player; prevent potion effects from a prior mob-AI
+                // scenario from changing whether a later add-effect hook or sound is observable.
+                player.removeAllEffects();
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, s.hand == null ? net.minecraft.world.item.ItemStack.EMPTY
                     : new net.minecraft.world.item.ItemStack(BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(s.hand))));
                 player.snapTo(s.player[0], s.player[1], s.player[2], 0.0F, 0.0F);

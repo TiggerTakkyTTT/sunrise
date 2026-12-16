@@ -75,6 +75,18 @@ def scenarios():
         'player 6.5 -60 0.5',
         'mob minecraft:frostbite 0.5 -60 0.5 0 355 persistent hand=ice_ball*1',
     ], 'difficulty=3 time=18000')
+    # Zombie/Frostbite target goals use Turtle.BABY_ON_LAND_SELECTOR, not a baby-only check.
+    add('frostbite_targets_baby_turtle_on_land', 40, [
+        'mob minecraft:frostbite 0.5 -60 0.5 0 356 persistent',
+        'mob minecraft:turtle 4.5 -60 0.5 180 357 persistent baby',
+    ], 'time=18000')
+    add('frostbite_ignores_baby_turtle_in_water', 40, [
+        'fill 5 -60 -1 8 -60 1 minecraft:water',
+        'mob minecraft:frostbite 0.5 -60 0.5 0 358 persistent',
+        # Keep vanilla TurtleTravelGoal from adding unrelated random movement;
+        # NoAI mobs remain valid Frostbite targets in MobTargeting.
+        'mob minecraft:turtle 6.5 -60 0.5 180 359 persistent baby noai',
+    ], 'time=18000')
     # A zombie holding a spear (Mob.isWithinMeleeAttackRange): the spear's attack_range times its
     # mob_factor, 0.5 to 2.25, instead of the default reach; a player too close is out of range.
     add('zombie_spear_player', 200, ['player 6.5 -60 0.5',

@@ -10,6 +10,7 @@ fn a_melee_effect_rides_the_hit_onto_a_mob() {
         ("minecraft:cave_spider", "minecraft:poison", 140),
         ("minecraft:husk", "minecraft:hunger", 140),
         ("minecraft:wither_skeleton", "minecraft:wither", 200),
+        ("minecraft:frostbite", "minecraft:freezing", 60),
     ];
     let mut carried: Vec<(&str, Option<(u32, &'static str, i32, i32)>)> = Vec::new();
     let mut strays: Vec<(&str, bool, bool)> = Vec::new();

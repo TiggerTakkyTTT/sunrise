@@ -3042,11 +3042,14 @@ impl crate::game::ServerGame<'_> {
         self.refresh_seen_slot(lp, key, id, kept);
     }
 
-    fn mob_can_freeze(&self, m: &Mob) -> bool {
+    fn mob_can_freeze(&self, m: &Mob, base: &EntityBase) -> bool {
         if m.species() == Species::Skeleton {
             return false;
         }
         if m.species() == Species::SulfurCube && sunrise_sim::mobs::sulfur_cube::has_body(m) {
+            return false;
+        }
+        if base.fire_ticks > 0 && !m.fire_immune() {
             return false;
         }
         if world_items!(self)
@@ -3349,7 +3352,10 @@ impl mod_api::InsideEntityAccess for GameMobInsideAccess<'_, '_> {
     fn apply_effect(&mut self, effect: mod_api::InsideEffect) {
         match effect {
             mod_api::InsideEffect::Freeze => {
-                let can_freeze = self.mob().is_some_and(|m| self.game.mob_can_freeze(m));
+                let can_freeze = self
+                    .mob()
+                    .zip(self.base())
+                    .is_some_and(|(m, base)| self.game.mob_can_freeze(m, base));
                 self.with_turn(|t| {
                     t.mob.in_powder_snow = true;
                     if can_freeze {

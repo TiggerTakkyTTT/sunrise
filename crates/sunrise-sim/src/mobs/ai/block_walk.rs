@@ -459,7 +459,7 @@ impl mod_api::InsideEntityAccess for MobInsideAccess<'_, '_, '_> {
         match effect {
             mod_api::InsideEffect::Freeze => {
                 self.m.in_powder_snow = true;
-                if can_freeze(self.m, self.w) {
+                if can_freeze(self.m, self.base, self.w) {
                     self.synced.set_ticks_frozen(
                         (self.synced.ticks_frozen() + 1)
                             .min(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE),

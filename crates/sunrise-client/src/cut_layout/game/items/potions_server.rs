@@ -13,7 +13,7 @@ use sunrise_level::effects::EffectInstance;
 #[cfg(test)]
 use sunrise_level::effects::PlayerEffects;
 #[cfg(test)]
-use sunrise_sim::mobs::Mob;
+use sunrise_sim::mobs::{Mob, MobSyncedWork};
 use sunrise_sim::projectiles::Projectile;
 use sunrise_sim::projectiles::ProjectileKind;
 #[cfg(test)]
@@ -48,6 +48,25 @@ fn admit_mob(
         DEFAULT_MAX_AIR,
     );
     game.admit_new_mob(lp, base, ColdBase::new(), mob)
+}
+
+#[cfg(test)]
+fn admit_mob_with_synced(
+    game: &mut sunrise_gameplay::game::ServerGame<'_>,
+    lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+    id: u32,
+    mob: Mob,
+    at: Vec3,
+    synced: &MobSyncedWork,
+) -> EntityKey {
+    let base = EntityBase::new(
+        mod_api::EntityId::new(id).unwrap(),
+        mob.kind.type_key,
+        [0, 0, 0, id as i32],
+        at,
+        DEFAULT_MAX_AIR,
+    );
+    game.admit_new_mob_with_synced(lp, base, ColdBase::new(), mob, synced)
 }
 
 #[cfg(test)]
@@ -833,9 +852,21 @@ pub(crate) mod tests {
                             .get("minecraft:wither")
                             .unwrap()
                             .clone();
-                        let cow_key = admit_mob(game, lp, 21, Mob::new(cow, 0.0), Vec3::ZERO);
+                        let frostbite = game
+                            .res
+                            .mob_types()
+                            .get("minecraft:frostbite")
+                            .unwrap()
+                            .clone();
+                        let cow_key =
+                            admit_mob(game, lp, 21, Mob::new(cow.clone(), 0.0), Vec3::ZERO);
                         admit_mob(game, lp, 22, Mob::new(spider, 0.0), Vec3::ZERO);
                         admit_mob(game, lp, 23, Mob::new(wither, 0.0), Vec3::ZERO);
+                        admit_mob(game, lp, 24, Mob::new(frostbite, 0.0), Vec3::ZERO);
+                        let silent_mob = Mob::new(cow, 0.0);
+                        let mut silent_synced = MobSyncedWork::for_mob(&silent_mob, None);
+                        silent_synced.set_silent(true);
+                        admit_mob_with_synced(game, lp, 25, silent_mob, Vec3::ZERO, &silent_synced);
 
                         sunrise_gameplay_common::game::test_fixtures::fixture_resident_column(
                             &mut lp.common.lv.world,
@@ -843,6 +874,50 @@ pub(crate) mod tests {
                         );
                         let player_source = game.entity(lp, 20);
                         let cow_source = game.entity(lp, 21);
+
+                        game.start_audio_capture();
+                        assert!(game.add_mob_effect(
+                            lp,
+                            21,
+                            EffectInstance::new("freezing", 60, 0),
+                            cow_source,
+                        ));
+                        let played: Vec<(String, [f64; 3], usize)> =
+                            std::mem::take(&mut game.server.pending_sounds)
+                                .into_iter()
+                                .map(|sound| (sound.event, sound.position, sound.source))
+                                .collect();
+                        assert_eq!(
+                            played,
+                            [(
+                                "minecraft:event.mob_effect.freezing".to_owned(),
+                                [0.0; 3],
+                                mod_api::SoundSource::Neutral.index(),
+                            )]
+                        );
+
+                        assert!(game.add_mob_effect(
+                            lp,
+                            24,
+                            EffectInstance::new("freezing", 60, 0),
+                            cow_source,
+                        ));
+                        let played = std::mem::take(&mut game.server.pending_sounds);
+                        assert_eq!(played.len(), 1);
+                        assert_eq!(played[0].event, "minecraft:event.mob_effect.freezing");
+                        assert_eq!(played[0].source, mod_api::SoundSource::Hostile.index());
+
+                        assert!(game.add_mob_effect(
+                            lp,
+                            25,
+                            EffectInstance::new("freezing", 60, 0),
+                            cow_source,
+                        ));
+                        assert!(
+                            game.server.pending_sounds.is_empty(),
+                            "LivingEntity.onEffectAdded suppresses its sound while silent"
+                        );
+                        log.lock().unwrap().clear();
 
                         // 1. Vanilla effect on player: first add and unchanged reapplication both fire
                         //    the global bus event pre-mutation, with source and old/new snapshots.
@@ -979,7 +1054,8 @@ pub(crate) mod sound_on_added_tests {
 
     /// `LivingEntity.addEffect` → `MobEffect.onEffectAdded`: Bad Omen, Trial
     /// Omen and Raid Omen sound once when they are new on the player, at its
-    /// feet; a renewal and any other effect are silent (#11373).
+    /// feet; freezing also uses its vanilla added sound, while a renewal and
+    /// unrelated effects are silent (#11373).
     #[test]
     #[ignore = "daily"]
     fn a_new_omen_sounds_once_at_the_feet() {
@@ -996,24 +1072,42 @@ pub(crate) mod sound_on_added_tests {
                 for (id, amplifier) in [
                     ("bad_omen", 0),
                     ("bad_omen", 1),
+                    ("freezing", 0),
                     ("speed", 0),
                     ("trial_omen", 0),
                     ("raid_omen", 0),
                 ] {
                     game.add_player_effect(lp, EffectInstance::new(id, 2400, amplifier));
                 }
-                let played: Vec<(String, [f64; 3])> =
+                let played: Vec<(String, [f64; 3], usize)> =
                     std::mem::take(&mut game.server.pending_sounds)
                         .into_iter()
-                        .map(|s| (s.event, s.position))
+                        .map(|s| (s.event, s.position, s.source))
                         .collect();
                 let feet = [10.5, 64.0, -3.25];
                 assert_eq!(
                     played,
                     [
-                        ("minecraft:event.mob_effect.bad_omen".to_owned(), feet),
-                        ("minecraft:event.mob_effect.trial_omen".to_owned(), feet),
-                        ("minecraft:event.mob_effect.raid_omen".to_owned(), feet),
+                        (
+                            "minecraft:event.mob_effect.bad_omen".to_owned(),
+                            feet,
+                            mod_api::SoundSource::Players.index(),
+                        ),
+                        (
+                            "minecraft:event.mob_effect.freezing".to_owned(),
+                            feet,
+                            mod_api::SoundSource::Players.index(),
+                        ),
+                        (
+                            "minecraft:event.mob_effect.trial_omen".to_owned(),
+                            feet,
+                            mod_api::SoundSource::Players.index(),
+                        ),
+                        (
+                            "minecraft:event.mob_effect.raid_omen".to_owned(),
+                            feet,
+                            mod_api::SoundSource::Players.index(),
+                        ),
                     ]
                 );
             });

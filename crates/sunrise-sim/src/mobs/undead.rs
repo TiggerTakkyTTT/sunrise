@@ -44,12 +44,17 @@ pub fn register(m: &mut Mob) {
     use Species as S;
     match m.species() {
         S::Frostbite => {
-            // `Zombie.registerGoals`' inherited goals, followed by Frostbite's
-            // ranged/melee/stroll goals. It does not call Zombie's behavior goals.
+            // `Zombie.registerGoals` inserts these before the virtual call to
+            // Frostbite.addBehaviourGoals. Their order matters: canUse draws
+            // random numbers even when a later, higher-priority goal replaces
+            // the look goal during this same selector tick.
             let g = &mut m.ai.goals;
-            // `Zombie.setCanBreakDoors` adds this goal after spawn finalization;
-            // the registered Rust goal stays dormant until that flag is set.
-            g.add(1, BreakDoor::zombie());
+            g.add(4, AttackTurtleEgg::default());
+            g.add(8, LookAtPlayer::new(8.0));
+            g.add(8, RandomLookAround::default());
+
+            // `Frostbite.addBehaviourGoals`: it replaces Zombie's behaviour
+            // goals but retains the base goals above.
             g.add(
                 1,
                 FrostbiteRangedAttack(
@@ -63,9 +68,11 @@ pub fn register(m: &mut Mob) {
                 FrostbiteMeleeAttack(MeleeAttack::new(1.0, false).interval(30).zombie()),
             );
             g.add(3, Stroll::new(1.0));
-            g.add(4, AttackTurtleEgg::default());
-            g.add(8, LookAtPlayer::new(8.0));
-            g.add(8, RandomLookAround::default());
+
+            // `Zombie.setCanBreakDoors` adds this after spawn finalization.
+            // Keep the dormant goal at the tail so it has the same tie order
+            // when finalization enables door breaking.
+            g.add(1, BreakDoor::zombie());
 
             let t = &mut m.ai.targets;
             let mut hurt = HurtByTarget::new().alert();
@@ -79,11 +86,8 @@ pub fn register(m: &mut Mob) {
             t.add(3, NearestTarget::species(&[S::IronGolem], true));
             t.add(
                 5,
-                NearestTarget::new(
-                    super::goals::Prey::Filter(|s| s.species == Species::Turtle && s.baby),
-                    true,
-                )
-                .interval(10),
+                NearestTarget::new(super::goals::Prey::Filter(baby_turtle_on_land), true)
+                    .interval(10),
             );
         }
         S::Zombie | S::Husk | S::ZombieVillager => {
@@ -112,11 +116,8 @@ pub fn register(m: &mut Mob) {
             t.add(3, NearestTarget::species(&[S::IronGolem], true));
             t.add(
                 5,
-                NearestTarget::new(
-                    super::goals::Prey::Filter(|s| s.species == Species::Turtle && s.baby),
-                    true,
-                )
-                .interval(10),
+                NearestTarget::new(super::goals::Prey::Filter(baby_turtle_on_land), true)
+                    .interval(10),
             );
         }
         S::ZombifiedPiglin => {
@@ -177,11 +178,8 @@ pub fn register(m: &mut Mob) {
             t.add(3, NearestTarget::species(&[S::Axolotl], true));
             t.add(
                 5,
-                NearestTarget::new(
-                    super::goals::Prey::Filter(|s| s.species == Species::Turtle && s.baby),
-                    true,
-                )
-                .interval(10),
+                NearestTarget::new(super::goals::Prey::Filter(baby_turtle_on_land), true)
+                    .interval(10),
             );
             // DrownedMoveControl, AmphibiousPathNavigation, no water malus.
             m.ai.mov.kind = super::control::MoveKind::Custom;
@@ -217,11 +215,8 @@ pub fn register(m: &mut Mob) {
             t.add(3, NearestTarget::species(&[S::IronGolem], true));
             t.add(
                 3,
-                NearestTarget::new(
-                    super::goals::Prey::Filter(frostbite_baby_turtle_on_land),
-                    true,
-                )
-                .interval(10),
+                NearestTarget::new(super::goals::Prey::Filter(baby_turtle_on_land), true)
+                    .interval(10),
             );
             // The AbstractSkeleton constructor's reassessWeaponGoal, after
             // registerGoals; the weapon itself comes with finalizeSpawn.
@@ -361,12 +356,12 @@ fn frostbite_attack_intervals(difficulty: u8) -> (i32, i32) {
         _ => (20, 40),
     }
 }
-/// `Turtle.BABY_ON_LAND_SELECTOR`: baby turtles are targets only out of water.
-fn frostbite_baby_turtle_on_land(s: &super::Seen) -> bool {
+/// `Turtle.BABY_ON_LAND_SELECTOR`, shared by zombie, drowned, Frostbite and skeleton targets.
+fn baby_turtle_on_land(s: &super::Seen) -> bool {
     s.species == Species::Turtle && s.baby && !s.in_water
 }
 #[cfg(test)]
-mod frostbite_target_tests {
+mod undead_target_tests {
     use super::*;
     use std::sync::Arc;
 
@@ -377,7 +372,10 @@ mod frostbite_target_tests {
         let mut turtle =
             crate::mobs::TestMob::new(1, Arc::new(kind), Vec3::new(0.5, 64.0, 0.5), 0.0);
         turtle.mob.extra.age = if baby { -24_000 } else { 0 };
-        turtle.mob.fluids.in_water = in_water;
+        turtle
+            .base
+            .flags
+            .set(crate::store::base::BaseFlags::IN_WATER, in_water);
         turtle.seen(
             &crate::mobs::EmptyRides,
             None,
@@ -386,10 +384,10 @@ mod frostbite_target_tests {
     }
 
     #[test]
-    fn frostbite_targets_baby_turtles_only_outside_water() {
-        assert!(frostbite_baby_turtle_on_land(&turtle(true, false)));
-        assert!(!frostbite_baby_turtle_on_land(&turtle(false, false)));
-        assert!(!frostbite_baby_turtle_on_land(&turtle(true, true)));
+    fn undead_baby_turtle_target_matches_vanilla_land_selector() {
+        assert!(baby_turtle_on_land(&turtle(true, false)));
+        assert!(!baby_turtle_on_land(&turtle(false, false)));
+        assert!(!baby_turtle_on_land(&turtle(true, true)));
     }
 
     #[test]
@@ -400,6 +398,18 @@ mod frostbite_target_tests {
         let mob = Mob::new(Arc::new(kind), 0.0);
 
         assert!(mob.ai.goals.has("BreakDoor"));
+        assert_eq!(
+            mob.ai.goals.entries().collect::<Vec<_>>(),
+            [
+                (4, "AttackTurtleEgg", false),
+                (8, "LookAtPlayer", false),
+                (8, "RandomLookAround", false),
+                (1, "RangedZombieRangedAttackGoal", false),
+                (2, "RangedZombieMeleeAttackGoal", false),
+                (3, "RandomStroll", false),
+                (1, "BreakDoor", false),
+            ]
+        );
     }
 }
 /// `Frostbite.shouldDoRangedAttack`: choose the Ice Ball goal by held weapon,
@@ -471,7 +481,7 @@ fn frostbite_throw(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
         ranged_attack_uncertainty(cx.w.difficulty.id),
     );
     cx.events.push(MobEvent::Projectile {
-        projectile,
+        projectile: Box::new(projectile),
         velocity,
         random,
     });
@@ -496,7 +506,7 @@ impl Goal for FrostbiteRangedAttack {
         self.0.flags()
     }
     fn name(&self) -> &'static str {
-        "FrostbiteRangedAttackGoal"
+        "RangedZombieRangedAttackGoal"
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.0.can_use(m, cx) && frostbite_should_do_ranged(m, cx)
@@ -530,7 +540,7 @@ impl Goal for FrostbiteMeleeAttack {
         self.0.flags()
     }
     fn name(&self) -> &'static str {
-        "FrostbiteMeleeAttackGoal"
+        "RangedZombieMeleeAttackGoal"
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         self.0.can_use(m, cx) && !frostbite_should_do_ranged(m, cx)
@@ -1061,7 +1071,8 @@ pub fn custom_server_ai_step(m: &mut Mob, cx: &mut Cx) {
         Species::Zombie | Species::Husk | Species::Drowned
     ) && cx.synced.alive()
         && !cx.synced.no_ai()
-        && !m.removed
+        && !cx.base.is_removed()
+        && cx.synced.pending_removal().is_none()
     {
         zombie_freezing(m, cx);
     }
@@ -1929,7 +1940,7 @@ mod conversion_tests {
                     events: &mut events,
                 };
                 custom_server_ai_step(&mut m.mob, &mut cx);
-                assert!(m.removed, "the {kind} is discarded");
+                assert!(m.is_removed(), "the {kind} is discarded");
                 if kind == "minecraft:frostbite" {
                     assert_level_event_sound(&events, "entity.frostbite.converted_to_zombie", 0.1);
                 }
@@ -1970,7 +1981,7 @@ mod conversion_tests {
                     events: &mut events,
                 };
                 custom_server_ai_step(&mut m.mob, &mut cx);
-                assert!(m.removed, "the frozen {kind} is discarded");
+                assert!(m.is_removed(), "the frozen {kind} is discarded");
                 let (sound, spread) = match kind {
                     "minecraft:zombie" => ("entity.zombie.converted_to_frostbite", 0.1),
                     "minecraft:husk" => ("entity.husk.converted_to_zombie", 0.2),
@@ -2206,7 +2217,7 @@ mod conversion_tests {
                         events: &mut events,
                     };
                     custom_server_ai_step(&mut m.mob, &mut cx);
-                    assert!(!m.removed, "{armor} on {kind} prevents conversion");
+                    assert!(!m.is_removed(), "{armor} on {kind} prevents conversion");
                     assert!(
                         events
                             .iter()
@@ -2247,7 +2258,7 @@ mod conversion_tests {
                     events: &mut events,
                 };
                 custom_server_ai_step(&mut m.mob, &mut cx);
-                assert!(!m.removed, "Frostbite does not convert to itself");
+                assert!(!m.is_removed(), "Frostbite does not convert to itself");
                 assert_eq!(m.extra.freezing_time, 140);
                 assert_eq!(m.extra.freezing_conversion_time, 1);
                 assert!(

@@ -447,7 +447,7 @@ pub(super) fn freeze_tick(
     if !in_snow && synced.ticks_frozen() == 0 {
         return;
     }
-    let can_freeze = can_freeze(m, w);
+    let can_freeze = can_freeze(m, base, w);
     let freezing_effect_active = m.has_effect("minecraft:freezing");
     if !can_freeze || (!in_snow && !freezing_effect_active) {
         synced.set_ticks_frozen(synced.ticks_frozen().wrapping_sub(2).max(0));

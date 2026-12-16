@@ -101,7 +101,14 @@ def cases():
         cmd('/summon minecraft:pig 6.5 200 6.5 {NoAI:1b,Fire:100,Tags:["freezing_burning"],active_effects:[{id:"minecraft:freezing",amplifier:0,duration:2}]}',
             expect_result=1),
         {'op': 'tick', 'n': 1},
-        cmd('/data get entity @e[tag=freezing_burning,limit=1] TicksFrozen', expect_result=0),
+        cmd('/execute unless data entity @e[tag=freezing_burning,limit=1] TicksFrozen', expect_result=1),
+    ]
+    yield 'Frostbite melee applies the freezing effect', [
+        *setup('/forceload add 0 0', '/fill 4 199 4 12 199 12 stone', '/tp @s 8.5 200 8.5', '/gamemode survival'),
+        cmd('/summon minecraft:frostbite 7.5 200 8.5 {PersistenceRequired:1b,HandItems:[{id:"minecraft:iron_sword",count:1b},{}],Tags:["frostbite_melee_effect"]}',
+            expect_result=1),
+        {'op': 'tick', 'n': 40},
+        cmd('/execute if entity @s[nbt={active_effects:[{id:"minecraft:freezing"}]}]', expect_result=1),
     ]
 
     freezing_damage = []

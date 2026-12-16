@@ -358,7 +358,13 @@ impl crate::game::ServerGame<'_> {
                 && let Some(p) = lp.common.pl.player.as_ref()
             {
                 let at = [p.position.x, p.position.y, p.position.z];
-                self.server_play_sound(sound, at, 1.0, 1.0);
+                self.server_play_sound_on(
+                    mod_api::SoundSource::Players.index(),
+                    sound,
+                    at,
+                    1.0,
+                    1.0,
+                );
             }
             if mod_api::__private::has_scoped_hook(mod_api::HookId::OnEffectAdded)
                 && let Some(key) = key
@@ -436,19 +442,32 @@ impl crate::game::ServerGame<'_> {
             );
             self.native_mob_effect_added(lp, living, old.as_ref(), &incoming, source);
         }
-        let Some((new, changed)) = self.mutate_mob_effects(lp, id, Some(name), |mob, synced| {
-            let new = !mob.has_effect(name);
-            let changed = mob.add_effect_instance(synced, name, instance);
-            (new, changed)
-        }) else {
+        let Some((new, changed, silent, sound_source)) =
+            self.mutate_mob_effects(lp, id, Some(name), |mob, synced| {
+                let new = !mob.has_effect(name);
+                let changed = mob.add_effect_instance(synced, name, instance);
+                let sound_source = if mob.kind.category == "monster" {
+                    mod_api::SoundSource::Hostile
+                } else {
+                    mod_api::SoundSource::Neutral
+                };
+                (new, changed, synced.read().silent(), sound_source)
+            })
+        else {
             return false;
         };
         if new && changed {
             if let Some(sound) = sound_on_added(name)
-                && live_mob(lp, id).is_some()
+                && !silent
                 && let Some(base) = mob_key_of(lp, id).and_then(|key| lp.common.lv.store.base(key))
             {
-                self.server_play_sound(sound, base.position().components(), 1.0, 1.0);
+                self.server_play_sound_on(
+                    sound_source.index(),
+                    sound,
+                    base.position().components(),
+                    1.0,
+                    1.0,
+                );
             }
             if mod_api::__private::has_scoped_hook(mod_api::HookId::OnEffectAdded)
                 && let Some(key) = key
@@ -2813,12 +2832,13 @@ fn mob_alive(lp: &crate::game::server_side::ServerTurn, id: u32) -> bool {
 }
 
 /// `MobEffect.withSoundOnAdded`: the sound `onEffectAdded` plays when the
-/// effect is new on an entity (`MobEffects`: the three omens).
+/// effect is new on an entity (`MobEffects`: omens and Freezing).
 pub(in crate::game) fn sound_on_added(effect: &str) -> Option<&'static str> {
     match effect.strip_prefix("minecraft:").unwrap_or(effect) {
         "bad_omen" => Some("minecraft:event.mob_effect.bad_omen"),
         "trial_omen" => Some("minecraft:event.mob_effect.trial_omen"),
         "raid_omen" => Some("minecraft:event.mob_effect.raid_omen"),
+        "freezing" => Some("minecraft:event.mob_effect.freezing"),
         _ => None,
     }
 }

@@ -59,15 +59,16 @@ fn leather_body_armor_prevents_freezing() {
             std::sync::Arc::new(types.types["minecraft:horse"].clone()),
             0.0,
         );
-        assert!(can_freeze(&horse, w));
+        let horse_base = crate::mobs::living::test_base(&horse, 1, Vec3::ZERO);
+        assert!(can_freeze(&horse, &horse_base, w));
         horse
             .extra
             .set_body(Some("minecraft:leather_horse_armor".into()));
-        assert!(!can_freeze(&horse, w));
+        assert!(!can_freeze(&horse, &horse_base, w));
         horse
             .extra
             .set_body(Some("minecraft:iron_horse_armor".into()));
-        assert!(can_freeze(&horse, w));
+        assert!(can_freeze(&horse, &horse_base, w));
     });
 }
 

@@ -639,10 +639,10 @@ impl ServerGame<'_> {
     ) -> Option<bool> {
         match self.native_living_read_target(lp, living)? {
             Target::Mob(id) => {
-                let m = live_mob(lp, id)?;
+                let read = live_mob_read(lp, id)?;
                 let mob_at = crate::game::server_side::ServerAtRef { g: self, lp };
                 let w = mob_at.mob_world_base(&[]);
-                Some(sunrise_sim::mobs::ai::can_freeze(m, &w))
+                Some(sunrise_sim::mobs::ai::can_freeze(read.mob, read.base, &w))
             }
             t => Some(self.native_player_body(lp, t)?.can_freeze()),
         }

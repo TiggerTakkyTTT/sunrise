@@ -133,9 +133,9 @@ impl GoalCx<'_, '_> {
     }
 
     pub(super) fn r_living_can_freeze(&self, living: LivingRef) -> Option<bool> {
+        let read = self.live_living_read(living)?;
         Some(sunrise_sim::mobs::ai::can_freeze(
-            self.live_living_mob(living)?,
-            self.w,
+            read.mob, read.base, self.w,
         ))
     }
 
