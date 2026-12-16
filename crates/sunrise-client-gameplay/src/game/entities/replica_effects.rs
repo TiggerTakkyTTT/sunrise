@@ -312,7 +312,7 @@ mod tests {
         }
     }
 
-    const EXPECTED_SHADOWS: [(&str, Option<(f32, f32)>); 161] = [
+    const EXPECTED_SHADOWS: [(&str, Option<(f32, f32)>); 163] = [
         ("acacia_boat", Some((0.8, 1.0))),
         ("acacia_chest_boat", Some((0.8, 1.0))),
         ("allay", Some((0.4, 1.0))),
@@ -370,6 +370,7 @@ mod tests {
         ("firework_rocket", None),
         ("fox", Some((0.4, 1.0))),
         ("frog", Some((0.3, 1.0))),
+        ("frostbite", Some((0.5, 1.0))),
         ("furnace_minecart", Some((0.7, 1.0))),
         ("ghast", Some((1.5, 1.0))),
         ("happy_ghast", Some((2.0, 1.0))),
@@ -382,6 +383,7 @@ mod tests {
         ("hopper_minecart", Some((0.7, 1.0))),
         ("horse", Some((0.75, 1.0))),
         ("husk", Some((0.5, 1.0))),
+        ("ice_ball", None),
         ("illusioner", Some((0.5, 1.0))),
         ("interaction", None),
         ("iron_golem", Some((0.7, 1.0))),
@@ -477,7 +479,7 @@ mod tests {
     ];
 
     #[test]
-    fn all_161_effects_match_renderer() {
+    fn all_163_vanilla_entities_match_renderer() {
         assert_eq!(KINDS.len(), EXPECTED_SHADOWS.len());
         for spec in &KINDS {
             let path = spec.id.strip_prefix("minecraft:").unwrap();
