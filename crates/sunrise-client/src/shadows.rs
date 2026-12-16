@@ -55,6 +55,7 @@ pub fn renderer_shadow(kind: EntityTypeKey) -> Option<(f32, f32)> {
         | t::DROWNED
         | t::ENDERMAN
         | t::EVOKER
+        | t::FROSTBITE
         | t::GUARDIAN
         | t::HUSK
         | t::ILLUSIONER
@@ -517,6 +518,7 @@ mod tests {
     #[test]
     fn vanilla_radii() {
         assert_eq!(renderer_shadow(t::ZOMBIE), Some((0.5, 1.0)));
+        assert_eq!(renderer_shadow(t::FROSTBITE), Some((0.5, 1.0)));
         assert_eq!(renderer_shadow(t::ITEM), Some((0.15, 0.75)));
         assert_eq!(renderer_shadow(t::EXPERIENCE_ORB), Some((0.15, 0.75)));
         assert_eq!(renderer_shadow(t::SPIDER), Some((0.8, 1.0)));
