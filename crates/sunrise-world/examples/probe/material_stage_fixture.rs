@@ -321,7 +321,6 @@ where
     let extensions = MaterialExtensions::new(
         root.clone(),
         ExtensionBlocks {
-            default: BlockStateId(f["default"].as_u64().unwrap() as u32),
             water: data.registry.default_state("minecraft:water").unwrap(),
             packed_ice: data.registry.default_state("minecraft:packed_ice").unwrap(),
             snow: data.registry.default_state("minecraft:snow_block").unwrap(),
@@ -392,7 +391,7 @@ where
             router.get(RouterField::FinalDensity).as_ref(),
             &mut context,
             aquifer.as_mut(),
-            BlockStateId(f["default"].as_u64().unwrap() as u32),
+            Some(BlockStateId(f["default"].as_u64().unwrap() as u32)),
         )?;
         writeln!(out, "terrain {}", aquifer.should_schedule_fluid_update())?;
         dump(&mut chunk, height, out)?;
@@ -401,6 +400,7 @@ where
         let inputs = SurfaceInputs::<R, _> {
             generation: WorldGenerationContext::new(min, height, n(&f["sea"])),
             noise_volume: volume,
+            noise_density: None,
             root: root.clone(),
             surface: &mut surface,
             preliminary_surface: preliminary.clone(),

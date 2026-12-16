@@ -71,17 +71,9 @@ impl GeneratorData {
         let heights = heights(settings_json, level)?;
         let codec = crate::registry::BlockStateJsonCodec::new(registry, data.integers.clone())
             .map_err(|e| resource(e.to_string()))?;
-        let settings = Settings {
-            noise_min_y: heights.min_y,
-            noise_height: heights.height,
-            level_min_y: heights.level_min_y,
-            level_height: heights.level_height,
-            sea_level: heights.sea_level,
-            default_block: state(&codec, &settings_json["default_block"])?,
-            default_fluid: state(&codec, &settings_json["default_fluid"])?,
-            legacy: required_bool(settings_json, "legacy_random_source")?,
-            disable_mob_generation: required_bool(settings_json, "disable_mob_generation")?,
-        };
+        let default_fluid = state(&codec, &settings_json["default_fluid"])?;
+        let legacy = required_bool(settings_json, "legacy_random_source")?;
+        let disable_mob_generation = required_bool(settings_json, "disable_mob_generation")?;
         let mut densities = DensityRegistry::from_json(&data.noises, &data.densities)?;
         let router =
             NoiseRouter::from_json(&settings_json["noise_router"].to_string(), &mut densities)?;
@@ -118,7 +110,7 @@ impl GeneratorData {
             &codec,
             densities,
             seed,
-            settings.legacy,
+            legacy,
         )?;
         let router = library.compile_router(router)?;
         let debug_density = debug_functions
@@ -133,6 +125,15 @@ impl GeneratorData {
             .as_str()
             .ok_or_else(|| resource("material_rule"))?;
         let rule = library.rule(rule_name)?;
+        let settings = Settings {
+            noise_min_y: heights.min_y,
+            noise_height: heights.height,
+            level_min_y: heights.level_min_y,
+            level_height: heights.level_height,
+            sea_level: heights.sea_level,
+            default_fluid,
+            disable_mob_generation,
+        };
         let spawn_target = match settings_json.get("spawn_target") {
             Some(Value::Array(points)) => points
                 .iter()

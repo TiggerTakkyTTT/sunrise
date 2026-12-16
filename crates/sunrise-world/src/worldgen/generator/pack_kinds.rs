@@ -135,6 +135,42 @@ fn a_packs_material_rule_names_the_surface_block() {
 
 #[test]
 #[ignore = "daily"]
+fn noise_settings_ignore_removed_default_block_and_allow_conditional_material_rules() {
+    let settings = entry("settings", "minecraft:overworld");
+    let mut explicit = settings.clone();
+    explicit["default_block"] = json!("minecraft:obsidian");
+    let data = with_pack(&[(
+        "data/minecraft/worldgen/material_rule/overworld.json",
+        json!({
+            "type": "minecraft:condition",
+            "if_true": {
+                "type": "minecraft:y_above",
+                "add_stone_depth": false,
+                "anchor": {"absolute": 2000},
+                "surface_depth_multiplier": 0,
+            },
+            "then_run": {"type": "minecraft:block", "result_state": "minecraft:stone"}
+        })
+        .to_string(),
+    )]);
+    let explicit_decoded = data
+        .decode_noise_settings(&explicit, 1234, None)
+        .expect("unknown legacy field is ignored and the conditional rule is valid");
+    let ordinary_decoded = data
+        .decode_noise_settings(&settings, 1234, None)
+        .expect("a material rule does not need an unconditional fallback");
+    assert_eq!(
+        explicit_decoded.settings.default_fluid, ordinary_decoded.settings.default_fluid,
+        "the removed field does not affect the decoded settings"
+    );
+    assert!(
+        surface(data).iter().all(Option::is_none),
+        "solid density whose material rule returns no block remains air"
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_packs_material_condition_decides_where_the_surface_rule_applies() {
     // `on_floor` that no height satisfies: the surface rule never runs.
     let data = with_pack(&[(

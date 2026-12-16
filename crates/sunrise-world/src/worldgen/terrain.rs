@@ -819,7 +819,7 @@ pub fn fill_noise<B: TerrainBlockStates>(
     final_density: &dyn DensitySampler,
     context: &mut SamplerContext,
     aquifer: &mut (impl TerrainAquifer + ?Sized),
-    default_block: BlockStateId,
+    solid_block: Option<BlockStateId>,
 ) -> Result<(), TerrainError> {
     fill_noise_with_scratch(
         chunk,
@@ -827,7 +827,7 @@ pub fn fill_noise<B: TerrainBlockStates>(
         final_density,
         context,
         aquifer,
-        default_block,
+        solid_block,
         &mut Vec::new(),
     )
 }
@@ -839,7 +839,7 @@ pub fn fill_noise_with_scratch<B: TerrainBlockStates>(
     final_density: &dyn DensitySampler,
     context: &mut SamplerContext,
     aquifer: &mut (impl TerrainAquifer + ?Sized),
-    default_block: BlockStateId,
+    solid_block: Option<BlockStateId>,
     scratch: &mut Vec<f32>,
 ) -> Result<(), TerrainError> {
     // Zeroed: a sampler need not write every value of its buffer.
@@ -851,7 +851,7 @@ pub fn fill_noise_with_scratch<B: TerrainBlockStates>(
         final_density,
         context,
         aquifer,
-        default_block,
+        solid_block,
         scratch,
         true,
     )
@@ -943,7 +943,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
     final_density: &dyn DensitySampler,
     context: &mut SamplerContext,
     aquifer: &mut (impl TerrainAquifer + ?Sized),
-    default_block: BlockStateId,
+    solid_block: Option<BlockStateId>,
     density: &mut [f32],
     whole_sections: bool,
 ) -> Result<(), TerrainError> {
@@ -956,7 +956,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
         || bz != chunk.position.z.wrapping_shl(4)
         || by < chunk.min_y()
         || i64::from(by) + sy as i64 > i64::from(chunk.min_y()) + i64::from(chunk.height())
-        || chunk.blocks.registry.state(default_block).is_none()
+        || solid_block.is_some_and(|state| chunk.blocks.registry.state(state).is_none())
     {
         return Err(TerrainError::InvalidVolume);
     }
@@ -966,20 +966,18 @@ fn fill_noise_inner<B: TerrainBlockStates>(
         final_density.sample_volume(context, density, volume)?;
     }
     let air_above = aquifer.air_above_y();
-    // A non-air, non-fluid default block may be written as a run without asking
-    // the aquifer or touching the heightmap below the run's top.
-    let solid_runs = default_block != chunk.blocks.air
-        && !chunk
-            .blocks
-            .properties
-            .heightmap_state(default_block)
-            .has_fluid();
+    // Vanilla 26.4 keeps positive density as an internal SOLID marker until
+    // material_rule evaluates it. Callers with no material state leave those
+    // cells in air; explicit solid states remain useful to isolated fill probes.
+    let solid_runs = solid_block.is_some_and(|state| {
+        state != chunk.blocks.air && !chunk.blocks.properties.heightmap_state(state).has_fluid()
+    });
     const MAPS: [HeightmapType; 2] = [HeightmapType::OceanFloorWg, HeightmapType::WorldSurfaceWg];
     // Heightmap updates for an opaque default block read no blocks, so the walk never sees these sections unwritten.
-    let default_opaque = {
-        let properties = chunk.blocks.properties.heightmap_state(default_block);
+    let default_opaque = solid_block.is_some_and(|state| {
+        let properties = chunk.blocks.properties.heightmap_state(state);
         MAPS.iter().all(|kind| kind.is_opaque(properties))
-    };
+    });
     let solid_sections = if whole_sections && solid_runs && default_opaque {
         whole_solid_sections(chunk, density, by, sy)
     } else {
@@ -1016,9 +1014,10 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                 y -= 1;
                 let world_y = by.wrapping_add(y as i32);
                 let value = col_density[y];
-                // A positive-density run is entirely the default block. Write it
-                // through the section once instead of per block; the heightmap
-                // only changes at the run's top.
+                // Low-level probes with an explicit solid material can write a
+                // positive-density run at once. The 26.4 generator passes no
+                // material here: its SOLID marker is materialized by the later
+                // material-rule stage.
                 if solid_runs && value > 0.0 {
                     let mut run = 1usize;
                     while run <= y && col_density[y - run] > 0.0 {
@@ -1030,7 +1029,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                         world_y,
                         z as i32,
                         run as i32,
-                        default_block,
+                        solid_block.expect("solid runs require a material state"),
                         &solid_sections,
                     ) {
                         stopped = stop(error, top.wrapping_add(1));
@@ -1040,9 +1039,13 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                         if matches!(bound, Ok(current) if world_y <= *current) {
                             continue;
                         }
-                        if let Err(error) =
-                            chunk.update_heightmap(kind, x as i32, world_y, z as i32, default_block)
-                        {
+                        if let Err(error) = chunk.update_heightmap(
+                            kind,
+                            x as i32,
+                            world_y,
+                            z as i32,
+                            solid_block.expect("solid runs require a material state"),
+                        ) {
                             stopped = stop(error, world_y.wrapping_sub(run as i32 - 1));
                             break 'walk;
                         }
@@ -1055,16 +1058,15 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                     y -= run - 1;
                     continue;
                 }
-                // The aquifer answers `None` for positive density, which the fill
-                // writes as the default block, and air above its skip/fluid level.
-                // Both are decided here so the per-block call is not made at all,
-                // with the same pending-update side effect the call had.
+                // Positive density is the 26.4 SOLID marker, not a block state.
+                // Air above the aquifer's skip/fluid level is also known without
+                // an aquifer call. Both paths clear the same pending-update flag.
                 let solid = value > 0.0;
                 if solid {
                     aquifer.note_skipped();
                 }
                 let state = if solid {
-                    default_block
+                    solid_block
                 } else if let Some(limit) = air_above.filter(|&limit| world_y > limit) {
                     // Air above the aquifer's level, and so is the run of
                     // non-positive densities below that stays above it: nothing is
@@ -1087,12 +1089,15 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                         [world_x, world_y, world_z],
                         f64::from(value),
                     ) {
-                        Ok(state) => state.unwrap_or(default_block),
+                        Ok(state) => state.or(solid_block),
                         Err(error) => {
                             stopped = stop(error.into(), world_y.wrapping_add(1));
                             break 'walk;
                         }
                     }
+                };
+                let Some(state) = state else {
+                    continue;
                 };
                 if state == chunk.blocks.air {
                     continue;
@@ -1126,17 +1131,21 @@ fn fill_noise_inner<B: TerrainBlockStates>(
         }
     }
     if let Some(stopped) = stopped {
-        write_solid_sections_before(chunk, &solid_sections, default_block, sx, &stopped)?;
+        if let Some(state) = solid_block {
+            write_solid_sections_before(chunk, &solid_sections, state, sx, &stopped)?;
+        }
         return Err(stopped.error);
     }
     // Every block of these was air, so each run counted all of them as added.
-    for (word, &bits) in solid_sections.iter().enumerate() {
-        let mut bits = bits;
-        while bits != 0 {
-            let index = word * 64 + bits.trailing_zeros() as usize;
-            bits &= bits - 1;
-            chunk.blocks.sections[index].fill_uniform(default_block)?;
-            chunk.blocks.non_air[index] = 4096;
+    if let Some(state) = solid_block {
+        for (word, &bits) in solid_sections.iter().enumerate() {
+            let mut bits = bits;
+            while bits != 0 {
+                let index = word * 64 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                chunk.blocks.sections[index].fill_uniform(state)?;
+                chunk.blocks.non_air[index] = 4096;
+            }
         }
     }
     Ok(())
@@ -1230,7 +1239,7 @@ mod tests {
             &sampler,
             &mut context,
             &mut aquifer_clean,
-            BlockStateId(2),
+            Some(BlockStateId(2)),
         )
         .unwrap();
 
@@ -1245,7 +1254,7 @@ mod tests {
             &sampler,
             &mut context,
             &mut aquifer_poisoned,
-            BlockStateId(2),
+            Some(BlockStateId(2)),
             &mut scratch,
         )
         .unwrap();
@@ -1288,7 +1297,7 @@ mod tests {
             &sampler,
             &mut context,
             &mut aquifer,
-            BlockStateId(2),
+            Some(BlockStateId(2)),
         )
         .unwrap();
 
@@ -1421,7 +1430,7 @@ mod tests {
                 &sampler,
                 &mut SamplerContext::sparse(),
                 &mut aquifer,
-                default_block,
+                Some(default_block),
                 &mut density,
                 whole_sections,
             )
@@ -1489,7 +1498,7 @@ mod tests {
                 &sampler,
                 &mut SamplerContext::sparse(),
                 &mut FailsAt { below },
-                BlockStateId(2),
+                Some(BlockStateId(2)),
                 &mut vec![0.0; volume.size()],
                 false,
             );
@@ -1504,7 +1513,7 @@ mod tests {
                 &sampler,
                 &mut SamplerContext::sparse(),
                 &mut FailsAt { below },
-                BlockStateId(2),
+                Some(BlockStateId(2)),
             );
             assert!(matches!(
                 refused,
@@ -1566,7 +1575,7 @@ mod tests {
             &Cells(layered_cells()),
             &mut SamplerContext::sparse(),
             &mut Recording::default(),
-            BlockStateId(2),
+            Some(BlockStateId(2)),
         )
         .unwrap();
         assert_eq!(chunk.clone_section_column_parts(-63), None);
@@ -1619,7 +1628,7 @@ mod tests {
                 &sampler,
                 &mut context,
                 &mut aquifer,
-                BlockStateId(2),
+                Some(BlockStateId(2)),
             )
             .unwrap();
         }

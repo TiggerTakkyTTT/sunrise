@@ -387,14 +387,21 @@ struct Settings {
     level_min_y: i32,
     level_height: i32,
     sea_level: i32,
-    default_block: BlockStateId,
     default_fluid: BlockStateId,
-    legacy: bool,
     /// `NoiseGeneratorSettings.disableMobGeneration`: whether the generator
     /// spawns the creature packs it would otherwise add to every chunk it
     /// builds (`spawnOriginalMobs`). The End's preset is the only shipped one
     /// that turns it on.
     disable_mob_generation: bool,
+}
+
+/// A density column distinguishes terrain material from blocks emitted by aquifers.
+/// Positive density is a solid marker in vanilla 26.4; the material rule decides
+/// later whether that position receives a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoiseColumnCell {
+    Solid,
+    Block(BlockStateId),
 }
 
 /// The seed-bound pipeline for one random-source kind.
@@ -488,8 +495,8 @@ type LatticeCache = Mutex<FxHashMap<(i32, i32), Arc<Vec<LatticeSamples>>>>; // L
 /// ~33 KB a chunk in To The Max; misses only resample.
 const LATTICE_CACHE_LIMIT: usize = 1024;
 
-/// `NoiseGeneratorSettings`' `default_block` and `default_fluid`: a block state
-/// in 26.3's form, the id alone or `{"id", "properties"}`.
+/// `NoiseGeneratorSettings.default_fluid`: a block state in 26.3's form, the
+/// id alone or `{"id", "properties"}`.
 fn state(
     codec: &crate::registry::BlockStateJsonCodec<'_>,
     raw: &Value,
@@ -588,7 +595,6 @@ where
         let extensions = MaterialExtensions::new(
             root.clone(),
             ExtensionBlocks {
-                default: settings.default_block,
                 water: default("minecraft:water")?,
                 packed_ice: default("minecraft:packed_ice")?,
                 snow: default("minecraft:snow_block")?,
@@ -901,47 +907,6 @@ where
         result
     }
     /// With the native End source there are no badlands/iceberg extensions.
-    /// Disabled aquifers with air as their default fluid can only add lava or
-    /// air to the default solid, so this constant rule would rewrite each solid
-    /// with the state it already has. Check their imported material flags too.
-    /// Noise filling already built the WG maps; these writes add no fluid marks.
-    fn identity_end_surface(&self, pos: ChunkPos) -> bool {
-        // A mod's terrain is not the noise's default block.
-        if self.mod_terrain.is_some()
-            || !matches!(self.source.as_ref(), ResolvedBiomeSource::End(_))
-            // At wrapped block coordinates the ordinary biome-region lookup
-            // can fail; retain that lookup and its error outside this range.
-            || ![pos.x, pos.z].into_iter().all(|c| {
-                c.checked_mul(16).is_some_and(|b| {
-                    b.checked_sub(16).is_some() && b.checked_add(31).is_some()
-                })
-            })
-            || self.aquifer.is_some()
-            || Some(self.settings.default_block)
-                != self.data.registry.default_state("minecraft:end_stone")
-            || Some(self.settings.default_fluid)
-                != self.data.registry.default_state("minecraft:air")
-            || !self.data.states.get(self.settings.default_fluid).air
-            || !self
-                .data
-                .registry
-                .default_state("minecraft:lava")
-                .is_some_and(|lava| self.data.states.get(lava).fluid)
-        {
-            return false;
-        }
-        let mut rule = &self.rule;
-        // Restrict the shortcut to shallow block references; other rules still
-        // run their normal compilation, queries and error handling.
-        for _ in 0..32 {
-            match rule {
-                MaterialRule::Reference(next) => rule = next,
-                MaterialRule::Block(state) => return *state == self.settings.default_block,
-                _ => return false,
-            }
-        }
-        false
-    }
     fn generate_with_context(
         &self,
         worker: &mut WorkerState,
@@ -1210,7 +1175,7 @@ where
                     self.router.get(RouterField::FinalDensity).as_ref(),
                     context,
                     &mut aquifer,
-                    self.settings.default_block,
+                    None,
                     &mut worker.fill_densities,
                 ),
             };
@@ -1247,7 +1212,7 @@ where
                 .and_then(|cache| cache.downcast::<CompiledSurfaceRule<R>>().ok())
                 .map(|cache| *cache);
             let stages = self.mod_terrain.as_ref().map(|terrain| terrain.stages);
-            if stages.is_none_or(|stages| stages.surface) && !self.identity_end_surface(pos) {
+            if stages.is_none_or(|stages| stages.surface) {
                 build_surface_shared(
                     &mut chunk,
                     &self.rule,
@@ -1255,6 +1220,7 @@ where
                     SurfaceInputs::<R, _> {
                         generation,
                         noise_volume: volume,
+                        noise_density: Some(&mut worker.fill_densities),
                         root: self.root.clone(),
                         surface: SurfaceQueries {
                             pipeline: self,
@@ -1417,8 +1383,12 @@ where
     fn base_height(&self, x: i32, z: i32, kind: HeightmapType) -> i32 {
         let (min, _) = self.column_range();
         let mut found = min;
-        self.noise_column(x, z, &mut |y, state| {
-            if kind.is_opaque(self.data.states.get(state)) {
+        self.noise_column(x, z, &mut |y, cell| {
+            let opaque = match cell {
+                NoiseColumnCell::Solid => true,
+                NoiseColumnCell::Block(state) => kind.is_opaque(self.data.states.get(state)),
+            };
+            if opaque {
                 found = y + 1;
                 return true;
             }
@@ -1443,10 +1413,14 @@ where
     ) -> Vec<Vec<bool>> {
         let (min, height) = self.column_range();
         let mut columns = vec![vec![false; height as usize]; count];
-        self.noise_column(x, z, &mut |y, state| {
-            let state = self.data.states.get(state);
+        self.noise_column(x, z, &mut |y, cell| {
             for (index, column) in columns.iter_mut().enumerate() {
-                column[(y - min) as usize] = kind(index).is_opaque(state);
+                column[(y - min) as usize] = match cell {
+                    NoiseColumnCell::Solid => true,
+                    NoiseColumnCell::Block(state) => {
+                        kind(index).is_opaque(self.data.states.get(state))
+                    }
+                };
             }
             false
         });
@@ -1465,16 +1439,21 @@ where
         let (min, height) = self.column_range();
         column.resize(min, height as usize);
         let registry = self.data.registry;
-        self.noise_column(x, z, &mut |y, state| {
-            let props = self.data.states.get(state);
-            let block = if props.is_air() {
-                NoiseBlock::Air
-            } else {
-                match registry.state(state).map(|s| s.name.as_str()) {
-                    Some("minecraft:water") => NoiseBlock::Water,
-                    Some("minecraft:lava") => NoiseBlock::Lava,
-                    _ if props.blocks_motion_in_heightmap() => NoiseBlock::Solid,
-                    _ => NoiseBlock::Other,
+        self.noise_column(x, z, &mut |y, cell| {
+            let block = match cell {
+                NoiseColumnCell::Solid => NoiseBlock::Solid,
+                NoiseColumnCell::Block(state) => {
+                    let props = self.data.states.get(state);
+                    if props.is_air() {
+                        NoiseBlock::Air
+                    } else {
+                        match registry.state(state).map(|s| s.name.as_str()) {
+                            Some("minecraft:water") => NoiseBlock::Water,
+                            Some("minecraft:lava") => NoiseBlock::Lava,
+                            _ if props.blocks_motion_in_heightmap() => NoiseBlock::Solid,
+                            _ => NoiseBlock::Other,
+                        }
+                    }
                 }
             };
             column.set((y - min) as usize, block);
@@ -1482,7 +1461,7 @@ where
         });
     }
     /// iterateNoiseColumn from the top down until `visit` returns true.
-    fn noise_column(&self, x: i32, z: i32, visit: &mut dyn FnMut(i32, BlockStateId) -> bool) {
+    fn noise_column(&self, x: i32, z: i32, visit: &mut dyn FnMut(i32, NoiseColumnCell) -> bool) {
         // `FlatLevelSource.getBaseHeight` and `getBaseColumn`: the layers, and air above them.
         if let Some(flat) = &self.flat {
             let air = self.data.registry.default_state("minecraft:air");
@@ -1496,7 +1475,7 @@ where
                         None => return,
                     },
                 };
-                if visit(y, state) {
+                if visit(y, NoiseColumnCell::Block(state)) {
                     return;
                 }
             }
@@ -1539,16 +1518,16 @@ where
             return;
         }
         for y in (0..height).rev() {
-            let state = aquifer
-                .compute_substance(
-                    &mut context,
-                    [x, min + y, z],
-                    f64::from(density[y as usize]),
-                )
-                .ok()
-                .flatten()
-                .unwrap_or(self.settings.default_block);
-            if visit(min + y, state) {
+            let substance = match aquifer.compute_substance(
+                &mut context,
+                [x, min + y, z],
+                f64::from(density[y as usize]),
+            ) {
+                Ok(substance) => substance,
+                Err(_) => return,
+            };
+            let cell = substance.map_or(NoiseColumnCell::Solid, NoiseColumnCell::Block);
+            if visit(min + y, cell) {
                 return;
             }
         }
@@ -2390,52 +2369,60 @@ where
         z: i32,
         mut spans: Option<&mut Vec<(i32, i32, BlockStateId)>>,
     ) -> Option<SurfaceSample> {
-        let mut top = None;
+        let mut top: Option<(i32, Option<BlockStateId>)> = None;
         let mut water = None;
         let mut below = 0;
         let mut surface_complete = false;
-        let mut visit = |y, state| {
-            let properties = self.data.states.get(state);
-            if let Some(spans) = spans.as_mut()
-                && !properties.is_air()
-            {
-                if let Some((min, _, previous)) = spans.last_mut()
-                    && *min == y + 1
-                    && *previous == state
-                {
-                    *min = y;
-                } else {
-                    spans.push((y, y + 1, state));
-                }
-            }
+        let mut visit = |y, cell| {
             if surface_complete {
                 return false;
             }
-            if properties.is_air() || properties.has_fluid() {
-                if top.is_some() {
-                    surface_complete = true;
-                    return spans.is_none();
+            match cell {
+                NoiseColumnCell::Solid => {
+                    top.get_or_insert((y + 1, None));
+                    below += 1;
                 }
-                if properties.has_fluid() {
-                    water.get_or_insert((y + 1, state));
-                } else {
-                    // Match the material traversal's water reset across air gaps.
-                    water = None;
+                NoiseColumnCell::Block(state) => {
+                    let properties = self.data.states.get(state);
+                    if let Some(spans) = spans.as_mut()
+                        && !properties.is_air()
+                    {
+                        if let Some((min, _, previous)) = spans.last_mut()
+                            && *min == y + 1
+                            && *previous == state
+                        {
+                            *min = y;
+                        } else {
+                            spans.push((y, y + 1, state));
+                        }
+                    }
+                    if properties.is_air() || properties.has_fluid() {
+                        if top.is_some() {
+                            surface_complete = true;
+                            return spans.is_none();
+                        }
+                        if properties.has_fluid() {
+                            water.get_or_insert((y + 1, state));
+                        } else {
+                            // Match the material traversal's water reset across air gaps.
+                            water = None;
+                        }
+                    } else {
+                        top.get_or_insert((y + 1, Some(state)));
+                        below += 1;
+                    }
                 }
-            } else {
-                top.get_or_insert((y + 1, state));
-                below += 1;
             }
             false
         };
         self.noise_column(x, z, &mut visit);
-        let (height, state) = top?;
+        let (height, top_state) = top?;
         // A superflat surface is its top layer, with its one biome.
         if let Some(flat) = &self.flat {
             let biome = flat.biome?;
             return Some(SurfaceSample {
                 height,
-                state,
+                state: top_state?,
                 water,
                 biome,
             });
@@ -2473,7 +2460,7 @@ where
         // shortcut: distant surfaces omit slope rules and column extensions; nearby chunks provide full terrain.
         material.update_xz(x, z, 0, 0);
         material.update_y(1, below, water.map_or(i32::MIN, |(height, _)| height), y);
-        let state = material.try_apply(rule, position).ok()?.unwrap_or(state);
+        let state = material.try_apply(rule, position).ok()??;
         if let Some(spans) = spans
             && let Some(index) = spans.iter().position(|&(min, max, _)| min <= y && y < max)
             && spans[index].2 != state
@@ -2559,9 +2546,6 @@ where
         grouped.sort_unstable();
 
         // Batch-local state (never retained across calls except the worker's compiled surface rule).
-        let default_block = self.settings.default_block;
-        let default_props = self.data.states.get(default_block);
-        let default_solid = !default_props.is_air() && !default_props.has_fluid();
         let air_props = self.data.states.get(air);
         let air_is_air = air_props.is_air() && !air_props.has_fluid();
         let aquifer_random = self.aquifer.as_ref().map(|_| self.aquifer_random.clone());
@@ -2633,7 +2617,7 @@ where
                 col_skip: i32,
                 air_above: Option<i32>,
                 stop_below: Option<i32>,
-                top: Option<(i32, BlockStateId)>,
+                top: Option<(i32, Option<BlockStateId>)>,
                 water: Option<(i32, BlockStateId)>,
                 below: i32,
                 done: bool,
@@ -2780,8 +2764,8 @@ where
                         y -= 1;
                         let world_y = band_lo + y as i32;
                         let d = f64::from(col_density[y]);
-                        if d > 0.0 && default_solid {
-                            col.top.get_or_insert((world_y + 1, default_block));
+                        if d > 0.0 {
+                            col.top.get_or_insert((world_y + 1, None));
                             col.below += 1;
                             if col.stop_below.is_some_and(|limit| col.below >= limit) {
                                 col.done = true;
@@ -2800,24 +2784,29 @@ where
                             col.water = None;
                             continue;
                         }
-                        let state = if d > 0.0 {
-                            default_block
-                        } else {
-                            match aquifer.as_mut() {
-                                Some(aq) => aq
-                                    .compute_substance_with_skip(
-                                        context,
-                                        [col.x, world_y, col.z],
-                                        d,
-                                        col.col_skip,
-                                    )
-                                    .ok()
-                                    .flatten()
-                                    .unwrap_or(default_block),
-                                None => disabled_aquifer
-                                    .compute_substance([col.x, world_y, col.z], d)
-                                    .unwrap_or(default_block),
+                        let substance = match aquifer.as_mut() {
+                            Some(aq) => aq.compute_substance_with_skip(
+                                context,
+                                [col.x, world_y, col.z],
+                                d,
+                                col.col_skip,
+                            ),
+                            None => {
+                                Ok(disabled_aquifer.compute_substance([col.x, world_y, col.z], d))
                             }
+                        };
+                        let Ok(substance) = substance else {
+                            col.done = true;
+                            break;
+                        };
+                        let Some(state) = substance else {
+                            col.top.get_or_insert((world_y + 1, None));
+                            col.below += 1;
+                            if col.stop_below.is_some_and(|limit| col.below >= limit) {
+                                col.done = true;
+                                break;
+                            }
+                            continue;
                         };
                         let props = self.data.states.get(state);
                         if props.is_air() || props.has_fluid() {
@@ -2831,7 +2820,7 @@ where
                                 col.water = None;
                             }
                         } else {
-                            col.top.get_or_insert((world_y + 1, state));
+                            col.top.get_or_insert((world_y + 1, Some(state)));
                             col.below += 1;
                             if col.stop_below.is_some_and(|limit| col.below >= limit) {
                                 col.done = true;
@@ -3006,7 +2995,7 @@ where
                     continue;
                 };
                 for col in &sweeps {
-                    let Some((top_height, top_state)) = col.top else {
+                    let Some((top_height, _)) = col.top else {
                         continue;
                     };
                     let y = top_height - 1;
@@ -3053,7 +3042,9 @@ where
                     let Ok(applied) = material.try_apply(rule, position) else {
                         continue;
                     };
-                    let state = applied.unwrap_or(top_state);
+                    let Some(state) = applied else {
+                        continue;
+                    };
                     unique_results[col.unique_idx] = Some(SurfaceSample {
                         height: top_height,
                         state,
@@ -4078,9 +4069,8 @@ mod tests {
     }
     #[test]
     #[ignore = "daily"]
-    fn end_identity_surface_matches_normal_surface_and_rejects_custom_rules() {
+    fn end_surface_rule_sequences_preserve_generated_chunks() {
         let data = prepared_data();
-        let registry = data.registry();
         let preset: Value = serde_json::from_str(&data.world_presets["minecraft:normal"]).unwrap();
         let settings: Value = serde_json::from_str(&data.settings["minecraft:end"]).unwrap();
         let mut pipeline = Pipeline::new(
@@ -4103,7 +4093,6 @@ mod tests {
         )
         .unwrap()
         .worker();
-        assert!(pipeline.identity_end_surface(ChunkPos::new(0, 0)));
         for pos in [
             ChunkPos::new(0, 0),
             ChunkPos::new(128, 128),
@@ -4116,7 +4105,6 @@ mod tests {
             let rule = pipeline.rule.clone();
             // A singleton sequence evaluates the same block rule through the full surface path.
             pipeline.rule = MaterialRule::Sequence(vec![rule.clone()]);
-            assert!(!pipeline.identity_end_surface(ChunkPos::new(0, 0)));
             let expected = pipeline
                 .generate_stage(&mut worker.state, pos, ProtoStage::Carvers)
                 .unwrap();
@@ -4153,29 +4141,6 @@ mod tests {
             assert_eq!(actual.entities, expected.entities);
             assert_eq!(actual.structures(), expected.structures());
         }
-        assert!(!pipeline.identity_end_surface(ChunkPos::new(i32::MAX, 0)));
-        let old_rule = pipeline.rule.clone();
-        pipeline.rule = MaterialRule::Block(registry.default_state("minecraft:stone").unwrap());
-        assert!(!pipeline.identity_end_surface(ChunkPos::new(0, 0)));
-        pipeline.rule = old_rule;
-        let old_fluid = pipeline.settings.default_fluid;
-        pipeline.settings.default_fluid = registry.default_state("minecraft:stone").unwrap();
-        assert!(!pipeline.identity_end_surface(ChunkPos::new(0, 0)));
-        pipeline.settings.default_fluid = old_fluid;
-        let old_source = std::mem::replace(
-            &mut pipeline.source,
-            Arc::new(ResolvedBiomeSource::Fixed(
-                super::super::biome_source::FixedBiomeSource {
-                    biome: "minecraft:the_end".into(),
-                },
-            )),
-        );
-        assert!(!pipeline.identity_end_surface(ChunkPos::new(0, 0)));
-        pipeline.source = old_source;
-        pipeline.aquifer = Some(std::array::from_fn(|_| {
-            pipeline.router.get(RouterField::Erosion).clone()
-        }));
-        assert!(!pipeline.identity_end_surface(ChunkPos::new(0, 0)));
     }
 
     #[test]
@@ -4578,6 +4543,120 @@ mod tests {
     /// The prepared worldgen data.
     fn prepared_data() -> Arc<GeneratorData> {
         prepared_with(&WorldgenOverrides::default())
+    }
+
+    fn unconditional_tail_block_in_resource_rule(
+        data: &GeneratorData,
+        rule: &Value,
+        depth: usize,
+    ) -> Option<String> {
+        if depth >= 256 {
+            return None;
+        }
+        if let Some(id) = rule.as_str() {
+            let id = if id.contains(':') {
+                id.to_owned()
+            } else {
+                format!("minecraft:{id}")
+            };
+            let json = data.rules.get(&id)?;
+            let nested = serde_json::from_str(json).ok()?;
+            return unconditional_tail_block_in_resource_rule(data, &nested, depth + 1);
+        }
+        let kind = rule["type"].as_str()?;
+        let kind = kind.strip_prefix("minecraft:").unwrap_or(kind);
+        match kind {
+            "block" => rule["result_state"].as_str().map(str::to_owned),
+            "sequence" => unconditional_tail_block_in_resource_rule(
+                data,
+                rule["sequence"].as_array()?.last()?,
+                depth + 1,
+            ),
+            _ => None,
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn noise_settings_26_4_use_material_rules_and_generate_chunks() {
+        let data = prepared_data();
+        let normal: Value = serde_json::from_str(
+            data.world_presets
+                .get("minecraft:normal")
+                .expect("vanilla normal world preset"),
+        )
+        .unwrap();
+        let mut explicit_base: Value = serde_json::from_str(
+            data.settings
+                .get("minecraft:overworld")
+                .expect("vanilla overworld noise settings"),
+        )
+        .unwrap();
+        explicit_base["default_block"] = Value::String("minecraft:obsidian".into());
+        let explicit = data
+            .decode_noise_settings(&explicit_base, 1234, None)
+            .expect("an unknown legacy field is ignored like vanilla's settings codec");
+
+        let settings = [
+            ("minecraft:overworld", "minecraft:overworld"),
+            ("minecraft:large_biomes", "minecraft:overworld"),
+            ("minecraft:amplified", "minecraft:overworld"),
+            ("minecraft:nether", "minecraft:the_nether"),
+            ("minecraft:end", "minecraft:the_end"),
+            ("minecraft:caves", "minecraft:overworld"),
+            ("minecraft:floating_islands", "minecraft:overworld"),
+        ];
+        for (settings_id, dimension) in settings {
+            let json: Value = serde_json::from_str(
+                data.settings
+                    .get(settings_id)
+                    .unwrap_or_else(|| panic!("prepared noise settings {settings_id}")),
+            )
+            .unwrap();
+            assert!(
+                json.get("default_block").is_none(),
+                "26.4 {settings_id} must use its material rule"
+            );
+            let expected_name =
+                unconditional_tail_block_in_resource_rule(&data, &json["material_rule"], 0)
+                    .unwrap_or_else(|| {
+                        panic!("26.4 {settings_id} material rule has no base block")
+                    });
+            let expected = data
+                .registry
+                .default_state(&expected_name)
+                .unwrap_or_else(|| panic!("26.4 material rule block {expected_name}"));
+            let decoded = data
+                .decode_noise_settings(&json, 1234, None)
+                .unwrap_or_else(|error| panic!("decode {settings_id}: {error}"));
+            if settings_id == "minecraft:overworld" {
+                assert_eq!(
+                    explicit.settings.default_fluid, decoded.settings.default_fluid,
+                    "unknown legacy default_block must not change decoded settings"
+                );
+            }
+
+            let mut stem = normal["dimensions"][dimension].clone();
+            stem["generator"]["settings"] = Value::String(settings_id.to_owned());
+            let generator =
+                OverworldGenerator::from_stem(data.clone(), 1234, &stem, false, None, None)
+                    .unwrap_or_else(|error| panic!("build {settings_id}: {error}"));
+            let chunk = generator
+                .worker()
+                .generate_proto(ChunkPos::new(0, 0))
+                .unwrap_or_else(|error| panic!("generate {settings_id}: {error}"));
+            let has_material = (0..16).any(|x| {
+                (0..16).any(|z| {
+                    (decoded.settings.noise_min_y
+                        ..decoded.settings.noise_min_y + decoded.settings.noise_height)
+                        .any(|y| chunk.block(x, y, z) == expected)
+                })
+            });
+            assert!(
+                has_material,
+                "generated {settings_id} chunk lacks {expected_name}"
+            );
+        }
     }
 
     /// A superflat world decorates with what `adjustGenerationSettings` keeps of its biome
@@ -5437,9 +5516,7 @@ mod tests {
                 level_min_y: 0,
                 level_height: 16,
                 sea_level: 0,
-                default_block: stone,
                 default_fluid: air,
-                legacy: true,
                 disable_mob_generation: true,
             },
             aquifer_random: root,
@@ -5461,7 +5538,6 @@ mod tests {
             extensions: MaterialExtensions::new(
                 root,
                 ExtensionBlocks {
-                    default: stone,
                     water: air,
                     packed_ice: stone,
                     snow: stone,

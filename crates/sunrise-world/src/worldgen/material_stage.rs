@@ -6,7 +6,7 @@ use super::{
         BandRule, CompiledSurfaceRule, MaterialConditions, MaterialDensitySources, MaterialRule,
         MaterialRuleError, MaterialSurfaceQueries,
     },
-    material_extensions::{ExtensionError, MaterialColumn, MaterialExtensions},
+    material_extensions::{ExtensionError, MaterialCell, MaterialColumn, MaterialExtensions},
     terrain::{ColumnBounds, TerrainBlockStates, TerrainChunk, TerrainError},
 };
 use crate::{
@@ -24,6 +24,10 @@ use sunrise_core::{
 pub struct SurfaceInputs<'a, R: RandomSource, S: MaterialSurfaceQueries> {
     pub generation: WorldGenerationContext,
     pub noise_volume: DensityVolume,
+    /// Final-density cells from the preceding noise fill. Positive cells are
+    /// vanilla's internal `NoiseColumn.SOLID` markers until this rule writes
+    /// their actual block state.
+    pub noise_density: Option<&'a mut [f32]>,
     pub root: R::Positional,
     pub surface: S,
     pub preliminary_surface: Arc<dyn DensitySampler>,
@@ -112,6 +116,9 @@ struct Column<'a, 'r, B: TerrainBlockStates> {
     z: i32,
     min: i32,
     max: i32,
+    noise_density: Option<&'a mut [f32]>,
+    noise_min_y: i32,
+    noise_height: usize,
     /// Blocks `low..=high`, updated by `set_block`. The surface walk reads a
     /// column twice (top to bottom, then the stone-depth look-behind); the
     /// palette decode and property lookup are paid once per block.
@@ -130,6 +137,9 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
         min: i32,
         max: i32,
         top: i32,
+        noise_density: Option<&'a mut [f32]>,
+        noise_min_y: i32,
+        noise_height: usize,
         cache: &'a mut ColumnCache,
     ) -> Self {
         let chunk_min = chunk.min_y();
@@ -166,6 +176,9 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
             z,
             min,
             max,
+            noise_density,
+            noise_min_y,
+            noise_height,
             cache,
             low,
             high,
@@ -176,10 +189,25 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
         (y >= self.low && y <= self.high).then(|| (y - self.low) as usize)
     }
     fn kind(&self, y: i32) -> BlockKind {
+        if self.noise_solid(y) {
+            return BlockKind::Solid;
+        }
         match self.cache_index(y) {
             Some(index) => self.cache.kinds[index],
             None => BlockKind::of(self.chunk, self.chunk.block(self.x, y, self.z)),
         }
+    }
+    fn noise_index(&self, y: i32) -> Option<usize> {
+        let dy = y.checked_sub(self.noise_min_y)?;
+        let dy = usize::try_from(dy).ok()?;
+        (dy < self.noise_height).then_some(
+            ((self.x as usize & 15) + (self.z as usize & 15) * 16) * self.noise_height + dy,
+        )
+    }
+    fn noise_solid(&self, y: i32) -> bool {
+        self.noise_index(y)
+            .and_then(|index| self.noise_density.as_deref()?.get(index))
+            .is_some_and(|density| *density > 0.0)
     }
     /// Whether `state` may be written at a whole run at once (`fill_opaque`):
     /// it is opaque for every heightmap the current stage keeps, and carries
@@ -235,6 +263,13 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
 }
 impl<B: TerrainBlockStates> MaterialColumn for Column<'_, '_, B> {
     type Error = SurfaceError;
+    fn cell(&mut self, y: i32) -> Result<MaterialCell, SurfaceError> {
+        Ok(if self.noise_solid(y) {
+            MaterialCell::Solid
+        } else {
+            MaterialCell::Block(self.block(y)?)
+        })
+    }
     fn block(&mut self, y: i32) -> Result<BlockStateId, SurfaceError> {
         Ok(match self.cache_index(y) {
             Some(index) => self.cache.states[index],
@@ -259,6 +294,18 @@ impl<B: TerrainBlockStates> MaterialColumn for Column<'_, '_, B> {
         }
         Ok(())
     }
+    fn set_solid(&mut self, y: i32) -> Result<(), SurfaceError> {
+        if let Some(index) = self.noise_index(y)
+            && let Some(density) = self
+                .noise_density
+                .as_deref_mut()
+                .and_then(|v| v.get_mut(index))
+        {
+            *density = 1.0;
+            return Ok(());
+        }
+        Err(SurfaceError::InvalidVolume)
+    }
     fn is_air(&self, state: BlockStateId) -> bool {
         self.chunk.block_properties(state).is_air()
     }
@@ -280,6 +327,38 @@ fn first_available<B: TerrainBlockStates>(
         .first_available(x, z)
         .map_err(TerrainError::from)
         .map_err(SurfaceError::from)
+}
+fn noise_first_available<B: TerrainBlockStates>(
+    chunk: &mut TerrainChunk<'_, B>,
+    x: i32,
+    z: i32,
+    noise_density: Option<&[f32]>,
+    noise_min_y: i32,
+    noise_height: usize,
+) -> Result<i32, SurfaceError> {
+    let min = chunk.min_y();
+    let max = min.wrapping_add(chunk.height());
+    let Some(noise_density) = noise_density else {
+        return first_available(chunk, x, z);
+    };
+    if noise_density.len() != 16 * 16 * noise_height {
+        return Err(SurfaceError::InvalidVolume);
+    }
+    for y in (min..max).rev() {
+        let block = chunk.block(x, y, z);
+        let dy = y.wrapping_sub(noise_min_y);
+        let solid = usize::try_from(dy)
+            .ok()
+            .filter(|&dy| dy < noise_height)
+            .is_some_and(|dy| {
+                noise_density[((x as usize & 15) + (z as usize & 15) * 16) * noise_height + dy]
+                    > 0.0
+            });
+        if solid || BlockKind::of(chunk, block) != BlockKind::Air {
+            return Ok(y.wrapping_add(1));
+        }
+    }
+    Ok(min)
 }
 fn tick(remaining: &mut usize) -> Result<(), SurfaceError> {
     if *remaining == 0 {
@@ -399,9 +478,24 @@ where
     {
         return Err(SurfaceError::InvalidBounds);
     }
-    let highest = chunk
+    if inputs
+        .noise_density
+        .as_deref()
+        .is_some_and(|density| density.len() != inputs.noise_volume.size())
+    {
+        return Err(SurfaceError::InvalidVolume);
+    }
+    let block_highest = chunk
         .highest_filled_section_index()
         .map_or(min - 1, |i| min + (i as i32) * 16 + 15);
+    let noise_highest = inputs.noise_density.as_deref().and_then(|density| {
+        let noise_height = inputs.noise_volume.sizes()[1];
+        density
+            .iter()
+            .rposition(|value| *value > 0.0)
+            .map(|index| inputs.noise_volume.minimum()[1] + (index % noise_height) as i32)
+    });
+    let highest = noise_highest.map_or(block_highest, |noise| block_highest.max(noise));
     // The ore veins' densities are sampled over this volume, each over its
     // own vein's rows of it when one of them is first read
     // (`bind_density_rows`). Above the highest y a vein can place a block at,
@@ -422,6 +516,8 @@ where
     std::mem::swap(sources.sampler_context_mut(), inputs.density_context);
     let mut worker = MaterialConditions::<R, _>::new(inputs.generation, inputs.root, sources);
     worker.adopt_shared_buffers(shared);
+    let noise_min_y = inputs.noise_volume.minimum()[1];
+    let noise_height = inputs.noise_volume.sizes()[1];
     let result = build_columns(
         chunk,
         rule,
@@ -430,6 +526,9 @@ where
         extensions,
         inputs.write_min_y,
         inputs.write_max_y,
+        noise_min_y,
+        noise_height,
+        inputs.noise_density,
     );
     // On failure too: `shared` keeps the lent rule and the density storage.
     let (_, mut context) = worker.finish_shared(shared);
@@ -444,6 +543,9 @@ fn build_columns<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStat
     extensions: &MaterialExtensions<R::Positional>,
     write_min_y: i32,
     write_max_y: i32,
+    noise_min_y: i32,
+    noise_height: usize,
+    mut noise_density: Option<&mut [f32]>,
 ) -> Result<(), SurfaceError>
 where
     R::Positional: Clone,
@@ -453,13 +555,27 @@ where
     let mut variants = worker.surface_variants(rule)?;
     let cx = chunk.position().x.wrapping_shl(4);
     let cz = chunk.position().z.wrapping_shl(4);
+    if noise_density
+        .as_deref()
+        .is_some_and(|density| density.len() != 16 * 16 * noise_height)
+    {
+        return Err(SurfaceError::InvalidVolume);
+    }
+    let air = chunk.air();
     // One block buffer, refilled per column and kept across columns.
     let mut cache = ColumnCache::default();
     for lx in 0..16 {
         for lz in 0..16 {
             let x = cx.wrapping_add(lx);
             let z = cz.wrapping_add(lz);
-            let original_top = first_available(chunk, lx, lz)?;
+            let original_top = noise_first_available(
+                chunk,
+                lx,
+                lz,
+                noise_density.as_deref(),
+                noise_min_y,
+                noise_height,
+            )?;
             let biome = worker
                 .biome_at(BlockPos::new(x, original_top, z))?
                 .ok_or(MaterialRuleError::MissingBiome)?;
@@ -472,6 +588,9 @@ where
                         write_min_y,
                         write_max_y,
                         original_top,
+                        noise_density.as_deref_mut(),
+                        noise_min_y,
+                        noise_height,
                         &mut cache,
                     ),
                     x,
@@ -480,16 +599,45 @@ where
                     min,
                 )?;
             }
-            let top = first_available(chunk, lx, lz)?;
-            let gx = first_available(chunk, (lx + 1).min(15), lz)?.wrapping_sub(first_available(
+            let top = noise_first_available(
+                chunk,
+                lx,
+                lz,
+                noise_density.as_deref(),
+                noise_min_y,
+                noise_height,
+            )?;
+            let gx = noise_first_available(
+                chunk,
+                (lx + 1).min(15),
+                lz,
+                noise_density.as_deref(),
+                noise_min_y,
+                noise_height,
+            )?
+            .wrapping_sub(noise_first_available(
                 chunk,
                 (lx - 1).max(0),
                 lz,
+                noise_density.as_deref(),
+                noise_min_y,
+                noise_height,
             )?);
-            let gz = first_available(chunk, lx, (lz + 1).min(15))?.wrapping_sub(first_available(
+            let gz = noise_first_available(
+                chunk,
+                lx,
+                (lz + 1).min(15),
+                noise_density.as_deref(),
+                noise_min_y,
+                noise_height,
+            )?
+            .wrapping_sub(noise_first_available(
                 chunk,
                 lx,
                 (lz - 1).max(0),
+                noise_density.as_deref(),
+                noise_min_y,
+                noise_height,
             )?);
             worker.update_xz(x, z, gx, gz);
             let mut above = 0i32;
@@ -502,7 +650,18 @@ where
             let mut band_low = variants.band_bounds(band)[0];
             // The column's minimum surface level, read once when first needed.
             let mut minimum = None;
-            let mut column = Column::new(chunk, x, z, write_min_y, write_max_y, top, &mut cache);
+            let mut column = Column::new(
+                chunk,
+                x,
+                z,
+                write_min_y,
+                write_max_y,
+                top,
+                noise_density.as_deref_mut(),
+                noise_min_y,
+                noise_height,
+                &mut cache,
+            );
             while y >= min {
                 tick(&mut budget)?;
                 match column.kind(y) {
@@ -592,11 +751,10 @@ where
                                         continue;
                                     }
                                 }
-                                if let Some(state) =
-                                    worker.try_apply(band_rule.rule(), BlockPos::new(x, y, z))?
-                                {
-                                    column.set_block(y, state)?;
-                                }
+                                let state = worker
+                                    .try_apply(band_rule.rule(), BlockPos::new(x, y, z))?
+                                    .unwrap_or(air);
+                                column.set_block(y, state)?;
                             }
                         }
                     }
@@ -760,7 +918,7 @@ mod tests {
                 }
                 write_per_block(&mut per_block, 3, 5, low, high, STONE);
                 let mut cache = ColumnCache::default();
-                Column::new(&mut filled, 3, 5, -64, 63, 63, &mut cache)
+                Column::new(&mut filled, 3, 5, -64, 63, 63, None, -64, 0, &mut cache)
                     .fill_opaque(low, high, STONE)
                     .unwrap();
                 assert_same(&per_block, &filled);
@@ -771,7 +929,7 @@ mod tests {
         let (mut per_block, mut filled) = (chunk(&registry, 0), chunk(&registry, 0));
         write_per_block(&mut per_block, 0, 0, -70, -64, STONE);
         let mut cache = ColumnCache::default();
-        Column::new(&mut filled, 0, 0, -64, 0, 0, &mut cache)
+        Column::new(&mut filled, 0, 0, -64, 0, 0, None, -64, 0, &mut cache)
             .fill_opaque(-70, -64, STONE)
             .unwrap();
         assert_same(&per_block, &filled);

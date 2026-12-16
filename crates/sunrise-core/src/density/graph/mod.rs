@@ -138,6 +138,10 @@ pub enum GraphNode {
         xz: i32,
         y: i32,
     },
+    Upscale {
+        input: FunctionId,
+        axes: [UpscaleAxis; 3],
+    },
     Surface {
         density: FunctionId,
         upper: FunctionId,
@@ -177,7 +181,8 @@ impl GraphNode {
             | Self::Slice { input, .. }
             | Self::Cache(input)
             | Self::BlendDensity(input)
-            | Self::Interpolated { input, .. } => vec![input],
+            | Self::Interpolated { input, .. }
+            | Self::Upscale { input, .. } => vec![input],
             Self::Binary { left, right, .. } => vec![left, right],
             Self::Round {
                 input, multiple, ..
@@ -308,6 +313,16 @@ impl GraphNode {
             } => vec![7, axis as u64, i(coordinate), id(input)],
             Self::Cache(input) => vec![8, id(input)],
             Self::Interpolated { input, xz, y } => vec![9, id(input), i(xz), i(y)],
+            Self::Upscale { input, axes } => vec![
+                23,
+                id(input),
+                axes[0].mode as u64,
+                i(axes[0].cell_size),
+                axes[1].mode as u64,
+                i(axes[1].cell_size),
+                axes[2].mode as u64,
+                i(axes[2].cell_size),
+            ],
             Self::Surface {
                 density,
                 upper,
@@ -430,6 +445,11 @@ impl DensityGraph {
             && (branches.len() != thresholds.len().saturating_add(1) || branches.len() > 256)
         {
             return Err(CompileError::InvalidIntervals);
+        }
+        if let GraphNode::Upscale { axes, .. } = &node
+            && axes.iter().any(|axis| !(1..=64).contains(&axis.cell_size))
+        {
+            return Err(CompileError::Sample(SampleError::InvalidUpscaleCellSize));
         }
         // Fastutil threshold lists compare zeros numerically but hash their
         // signed bits. Among equal definitions, the only possible hash delta
@@ -701,6 +721,12 @@ impl DensityGraph {
             | GraphNode::BlendDensity(input)
             | GraphNode::Reference { input, .. }
             | GraphNode::Interpolated { input, .. } => self.range(input)?,
+            GraphNode::Upscale { input, axes } => {
+                let mut range = self.range(input)?;
+                range = axes[2].mode.modify_range(range, axes[2].cell_size)?;
+                range = axes[0].mode.modify_range(range, axes[0].cell_size)?;
+                axes[1].mode.modify_range(range, axes[1].cell_size)?
+            }
             GraphNode::Surface { upper, lower, .. } => Interval::new(
                 lower as f32,
                 super::arithmetic::java_max(lower as f32, self.range(upper)?.max()),

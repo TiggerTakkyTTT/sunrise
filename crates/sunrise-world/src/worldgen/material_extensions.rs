@@ -12,14 +12,21 @@ use sunrise_core::{
 /// out-of-height reads and generation-height write clipping.
 pub trait MaterialColumn {
     type Error;
+    fn cell(&mut self, y: i32) -> Result<MaterialCell, Self::Error>;
     fn block(&mut self, y: i32) -> Result<BlockStateId, Self::Error>;
     fn set_block(&mut self, y: i32, state: BlockStateId) -> Result<(), Self::Error>;
+    fn set_solid(&mut self, y: i32) -> Result<(), Self::Error>;
     fn is_air(&self, state: BlockStateId) -> bool;
     fn same_block(&self, left: BlockStateId, right: BlockStateId) -> bool;
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialCell {
+    /// Vanilla's internal `NoiseColumn.SOLID` marker before material resolution.
+    Solid,
+    Block(BlockStateId),
+}
 #[derive(Clone, Copy, Debug)]
 pub struct ExtensionBlocks {
-    pub default: BlockStateId,
     pub water: BlockStateId,
     pub packed_ice: BlockStateId,
     pub snow: BlockStateId,
@@ -102,23 +109,24 @@ impl<P: PositionalRandom> MaterialExtensions<P> {
         let mut y = top;
         while y >= min_y {
             tick(&mut budget)?;
-            let state = column.block(y)?;
-            if column.same_block(state, self.blocks.default) {
-                break;
-            }
-            if column.same_block(state, self.blocks.water) {
-                return Ok(());
+            match column.cell(y)? {
+                MaterialCell::Solid => break,
+                MaterialCell::Block(state) if column.same_block(state, self.blocks.water) => {
+                    return Ok(());
+                }
+                MaterialCell::Block(_) => {}
             }
             y = y.wrapping_sub(1);
         }
         y = top;
         while y >= min_y {
             tick(&mut budget)?;
-            let state = column.block(y)?;
-            if !column.is_air(state) {
-                break;
+            match column.cell(y)? {
+                MaterialCell::Solid => break,
+                MaterialCell::Block(state) if !column.is_air(state) => break,
+                MaterialCell::Block(_) => {}
             }
-            column.set_block(y, self.blocks.default)?;
+            column.set_solid(y)?;
             y = y.wrapping_sub(1);
         }
         Ok(())

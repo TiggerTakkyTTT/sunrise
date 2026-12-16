@@ -203,7 +203,7 @@ fn fixture(
             density.as_ref(),
             &mut context,
             aquifer.as_mut(),
-            BlockStateId(n(&f["block"]) as u32),
+            Some(BlockStateId(n(&f["block"]) as u32)),
         )?;
         writeln!(
             out,

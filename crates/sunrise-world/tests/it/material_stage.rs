@@ -154,7 +154,6 @@ fn density_context_survives_success_binding_failure_and_partial_chunk_failure() 
         let extensions = MaterialExtensions::new(
             root,
             ExtensionBlocks {
-                default: BlockStateId(2),
                 water: BlockStateId(3),
                 packed_ice: BlockStateId(2),
                 snow: BlockStateId(2),
@@ -193,6 +192,7 @@ fn density_context_survives_success_binding_failure_and_partial_chunk_failure() 
             SurfaceInputs::<XoroshiroRandom, _> {
                 generation: WorldGenerationContext::new(0, 16, 8),
                 noise_volume: DensityVolume::new([16; 3], [0; 3], [1; 3]).unwrap(),
+                noise_density: None,
                 root,
                 surface: &mut surface,
                 preliminary_surface: Arc::new(ConstantSampler(0.)),

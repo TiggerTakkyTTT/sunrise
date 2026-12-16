@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use sunrise_core::{
     density::{
         BlendedNoise, CubicSpline, DistanceMetric, RoundMode, ShiftNoiseKind, SplinePoint,
-        TilingMode, WorldField,
+        TilingMode, UpscaleAxis, UpscaleMode, WorldField,
         graph::{DensityGraph, FunctionId, GraphBinary, GraphNode, GraphUnary, NoiseId},
     },
     geometry::Axis,
@@ -50,6 +50,21 @@ fn axis(raw: &RawValue) -> Result<Axis, DecodeError> {
         "z" => Ok(Axis::Z),
         _ => Err(DecodeError::Field("axis")),
     }
+}
+fn upscale_axis(raw: &RawValue) -> Result<UpscaleAxis, DecodeError> {
+    let object: Object = serde_json::from_str(raw.get())?;
+    let mode = match string(required(&object, "mode")?)?.as_str() {
+        "nearest_neighbor" => UpscaleMode::NearestNeighbor,
+        "interpolate_linear" => UpscaleMode::InterpolateLinear,
+        "interpolate_cosine" => UpscaleMode::InterpolateCosine,
+        "interpolate_cubic" => UpscaleMode::InterpolateCubic,
+        "b_spline_cubic" => UpscaleMode::BSplineCubic,
+        _ => return Err(DecodeError::Field("upscale mode")),
+    };
+    Ok(UpscaleAxis {
+        mode,
+        cell_size: int_range(required(&object, "cell_size")?, "cell_size", 1, 64)?,
+    })
 }
 
 /// All entries are loaded atomically. Named child references resolve through
@@ -383,6 +398,14 @@ impl Loader {
                         i32::MAX,
                     )?,
                 },
+                "minecraft:upscale" => GraphNode::Upscale {
+                    input: self.input(&object, "input", depth)?,
+                    axes: [
+                        upscale_axis(required(&object, "x")?)?,
+                        upscale_axis(required(&object, "y")?)?,
+                        upscale_axis(required(&object, "z")?)?,
+                    ],
+                },
                 "minecraft:find_top_surface" => GraphNode::Surface {
                     density: self.input(&object, "density", depth)?,
                     upper: self.input(&object, "upper_bound", depth)?,
@@ -588,6 +611,56 @@ mod tests {
                 )
                 .is_err(),
                 "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn codec_decodes_all_26_4_upscale_modes_and_rejects_invalid_axes() {
+        let valid = r#"{"type":"minecraft:upscale","input":1,"x":{"mode":"nearest_neighbor","cell_size":1},"y":{"mode":"interpolate_linear","cell_size":8},"z":{"mode":"interpolate_cosine","cell_size":16}}"#;
+        let registry = DensityRegistry::from_json(
+            &BTreeMap::new(),
+            &BTreeMap::from([("minecraft:a".into(), valid.into())]),
+        )
+        .unwrap();
+        let root = registry.value("minecraft:a").unwrap();
+        let compiler = DensityCompiler::new(registry.into_graph());
+        assert_eq!(
+            compiler
+                .compile_raw(root)
+                .unwrap()
+                .sample_value(&mut SamplerContext::default(), [3, 5, 7])
+                .unwrap(),
+            1.0
+        );
+
+        for mode in ["interpolate_cubic", "b_spline_cubic"] {
+            let json = format!(
+                r#"{{"type":"minecraft:upscale","input":1,"x":{{"mode":"{mode}","cell_size":64}},"y":{{"mode":"nearest_neighbor","cell_size":1}},"z":{{"mode":"nearest_neighbor","cell_size":1}}}}"#
+            );
+            assert!(
+                DensityRegistry::from_json(
+                    &BTreeMap::new(),
+                    &BTreeMap::from([("minecraft:a".into(), json)])
+                )
+                .is_ok()
+            );
+        }
+
+        for axis in [
+            r#""x":{"mode":"unrecognized","cell_size":1}"#,
+            r#""x":{"mode":"nearest_neighbor","cell_size":0}"#,
+            r#""x":{"mode":"nearest_neighbor","cell_size":65}"#,
+        ] {
+            let json = format!(
+                r#"{{"type":"minecraft:upscale","input":1,{axis},"y":{{"mode":"nearest_neighbor","cell_size":1}},"z":{{"mode":"nearest_neighbor","cell_size":1}}}}"#
+            );
+            assert!(
+                DensityRegistry::from_json(
+                    &BTreeMap::new(),
+                    &BTreeMap::from([("minecraft:a".into(), json)])
+                )
+                .is_err()
             );
         }
     }

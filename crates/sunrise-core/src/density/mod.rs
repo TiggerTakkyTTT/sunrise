@@ -27,8 +27,10 @@ pub use cache::CachingDensitySampler;
 mod arithmetic;
 mod interpolation;
 mod interval;
+mod upscale;
 pub use interpolation::InterpolatedSampler;
 pub use interval::{Interval, IntervalError};
+pub use upscale::{UpscaleAxis, UpscaleMode, UpscaleSampler};
 mod rounding;
 mod selection;
 pub use rounding::{RoundMode, RoundSampler};
@@ -59,6 +61,7 @@ pub enum SampleError {
     RecursiveCache,
     SurfaceRequiresSingleLayer,
     SurfaceSearchOverflow,
+    InvalidUpscaleCellSize,
 }
 impl From<DensityError> for SampleError {
     fn from(value: DensityError) -> Self {
@@ -74,6 +77,9 @@ impl std::fmt::Display for SampleError {
             }
             Self::SurfaceSearchOverflow => {
                 f.write_str("surface search crossed the integer height domain")
+            }
+            Self::InvalidUpscaleCellSize => {
+                f.write_str("upscale cell size must be between 1 and 64")
             }
             Self::CacheIdOutOfRange => f.write_str("density cache id exceeds 65535"),
             Self::RecursiveCache => f.write_str("density cache reentered its own evaluation"),

@@ -1549,7 +1549,7 @@ mod tests {
             &sunrise_core::density::ConstantSampler(-1.0),
             &mut context,
             &mut aquifer,
-            stone,
+            Some(stone),
         )
         .unwrap();
         // Local x 8 is world x 104, in the raised columns; local x 0 is world x 96.

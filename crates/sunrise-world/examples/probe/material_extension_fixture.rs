@@ -17,7 +17,7 @@ use sunrise_world::{
         biome_temperature::{BiomeTemperature, BiomeTemperatureSettings},
         decode_noise,
         material_extensions::{
-            ExtensionBlocks, ExtensionNoises, MaterialColumn, MaterialExtensions,
+            ExtensionBlocks, ExtensionNoises, MaterialCell, MaterialColumn, MaterialExtensions,
         },
     },
 };
@@ -57,6 +57,8 @@ impl Noise for TracedNoise {
 struct Column {
     min: i32,
     values: Vec<BlockStateId>,
+    solids: Vec<bool>,
+    solid_state: BlockStateId,
     remaining: i32,
     trace: Arc<Mutex<Vec<String>>>,
 }
@@ -68,6 +70,14 @@ impl Column {
 }
 impl MaterialColumn for Column {
     type Error = io::Error;
+    fn cell(&mut self, y: i32) -> io::Result<MaterialCell> {
+        let state = self.block(y)?;
+        Ok(if self.index(y).is_some_and(|index| self.solids[index]) {
+            MaterialCell::Solid
+        } else {
+            MaterialCell::Block(state)
+        })
+    }
     fn block(&mut self, y: i32) -> io::Result<BlockStateId> {
         if self.remaining == 0 {
             self.trace.lock().unwrap().push(format!("read error {y}"));
@@ -91,6 +101,18 @@ impl MaterialColumn for Column {
             .push(format!("write {y} {}", state.0));
         if let Some(i) = self.index(y) {
             self.values[i] = state;
+            self.solids[i] = false;
+        }
+        Ok(())
+    }
+    fn set_solid(&mut self, y: i32) -> io::Result<()> {
+        self.trace
+            .lock()
+            .unwrap()
+            .push(format!("write {y} {}", self.solid_state.0));
+        if let Some(i) = self.index(y) {
+            self.values[i] = self.solid_state;
+            self.solids[i] = true;
         }
         Ok(())
     }
@@ -133,7 +155,6 @@ where
     let system = MaterialExtensions::new(
         root,
         ExtensionBlocks {
-            default: BlockStateId(f["default"].as_u64().unwrap() as u32),
             water: BlockStateId(4),
             packed_ice: BlockStateId(7),
             snow: BlockStateId(6),
@@ -151,14 +172,19 @@ where
     let mut biome = BiomeTemperature::new(BiomeTemperatureSettings::from_json(
         &biomes[f["biome"].as_str().unwrap()],
     )?);
+    let solid_state = BlockStateId(f["default"].as_u64().unwrap() as u32);
+    let values = f["initial"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| BlockStateId(v.as_u64().unwrap() as u32))
+        .collect::<Vec<_>>();
+    let solids = values.iter().map(|&state| state == solid_state).collect();
     let mut column = Column {
         min: f["min"].as_i64().unwrap() as i32,
-        values: f["initial"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| BlockStateId(v.as_u64().unwrap() as u32))
-            .collect(),
+        values,
+        solids,
+        solid_state,
         remaining: 0,
         trace: trace.clone(),
     };

@@ -10,3 +10,4 @@ sunrise-world worldgen::generator::pack_kinds::a_packs_placed_feature_places_its
 sunrise-world worldgen::generator::pack_kinds::a_packs_processor_list_replaces_a_vanilla_one lib daily resources
 sunrise-world worldgen::generator::pack_kinds::a_packs_structure_set_places_its_structure_where_the_structures_biomes_allow lib daily resources
 sunrise-world worldgen::generator::pack_kinds::a_packs_template_pool_and_processor_list_make_the_start_piece lib daily resources
+sunrise-world worldgen::generator::pack_kinds::noise_settings_preserve_explicit_base_and_reject_missing_material_fallback lib daily resources
