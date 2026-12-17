@@ -5,7 +5,7 @@ use crate::{
 };
 use std::{io, sync::OnceLock};
 use sunrise_core::{
-    geometry::{Aabb, Direction, ShapeError, ShapeOp, Vec3, VoxelShape},
+    geometry::{Aabb, Axis, Direction, ShapeError, ShapeOp, Vec3, VoxelShape},
     position::BlockPos,
     random::position_seed,
 };
@@ -52,6 +52,7 @@ pub struct DynamicSupport {
 enum Kind {
     Bamboo,
     Speleothem(usize),
+    Icicle(usize),
     Scaffolding,
     PowderSnow,
     Shulker(Direction),
@@ -70,7 +71,9 @@ impl DynamicSupport {
         };
         let kind = match state.name.as_str() {
             "minecraft:bamboo" => Kind::Bamboo,
-            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" => {
+            name @ ("minecraft:pointed_dripstone"
+            | "minecraft:sulfur_spike"
+            | "minecraft:icicle") => {
                 let down = match property("vertical_direction")? {
                     "down" => true,
                     "up" => false,
@@ -90,7 +93,11 @@ impl DynamicSupport {
                     "base" => 5,
                     _ => return Err(invalid("invalid speleothem thickness")),
                 };
-                Kind::Speleothem(shape)
+                if name == "minecraft:icicle" {
+                    Kind::Icicle(shape)
+                } else {
+                    Kind::Speleothem(shape)
+                }
             }
             "minecraft:scaffolding" => Kind::Scaffolding,
             "minecraft:powder_snow" => Kind::PowderSnow,
@@ -133,20 +140,8 @@ impl DynamicSupport {
                     .get_or_init(|| column(3.0, 0.0, 16.0))
                     .moved(self.offset(position))
             }
-            Kind::Speleothem(index) => {
-                static SHAPES: OnceLock<[VoxelShape; 6]> = OnceLock::new();
-                SHAPES.get_or_init(|| {
-                    [
-                        column(6.0, 0.0, 16.0),
-                        column(6.0, 0.0, 11.0),
-                        column(6.0, 5.0, 16.0),
-                        column(8.0, 0.0, 16.0),
-                        column(10.0, 0.0, 16.0),
-                        column(12.0, 0.0, 16.0),
-                    ]
-                })[index]
-                    .moved(self.offset(position))
-            }
+            Kind::Speleothem(index) => speleothem_shapes()[index].moved(self.offset(position)),
+            Kind::Icicle(index) => icicle_shapes()[index].clone(),
             Kind::Scaffolding => scaffolding_stable_shape(),
             Kind::PowderSnow => VoxelShape::empty(),
             Kind::Shulker(facing) => {
@@ -212,6 +207,28 @@ impl DynamicSupport {
             .map_err(DynamicSupportError::Shape)
     }
 }
+fn speleothem_shapes() -> &'static [VoxelShape; 6] {
+    static SHAPES: OnceLock<[VoxelShape; 6]> = OnceLock::new();
+    SHAPES.get_or_init(|| {
+        speleothem_dimensions().map(|(width, min_y, max_y)| column(width, min_y, max_y))
+    })
+}
+fn icicle_shapes() -> &'static [VoxelShape; 6] {
+    static SHAPES: OnceLock<[VoxelShape; 6]> = OnceLock::new();
+    SHAPES.get_or_init(|| {
+        speleothem_dimensions().map(|(width, min_y, max_y)| array_column(width, min_y, max_y))
+    })
+}
+fn speleothem_dimensions() -> [(f64, f64, f64); 6] {
+    [
+        (6.0, 0.0, 16.0),
+        (6.0, 0.0, 11.0),
+        (6.0, 5.0, 16.0),
+        (8.0, 0.0, 16.0),
+        (10.0, 0.0, 16.0),
+        (12.0, 0.0, 16.0),
+    ]
+}
 /// Shared no-context support and context-selected stable scaffold geometry.
 pub(crate) fn scaffolding_stable_shape() -> VoxelShape {
     scaffolding_stable_shape_ref().clone()
@@ -244,6 +261,23 @@ fn column(width: f64, min_y: f64, max_y: f64) -> VoxelShape {
     let max = (8.0 + width / 2.0) / 16.0;
     box_shape([min, min_y / 16.0, min], [max, max_y / 16.0, max])
 }
+fn array_column(width: f64, min_y: f64, max_y: f64) -> VoxelShape {
+    // SpeleothemBlock calls VoxelShape.move(offset), which returns an
+    // ArrayVoxelShape even when an icicle's offset is zero. Preserve the
+    // Shapes.create coordinate grid while dropping its CubeVoxelShape marker.
+    let shape = column(width, min_y, max_y);
+    let coordinates = Axis::ALL.map(|axis| shape.coordinates(axis).to_vec());
+    let [x_size, y_size, z_size] = shape.sizes();
+    let mut occupied = Vec::with_capacity(x_size * y_size * z_size);
+    for x in 0..x_size {
+        for y in 0..y_size {
+            for z in 0..z_size {
+                occupied.push(shape.is_full(x as i32, y as i32, z as i32));
+            }
+        }
+    }
+    VoxelShape::from_grid(coordinates, &occupied).expect("bounded icicle shape")
+}
 fn shulker(name: &str) -> bool {
     matches!(
         name,
@@ -265,4 +299,110 @@ fn shulker(name: &str) -> bool {
             | "minecraft:red_shulker_box"
             | "minecraft:black_shulker_box"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct EmptyWorld;
+
+    impl DynamicSupportWorld for EmptyWorld {
+        type Error = std::convert::Infallible;
+
+        fn shulker_is_closed(&mut self, _: [i32; 3]) -> Result<Option<bool>, Self::Error> {
+            Ok(None)
+        }
+
+        fn moving_piston_shape(&mut self, _: [i32; 3]) -> Result<Option<VoxelShape>, Self::Error> {
+            Ok(None)
+        }
+    }
+
+    #[test]
+    fn icicles_use_vanilla_speleothem_collision_geometry() {
+        let position = [3, 64, -2];
+        for (thickness, direction, waterlogged, min_x, max_x, min_y, max_y, x_coords) in [
+            (
+                "tip",
+                "up",
+                true,
+                5.0 / 16.0,
+                11.0 / 16.0,
+                0.0,
+                11.0 / 16.0,
+                &[5.0 / 16.0, 11.0 / 16.0][..],
+            ),
+            (
+                "tip",
+                "down",
+                false,
+                5.0 / 16.0,
+                11.0 / 16.0,
+                5.0 / 16.0,
+                1.0,
+                &[5.0 / 16.0, 11.0 / 16.0][..],
+            ),
+            (
+                "middle",
+                "down",
+                false,
+                3.0 / 16.0,
+                13.0 / 16.0,
+                0.0,
+                1.0,
+                &[3.0 / 16.0, 13.0 / 16.0][..],
+            ),
+            (
+                "frustum",
+                "up",
+                false,
+                4.0 / 16.0,
+                12.0 / 16.0,
+                0.0,
+                1.0,
+                &[0.0, 0.25, 0.5, 0.75, 1.0][..],
+            ),
+            (
+                "base",
+                "up",
+                false,
+                2.0 / 16.0,
+                14.0 / 16.0,
+                0.0,
+                1.0,
+                &[0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.0][..],
+            ),
+        ] {
+            let state = BlockState {
+                name: "minecraft:icicle".into(),
+                properties: [
+                    ("attached".into(), "false".into()),
+                    ("thickness".into(), thickness.into()),
+                    ("vertical_direction".into(), direction.into()),
+                    ("waterlogged".into(), waterlogged.to_string()),
+                ]
+                .into(),
+            };
+            let support = DynamicSupport::from_state(&state)
+                .unwrap()
+                .expect("Minecraft 26.4 icicles use the speleothem shape family");
+            let offset = support.offset(position);
+            assert_eq!(offset, Vec3::ZERO, "vanilla icicles have no block offset");
+            let shape = support.shape(&mut EmptyWorld, position).unwrap();
+            assert!(
+                !shape.is_cube(),
+                "vanilla icicle collision uses an array shape"
+            );
+            assert_eq!(shape.sizes(), [x_coords.len() - 1, 1, x_coords.len() - 1]);
+            assert_eq!(shape.coordinates(Axis::X), x_coords);
+            assert_eq!(shape.coordinates(Axis::Z), x_coords);
+            assert_eq!(shape.boxes().len(), 1);
+            let bounds = shape.boxes()[0];
+            let min = bounds.min_position().components();
+            let max = bounds.max_position().components();
+            assert_eq!(min, [min_x, min_y, min_x]);
+            assert_eq!(max, [max_x, max_y, max_x]);
+        }
+    }
 }
