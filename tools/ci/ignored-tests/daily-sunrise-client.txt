@@ -244,3 +244,6 @@ sunrise-client cut_layout::game::client_side::world_fluids_tests_client::liquid_
 sunrise-client cut_layout::game::dynamic_light_emission_tests::a_light_update_asks_the_part_again_on_the_client lib daily resources
 sunrise-client cut_layout::game::server_side::native_entity_refs::tests::server_box_queries_use_live_display_positions_and_section_order lib daily resources
 sunrise-client cut_layout::game::server_side::use_hand::adventure_use_on_tests::an_adventure_use_on_is_not_predicted_on_the_client lib daily game-boot
+sunrise-client cut_layout::game::client_side::advancements_client::icons::tests::an_ice_ball_frostbite_advancement_shows_its_vanilla_toast lib daily game-boot
+sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_combat_edge_cases_match_vanilla_26_4 lib daily resources
+sunrise-client cut_layout::game::creatures::projectiles_120_124_tests::witness_ice_ball_direct_impact_matches_vanilla_26_4 lib daily resources

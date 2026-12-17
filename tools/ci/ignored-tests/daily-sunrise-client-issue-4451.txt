@@ -2089,6 +2089,7 @@ sunrise-client cut_layout::game::remote::movement_input_tests::movement_input_wi
 sunrise-client cut_layout::game::server_side::remote_server::movement_input_tests::native_movement_input_keys_axes_and_sprint lib daily resources
 sunrise-client cut_layout::game::remote::movement_input_tests::the_sneak_key_counts_while_riding lib daily resources
 sunrise-client cut_layout::game::client_side::remote_client::native_entity_tests::a_villager_raid_sweat_event_draws_particles lib daily resources
+sunrise-client cut_layout::game::client_side::remote_client::native_entity_tests::an_ice_ball_impact_event_draws_eight_item_particles lib daily resources
 sunrise-client cut_layout::game::remote::passage_cross_tests::a_crossing_a_mod_cancels_on_the_wire_moves_nothing lib daily resources
 sunrise-client cut_layout::game::server_side::remote_server::passage_cross_tests::a_window_crosses_and_keeps_its_velocity_through_the_acceptance lib daily resources
 sunrise-client cut_layout::game::remote::passage_cross_tests::a_window_refuses_what_it_cannot_cross_and_keeps_the_servers_refusal lib daily resources

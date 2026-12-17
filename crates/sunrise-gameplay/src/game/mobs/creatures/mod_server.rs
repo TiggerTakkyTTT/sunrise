@@ -68,6 +68,32 @@ use {
     sunrise_sim::projectiles::Projectile, sunrise_sim::projectiles::ProjectileKind,
 };
 
+fn ice_ball_impact_pitch(random: &mut impl RandomSource) -> f32 {
+    0.4_f32 / (random.next_float() * 0.4_f32 + 0.8_f32)
+}
+
+#[cfg(test)]
+mod ice_ball_impact_pitch_tests {
+    use super::ice_ball_impact_pitch;
+    use sunrise_core::random::{LegacyRandom, RandomSource};
+
+    #[test]
+    fn impact_sound_pitch_matches_vanilla_26_4_random_draw() {
+        // `RandomSource.create(67890)` in the vanilla 26.4 LegacyRandomSource implementation.
+        let mut expected_random = LegacyRandom::new(67_890);
+        let vanilla_sample = expected_random.next_float();
+        assert_eq!(vanilla_sample.to_bits(), 0x3f4e_91bd);
+        let expected_state = expected_random.state();
+
+        let mut actual_random = LegacyRandom::new(67_890);
+        assert_eq!(
+            ice_ball_impact_pitch(&mut actual_random).to_bits(),
+            0x3eb6_682a
+        );
+        assert_eq!(actual_random.state(), expected_state);
+    }
+}
+
 /// A mob a create-type helper put in the store but not yet added (`addFreshEntity`): its wire id, and its tree's keys for `lan_add_joined_batch` at the flow's add point.
 #[must_use]
 pub(in crate::game) struct JoinedMob {
@@ -6189,12 +6215,17 @@ impl crate::game::ServerGame<'_> {
                     Hit::Entity {
                         who: Who::Player, ..
                     } => {
-                        self.mob_hits_player(
+                        if self.mob_hits_player(
                             lp,
                             amount,
                             [p.previous.x, p.previous.y, p.previous.z],
                             "minecraft:thrown",
-                        );
+                        ) && amount > 0.0
+                        {
+                            // ThrowableBallProjectile applies the victim's post-attack
+                            // enchantments to the projectile owner after a landed hit.
+                            self.shot_post_attack(lp, shot, p, Who::Player, "minecraft:thrown");
+                        }
                     }
                     Hit::Entity {
                         who: Who::Mob(id), ..
@@ -6207,6 +6238,20 @@ impl crate::game::ServerGame<'_> {
                         if self.damage_projectile_with_weapon(lp, shot, p, id, amount, source, aim)
                         {
                             self.thrown_hurt_mob(lp, key, p, id, "minecraft:ice_ball", amount);
+                            if amount > 0.0 {
+                                // ThrowableBallProjectile.onHitEntity invokes
+                                // doPostAttackEffectsWithItemSource after a
+                                // successful, damaging hit. The victim's
+                                // armor effects (including Thorns) answer the
+                                // projectile's owner here.
+                                self.shot_post_attack(
+                                    lp,
+                                    shot,
+                                    p,
+                                    Who::Mob(id),
+                                    "minecraft:thrown",
+                                );
+                            }
                         }
                     }
                     Hit::Entity {
@@ -6226,8 +6271,7 @@ impl crate::game::ServerGame<'_> {
                 self.projectile_hit_landed_event(lp, shot, p.owner, hit);
                 self.thrown_break_event(lp, shot, atp);
                 if !base.synced().silent() {
-                    let pitch =
-                        0.4 / (lp.common.lv.world.random.get_mut().next_float() * 0.4 + 0.8);
+                    let pitch = ice_ball_impact_pitch(lp.common.lv.world.random.get_mut());
                     self.server_play_sound_on(
                         mod_api::SoundSource::Neutral.index(),
                         "minecraft:entity.ice_ball.break",
@@ -9619,12 +9663,14 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn shot_post_attack(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
-        _shot: u32,
+        shot: u32,
         p: &Projectile,
         who: Who,
         damage_type: &str,
     ) {
-        let attack = self.current_attack(lp);
+        // The hit can land outside a `with_attack` scope. Use the projectile
+        // resolver so a LAN guest owner is resolved from `p.guest` as well.
+        let attack = self.projectile_attack(lp, shot, p);
         let (victim, kind) = match who {
             Who::Player => (self.own_entity_id(lp) as u32, "minecraft:player".into()),
             Who::Mob(id) => {

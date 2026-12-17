@@ -47,6 +47,7 @@ pub(crate) mod tests {
                     }
                     let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
                     for kind in [
+                        ProjectileKind::IceBall,
                         ProjectileKind::SmallFireball,
                         ProjectileKind::LargeFireball { power: 0 },
                         ProjectileKind::LlamaSpit,

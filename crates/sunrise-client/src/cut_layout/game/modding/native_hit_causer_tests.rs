@@ -599,6 +599,74 @@ fn guest_post(
     assert_eq!(posts[0].causing, Some(expected));
 }
 
+/// A LAN guest's Ice Ball remains the attacker through `shot_post_attack` when
+/// it hits another guest's Thorns armor.
+fn guest_projectile_thorns(
+    game: &mut sunrise_gameplay::game::ServerGame<'_>,
+    lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+    seen: &Mutex<Vec<Seen>>,
+    mark: &AttachmentKey<i32>,
+) {
+    game.server
+        .lan
+        .as_mut()
+        .unwrap()
+        .hub
+        .update_guest(12, |guest| {
+            guest.loaded = true;
+            guest.load_timeout = 0;
+        })
+        .unwrap();
+    game.as_player(lp, 12, |_, _| {}).unwrap();
+    game.as_player(lp, 13, |game, lp| {
+        let mut chest = sunrise_items::items::ItemStack::new("minecraft:diamond_chestplate", 1);
+        chest.data_mut().enchantments = vec![("minecraft:thorns".into(), 255)];
+        lp.common.pl.armor[1] = Some(chest);
+        let mut at = sunrise_gameplay::game::server_side::ServerAt { g: game, lp };
+        mark.set(&mut at, Holder::Player(12), 5).unwrap();
+        mark.set(&mut at, Holder::Player(13), 9).unwrap();
+
+        let mut ball = shot(ProjectileKind::IceBall, Who::Player);
+        ball.guest = Some(12);
+        let (key, _) = game
+            .add_projectile(
+                lp,
+                ball.clone(),
+                Vec3::new(0.0, 0.0, 1.5),
+                sunrise_core::random::EntityRandom::own(sunrise_core::random::LegacyRandom::new(0)),
+            )
+            .expect("the Ice Ball is admitted");
+        let at = lp.common.pl.player.as_ref().unwrap().position;
+        game.projectile_hit(
+            lp,
+            key,
+            &ball,
+            Hit::Entity {
+                who: Who::Player,
+                at,
+            },
+        )
+        .unwrap();
+    })
+    .unwrap();
+
+    let hits = std::mem::take(&mut *seen.lock().unwrap());
+    assert!(
+        hits.iter()
+            .any(|hit| { hit.hook == "incoming" && hit.entity == 13 && hit.source_causing == 12 }),
+        "guest 13 receives an Ice Ball hit credited to its LAN guest owner: {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|hit| {
+            hit.hook == "incoming"
+                && hit.entity == 12
+                && hit.source_causing == 13
+                && hit.victim == Some(12)
+        }),
+        "Thorns reflects damage to the LAN guest, caused by guest 13: {hits:?}"
+    );
+}
+
 /// The player's own blast hurting the player: the source names the victim, which the listener
 /// reads through `victim()`; `causing()` lends nothing more.
 fn self_caused(
@@ -635,6 +703,7 @@ fn a_hit_listener_reads_the_causer_at_each_damage_site() {
             "guest",
             "guest_player",
             "guest_post",
+            "guest_projectile_thorns",
             "self",
         ],
     ) {
@@ -645,6 +714,7 @@ fn a_hit_listener_reads_the_causer_at_each_damage_site() {
         "guest" => with_guest_probe(guest),
         "guest_player" => with_guest_probe(guest_player),
         "guest_post" => with_guest_probe(guest_post),
+        "guest_projectile_thorns" => with_guest_probe(guest_projectile_thorns),
         _ => with_probe(|game, lp, seen, mark| match case.as_str() {
             "projectile" => projectile(game, lp, seen),
             "explosion" => explosion(game, lp, seen),

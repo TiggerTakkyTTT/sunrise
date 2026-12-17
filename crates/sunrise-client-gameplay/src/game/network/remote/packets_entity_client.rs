@@ -673,7 +673,10 @@ impl crate::game::ClientGame<'_> {
                 }
                 _ => false,
             },
-            ClassId::IceBall | ClassId::Snowball | ClassId::ThrownEgg => match p.event {
+            ClassId::ThrowableBallProjectile
+            | ClassId::IceBall
+            | ClassId::Snowball
+            | ClassId::ThrownEgg => match p.event {
                 3 => {
                     self.remote_projectile_crumbs(lp, p.id);
                     true

@@ -450,6 +450,55 @@ fn a_villager_raid_sweat_event_draws_particles() {
     });
 }
 
+/// Vanilla `ThrowableBallProjectile.handleEntityEvent(3)` sends eight item
+/// particles to the client at the impact point, even when the projectile is
+/// silent. Keep this at the packet boundary so the replica kind, synced item
+/// sprite and exact burst count are covered together.
+#[test]
+#[ignore = "daily"]
+fn an_ice_ball_impact_event_draws_eight_item_particles() {
+    use sunrise_core::geometry::Vec3;
+    use sunrise_protocol::packets::play::{AddEntity, Clientbound as C, EntityEvent};
+
+    crate::game::native_entity_refs::tests::with_client_game(|game| {
+        game.with_here(|game, lp| {
+            game.init_remote_for_replay(lp).unwrap();
+            let at = Vec3::new(1.5, 65.0, 2.5);
+            let builtin = game.client.remote.as_ref().unwrap().builtin.clone();
+            let packet = AddEntity {
+                id: 77,
+                uuid: (77u128 << 96) | 1,
+                kind: builtin
+                    .get("minecraft:entity_type")
+                    .unwrap()
+                    .id("minecraft:ice_ball")
+                    .unwrap(),
+                position: [at.x, at.y, at.z],
+                velocity: [0.0; 3],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            };
+            assert!(game.spawn_remote_projectile(lp, "minecraft:ice_ball", &packet, (0.0, 0.0)));
+            let expected = game.item_particle(
+                lp,
+                &sunrise_items::items::ItemStack::new("minecraft:ice_ball", 1),
+            );
+            game.client.particles.0.requested = Some(Vec::new());
+            game.apply_packet(lp, C::EntityEvent(EntityEvent { id: 77, event: 3 }))
+                .unwrap();
+            let requests = game.client.particles.0.requested.take().unwrap();
+            assert_eq!(requests.len(), 8);
+            for (options, position, velocity) in requests {
+                assert_eq!(options, expected);
+                assert_eq!(position, [at.x, at.y, at.z]);
+                assert_eq!(velocity, [0.0; 3]);
+            }
+        });
+    });
+}
+
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt5 as _;

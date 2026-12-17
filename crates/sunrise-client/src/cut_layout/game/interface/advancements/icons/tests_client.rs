@@ -9,13 +9,106 @@ use std::{collections::BTreeSet, sync::Arc};
 use sunrise_core::nbt::Tag;
 use sunrise_protocol::{
     buf::{Codec, Reader},
-    item::{Component, WirePatch, component, custom},
-    packets::play::UpdateAdvancements,
+    item::{Component, Stack, WirePatch, component, custom},
+    packets::play::{Advancement, AdvancementDisplay, UpdateAdvancements},
 };
 use sunrise_sim::{
     advancements::{Progress, Tree},
     lan::{ServerAdvancements, data::SyncData},
 };
+
+/// The 26.4 `what_goes_around_comes_around` display is an Ice Ball task with
+/// `show_toast=true`; completing its direct-hit criterion must enqueue that
+/// exact advancement toast on the client.
+#[test]
+#[ignore = "daily"]
+fn an_ice_ball_frostbite_advancement_shows_its_vanilla_toast() {
+    use sunrise_client_gameplay::game::toast_manager::Toast as QueuedToast;
+
+    with_client_game(|game| {
+        game.with_here(|game, lp| {
+            game.init_remote_for_replay(lp).unwrap();
+            let builtin = game.client.remote.as_ref().unwrap().builtin.clone();
+            let icon = Stack::new(
+                builtin
+                    .get("minecraft:item")
+                    .unwrap()
+                    .id("minecraft:ice_ball")
+                    .unwrap(),
+                1,
+            );
+            let component = |key: &str| {
+                sunrise_core::nbt::parse_snbt(&format!("{{translate:\"{key}\"}}"))
+                    .unwrap()
+                    .0
+            };
+            let id = "minecraft:adventure/what_goes_around_comes_around";
+            let criterion = "kill_frostbite_with_ice_ball";
+            game.remote_advancements(
+                lp,
+                UpdateAdvancements {
+                    reset: true,
+                    added: vec![
+                        Advancement {
+                            id: "minecraft:adventure/kill_a_mob".into(),
+                            parent: None,
+                            display: None,
+                            requirements: Vec::new(),
+                            telemetry: false,
+                            x: 0.0,
+                            y: 0.0,
+                        },
+                        Advancement {
+                            id: id.into(),
+                            parent: Some("minecraft:adventure/kill_a_mob".into()),
+                            display: Some(AdvancementDisplay {
+                                title: component(
+                                    "advancements.adventure.what_goes_around_comes_around.title",
+                                ),
+                                description: component(
+                                    "advancements.adventure.what_goes_around_comes_around.description",
+                                ),
+                                icon,
+                                frame: 0,
+                                show_toast: true,
+                                hidden: false,
+                                background: None,
+                            }),
+                            requirements: vec![vec![criterion.into()]],
+                            telemetry: false,
+                            x: 0.0,
+                            y: 0.0,
+                        },
+                    ],
+                    removed: Vec::new(),
+                    progress: Vec::new(),
+                    show: true,
+                },
+            );
+            assert!(game.client.toast_manager.queued.is_empty(), "initial reset is quiet");
+            game.remote_advancements(
+                lp,
+                UpdateAdvancements {
+                    reset: false,
+                    added: Vec::new(),
+                    removed: Vec::new(),
+                    progress: vec![(id.into(), vec![(criterion.into(), Some(1))])],
+                    show: true,
+                },
+            );
+            let [QueuedToast::Advancement(toast)] = game.client.toast_manager.queued.as_slices().0
+            else {
+                panic!("the completed Ice Ball advancement must queue one toast")
+            };
+            assert_eq!(toast.icon.item.as_ref(), "minecraft:ice_ball");
+            assert_eq!(toast.title.component(), serde_json::json!({"translate":"advancements.toast.task"}));
+            assert_eq!(
+                toast.description.as_ref().unwrap().component(),
+                serde_json::json!({"translate":"advancements.adventure.what_goes_around_comes_around.title"})
+            );
+        });
+    });
+}
 
 #[test]
 #[ignore = "daily"]
