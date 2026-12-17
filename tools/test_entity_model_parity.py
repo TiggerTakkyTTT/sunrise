@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare entity model geometry and setupAnim poses with the vanilla 26.3 client.
+"""Compare entity model geometry and setupAnim poses with the pinned vanilla client.
 
 The Java oracle bakes each vanilla model layer, builds the model's own render
 state class with the generated walk/age/head/attack inputs (plus per-species
@@ -40,6 +40,9 @@ CLIENT = lab.GAME / 'sources' / 'client' / 'net' / 'minecraft' / 'client'
 # Models that no renderer builds with a plain `new Model(context.bakeLayer(CONSTANT))`.
 EXTRAS = [
     ('minecraft:zombie#main', 'ZombieModel'), ('minecraft:zombie_baby#main', 'BabyZombieModel'),
+    ('minecraft:frostbite#main', 'FrostbiteModel'),
+    ('minecraft:frostbite_baby#main', 'BabyFrostbiteModel'),
+    ('minecraft:frostbite#outer', 'FrostbiteModel'),
     ('minecraft:husk#main', 'ZombieModel'), ('minecraft:husk_baby#main', 'BabyZombieModel'),
     ('minecraft:zombie_villager#main', 'ZombieVillagerModel'),
     ('minecraft:zombie_villager_baby#main', 'BabyZombieVillagerModel'),
@@ -214,7 +217,7 @@ SPECIES = {
     'chicken': [{'flap': 2.0, 'flapSpeed': 0.7}, {'flap': 5.3, 'flapSpeed': 1.0}],
     'wolf': [{'isSitting': T}, {'isAngry': T, 'tailAngle': 1.5393804}, {'shakeAnim': 0.9}, {'interest': 0.6},
              {'isSitting': T, 'shakeAnim': 0.5, 'interest': 0.3}],
-    'zombie': ZOMBIE, 'husk': ZOMBIE, 'drowned': ZOMBIE, 'zombie_villager': ZOMBIE, 'zombified_piglin': ZOMBIE, 'giant': ZOMBIE,
+    'zombie': ZOMBIE, 'frostbite': ZOMBIE, 'husk': ZOMBIE, 'drowned': ZOMBIE, 'zombie_villager': ZOMBIE, 'zombified_piglin': ZOMBIE, 'giant': ZOMBIE,
     'skeleton': SKELETON, 'stray': SKELETON, 'wither_skeleton': SKELETON, 'bogged': SKELETON,
     'piglin': PIGLIN, 'piglin_brute': PIGLIN,
     'cat': FELINE, 'ocelot': FELINE,

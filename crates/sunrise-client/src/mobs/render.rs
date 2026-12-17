@@ -493,6 +493,11 @@ pub fn body_with_variants<'a>(
         S::Shulker => ("shulker#main".into(), super::shulker::texture(m).into()),
         S::Vex => ("vex#main".into(), super::vex::texture(m).into()),
         S::Wither => ("wither#main".into(), super::wither::texture(m).into()),
+        // FrostbiteRenderer: separate adult/baby models and textures.
+        S::Frostbite => (
+            baby_or(m, visuals, "frostbite#main", "frostbite_baby#main"),
+            b("entity/zombie/frostbite"),
+        ),
         S::Ghast => (
             "ghast#main".into(),
             if m.extra.flag {
@@ -1020,6 +1025,14 @@ pub fn layers(m: &Mob, synced: MobSyncedRef<'_>, age: f32) -> Vec<Layer> {
                 );
             }
         }
+        // FrostbiteOuterLayer is present for adults; vanilla skips it on babies.
+        S::Frostbite if !m.is_baby() => push(
+            &mut v,
+            "frostbite#outer",
+            "entity/zombie/frostbite_outer_layer",
+            white,
+            false,
+        ),
         S::Stray => push(
             &mut v,
             "stray#outer",
@@ -4135,6 +4148,45 @@ mod tests {
             ),
             "example:entity/zombie_villager/profession/nested/engineer"
         );
+    }
+
+    #[test]
+    fn frostbite_uses_the_baby_body_and_omits_its_adult_outer_layer() {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.species = Species::Frostbite;
+        kind.anim = super::super::Anim::Zombie;
+        let mut mob = Mob::new(std::sync::Arc::new(kind), 0.0);
+        let model = std::sync::Arc::new(Part::parse("root", &serde_json::json!({"children": {}})));
+        let mut visuals = ClientMobVisuals {
+            shadow: None,
+            model: model.clone(),
+            layers: Default::default(),
+            texture: "entity/zombie/frostbite".into(),
+        };
+        let synced = render_test_synced(&mob);
+
+        let (body, texture) = body_with_variants(&mob, synced.read(), &visuals, None);
+        assert_eq!(
+            (body.as_ref(), texture.as_ref()),
+            ("frostbite#main", "entity/zombie/frostbite")
+        );
+        let adult_layers = layers(&mob, synced.read(), 0.0);
+        assert_eq!(adult_layers.len(), 1);
+        assert_eq!(adult_layers[0].model, "frostbite#outer");
+        assert_eq!(
+            adult_layers[0].texture,
+            "entity/zombie/frostbite_outer_layer"
+        );
+        assert!(!adult_layers[0].full_bright);
+
+        mob.extra.age = -1;
+        visuals.layers.insert("frostbite_baby#main".into(), model);
+        let (body, texture) = body_with_variants(&mob, synced.read(), &visuals, None);
+        assert_eq!(
+            (body.as_ref(), texture.as_ref()),
+            ("frostbite_baby#main", "entity/zombie/frostbite_baby")
+        );
+        assert!(layers(&mob, synced.read(), 0.0).is_empty());
     }
 
     /// A zombie whose model is a humanoid built here (head with its hat, body, arms, legs: one

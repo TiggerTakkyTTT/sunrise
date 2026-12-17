@@ -473,6 +473,23 @@ mod tests {
         assert_eq!(random.next_int_bound(1_000_000), Ok(475_581));
     }
 
+    #[test]
+    fn a_shoulder_parrot_uses_vanillas_frostbite_imitation() {
+        let mut random = LegacyRandom::new(4096);
+        let (sound, volume, pitch) = shoulder_sound(
+            crate::neoforge_mob_maps::NeoForgeMobMaps::vanilla(),
+            &mut random,
+            true,
+            false,
+            true,
+            &[("minecraft:frostbite", false)],
+        )
+        .unwrap();
+        assert_eq!(sound, "entity.parrot.imitate.frostbite");
+        assert_eq!(volume, 0.7);
+        assert_eq!(pitch.to_bits(), 0x3f8b_df3a);
+    }
+
     /// `ServerPlayer.playShoulderEntityAmbientSound`: with a mob to imitate
     /// and a coin flip won, the mob's voice at 0.7; otherwise the parrot's own.
     #[test]

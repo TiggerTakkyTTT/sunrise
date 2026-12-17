@@ -148,6 +148,7 @@ fn entity_state(
             mob.anim.vo[shulker::PEEK] = num("peekAmount");
         }
         Species::Zombie
+        | Species::Frostbite
         | Species::Husk
         | Species::Drowned
         | Species::ZombieVillager
@@ -378,6 +379,7 @@ pub fn main() -> sunrise_client::Result<()> {
         // the species' own model class; LlamaDecorLayer's model animates like
         // the llama.
         let base = base
+            .replace("#outer", "#main")
             .replace("#wind", "#main")
             .replace("#eyes", "#main")
             .replace("#decor", "#main");
