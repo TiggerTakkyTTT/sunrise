@@ -1,4 +1,4 @@
-//! Vanilla's quantized float sine table with Java double-to-long indexing.
+//! Vanilla's quantized float sine table with rounded Java double-to-long indexing.
 use std::sync::OnceLock;
 
 pub const DEG_TO_RAD: f32 = f32::from_bits(0x3c8e_fa35);
@@ -18,10 +18,15 @@ pub fn sine_table() -> &'static [f32] {
     })
 }
 pub fn sin(angle: f64) -> f32 {
-    sine_table()[((angle * SCALE) as i64 & 65535) as usize]
+    if angle >= 0.0 {
+        sine_table()[((angle * SCALE + 0.5) as i64 & 65535) as usize]
+    } else {
+        -sine_table()[((-angle * SCALE + 0.5) as i64 & 65535) as usize]
+    }
 }
 pub fn cos(angle: f64) -> f32 {
-    sine_table()[((angle * SCALE + 16384.0) as i64 & 65535) as usize]
+    let angle = if angle >= 0.0 { angle } else { -angle };
+    sine_table()[((angle * SCALE + 16384.0 + 0.5) as i64 & 65535) as usize]
 }
 
 /// `Mth.ASIN_TAB` and `Mth.COS_TAB`: entry `i` is `Math.asin(i / 256.0)` and
@@ -361,11 +366,24 @@ mod tests {
     #[test]
     fn long_narrowing_and_quadrants() {
         assert_eq!(sin(0.0).to_bits(), 0.0f32.to_bits());
-        assert_eq!(sin(f64::NAN), sin(0.0));
+        assert_eq!(sin(f64::NAN).to_bits(), (-0.0f32).to_bits());
         assert_eq!(sin(f64::INFINITY), sine_table()[65535]);
-        assert_eq!(sin(f64::NEG_INFINITY), sine_table()[0]);
+        assert_eq!(sin(f64::NEG_INFINITY), -sine_table()[65535]);
         assert_eq!(cos(0.0), 1.0);
         assert_eq!(sin(std::f64::consts::FRAC_PI_2), 1.0);
+    }
+
+    /// Minecraft 26.4's Mth rounds absolute radians to the nearest sine-table entry and applies
+    /// sine's sign after lookup. Entity movement supplies this 315-degree f32-radian value; a
+    /// truncating lookup selects entries 57343/8191 and changes the ensuing AI movement.
+    #[test]
+    fn sine_and_cosine_round_table_indices_like_vanilla_26_4() {
+        let yaw = 315.0_f32 * DEG_TO_RAD;
+        let angle = f64::from(yaw);
+        assert_eq!(sin(angle).to_bits(), 0xbf35_04f3);
+        assert_eq!(cos(angle).to_bits(), 0x3f35_04f3);
+        assert_eq!(sin(-angle).to_bits(), 0x3f35_04f3);
+        assert_eq!(cos(-angle).to_bits(), 0x3f35_04f3);
     }
 
     #[test]
