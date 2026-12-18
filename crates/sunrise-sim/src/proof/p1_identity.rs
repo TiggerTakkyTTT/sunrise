@@ -585,7 +585,7 @@ mod tests {
 
     #[test]
     fn every_vanilla_kind_maps_to_one_valid_family() {
-        assert_eq!(KIND_COUNT, 161);
+        assert_eq!(KIND_COUNT, 163);
         assert_eq!((KINDS.len(), FAMILY_OF.len()), (KIND_COUNT, KIND_COUNT));
         let mut seen = HashSet::new();
         for (i, spec) in KINDS.iter().enumerate() {
