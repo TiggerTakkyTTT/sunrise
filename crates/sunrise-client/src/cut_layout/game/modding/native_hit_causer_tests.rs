@@ -633,7 +633,11 @@ fn guest_projectile_thorns(
                 lp,
                 ball.clone(),
                 Vec3::new(0.0, 0.0, 1.5),
-                sunrise_core::random::EntityRandom::own(sunrise_core::random::LegacyRandom::new(0)),
+                sunrise_sim::save::Constructed::from_random(
+                    sunrise_core::random::EntityRandom::own(
+                        sunrise_core::random::LegacyRandom::new(0),
+                    ),
+                ),
             )
             .expect("the Ice Ball is admitted");
         let at = lp.common.pl.player.as_ref().unwrap().position;

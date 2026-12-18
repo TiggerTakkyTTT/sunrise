@@ -347,7 +347,6 @@ pub(crate) fn setup_game<'a>(
             1,
             (413u128 << 96) | 1,
         );
-        game.hold_console_body(lp, Box::new(player));
         game.level.health = 20.0;
         lp.common.pl.creative = false;
         game.build_registries();
