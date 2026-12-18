@@ -1,6 +1,7 @@
 # The daily tests of sunrise-sim: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
 sunrise-sim lan::hub::tests::desired_pose_tests::update_player_pose_takes_the_desired_pose lib daily resources
+sunrise-sim mobs::ai::base_tick::freezing_effect_tests::freezing_effect_keeps_full_freeze_and_deals_vanilla_damage lib daily resources
 sunrise-sim mobs::ai::base_tick::freezing_effect_tests::freezing_effect_ticks_accumulate_through_expiry_then_thaw_and_respect_freeze_immune_wearables lib daily resources
 sunrise-sim mobs::ai::client_old_tests::a_bush_prick_is_decided_from_the_pose_the_walk_began_at lib daily resources
 sunrise-sim mobs::ai::client_old_tests::a_correction_across_a_cobweb_does_not_slow_a_move_that_starts_beyond_it lib daily resources
