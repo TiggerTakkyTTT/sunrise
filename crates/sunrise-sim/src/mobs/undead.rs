@@ -472,10 +472,10 @@ fn frostbite_throw(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     );
     projectile.set_thrown_item(Some(stack));
     let mut velocity = Vec3::ZERO;
-    let mut random = crate::random_source::fresh_entity_random();
+    let mut own = crate::save::Constructed::fresh();
     projectile.shoot(
         &mut velocity,
-        &mut random,
+        &mut own.random,
         [xd, yd + dist * f64::from(0.2_f32), zd],
         1.6,
         ranged_attack_uncertainty(cx.w.difficulty.id),
@@ -483,7 +483,7 @@ fn frostbite_throw(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     cx.events.push(MobEvent::Projectile {
         projectile: Box::new(projectile),
         velocity,
-        random,
+        own,
     });
     let pitch = 0.4 / (m.random.next_float() * 0.4 + 0.8);
     if !cx.synced.silent() {

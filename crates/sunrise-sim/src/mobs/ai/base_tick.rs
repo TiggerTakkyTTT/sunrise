@@ -594,7 +594,7 @@ mod freezing_effect_tests {
                 assert_eq!(synced.health(), health_before - 1.5);
 
                 let (mut pig, mut base, mut synced) = mob(types, "minecraft:pig", 8103);
-                pig.fire_ticks = 20;
+                base.fire_ticks = 20;
                 pig.add_effect(&mut synced, "minecraft:freezing", 2, 0);
                 effect_tick(&mut pig, &mut base, &mut synced, w);
                 assert_eq!(synced.ticks_frozen(), 0, "burning entities cannot freeze");
