@@ -56,7 +56,7 @@ struct World<'a> {
     velocity: Vec3,
     block: BlockPos,
     wet: Vec<bool>,
-    states: [FluidState; 5],
+    states: [FluidState; FluidKind::ALL.len()],
     player: bool,
     tick: Tick,
     pushed: usize,
@@ -254,7 +254,7 @@ impl EntityFluidTickWorld for World<'_> {
         Ok(self.op["fast_lava"].as_bool().unwrap())
     }
 }
-fn limit_checks(template: &Value, states: [FluidState; 5]) {
+fn limit_checks(template: &Value, states: [FluidState; FluidKind::ALL.len()]) {
     let mut op = template.clone();
     op["cells"] = serde_json::json!({});
     op["default"]["kind"] = 2.into();
