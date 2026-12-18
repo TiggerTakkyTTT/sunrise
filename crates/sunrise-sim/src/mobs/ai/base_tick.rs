@@ -467,22 +467,29 @@ mod freezing_effect_tests {
     use crate::mobs::world::with_resource_test_world;
     use std::sync::Arc;
 
-    fn effect_tick(m: &mut Mob, base: &mut EntityBase, synced: &mut MobSyncedWork, w: &MobWorld<'_>) {
+    fn effect_tick(
+        m: &mut Mob,
+        base: &mut EntityBase,
+        synced: &mut MobSyncedWork,
+        w: &MobWorld<'_>,
+    ) {
         let mut level = crate::health::TestLevel::new(0);
         let pass = EffectPass::new(m);
-        assert!(tick_effects_until_hurt(
-            m,
-            base,
-            synced,
-            Some(w),
-            w.loop_context,
-            &mut level.level(),
-            w.mod_effects,
-            &mut |_, _, _| {},
-            true,
-            pass,
-        )
-        .is_none());
+        assert!(
+            tick_effects_until_hurt(
+                m,
+                base,
+                synced,
+                Some(w),
+                w.loop_context,
+                &mut level.level(),
+                w.mod_effects,
+                &mut |_, _, _| {},
+                true,
+                pass,
+            )
+            .is_none()
+        );
     }
 
     fn mob(types: &MobTypes, id: &str, entity_id: u32) -> (Mob, EntityBase, MobSyncedWork) {
@@ -494,48 +501,66 @@ mod freezing_effect_tests {
 
     #[test]
     #[ignore = "daily"]
-    fn freezing_effect_ticks_accumulate_through_expiry_then_thaw_and_respect_freeze_immune_wearables() {
+    fn freezing_effect_ticks_accumulate_through_expiry_then_thaw_and_respect_freeze_immune_wearables()
+     {
         let root = crate::prepared_test_root::prepared_root(&[]);
-        let ran = with_resource_test_world(&root, &[], true, true, |_, _| {}, |w, types| {
-            let (mut pig, mut pig_base, mut pig_synced) = mob(types, "minecraft:pig", 8100);
-            pig_synced.set_ticks_frozen(100);
-            pig.add_effect(&mut pig_synced, "minecraft:freezing", 2, 0);
+        let ran = with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                let (mut pig, mut pig_base, mut pig_synced) = mob(types, "minecraft:pig", 8100);
+                pig_synced.set_ticks_frozen(100);
+                pig.add_effect(&mut pig_synced, "minecraft:freezing", 2, 0);
 
-            effect_tick(&mut pig, &mut pig_base, &mut pig_synced, w);
-            assert_eq!(pig_synced.ticks_frozen(), 101);
-            freeze_tick(
-                &mut pig,
-                &mut pig_base,
-                &mut pig_synced,
-                w,
-                &mut crate::health::TestLevel::new(0).level(),
-                &mut Vec::new(),
-            );
-            assert_eq!(pig_synced.ticks_frozen(), 101, "active effect prevents thawing");
+                effect_tick(&mut pig, &mut pig_base, &mut pig_synced, w);
+                assert_eq!(pig_synced.ticks_frozen(), 101);
+                freeze_tick(
+                    &mut pig,
+                    &mut pig_base,
+                    &mut pig_synced,
+                    w,
+                    &mut crate::health::TestLevel::new(0).level(),
+                    &mut Vec::new(),
+                );
+                assert_eq!(
+                    pig_synced.ticks_frozen(),
+                    101,
+                    "active effect prevents thawing"
+                );
 
-            effect_tick(&mut pig, &mut pig_base, &mut pig_synced, w);
-            assert!(pig.extra.effects.is_empty(), "the last effect tick expires");
-            freeze_tick(
-                &mut pig,
-                &mut pig_base,
-                &mut pig_synced,
-                w,
-                &mut crate::health::TestLevel::new(0).level(),
-                &mut Vec::new(),
-            );
-            assert_eq!(
-                pig_synced.ticks_frozen(),
-                100,
-                "the final effect tick adds one, then vanilla aiStep thaws two"
-            );
+                effect_tick(&mut pig, &mut pig_base, &mut pig_synced, w);
+                assert!(pig.extra.effects.is_empty(), "the last effect tick expires");
+                freeze_tick(
+                    &mut pig,
+                    &mut pig_base,
+                    &mut pig_synced,
+                    w,
+                    &mut crate::health::TestLevel::new(0).level(),
+                    &mut Vec::new(),
+                );
+                assert_eq!(
+                    pig_synced.ticks_frozen(),
+                    100,
+                    "the final effect tick adds one, then vanilla aiStep thaws two"
+                );
 
-            let (mut horse, mut horse_base, mut horse_synced) =
-                mob(types, "minecraft:horse", 8101);
-            horse.extra.set_body(Some("minecraft:leather_horse_armor".into()));
-            horse.add_effect(&mut horse_synced, "minecraft:freezing", 2, 0);
-            effect_tick(&mut horse, &mut horse_base, &mut horse_synced, w);
-            assert_eq!(horse_synced.ticks_frozen(), 0, "immune armor blocks accumulation");
-        });
+                let (mut horse, mut horse_base, mut horse_synced) =
+                    mob(types, "minecraft:horse", 8101);
+                horse
+                    .extra
+                    .set_body(Some("minecraft:leather_horse_armor".into()));
+                horse.add_effect(&mut horse_synced, "minecraft:freezing", 2, 0);
+                effect_tick(&mut horse, &mut horse_base, &mut horse_synced, w);
+                assert_eq!(
+                    horse_synced.ticks_frozen(),
+                    0,
+                    "immune armor blocks accumulation"
+                );
+            },
+        );
         assert!(ran, "vanilla data is missing");
     }
 
@@ -543,50 +568,57 @@ mod freezing_effect_tests {
     #[ignore = "daily"]
     fn freezing_effect_keeps_full_freeze_and_deals_vanilla_damage() {
         let root = crate::prepared_test_root::prepared_root(&[]);
-        let ran = with_resource_test_world(&root, &[], true, true, |_, _| {}, |w, types| {
-            let (mut pig, mut base, mut synced) = mob(types, "minecraft:pig", 8102);
-            pig.add_effect(&mut synced, "minecraft:freezing", 2, 0);
-            synced.set_ticks_frozen(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
-            let mut level = crate::health::TestLevel::new(0);
-            effect_tick(&mut pig, &mut base, &mut synced, w);
-            let health_before = synced.health();
-            base.tick_count = 40;
-            freeze_tick(
-                &mut pig,
-                &mut base,
-                &mut synced,
-                w,
-                &mut level.level(),
-                &mut Vec::new(),
-            );
-            assert_eq!(synced.ticks_frozen(), 140);
-            assert_eq!(synced.health(), health_before - 1.5);
+        let ran = with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                let (mut pig, mut base, mut synced) = mob(types, "minecraft:pig", 8102);
+                pig.add_effect(&mut synced, "minecraft:freezing", 2, 0);
+                synced.set_ticks_frozen(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+                let mut level = crate::health::TestLevel::new(0);
+                effect_tick(&mut pig, &mut base, &mut synced, w);
+                let health_before = synced.health();
+                base.tick_count = 40;
+                freeze_tick(
+                    &mut pig,
+                    &mut base,
+                    &mut synced,
+                    w,
+                    &mut level.level(),
+                    &mut Vec::new(),
+                );
+                assert_eq!(synced.ticks_frozen(), 140);
+                assert_eq!(synced.health(), health_before - 1.5);
 
-            let (mut pig, mut base, mut synced) = mob(types, "minecraft:pig", 8103);
-            pig.fire_ticks = 20;
-            pig.add_effect(&mut synced, "minecraft:freezing", 2, 0);
-            effect_tick(&mut pig, &mut base, &mut synced, w);
-            assert_eq!(synced.ticks_frozen(), 0, "burning entities cannot freeze");
-            assert!(pig.has_effect("minecraft:freezing"));
+                let (mut pig, mut base, mut synced) = mob(types, "minecraft:pig", 8103);
+                pig.fire_ticks = 20;
+                pig.add_effect(&mut synced, "minecraft:freezing", 2, 0);
+                effect_tick(&mut pig, &mut base, &mut synced, w);
+                assert_eq!(synced.ticks_frozen(), 0, "burning entities cannot freeze");
+                assert!(pig.has_effect("minecraft:freezing"));
 
-            synced.set_ticks_frozen(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
-            let health_before = synced.health();
-            base.tick_count = 40;
-            freeze_tick(
-                &mut pig,
-                &mut base,
-                &mut synced,
-                w,
-                &mut level.level(),
-                &mut Vec::new(),
-            );
-            assert_eq!(synced.ticks_frozen(), 138, "burning entities thaw normally");
-            assert_eq!(
-                synced.health(),
-                health_before,
-                "burning entities take no freeze damage"
-            );
-        });
+                synced.set_ticks_frozen(crate::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);
+                let health_before = synced.health();
+                base.tick_count = 40;
+                freeze_tick(
+                    &mut pig,
+                    &mut base,
+                    &mut synced,
+                    w,
+                    &mut level.level(),
+                    &mut Vec::new(),
+                );
+                assert_eq!(synced.ticks_frozen(), 138, "burning entities thaw normally");
+                assert_eq!(
+                    synced.health(),
+                    health_before,
+                    "burning entities take no freeze damage"
+                );
+            },
+        );
         assert!(ran, "vanilla data is missing");
     }
 }

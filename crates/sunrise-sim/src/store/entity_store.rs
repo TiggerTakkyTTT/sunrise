@@ -8370,6 +8370,8 @@ mod family_body_coverage_tests {
             assert_eq!(find(&bare, index).map(|slot| slot.index), Some(index));
         }
         assert!(find(&bare, 8).is_none());
+    }
+
     #[test]
     fn zombie_villager_slots_follow_the_26_4_zombie_data_layout() {
         use sunrise_protocol::entity_data::Value;
