@@ -497,7 +497,7 @@ paths = [
   "crates/sunrise-client-gameplay/src/game/world/tick_script.rs", "third_party/winit/*", "tools/net_capture.py",
   "tools/wire_stream.py", "tools/client_packet_*.py", "tools/input_recording.py", "tools/packet_parity_runs.py",
 ]
-harnesses = ["wire_stream", "x11_mouse_look", "protocol_*", "item_wire", "stop_sound_wire", "player_sync"]
+harnesses = ["wire_stream", "x11_mouse_look", "protocol_*", "x25519_crypto", "item_wire", "stop_sound_wire", "player_sync"]
 
 [[area]]
 name = "mod-api"

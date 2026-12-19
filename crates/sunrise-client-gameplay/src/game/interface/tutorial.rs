@@ -406,23 +406,8 @@ impl HintToast {
             height,
             u32::MAX,
         );
-        let icon = match self.hint {
-            Hint::Move => "movement_keys",
-            Hint::Look => "mouse",
-            Hint::FindTree | Hint::PunchTree => "tree",
-            Hint::OpenInventory => "recipe_book",
-            Hint::CraftPlanks => "wooden_planks",
-            Hint::SocialInteractions => "social_interactions",
-        };
-        batch.sprite_scaled(
-            atlas,
-            &format!("toast/{icon}"),
-            x + 6.0,
-            y + 6.0,
-            20.0,
-            20.0,
-            u32::MAX,
-        );
+        let sprite = hint_toast_sprite(self.hint);
+        batch.sprite_scaled(atlas, sprite, x + 6.0, y + 6.0, 20.0, 20.0, u32::MAX);
         let text_y = y + 7.0 + ((self.lines.len().max(2) - self.lines.len()) * 11) as f32 / 2.0;
         for (n, (line, _)) in self.lines.iter().enumerate() {
             batch.text_styled(
@@ -507,5 +492,18 @@ mod tutorial_input_tests {
         ] {
             assert!(movement_keys_advance_tutorial(&keys));
         }
+    }
+}
+
+/// Exact 26.4 GUI sprite identifier for each `TutorialToast.Icons` variant.
+pub(crate) fn hint_toast_sprite(hint: Hint) -> &'static str {
+    match hint {
+        Hint::Move => "toast/movement_keys",
+        Hint::Look => "toast/mouse",
+        Hint::FindTree | Hint::PunchTree => "toast/tree",
+        Hint::OpenInventory => "toast/recipe_book",
+        Hint::CraftPlanks => "toast/wooden_planks",
+        // 26.4 (`TutorialToast.Icons.SOCIAL_INTERACTIONS`): `PauseScreen.OTHER_PLAYERS_SPRITE`.
+        Hint::SocialInteractions => "pause_menu/other_players",
     }
 }

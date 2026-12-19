@@ -1,0 +1,1 @@
+sunrise-client-gameplay game::client_side::screens::tests::pause_and_tutorial_sprites_exist_in_26_4_gui_atlas lib daily resources

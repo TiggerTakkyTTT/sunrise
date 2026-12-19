@@ -234,9 +234,9 @@ fn pause_icons(
     let (x0, y) = (x0 + 60.0, y0 + 98.0);
     [
         (x0, y, "pause_menu/bug"),
-        (x0 + 24.0, y, "pause_menu/social_interactions"),
+        (x0 + 24.0, y, "pause_menu/feedback"),
         (x0 + 48.0, y, "friends/friends"),
-        (x0 + 72.0, y, "pause_menu/player_reporting"),
+        (x0 + 72.0, y, "pause_menu/other_players"),
     ]
 }
 /// DeathScreen.init: a hardcore player can only spectate.
@@ -1348,6 +1348,46 @@ mod tests {
         // friends follows its list, player reporting opens the social screen.
         assert!(icon_active(0, false) && icon_active(1, false) && icon_active(3, false));
         assert!(icon_active(FRIENDS_ICON, true) && !icon_active(FRIENDS_ICON, false));
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn pause_and_tutorial_sprites_exist_in_26_4_gui_atlas() {
+        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                    "../../.local/sunrise-client/{}",
+                    sunrise_core::version::VERSION_ID
+                ))
+            });
+        let source = sunrise_assets::resource_source::ResourceSource::directory(root);
+        let atlas = sunrise_client::hud::HudAtlas::build(&source).unwrap();
+
+        // All 4 PauseScreen icon-row sprites must resolve in the official 26.4 GUI atlas.
+        for (_, _, sprite) in pause_icons(427.0, 240.0, false, false, &[]) {
+            assert!(
+                atlas.gui_lookup(sprite).is_some(),
+                "pause menu sprite {sprite:?} missing from minecraft:gui atlas"
+            );
+        }
+
+        // All TutorialToast.Icons sprites must resolve in the official 26.4 GUI atlas.
+        for hint in [
+            super::super::tutorial::Hint::Move,
+            super::super::tutorial::Hint::Look,
+            super::super::tutorial::Hint::FindTree,
+            super::super::tutorial::Hint::PunchTree,
+            super::super::tutorial::Hint::OpenInventory,
+            super::super::tutorial::Hint::CraftPlanks,
+            super::super::tutorial::Hint::SocialInteractions,
+        ] {
+            let sprite = super::super::tutorial::hint_toast_sprite(hint);
+            assert!(
+                atlas.gui_lookup(sprite).is_some(),
+                "tutorial toast sprite {sprite:?} for {hint:?} missing from minecraft:gui atlas"
+            );
+        }
     }
 
     #[test]
