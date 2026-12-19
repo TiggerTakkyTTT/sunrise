@@ -24,10 +24,8 @@ pub(in crate::game) fn run_local_player_and_camera_entity_draw_like_the_real_cli
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 3,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

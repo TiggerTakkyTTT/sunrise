@@ -127,6 +127,7 @@ fn tracking_emitters_follow_the_packet_target() {
                 path: play::PositionPath::Linear(moved),
                 yaw: 0.0,
                 pitch: 0.0,
+                head_yaw: 0.0,
                 on_ground: true,
             }),
         )

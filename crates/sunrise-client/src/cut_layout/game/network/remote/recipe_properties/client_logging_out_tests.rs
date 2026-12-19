@@ -106,10 +106,8 @@ fn spawn_info(dimension: &str, game_type: i32) -> SpawnInfo {
     SpawnInfo {
         dimension_type: 0,
         dimension: dimension.into(),
-        seed: 0,
         game_type,
         previous_game_type: None,
-        debug: false,
         flat: true,
         last_death: None,
         portal_cooldown: 0,

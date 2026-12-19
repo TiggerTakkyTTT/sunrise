@@ -60,7 +60,7 @@ impl ClientGame<'_> {
         lp: &mut crate::game::ClientTurn,
         p: &play::Explode,
     ) {
-        if p.play_sound {
+        if let Some(sound_holder) = &p.sound {
             let pitch = (1.0
                 + (self.client.particles.0.random().next_float()
                     - self.client.particles.0.random().next_float())
@@ -69,11 +69,13 @@ impl ClientGame<'_> {
             // The packet's explosionSound: a wind charge's burst, a bed's
             // or anchor's blast, a modded sound.
             let sound = self
-                .remote_sound_name(&p.sound)
+                .remote_sound_name(sound_holder)
                 .unwrap_or_else(|| "minecraft:entity.generic.explode".to_owned());
             self.play_audio(lp, &sound, Some(p.center), 4.0, pitch);
         }
-        if let Some(options) = self.received_particle(lp, &p.particle, p.center) {
+        if let Some(particle) = &p.particle
+            && let Some(options) = self.received_particle(lp, particle, p.center)
+        {
             let level = ParticleLevel::new(
                 &lp.common.lv.world,
                 self.common.res.facts(),
@@ -107,20 +109,6 @@ impl ClientGame<'_> {
             p.block_count.max(0) as usize,
             &block_particles,
         );
-        // `Entity.pushFromExplosion` calls `Entity.push`, which rejects a
-        // non-finite impulse before even marking the entity for sync.
-        if let (Some([x, y, z]), Some(player)) = (p.knockback, lp.common.pl.player.as_mut()) {
-            let impulse = Vec3::new(x, y, z);
-            if impulse.is_finite() {
-                let velocity = player.velocity.add_vector(impulse);
-                // `Entity.setDeltaMovement` can reject the sum, but the push
-                // still marks the entity for sync.
-                if velocity.is_finite() {
-                    player.velocity = velocity;
-                }
-                player.request_sync(sunrise_sim::store::entity_store::SyncBits::NEEDS);
-            }
-        }
     }
     /// `ClientPacketListener.handleParticleEvent`: no count is one particle
     /// moving by speed times spread; otherwise each is spread and sped up by

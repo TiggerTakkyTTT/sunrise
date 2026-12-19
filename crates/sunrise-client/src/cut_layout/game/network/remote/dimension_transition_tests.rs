@@ -88,10 +88,8 @@ fn dimension_transition_screen_is_selected_at_entry_drawn_and_dropped() {
                             let spawn = |dimension: &str| play::SpawnInfo {
                                 dimension_type: 0,
                                 dimension: dimension.into(),
-                                seed: 0,
                                 game_type: 0,
                                 previous_game_type: None,
-                                debug: false,
                                 flat: true,
                                 last_death: None,
                                 portal_cooldown: 0,

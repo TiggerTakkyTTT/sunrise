@@ -23,10 +23,8 @@ fn connection_and_dimension_replacement_clear_every_particle_group() {
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 1,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

@@ -30,10 +30,8 @@ fn client_day_time_reads_overworld_clock_across_packets_and_levels() {
             let mut spawn = play::SpawnInfo {
                 dimension_type: 1,
                 dimension: "minecraft:the_end".into(),
-                seed: 0,
                 game_type: 1,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

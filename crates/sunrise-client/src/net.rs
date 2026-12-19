@@ -1342,11 +1342,12 @@ const STATUS_CLIENTBOUND_CLASSES: &[&str] = &[
 ];
 const LOGIN_CLIENTBOUND_CLASSES: &[&str] = &[
     "ClientboundLoginDisconnectPacket",
-    "ClientboundHelloPacket",
+    "ClientboundKeyPacket",
     "ClientboundLoginFinishedPacket",
-    "ClientboundLoginCompressionPacket",
+    "ClientboundSetupCompressionPacket",
     "ClientboundCustomQueryPacket",
     "ClientboundCookieRequestPacket",
+    "ClientboundApplyOptionsPacket",
 ];
 const CONFIGURATION_CLIENTBOUND_CLASSES: &[&str] = &[
     "ClientboundCookieRequestPacket",
@@ -1370,10 +1371,12 @@ const CONFIGURATION_CLIENTBOUND_CLASSES: &[&str] = &[
     "ClientboundClearDialogPacket",
     "ClientboundShowDialogPacket",
     "ClientboundCodeOfConductPacket",
+    "ClientboundCommandsPacket",
 ];
 const PLAY_CLIENTBOUND_CLASSES: &[&str] = &[
     "ClientboundBundleDelimiterPacket",
     "ClientboundAddEntityPacket",
+    "ClientboundAddEntityMotionPacket",
     "ClientboundAnimatePacket",
     "ClientboundAwardStatsPacket",
     "ClientboundBlockChangedAckPacket",
@@ -1629,6 +1632,15 @@ fn run(
             // stage the threshold; compression activates on `LoginFinished` when
             // `FLAG_COMPRESSION` is set in `options` (after sending `LoginAcknowledged`).
             login::Clientbound::Compression(p) => pending_compression = Some(p.threshold),
+            login::Clientbound::ApplyOptions(p) => {
+                c.send(&login::Serverbound::OptionsApplied(Empty).encode())
+                    .map_err(e)?;
+                if (p.options & login::FLAG_COMPRESSION) != 0
+                    && let Some(threshold) = pending_compression.take()
+                {
+                    c.set_compression(threshold);
+                }
+            }
             login::Clientbound::LoginFinished(p) => {
                 // ClientHandshakePacketListenerImpl.handleLoginFinished installs
                 // ClientConfigurationPacketListenerImpl (a ClientCommonPacketListenerImpl)
@@ -2605,6 +2617,9 @@ fn configure(
             }
             cfg::Clientbound::Transfer(p) => {
                 io.queue_transfer(send, p)?;
+            }
+            cfg::Clientbound::Commands(cmds) => {
+                let _ = send.send_wait(Event::Packet(Box::new(play::Clientbound::Commands(cmds))));
             }
             cfg::Clientbound::Disconnect(d) => return Err(Reason::tag(&d.reason, lang)),
             cfg::Clientbound::FinishConfiguration(_) => {
@@ -5114,6 +5129,7 @@ mod tests {
         let transfer = cfg::Transfer {
             host: "first.invalid".into(),
             port: 25565,
+            properties: Vec::new(),
         };
         let capacity = Event::INGRESS_RECORD_OVERHEAD
             + size_of::<TransferTask>()

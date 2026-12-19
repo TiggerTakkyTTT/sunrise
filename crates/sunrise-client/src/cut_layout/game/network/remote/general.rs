@@ -91,10 +91,8 @@ pub(crate) mod tests {
                                 spawn: play::SpawnInfo {
                                     dimension_type: 0,
                                     dimension: "minecraft:overworld".into(),
-                                    seed: 1,
                                     game_type: 0,
                                     previous_game_type: None,
-                                    debug: false,
                                     flat: false,
                                     last_death: None,
                                     portal_cooldown: 0,
@@ -304,10 +302,8 @@ pub(crate) mod tests {
                                 spawn: play::SpawnInfo {
                                     dimension_type: 0,
                                     dimension: "minecraft:overworld".into(),
-                                    seed: 1,
                                     game_type: 0,
                                     previous_game_type: None,
-                                    debug: false,
                                     flat: false,
                                     last_death: None,
                                     portal_cooldown: 0,
@@ -456,10 +452,8 @@ pub(crate) mod tests {
                         let level = || play::SpawnInfo {
                             dimension_type: 0,
                             dimension: "minecraft:overworld".into(),
-                            seed: 1,
                             game_type: 0,
                             previous_game_type: None,
-                            debug: false,
                             flat: false,
                             last_death: None,
                             portal_cooldown: 0,
@@ -902,6 +896,7 @@ pub(crate) mod tests {
                                 path: play::PositionPath::Linear([3.5, 70.0, 0.5]),
                                 yaw: 0.0,
                                 pitch: 0.0,
+                                head_yaw: 0.0,
                                 on_ground: false,
                             }),
                         )
@@ -1026,10 +1021,8 @@ pub(crate) mod tests {
                                 spawn: play::SpawnInfo {
                                     dimension_type: 0,
                                     dimension: "minecraft:overworld".into(),
-                                    seed: 1,
                                     game_type: 0,
                                     previous_game_type: None,
-                                    debug: false,
                                     flat: false,
                                     last_death: None,
                                     portal_cooldown: 0,
@@ -1223,10 +1216,8 @@ pub(crate) mod tests {
                                 spawn: play::SpawnInfo {
                                     dimension_type: 0,
                                     dimension: "minecraft:overworld".into(),
-                                    seed: 1,
                                     game_type: 0,
                                     previous_game_type: None,
-                                    debug: false,
                                     flat: false,
                                     last_death: None,
                                     portal_cooldown: 0,

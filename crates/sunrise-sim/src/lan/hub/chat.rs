@@ -687,6 +687,7 @@ impl Hub {
             &C::Transfer(sunrise_protocol::packets::configuration::Transfer {
                 host: host.to_owned(),
                 port,
+                properties: Vec::new(),
             }),
         );
     }

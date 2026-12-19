@@ -295,7 +295,28 @@ impl Codec<Commands> for Commands {
                 read_argument_properties(r, id)?;
                 parser = Some((id, r.since(start).to_vec()));
                 if flags & 16 != 0 {
-                    suggestions = Some(r.string(32767)?);
+                    // 26.4 `SerializableSuggestionTypes.STREAM_CODEC`: VarInt registry ID
+                    // (0 ask_server, 1 available_sounds, 2 summonable_entities, 3 post_effects,
+                    // 4 literal + List<Str>).
+                    suggestions = Some(match r.varint()? {
+                        0 => "minecraft:ask_server".to_owned(),
+                        1 => "minecraft:available_sounds".to_owned(),
+                        2 => "minecraft:summonable_entities".to_owned(),
+                        3 => "minecraft:post_effects".to_owned(),
+                        4 => {
+                            let count = r.count(r.remaining())?;
+                            let mut vals = Vec::with_capacity(count);
+                            for _ in 0..count {
+                                vals.push(r.string(32767)?);
+                            }
+                            format!("minecraft:literal:{}", vals.join("\x1f"))
+                        }
+                        other => {
+                            return Err(crate::Error::new(format!(
+                                "unknown command suggestion type id {other}"
+                            )));
+                        }
+                    });
                 }
             }
             nodes.push(CommandNode {
@@ -357,7 +378,27 @@ impl Codec<Commands> for Commands {
                 w.varint(id);
                 w.bytes(&props);
                 if let Some(s) = &n.suggestions {
-                    w.string(s);
+                    if let Some(rest) = s.strip_prefix("minecraft:literal:") {
+                        w.varint(4);
+                        if rest.is_empty() {
+                            w.varint(0);
+                        } else {
+                            let vals: Vec<&str> = rest.split('\x1f').collect();
+                            w.varint(vals.len() as i32);
+                            for v in vals {
+                                w.string(v);
+                            }
+                        }
+                    } else {
+                        let id = match s.as_str() {
+                            "minecraft:ask_server" => 0,
+                            "minecraft:available_sounds" => 1,
+                            "minecraft:summonable_entities" => 2,
+                            "minecraft:post_effects" => 3,
+                            _ => 0,
+                        };
+                        w.varint(id);
+                    }
                 }
             }
         }

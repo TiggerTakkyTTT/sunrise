@@ -37,10 +37,8 @@ fn client_camera_entity_returns_to_player_after_removal() {
             let mut spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 3,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,
@@ -228,10 +226,8 @@ pub(crate) fn run_a_named_mob_the_server_camera_is_attached_to_shows_no_name_tag
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 3,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

@@ -92,7 +92,7 @@ fn decoded(out: &[Body], id: i32) -> Option<[f64; 3]> {
             play::Clientbound::EntityPositionSync(p) if p.id == id => {
                 at = Some(match p.path {
                     play::PositionPath::Linear(to) => to,
-                    play::PositionPath::Stepped(steps) => steps.last().unwrap().0,
+                    play::PositionPath::Stepped(steps, _) => steps.last().unwrap().0,
                 });
             }
             _ => {}

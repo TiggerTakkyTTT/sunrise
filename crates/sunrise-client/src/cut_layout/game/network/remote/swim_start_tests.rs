@@ -89,10 +89,8 @@ fn local_swim_eligibility_replaces_entry_and_the_shallow_sprint_query() {
                         lp, &play::SpawnInfo {
                             dimension_type: 0,
                             dimension: "minecraft:overworld".into(),
-                            seed: 0,
                             game_type: 0,
                             previous_game_type: None,
-                            debug: false,
                             flat: true,
                             last_death: None,
                             portal_cooldown: 0,

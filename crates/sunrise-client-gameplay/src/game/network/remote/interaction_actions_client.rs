@@ -480,11 +480,11 @@ impl crate::game::ClientGame<'_> {
         // along the look it last heard (the jab sends none of its own) while
         // this client swings, plays the sound and starts its charge again.
         if let Some(kinetic) = spear {
-            // ServerboundPlayerActionPacket.Action.STAB.
+            // ServerboundPlayerActionPacket.Action.STAB (ordinal 9 in 26.4).
             self.send(
                 lp,
                 S::PlayerAction(play::PlayerAction {
-                    action: 8,
+                    action: 9,
                     pos: [0; 3],
                     direction: 0,
                     sequence: 0,

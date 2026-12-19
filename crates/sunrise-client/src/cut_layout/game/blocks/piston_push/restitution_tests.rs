@@ -136,10 +136,8 @@ fn join(game: &mut ClientGame<'_>, lp: &mut ClientTurn) {
             spawn: play::SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 1,
                 game_type: 0,
                 previous_game_type: None,
-                debug: false,
                 flat: false,
                 last_death: None,
                 portal_cooldown: 0,
@@ -386,6 +384,7 @@ fn an_observing_boat_keeps_the_lid_push_through_its_last_lerp_step() {
                             path: play::PositionPath::Linear([4.5, 64.375, 4.5]),
                             yaw: 0.0,
                             pitch: 0.0,
+                            head_yaw: 0.0,
                             on_ground: false,
                         }),
                     )

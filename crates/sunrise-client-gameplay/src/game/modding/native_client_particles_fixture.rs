@@ -569,10 +569,8 @@ mod tests {
                                 spawn: SpawnInfo {
                                     dimension_type: 0,
                                     dimension: "minecraft:the_nether".into(),
-                                    seed: 0,
                                     game_type: 0,
                                     previous_game_type: None,
-                                    debug: false,
                                     flat: false,
                                     last_death: None,
                                     portal_cooldown: 0,

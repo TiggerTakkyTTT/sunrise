@@ -1839,6 +1839,7 @@ fn a_client_descending_collider_carries_the_local_player_without_sideways_drift(
                                     path: play::PositionPath::Linear([8.0, y, 8.0]),
                                     yaw: 0.0,
                                     pitch: 0.0,
+                                    head_yaw: 0.0,
                                     on_ground: false,
                                 })
                             } else {

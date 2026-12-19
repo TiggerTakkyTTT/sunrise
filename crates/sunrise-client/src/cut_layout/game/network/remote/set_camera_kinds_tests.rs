@@ -40,10 +40,8 @@ pub(in crate::game) fn run_set_camera_follows_the_real_26_3_clients_camera_for_e
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 3,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

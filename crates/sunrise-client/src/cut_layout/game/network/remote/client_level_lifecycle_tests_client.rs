@@ -136,10 +136,8 @@ fn client_level_notices_pair_across_replacement_reconfiguration_leave_and_quit()
                     let login = SpawnInfo {
                         dimension_type: 0,
                         dimension: "minecraft:overworld".into(),
-                        seed: 0,
                         game_type: 1,
                         previous_game_type: None,
-                        debug: false,
                         flat: true,
                         last_death: None,
                         portal_cooldown: 0,
@@ -639,10 +637,8 @@ fn client_level_transitions_stop_streams_opened_during_unload() {
                 let spawn = SpawnInfo {
                     dimension_type: 0,
                     dimension: "minecraft:overworld".into(),
-                    seed: 0,
                     game_type: 1,
                     previous_game_type: None,
-                    debug: false,
                     flat: true,
                     last_death: None,
                     portal_cooldown: 0,

@@ -1802,6 +1802,7 @@ pub(in crate::game) fn run_review_followup_camera_parity_26_3() {
                     path: play::PositionPath::Linear([13.0, 64.0, 10.0]),
                     yaw: 0.0,
                     pitch: 0.0,
+                    head_yaw: 0.0,
                     on_ground: false,
                 }),
             )
@@ -1995,6 +1996,7 @@ pub(in crate::game) fn run_review_followup_camera_parity_26_3() {
                     path: play::PositionPath::Linear([1.0, 64.0, 0.0]),
                     yaw: 0.0,
                     pitch: 0.0,
+                    head_yaw: 0.0,
                     on_ground: false,
                 }),
             )
@@ -2500,10 +2502,8 @@ pub(in crate::game) fn setup_remote_overworld(
     let spawn = SpawnInfo {
         dimension_type: 0,
         dimension: "minecraft:overworld".into(),
-        seed: 0,
         game_type: 0,
         previous_game_type: None,
-        debug: false,
         flat,
         last_death: None,
         portal_cooldown: 0,

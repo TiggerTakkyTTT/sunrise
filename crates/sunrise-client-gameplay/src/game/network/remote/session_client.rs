@@ -317,7 +317,7 @@ impl crate::game::ClientGame<'_> {
             let mut world =
                 sunrise_gameplay_common::game::native_hooks::block_entity_on_load::world_for_mods(
                     self.common.res.facts().air,
-                    spawn.seed,
+                    0,
                 );
             world.shape = format.shape;
             r.constructing_level = Some(ConstructingClientLevel {
@@ -408,8 +408,8 @@ impl crate::game::ClientGame<'_> {
             );
             streaming.remote = true;
             streaming.radius = self.client.streaming.radius;
-            // SpawnInfo already carries the hashed seed the client's BiomeManager holds.
-            streaming.biome_zoom = sunrise_core::biome::BiomeZoom::new(spawn.seed);
+            // 26.4 removed `seed` from `CommonPlayerSpawnInfo`.
+            streaming.biome_zoom = sunrise_core::biome::BiomeZoom::new(0);
             self.client.streaming = streaming;
             lp.common.lv.bodies.clear();
             self.clear_remote_objects(lp);

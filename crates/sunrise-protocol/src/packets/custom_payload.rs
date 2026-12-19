@@ -75,7 +75,7 @@ pub type ClientboundPlayPayload = PayloadCodec<true, true>;
 fn uses_registered_payload_codec(channel: &str, play: bool, clientbound: bool) -> bool {
     match channel {
         "minecraft:brand" => true,
-        crate::mod_list::CHANNEL => !play && !clientbound,
+        "minecraft:mod_list" | crate::mod_list::CHANNEL => !play && !clientbound,
         "sunrise:block_registry" => !play,
         crate::quiet::CHANNEL => {
             if play {

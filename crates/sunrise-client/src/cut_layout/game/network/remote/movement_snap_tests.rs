@@ -106,6 +106,7 @@ fn plugin_player_stack_follows_network_moves_and_local_carriers() {
                 path: play::PositionPath::Linear([12.0, 67.0, -4.0]),
                 yaw: 45.0,
                 pitch: 0.0,
+                head_yaw: 0.0,
                 on_ground: true,
             }),
         )
@@ -195,6 +196,7 @@ fn a_stand_position_snap_keeps_the_first_draws_body_yaw() {
                     path: play::PositionPath::Linear([80.5, 64.0, 0.5]),
                     yaw: 135.0,
                     pitch: 0.0,
+                    head_yaw: 0.0,
                     on_ground: false,
                 }),
             )

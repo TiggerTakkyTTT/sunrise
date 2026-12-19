@@ -36,7 +36,12 @@ packet!(ResourcePackPush {
     prompt: Option<Tag> => Opt<TrustedComponent>,
 });
 packet!(StoreCookie { key: String => Ident, payload: Vec<u8> => crate::buf::Bytes });
-packet!(Transfer { host: String => Str, port: i32 => VarInt });
+packet!(TransferProperty { key: String => Str, value: String => Str });
+packet!(Transfer {
+    host: String => Str,
+    port: i32 => VarInt,
+    properties: Vec<TransferProperty> => List<TransferProperty>,
+});
 packet!(UpdateEnabledFeatures { features: Vec<String> => List<Ident> });
 packet!(TagEntry { name: String => Ident, ids: Vec<i32> => List<VarInt> });
 packet!(RegistryTags { registry: String => Ident, tags: Vec<TagEntry> => List<TagEntry> });
@@ -151,6 +156,7 @@ packet_enum!(Clientbound, crate::ids::configuration::clientbound {
     ServerLinks(ServerLinks) = SERVER_LINKS,
     ShowDialog(ShowDialog) = SHOW_DIALOG,
     CodeOfConduct(CodeOfConduct) = CODE_OF_CONDUCT,
+    Commands(super::play::Commands) = COMMANDS,
 });
 
 /// ClientInformation.

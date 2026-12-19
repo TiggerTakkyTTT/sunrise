@@ -725,10 +725,8 @@ fn datapack_vanilla_values_agree_with_worldgen_and_invalidate_on_reload() {
                         &sunrise_protocol::packets::play::SpawnInfo {
                             dimension_type: 0,
                             dimension: "minecraft:overworld".into(),
-                            seed: 0,
                             game_type: 1,
                             previous_game_type: None,
-                            debug: false,
                             flat: true,
                             last_death: None,
                             portal_cooldown: 0,
@@ -1044,10 +1042,8 @@ fn datapack_vanilla_values_agree_with_worldgen_and_invalidate_on_reload() {
                         &sunrise_protocol::packets::play::SpawnInfo {
                             dimension_type: 0,
                             dimension: "minecraft:overworld".into(),
-                            seed: 0,
                             game_type: 1,
                             previous_game_type: None,
-                            debug: false,
                             flat: true,
                             last_death: None,
                             portal_cooldown: 0,

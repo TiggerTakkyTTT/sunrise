@@ -70,14 +70,16 @@ packet!(CustomQuery {
     data: Vec<u8> => RestN<MAX_QUERY_PAYLOAD>,
 });
 packet!(CookieRequest { key: String => Ident });
+packet!(ApplyOptions { options: i8 => Byte });
 
 packet_enum!(Clientbound, crate::ids::login::clientbound {
     Disconnect(Disconnect) = LOGIN_DISCONNECT,
-    Hello(Hello) = HELLO,
+    Hello(Hello) = KEY,
     LoginFinished(LoginFinished) = LOGIN_FINISHED,
-    Compression(Compression) = LOGIN_COMPRESSION,
+    Compression(Compression) = SETUP_COMPRESSION,
     CustomQuery(CustomQuery) = CUSTOM_QUERY,
     CookieRequest(CookieRequest) = COOKIE_REQUEST,
+    ApplyOptions(ApplyOptions) = APPLY_OPTIONS,
 });
 
 packet!(ServerHello { name: String => StrN<16>, uuid: u128 => Uuid });
@@ -94,6 +96,7 @@ packet_enum!(Serverbound, crate::ids::login::serverbound {
     CustomQueryAnswer(CustomQueryAnswer) = CUSTOM_QUERY_ANSWER,
     LoginAcknowledged(Empty) = LOGIN_ACKNOWLEDGED,
     CookieResponse(CookieResponse) = COOKIE_RESPONSE,
+    OptionsApplied(Empty) = OPTIONS_APPLIED,
 });
 
 // Generated retained-allocation traversals; regenerate with protocol-retained-gen.

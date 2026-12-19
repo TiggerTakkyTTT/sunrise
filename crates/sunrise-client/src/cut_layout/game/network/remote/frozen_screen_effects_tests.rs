@@ -11,10 +11,8 @@ fn a_frozen_level_eases_the_vignette_as_vanillas_does() {
             let spawn = play::SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 1,
                 previous_game_type: None,
-                debug: false,
                 flat: false,
                 last_death: None,
                 portal_cooldown: 0,

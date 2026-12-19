@@ -353,7 +353,7 @@ fn try_encode_steps(
             out.push((delta(from, p)?, ticks));
             from = p;
         }
-        Some(VecDelta::Stepped(out))
+        Some(VecDelta::Stepped(out, false))
     }
 }
 
@@ -362,7 +362,7 @@ fn try_encode_steps(
 fn delta_axes(delta: &VecDelta) -> [i64; 3] {
     match delta {
         VecDelta::Linear(d) => d.map(i64::from),
-        VecDelta::Stepped(steps) => [
+        VecDelta::Stepped(steps, _) => [
             i64::from(steps.iter().any(|(d, _)| d[0] != 0)),
             0,
             i64::from(steps.iter().any(|(d, _)| d[2] != 0)),
@@ -377,10 +377,11 @@ fn position_sync(f: &TrackFacts, steps: &[([f64; 3], i32)]) -> EntityPositionSyn
         path: if steps.is_empty() {
             PositionPath::Linear(f.position)
         } else {
-            PositionPath::Stepped(steps.to_vec())
+            PositionPath::Stepped(steps.to_vec(), false)
         },
         yaw: f.yaw,
         pitch: f.pitch,
+        head_yaw: f.head_yaw,
         on_ground: f.on_ground,
     }
 }
@@ -3673,7 +3674,7 @@ mod tests {
             matches!(
                 &out[..],
                 [play::Clientbound::MoveEntityPos(MoveEntityPos(m))]
-                    if m.delta == Some(VecDelta::Stepped(vec![([2048, 0, 0], 1), ([1024, 0, 0], 2)]))
+                    if m.delta == Some(VecDelta::Stepped(vec![([2048, 0, 0], 1), ([1024, 0, 0], 2)], false))
             ),
             "{out:?}"
         );

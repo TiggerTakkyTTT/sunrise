@@ -471,7 +471,8 @@ impl crate::game::ClientGame<'_> {
                 .unwrap_or(sunrise_core::LevelKey::OVERWORLD);
             std::sync::Arc::new(DimensionFacts::of_builtin_level(key).clone())
         });
-        let mut world = World::new(air, spawn.seed);
+        // 26.4 removed `seed` from `CommonPlayerSpawnInfo`.
+        let mut world = World::new(air, 0);
         world.chunks.track_connection_groups(r.group_count.clone());
         world.shape = format.shape;
         world.fast_lava = facts.fast_lava;

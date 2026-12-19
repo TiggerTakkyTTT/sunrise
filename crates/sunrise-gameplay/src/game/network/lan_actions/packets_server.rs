@@ -1004,9 +1004,25 @@ impl crate::game::ServerGame<'_> {
                         g.release_using_item(lp);
                     });
                 }
+                // CANCEL_USE_ITEM (26.4): ServerPlayer.cancelUsingItem.
+                7 => {
+                    self.as_player(lp, conn, |g, lp| {
+                        let used = lp.common.pl.using.as_ref().and_then(|(slot, _)| {
+                            if *slot == crate::game::shield::OFFHAND_SLOT {
+                                lp.common.pl.offhand.clone()
+                            } else {
+                                lp.common.pl.inventory[*slot].clone()
+                            }
+                        });
+                        match used {
+                            Some(stack) => g.stop_using_item(lp, &stack),
+                            None => lp.common.pl.using = None,
+                        }
+                    });
+                }
                 // SWAP_ITEM_WITH_OFFHAND: the hands swap and the item in use stops
                 // (ServerGamePacketListenerImpl.handlePlayerAction), not for spectators.
-                7 if !spectator => {
+                8 if !spectator => {
                     // The mods hear the swap first (LivingSwapItemsEvent.Hands):
                     // they may stop it, and the client is sent its slots again,
                     // or change what each hand gets. The
@@ -1125,7 +1141,7 @@ impl crate::game::ServerGame<'_> {
                     }
                 }
                 // STAB: `PiercingWeapon.attack` of a left click with a spear.
-                8 if !spectator => self.guest_jab(lp, conn),
+                9 if !spectator => self.guest_jab(lp, conn),
                 _ => {}
             },
             // handleSetCarriedItem: a new slot stops a main-hand use.

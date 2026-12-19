@@ -24,10 +24,8 @@ fn a_predicted_break_leaves_the_unsupported_plants_around_it() {
             let spawn = play::SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 0,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

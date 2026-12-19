@@ -36,10 +36,8 @@ fn client_handles_reach_a_custom_level() {
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "test:pocket".into(),
-                seed: 0,
                 game_type: 1,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,
@@ -241,10 +239,8 @@ fn client_handle_reads_answer_from_the_clients_copy() {
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 1,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: Some(play::GlobalPos {
                     dimension: "minecraft:the_nether".into(),

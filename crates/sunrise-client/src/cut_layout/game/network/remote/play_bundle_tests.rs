@@ -473,6 +473,7 @@ pub(in crate::game) fn transfer_to(target: std::net::SocketAddr) -> C {
     C::Transfer(cfg::Transfer {
         host: target.ip().to_string(),
         port: target.port().into(),
+        properties: Vec::new(),
     })
 }
 

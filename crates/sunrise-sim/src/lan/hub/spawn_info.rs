@@ -38,16 +38,8 @@ impl Hub {
         play::SpawnInfo {
             dimension_type: row.dimension_type(),
             dimension: row.key.id().to_owned(),
-            seed: sunrise_core::biome::obfuscate_seed(
-                self.config
-                    .level_seeds
-                    .get(row.key.id())
-                    .copied()
-                    .unwrap_or(self.config.seed),
-            ),
             game_type: mode.game_mode(),
             previous_game_type: mode.previous_mode.map(GameMode::id),
-            debug: self.debug_world,
             flat: self.flat_world,
             // Player.getLastDeathLocation.
             last_death: progress

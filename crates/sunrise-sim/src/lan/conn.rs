@@ -1864,12 +1864,13 @@ fn serve_login(
             return Ok(());
         }
     };
-    // Vanilla enables compression before waiting for the old player to leave.
+    // 26.4 (`ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`):
+    // send `SetupCompression` before waiting for the old player to leave, but do
+    // not enable compression on the wire until `handleLoginAcknowledgement`.
     let threshold = shared.config.compression_threshold;
     if threshold >= 0 && !c.is_memory() {
         c.send(&login::Clientbound::Compression(login::Compression { threshold }).encode())
             .map_err(e)?;
-        c.set_compression(threshold);
     }
     match attempt
         .wait_for_leave(uuid, victims, &c.reader)
@@ -1936,6 +1937,8 @@ fn login_and_configure(
     // success and the player list.
     let properties =
         super::login_profile::edited(shared.login_profiles.as_ref(), uuid, name, properties);
+    let compression = (shared.config.compression_threshold >= 0 && !c.is_memory())
+        .then_some(shared.config.compression_threshold);
     c.send(
         &login::Clientbound::LoginFinished(login::LoginFinished {
             profile: login::GameProfile {
@@ -1944,14 +1947,22 @@ fn login_and_configure(
                 properties: properties.clone(),
             },
             session: uuid,
-            options: 0,
+            options: if compression.is_some() {
+                login::FLAG_COMPRESSION
+            } else {
+                0
+            },
         })
         .encode(),
     )
     .map_err(e)?;
     let (id, payload) = c.recv().map_err(e)?;
     match login::Serverbound::decode(id, &payload).map_err(e)? {
-        login::Serverbound::LoginAcknowledged(_) => {}
+        login::Serverbound::LoginAcknowledged(_) => {
+            if let Some(threshold) = compression {
+                c.set_compression(threshold);
+            }
+        }
         // handleCustomQueryPacket and handleCookieResponse: this server sends no query and no
         // cookie request here, so an answer is unexpected (DISCONNECT_UNEXPECTED_QUERY).
         login::Serverbound::CustomQueryAnswer(_) | login::Serverbound::CookieResponse(_) => {

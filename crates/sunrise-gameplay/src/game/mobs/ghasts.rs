@@ -67,6 +67,7 @@ impl ServerGame<'_> {
             path: PositionPath::Linear(pose.position),
             yaw: pose.yaw,
             pitch: pose.pitch,
+            head_yaw: pose.yaw,
             on_ground: pose.on_ground,
         });
         self.lan_broadcast_tracked(lp, key, packet);

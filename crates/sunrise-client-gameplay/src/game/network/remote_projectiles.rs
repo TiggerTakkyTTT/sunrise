@@ -2555,10 +2555,8 @@ mod tnt_block_state_sync_tests {
                     &play::SpawnInfo {
                         dimension_type: 0,
                         dimension: "minecraft:the_nether".into(),
-                        seed: 1,
                         game_type: 0,
                         previous_game_type: None,
-                        debug: false,
                         flat: false,
                         last_death: None,
                         portal_cooldown: 0,

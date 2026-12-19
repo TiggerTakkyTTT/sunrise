@@ -2010,10 +2010,8 @@ fn set_camera_on_display_and_unbobbed_culling_match_vanilla_26_3() {
             let spawn = SpawnInfo {
                 dimension_type: 0,
                 dimension: "minecraft:overworld".into(),
-                seed: 0,
                 game_type: 3,
                 previous_game_type: None,
-                debug: false,
                 flat: true,
                 last_death: None,
                 portal_cooldown: 0,

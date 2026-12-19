@@ -85,10 +85,8 @@ fn a_failed_presentation_discards_its_draws_without_disabling_its_factory() {
                         let spawn = |dimension: &str| play::SpawnInfo {
                             dimension_type: 0,
                             dimension: dimension.into(),
-                            seed: 0,
                             game_type: 0,
                             previous_game_type: None,
-                            debug: false,
                             flat: true,
                             last_death: None,
                             portal_cooldown: 0,

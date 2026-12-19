@@ -33,10 +33,8 @@ fn connect(
         &SpawnInfo {
             dimension_type: 0,
             dimension: "minecraft:overworld".into(),
-            seed: 0,
             game_type: 3,
             previous_game_type: None,
-            debug: false,
             flat: true,
             last_death: None,
             portal_cooldown: 0,
@@ -338,10 +336,8 @@ fn block_waypoints_use_live_non_player_eyes_within_manhattan_three() {
                         &SpawnInfo {
                             dimension_type: 1,
                             dimension: "minecraft:the_nether".into(),
-                            seed: 0,
                             game_type: 3,
                             previous_game_type: None,
-                            debug: false,
                             flat: true,
                             last_death: None,
                             portal_cooldown: 0,

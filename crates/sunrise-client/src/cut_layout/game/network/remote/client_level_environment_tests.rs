@@ -36,10 +36,8 @@ pub(in crate::game) fn spawn(dimension_type: i32, dimension: &str) -> play::Spaw
     play::SpawnInfo {
         dimension_type,
         dimension: dimension.into(),
-        seed: 0,
         game_type: 1,
         previous_game_type: None,
-        debug: false,
         flat: true,
         last_death: None,
         portal_cooldown: 0,

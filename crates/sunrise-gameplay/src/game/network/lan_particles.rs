@@ -730,16 +730,14 @@ impl crate::game::ServerGame<'_> {
             if d >= 4096.0 {
                 continue;
             }
-            match pushed.iter().find(|(conn, _)| *conn == g.conn) {
-                Some((_, push)) => g.send(&C::Explode(play::Explode {
-                    knockback: Some(*push),
-                    ..packet.clone()
-                })),
-                None => {
-                    let body = plain
-                        .get_or_insert_with(|| Body::shared(C::Explode(packet.clone()).encode()));
-                    g.sender.send_many([body.clone()]);
-                }
+            let body =
+                plain.get_or_insert_with(|| Body::shared(C::Explode(packet.clone()).encode()));
+            g.sender.send_many([body.clone()]);
+            if let Some((_, push)) = pushed.iter().find(|(conn, _)| *conn == g.conn) {
+                g.send(&C::AddEntityMotion(play::AddEntityMotion {
+                    id: g.entity_id,
+                    impulse: *push,
+                }));
             }
         }
     }
@@ -760,7 +758,7 @@ pub(in crate::game::server_side) fn explosion_packet(
     radius: f32,
     block_count: usize,
     emitter: &ServerParticle,
-    sound: &str,
+    _sound: &str,
     block_particles: &[ServerExplosionParticle],
 ) -> Option<play::Explode> {
     let block_particles = block_particles
@@ -778,14 +776,9 @@ pub(in crate::game::server_side) fn explosion_packet(
         center,
         radius,
         block_count: block_count as i32,
-        knockback: None,
-        particle: hub.server_particle(emitter)?,
-        sound: match hub.registry_id("minecraft:sound_event", sound) {
-            Some(id) => (id, None),
-            None => (-1, Some((sound.into(), None))),
-        },
+        particle: Some(hub.server_particle(emitter)?),
+        sound: None,
         block_particles,
-        play_sound: false,
     })
 }
 

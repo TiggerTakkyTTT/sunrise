@@ -169,7 +169,7 @@ impl crate::game::ClientGame<'_> {
     ) {
         let path = match p.path {
             play::PositionPath::Linear(at) => Path::Linear(at),
-            play::PositionPath::Stepped(steps) => Path::Stepped(steps),
+            play::PositionPath::Stepped(steps, _) => Path::Stepped(steps),
         };
         let key = self.client.replicas.key_by_wire_i32(p.id);
         // handleEntityPositionSync: the position codec's base is set.
@@ -345,6 +345,41 @@ impl crate::game::ClientGame<'_> {
         }
         // The same packet for another entity: Entity.lerpMotion.
         self.remote_motion(lp, p.id, p.velocity);
+        Ok(())
+    }
+    /// `C::AddEntityMotion` (26.4): `ClientPacketListener.handleAddEntityMotion`.
+    pub(in crate::game) fn apply_add_entity_motion_packet(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        p: play::AddEntityMotion,
+    ) -> Result<()> {
+        let impulse = Vec3::new(p.impulse[0], p.impulse[1], p.impulse[2]);
+        if !impulse.is_finite() {
+            return Ok(());
+        }
+        if self
+            .client
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.entity_id == p.id)
+        {
+            if let Some(pl) = lp.common.pl.player.as_mut() {
+                let velocity = pl.velocity.add_vector(impulse);
+                if velocity.is_finite() {
+                    pl.velocity = velocity;
+                }
+                pl.request_sync(sunrise_sim::store::entity_store::SyncBits::NEEDS);
+            }
+            return Ok(());
+        }
+        if let Some(key) = self.client.replicas.key_by_wire_i32(p.id)
+            && let Some(base) = lp.common.lv.store.base(key)
+        {
+            let velocity = base.velocity.add_vector(impulse);
+            if velocity.is_finite() {
+                self.remote_motion(lp, p.id, [velocity.x, velocity.y, velocity.z]);
+            }
+        }
         Ok(())
     }
     /// `C::SwingAnimation`: its arms of `apply_packet`, guard and order kept.
