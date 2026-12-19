@@ -124,11 +124,23 @@ impl ChunkFormat {
         }
         let offset = (self.min_y - self.column.min_y()).div_euclid(16);
         // Biome table index per quart cell of the dimension's own sections.
+        // 26.4 sends 16x16x16 biomes per section (`Strategy.createForBiomes`); sample the
+        // center of each 4x4x4 quart cell into Sunrise's internal 4x4x4 biome container.
         let biome_cells: Vec<[u32; 64]> = biomes
             .iter()
             .map(|b| {
                 std::array::from_fn(|j| {
-                    u32::from(self.biome_map.get(b.get(j) as usize).copied().unwrap_or(0))
+                    let qy = j >> 4;
+                    let qz = (j >> 2) & 3;
+                    let qx = j & 3;
+                    let wire_idx =
+                        (((qy << 2) + 2) << 8) | (((qz << 2) + 2) << 4) | ((qx << 2) + 2);
+                    u32::from(
+                        self.biome_map
+                            .get(b.get(wire_idx) as usize)
+                            .copied()
+                            .unwrap_or(0),
+                    )
                 })
             })
             .collect();

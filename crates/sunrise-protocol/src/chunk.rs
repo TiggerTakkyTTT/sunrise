@@ -9,9 +9,9 @@ use crate::{
 use sunrise_core::nbt::Tag;
 use sunrise_core::vanilla_bytes::Writer;
 
-/// Blocks: 16^3 entries; biomes: 4^3 entries per section.
+/// Blocks: 16^3 entries; biomes: 16^3 entries per section (26.4 `Strategy.createForBiomes`).
 pub const BLOCKS: usize = 4096;
-pub const BIOMES: usize = 64;
+pub const BIOMES: usize = 4096;
 
 /// Which palette Strategy a container uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +34,7 @@ impl Strategy {
             (_, 0) => (true, 0),
             (Self::Blocks, 1..=4) => (true, 4),
             (Self::Blocks, 5..=8) => (true, bits),
-            (Self::Biomes, 1..=3) => (true, bits),
+            (Self::Biomes, 1..=8) => (true, bits),
             _ => (false, global_bits.max(bits)),
         }
     }
@@ -518,14 +518,18 @@ mod tests {
         two[100] = 9;
         let p = Paletted::from_values(&two, Strategy::Blocks, 16);
         assert_eq!((p.bits, p.data.len()), (4, 256));
-        // Biomes with two values use one bit; more than eight use the global palette.
+        // 26.4 biomes: 1..=8 bits use a palette; more than 256 distinct biomes use global palette.
         let mut biomes = vec![3; BIOMES];
         biomes[5] = 4;
         assert_eq!(Paletted::from_values(&biomes, Strategy::Biomes, 7).bits, 1);
-        let many: Vec<i32> = (0..BIOMES as i32).map(|i| i % 9).collect();
-        let g = Paletted::from_values(&many, Strategy::Biomes, 7);
-        assert!(g.palette.is_empty() && g.bits == 7);
-        assert_eq!(g.get(10), 1);
+        let nine: Vec<i32> = (0..BIOMES as i32).map(|i| i % 9).collect();
+        let p4 = Paletted::from_values(&nine, Strategy::Biomes, 7);
+        assert_eq!((p4.bits, p4.palette.len()), (4, 9));
+        assert_eq!(p4.get(10), 1);
+        let many: Vec<i32> = (0..BIOMES as i32).map(|i| i % 257).collect();
+        let g = Paletted::from_values(&many, Strategy::Biomes, 9);
+        assert!(g.palette.is_empty() && g.bits == 9);
+        assert_eq!(g.get(258), 1);
         // Over 256 block states: global palette with the registry's bit width.
         let wide: Vec<i32> = (0..BLOCKS as i32).map(|i| i * 7).collect();
         let g = Paletted::from_values(&wide, Strategy::Blocks, 16);

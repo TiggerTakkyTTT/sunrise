@@ -41,9 +41,12 @@ import net.minecraft.network.protocol.configuration.ConfigurationProtocols;
 import net.minecraft.network.protocol.configuration.ServerboundFinishConfigurationPacket;
 import net.minecraft.network.protocol.configuration.ServerboundSelectKnownPacks;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.GameProtocols;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainerFactory;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.handshake.ClientIntent;
@@ -341,8 +344,10 @@ public final class VanillaClientToSunriseServerProbe {
                 );
 
             // 4. Play: decode packets for ~2 seconds (login, chunks, position, inventory, entities, commands)
+            PalettedContainerFactory containerFactory = PalettedContainerFactory.create(combined);
             boolean sawLogin = false;
             boolean sawPosition = false;
+            int chunksVerified = 0;
             int totalPlay = 0;
             long deadline = System.currentTimeMillis() + 3000;
             socket.setSoTimeout(500);
@@ -361,6 +366,13 @@ public final class VanillaClientToSunriseServerProbe {
                 playCounts.merge(cls, 1, Integer::sum);
                 if (pkt instanceof ClientboundLoginPacket) {
                     sawLogin = true;
+                } else if (pkt instanceof ClientboundLevelChunkWithLightPacket chunkPkt) {
+                    FriendlyByteBuf sectionBuf = new FriendlyByteBuf(chunkPkt.chunkData().getReadBuffer());
+                    while (sectionBuf.readableBytes() > 0) {
+                        LevelChunkSection sec = new LevelChunkSection(containerFactory);
+                        sec.read(sectionBuf);
+                    }
+                    chunksVerified++;
                 } else if (pkt instanceof ClientboundPlayerPositionPacket pos) {
                     sawPosition = true;
                     client.sendPacket(
@@ -399,6 +411,7 @@ public final class VanillaClientToSunriseServerProbe {
                 + ",\"config_packets\":" + configCounts.size()
                 + ",\"play_packet_types\":" + playCounts.size()
                 + ",\"play_packets_total\":" + totalPlay
+                + ",\"chunks_verified\":" + chunksVerified
                 + ",\"saw_login\":" + sawLogin
                 + ",\"saw_position\":" + sawPosition
                 + "}");

@@ -294,7 +294,17 @@ impl SectionCoder {
                 data: Vec::new(),
             };
         }
-        let values: Vec<i32> = (0..BIOMES).map(|j| net(section.biomes.get(j))).collect();
+        // 26.4 sends 16x16x16 biomes per section (`Strategy.createForBiomes`); expand
+        // Sunrise's internal 4x4x4 quart biome container to its 16x16x16 wire layout.
+        let values: Vec<i32> = (0..BIOMES)
+            .map(|idx| {
+                let y = (idx >> 8) & 15;
+                let z = (idx >> 4) & 15;
+                let x = idx & 15;
+                let quart = ((y >> 2) * 4 + (z >> 2)) * 4 + (x >> 2);
+                net(section.biomes.get(quart))
+            })
+            .collect();
         Paletted::from_values(&values, Strategy::Biomes, self.biome_bits)
     }
 }
@@ -2220,8 +2230,14 @@ mod tests {
             }
         );
         section.biomes.set(13, 1);
-        let mut expected = [1; BIOMES];
-        expected[13] = 0;
+        let expected: Vec<i32> = (0..BIOMES)
+            .map(|idx| {
+                let quart = (((idx >> 8) & 15) >> 2) * 16
+                    + (((idx >> 4) & 15) >> 2) * 4
+                    + ((idx & 15) >> 2);
+                if quart == 13 { 0 } else { 1 }
+            })
+            .collect();
         assert_eq!(
             encoder.coder.biomes(&section),
             Paletted::from_values(&expected, Strategy::Biomes, 1)
