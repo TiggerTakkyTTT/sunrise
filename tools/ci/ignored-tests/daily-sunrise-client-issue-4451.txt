@@ -2188,6 +2188,7 @@ sunrise-client cut_layout::game::client_side::sculk::farm_animal_interaction_tes
 sunrise-client cut_layout::game::client_side::sculk::farm_animal_interaction_tests::shearing_by_hand_posts_the_shear_game_event lib daily resources
 sunrise-client cut_layout::game::client_side::sculk::shriek_capture_tests::level_event_shriek_keeps_local_play_and_random_but_not_shared_capture lib daily resources
 sunrise-gameplay game::server_side::sculk_server::tests::dropped_wool_dampens_its_own_vibrations lib daily resources
+sunrise-gameplay game::server_side::sculk_server::tests::player_brittle_ice_respects_sneak_spectator_and_spawn_protection lib daily resources
 sunrise-gameplay game::server_side::sculk_server::tests::vanilla_game_event_carries_the_affected_state lib daily resources
 sunrise-client cut_layout::game::server_side::sculk_server::tests::wardens_hear_events_however_the_list_changed_between_them lib daily resources
 sunrise-client cut_layout::game::server_side::server_lifecycle::tests::every_started_server_stops_and_saves_even_when_startup_or_ticks_fail lib daily resources

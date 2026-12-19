@@ -43,7 +43,8 @@ Terrain settings use vanilla's 26.4 material-rule structure and upscale modes. I
 | #8099 | Frostbite interaction with Brittle Ice | Exempt via `#minecraft:does_not_break_brittle_ice`; verified in `tools/test_brittle_ice_parity.py` and `sunrise-items` unit test | Complete |
 | #8102 | Brittle Ice cracking, 24-tick cooldown, 6-direction non-recursive propagation, sound & 0→1 particle | `sunrise-world` daily unit test and `tools/test_brittle_ice_parity.py` matched vanilla 26.4 for live zombie, down-attached shulker, and armor stand | Complete |
 | #8102 | Water + horizontal Blue Ice formation vs vertical non-formation, no fizz | `sunrise-world` daily unit test and `tools/test_brittle_ice_parity.py` matched vanilla 26.4 | Complete |
-| #8102 | Exempt Frostbite/Stray, `mob_griefing`, lily pad survival, `LEGACY_IRON_GOLEM` exclusion, Silk Touch loot & air-melt override | `tools/test_brittle_ice_parity.py`, `sunrise-items`, `sunrise-sim`, and `sunrise-world` tests passed; spawn-protection check wired on server player path | Complete (spawn-protection live non-op check pending manual test) |
+| #8102 | Exempt Frostbite/Stray, `mob_griefing`, lily pad survival, `LEGACY_IRON_GOLEM` exclusion, Silk Touch loot & air-melt override | `tools/test_brittle_ice_parity.py`, `sunrise-items`, `sunrise-sim`, `sunrise-world`, and `sunrise-gameplay` player sneak/spectator/spawn-protection tests passed | Complete |
+| #8276 | 26.4 fluid source-vs-flowing classification (`BuiltInRegistries.FLUID` collapse) & uncontained water spreading | `sunrise-world` unit & `fluid_tick` tests (`6/6`), `tools/test_brittle_ice_parity.py` (`276/276`), and two-seed Vanilla 26.4 RC1 water-count checks (`0` vs `0` above sea level) passed | Complete |
 
 ## Verification record
 
@@ -51,7 +52,7 @@ Targeted vanilla checks passed for Ice Ball behavior (7/7 witnesses), Frostbite 
 
 Registry, command-argument, convention-tag, entity-class, protocol, and 26.4 fixture checks passed. Focused synchronization coverage verifies the 26.4 Zombie and Zombie Villager field slots and types. A copied save containing a Zombie Villager loaded without reproducing the reported slot-20 panic; the original affected save was unavailable.
 
-Manual gameplay retesting passed for Ice Balls, Frostbite, and freezing. Audio playback and live advancement-toast presentation were not confirmed in an audio-enabled gameplay session; their behavior has automated coverage.
+Manual gameplay retesting passed for Ice Balls, Frostbite, freezing, Brittle Ice (#8102), and the 26.4 fluid source-vs-flowing fix (verified on jungle seed `-564661581522231229`). Audio playback and live advancement-toast presentation were not confirmed in an audio-enabled gameplay session; their behavior has automated coverage.
 
 ## Known limitations and unverified checks
 

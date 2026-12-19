@@ -3476,6 +3476,88 @@ pub(in crate::game) mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn player_brittle_ice_respects_sneak_spectator_and_spawn_protection() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use std::sync::Arc;
+        use sunrise_core::game_mode::GameMode;
+        use sunrise_core::position::ChunkPos;
+        use sunrise_level::chunk::Chunk;
+
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                game.common.level.world_spawn = Some([0, 64, 0]);
+                for cx in 0..=2 {
+                    lp.common
+                        .lv
+                        .world
+                        .chunks
+                        .insert((cx, 0), Arc::new(Chunk::empty(cx, 0)));
+                    let _ = lp
+                        .common
+                        .lv
+                        .block_ticks
+                        .add_empty_chunk(ChunkPos::new(cx, 0));
+                }
+                let brittle0 = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:brittle_ice")
+                    .unwrap();
+                let brittle1 = game.common.res.behaviours().table.set_int(
+                    brittle0,
+                    game.common.res.behaviours().props.age,
+                    1,
+                );
+
+                // 1. Host player sneaking still cracks brittle ice (sneaking does not exempt).
+                let body =
+                    sunrise_sim::motion::PlayerMotion::new(game.motion, Vec3::new(2.5, 65.0, 2.5));
+                game.hold_console_body(lp, Box::new(body));
+                lp.common.lv.world.set(2, 64, 2, brittle0).unwrap();
+                let p = lp.common.pl.player.as_mut().unwrap();
+                p.position = Vec3::new(2.5, 65.0, 2.5);
+                p.ground.on_ground = true;
+                lp.common.pl.mode = GameMode::Survival;
+                lp.pl.action.input.sneak = true;
+                lp.pl.action.spawn_protection = None;
+                game.tick_player_sculk_events(lp);
+                assert_eq!(lp.common.lv.world.block(2, 64, 2), brittle1);
+
+                // 2. Spectator mode does not crack brittle ice.
+                lp.common.lv.world.set(4, 64, 2, brittle0).unwrap();
+                let p = lp.common.pl.player.as_mut().unwrap();
+                p.position = Vec3::new(4.5, 65.0, 2.5);
+                p.ground.on_ground = true;
+                lp.common.pl.mode = GameMode::Spectator;
+                lp.pl.action.input.sneak = false;
+                game.tick_player_sculk_events(lp);
+                assert_eq!(lp.common.lv.world.block(4, 64, 2), brittle0);
+
+                // 3. Acting LAN guest under spawn protection (radius 16 around [0, 64, 0]) does not crack it.
+                lp.common.lv.world.set(6, 64, 2, brittle0).unwrap();
+                let p = lp.common.pl.player.as_mut().unwrap();
+                p.position = Vec3::new(6.5, 65.0, 2.5);
+                p.ground.on_ground = true;
+                lp.common.pl.mode = GameMode::Survival;
+                lp.pl.action.spawn_protection = Some(16);
+                game.tick_player_sculk_events(lp);
+                assert_eq!(lp.common.lv.world.block(6, 64, 2), brittle0);
+
+                // 4. Same protected guest outside spawn protection radius (x=25 > 16) cracks it.
+                lp.common.lv.world.set(25, 64, 2, brittle0).unwrap();
+                let p = lp.common.pl.player.as_mut().unwrap();
+                p.position = Vec3::new(25.5, 65.0, 2.5);
+                p.ground.on_ground = true;
+                game.tick_player_sculk_events(lp);
+                assert_eq!(lp.common.lv.world.block(25, 64, 2), brittle1);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn dropped_wool_dampens_its_own_vibrations() {
         use crate::game::native_entity_refs::tests::with_game;
         use std::sync::Arc;
