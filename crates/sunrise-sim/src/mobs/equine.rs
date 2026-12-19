@@ -421,12 +421,12 @@ pub fn controlled(m: &Mob) -> bool {
         _ => false,
     }
 }
-/// `ItemBasedSteering.boost`: 140 to 980 ticks of extra speed.
+/// `ItemBasedSteering.boost`: 140 to 700 ticks of extra speed (26.4).
 pub fn boost(m: &mut Mob) -> bool {
     if m.extra.counter2 > 0 {
         return false;
     }
-    m.extra.counter2 = m.random.next_int_bound(841).unwrap_or(0) + 140;
+    m.extra.counter2 = m.random.next_int_between_inclusive(140, 700).unwrap_or(140);
     m.extra.counter = 0;
     true
 }
@@ -1657,6 +1657,34 @@ mod tests {
         let (horse, mut horse_base) = equine(2, Species::Horse, "minecraft:horse");
         horse_base.flags.set(BaseFlags::ON_GROUND, false);
         assert_eq!(swim_volume(&horse, &horse_base, 0.35), 0.35);
+    }
+
+    /// `ItemBasedSteering.boost` (26.4): duration is inclusive `140..=700`,
+    /// and a boost already in progress rejects a repeat call without changing it.
+    #[test]
+    fn boost_duration_uses_26_4_range_and_rejects_in_progress() {
+        for species in [Species::Pig, Species::Strider] {
+            let (mut m, _) = equine(1, species, "minecraft:pig");
+            let mut min_seen = i32::MAX;
+            let mut max_seen = i32::MIN;
+            for seed in 0..200_i64 {
+                m.random = sunrise_core::random::LegacyRandom::new(seed);
+                m.extra.counter2 = 0;
+                assert!(boost(&mut m));
+                assert_eq!(m.extra.counter, 0);
+                assert!(
+                    (140..=700).contains(&m.extra.counter2),
+                    "out of range for {species:?}: {}",
+                    m.extra.counter2
+                );
+                let saved = m.extra.counter2;
+                assert!(!boost(&mut m), "must reject in-progress boost");
+                assert_eq!(m.extra.counter2, saved);
+                min_seen = min_seen.min(saved);
+                max_seen = max_seen.max(saved);
+            }
+            assert!(max_seen > 500 && min_seen < 250);
+        }
     }
 
     /// `RunAroundLikeCrazyGoal.canUse`: `isVehicle()` is any rider, so an
