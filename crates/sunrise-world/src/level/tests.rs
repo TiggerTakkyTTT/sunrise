@@ -5800,6 +5800,68 @@ fn frosted_ice_state_changes_emit_vibrations() {
         } if *pos == evap_pos && *s == frosted3
     )));
 }
+
+#[test]
+#[ignore = "daily"]
+fn snow_layers_follow_26_4_ice_support_rules() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+
+    let snow1 = f.registry.default_state("minecraft:snow").unwrap();
+    let snow7 = b.table.set_int(snow1, b.props.layers, 7);
+    let snow8 = b.table.set_int(snow1, b.props.layers, 8);
+
+    let base = BlockPos::new(2, 64, 2);
+    let top = BlockPos::new(2, 65, 2);
+
+    // Allowed in 26.4 (not in #minecraft:cannot_support_snow_layer, full top face).
+    for name in [
+        "minecraft:packed_ice",
+        "minecraft:packed_ice_bricks",
+        "minecraft:chiseled_packed_ice",
+        "minecraft:blue_ice",
+        "minecraft:frosted_ice",
+        "minecraft:brittle_ice",
+    ] {
+        let support = f.registry.default_state(name).unwrap();
+        level.set_raw(base, support);
+        level.set_raw(top, b.air());
+        assert!(
+            b.can_survive(&mut level, &mut ticks, top, snow1),
+            "snow[layers=1] must survive on {name}"
+        );
+        assert!(
+            b.can_survive(&mut level, &mut ticks, top, snow8),
+            "snow[layers=8] must survive on {name}"
+        );
+    }
+
+    // Refused in 26.4 (#minecraft:cannot_support_snow_layer).
+    for name in ["minecraft:ice", "minecraft:barrier"] {
+        let support = f.registry.default_state(name).unwrap();
+        level.set_raw(base, support);
+        level.set_raw(top, b.air());
+        assert!(
+            !b.can_survive(&mut level, &mut ticks, top, snow1),
+            "snow[layers=1] must NOT survive on {name}"
+        );
+    }
+
+    // Stacking on snow layers requires layers == 8.
+    level.set_raw(base, snow8);
+    assert!(b.can_survive(&mut level, &mut ticks, top, snow1));
+    level.set_raw(base, snow7);
+    assert!(!b.can_survive(&mut level, &mut ticks, top, snow1));
+
+    // Removing packed_ice below snow[layers=1] removes the snow layer on neighbor update.
+    let packed_ice = f.registry.default_state("minecraft:packed_ice").unwrap();
+    level.set_raw(base, packed_ice);
+    level.set_raw(top, snow1);
+    b.set_block(&mut level, &mut ticks, base, b.air(), flags::UPDATE_ALL);
+    assert_eq!(level.block_state(top), b.air());
+}
 #[cfg(test)]
 mod sticky {
     include!("tests/sticky.rs");

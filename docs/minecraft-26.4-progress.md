@@ -9,7 +9,8 @@ Minecraft 26.4 is being delivered through one consolidated change tracked by [#8
 - [#8096 Ice Caves](https://github.com/sunrise-org/sunrise/issues/8096): checkpointed with natural biome selection, features, Frostbite spawn, and sampled water parity; broader terrain-density discrepancies remain documented.
 - [#8102 Brittle Ice](https://github.com/sunrise-org/sunrise/issues/8102): implemented. Cracking, 24-tick cooldown, 6-direction propagation, water + horizontal Blue Ice formation, entity exemptions, Shulker/Armor Stand/mob griefing, lily pad survival, golem floor exclusion, and Silk Touch loot have unit and vanilla 26.4 differential coverage.
 - [#8108 Frosted Ice vibrations](https://github.com/sunrise-org/sunrise/issues/8108): implemented. Aging (`age=0..2 -> age+1`) emits `minecraft:block_change` (frequency 11) with pre-increment state; melting (`age=3 -> water` / evaporating `air`) emits `minecraft:block_destroy` (frequency 12) before replacement.
-- The remaining 177 issues in #8276 remain pending.
+- [#8106 Snow Layers on Packed Ice](https://github.com/sunrise-org/sunrise/issues/8106): verified against Vanilla 26.4 RC1. Already satisfied by Sunrise's data-driven `cannot_support_snow_layer` / `support_override_snow_layer` tag checks; added unit and live parity coverage.
+- The remaining 176 issues in #8276 remain pending.
 
 The Sunrise version and launcher switching are outside this implementation.
 
@@ -47,6 +48,7 @@ Terrain settings use vanilla's 26.4 material-rule structure and upscale modes. I
 | #8102 | Exempt Frostbite/Stray, `mob_griefing`, lily pad survival, `LEGACY_IRON_GOLEM` exclusion, Silk Touch loot & air-melt override | `tools/test_brittle_ice_parity.py`, `sunrise-items`, `sunrise-sim`, `sunrise-world`, and `sunrise-gameplay` player sneak/spectator/spawn-protection tests passed | Complete |
 | #8276 | 26.4 fluid source-vs-flowing classification (`BuiltInRegistries.FLUID` collapse) & uncontained water spreading | `sunrise-world` unit & `fluid_tick` tests (`6/6`), `tools/test_brittle_ice_parity.py` (`276/276`), and two-seed Vanilla 26.4 RC1 water-count checks (`0` vs `0` above sea level) passed | Complete |
 | #8108 | Frosted Ice intermediate aging (`block_change`), final melt (`block_destroy` incl. evaporating dims), neighbor propagation, vibration timing & wool occlusion | `sunrise-world` daily unit test and `tools/test_frosted_ice_parity.py` matched Vanilla 26.4 RC1 (`s1` freq `11`, `s3` freq `12`, wool-occluded `s2` inactive); shared `ice_melt` change preserves ordinary `IceBlock.melt` (`tick.rs:395`) | Complete (RNG timing limitation noted below) |
+| #8106 | Snow Layers on Packed Ice & ice variants, stacking (`layers=1..8`), and support removal | `sunrise-world` daily unit test (`snow_layers_follow_26_4_ice_support_rules`) and `tools/test_snow_layer_ice_parity.py` (`72/72` commands matched Vanilla 26.4 RC1) | Complete (automated; ready for manual check) |
 
 ## Verification record
 

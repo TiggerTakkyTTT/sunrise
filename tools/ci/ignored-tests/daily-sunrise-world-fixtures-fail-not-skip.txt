@@ -96,6 +96,7 @@ sunrise-world level::tests::fluid_tick::refused_non_source_tick_keeps_exact_stat
 sunrise-world level::tests::fluid_tick::water_spreads_on_a_floor lib daily resources
 sunrise-world level::tests::fresh_chunk_block_events_do_not_wait_for_ticking_readiness lib daily resources
 sunrise-world level::tests::frosted_ice_state_changes_emit_vibrations lib daily resources
+sunrise-world level::tests::snow_layers_follow_26_4_ice_support_rules lib daily resources
 sunrise-world level::tests::fresh_chunk_sculk_charge_does_not_wait_for_ticking_readiness lib daily resources
 sunrise-world level::tests::interact::a_cactus_flower_follows_a_shulker_boxs_live_support_shape lib daily resources
 sunrise-world level::tests::interact::a_dragon_egg_teleports_only_inside_the_world_border lib daily resources
