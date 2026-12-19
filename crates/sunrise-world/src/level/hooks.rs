@@ -821,12 +821,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if !self.level.allow_block_fade(pos, state, target) {
             return;
         }
+        self.game_event_state(pos, "minecraft:block_destroy", state);
         if self.level.dimension_type().water_evaporates {
             self.remove_block(pos, false);
         } else {
             self.set_block_and_update(pos, target);
             self.neighbor_changed_at(pos, b.named.water);
-            self.game_event_state(pos, "minecraft:block_destroy", state);
         }
     }
     /// `BigDripleafBlock.entityInside` on a server level: an entity standing on

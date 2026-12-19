@@ -854,6 +854,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let age = b.table.int(state, b.props.age);
         if age < 3 {
             self.set_block(pos, b.table.set_int(state, b.props.age, age + 1), 2);
+            self.game_event_state(pos, "minecraft:block_change", state);
             false
         } else {
             self.ice_melt(pos, state);

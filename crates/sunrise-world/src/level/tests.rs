@@ -5637,6 +5637,169 @@ fn brittle_ice_cracking_propagation_mining_and_water_formation() {
     b.set_block(&mut level, &mut ticks, vert_water, water, flags::UPDATE_ALL);
     assert_eq!(level.block_state(vert_water), water);
 }
+
+#[test]
+#[ignore = "daily"]
+fn frosted_ice_state_changes_emit_vibrations() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    for cx in 0..=2 {
+        for cz in 0..=1 {
+            ticks.add_empty_chunk(ChunkPos::new(cx, cz)).unwrap();
+        }
+    }
+    level.sky_light = Some(15);
+
+    let frosted0 = f.registry.default_state("minecraft:frosted_ice").unwrap();
+    let frosted1 = b.table.set_int(frosted0, b.props.age, 1);
+    let frosted2 = b.table.set_int(frosted0, b.props.age, 2);
+    let frosted3 = b.table.set_int(frosted0, b.props.age, 3);
+    let water = f.registry.default_state("minecraft:water").unwrap();
+
+    // 1. Intermediate aging 0 -> 1 -> 2 -> 3 emits minecraft:block_change with pre-increment state.
+    let p = BlockPos::new(4, 64, 4);
+    for (before, after) in [
+        (frosted0, frosted1),
+        (frosted1, frosted2),
+        (frosted2, frosted3),
+    ] {
+        level.events.clear();
+        level.set_raw(p, before);
+        b.sim(&mut level, &mut ticks).tick_block(before, p);
+        assert_eq!(level.block_state(p), after);
+        assert!(
+            level.events.iter().any(|e| matches!(
+                e,
+                LevelEvent::GameEvent {
+                    pos,
+                    event: "minecraft:block_change",
+                    state: Some(s),
+                } if *pos == p && *s == before
+            )),
+            "expected block_change with pre-increment state for {before:?} -> {after:?}, got {:?}",
+            level.events
+        );
+    }
+
+    // 2. Final melt (age=3 -> water) emits minecraft:block_destroy with frosted3 and propagates
+    //    to adjacent frosted_ice blocks (0->1 emits block_change, 3->water emits block_destroy).
+    //    Give `east` two extra frosted_ice neighbors so `neighborChanged` does not melt it first.
+    let east = BlockPos::new(5, 64, 4);
+    let east_n = BlockPos::new(5, 64, 3);
+    let east_s = BlockPos::new(5, 64, 5);
+    let west = BlockPos::new(3, 64, 4);
+    level.events.clear();
+    level.set_raw(p, frosted3);
+    level.set_raw(east, frosted0);
+    level.set_raw(east_n, frosted0);
+    level.set_raw(east_s, frosted0);
+    level.set_raw(west, frosted3);
+    b.sim(&mut level, &mut ticks).tick_block(frosted3, p);
+    assert_eq!(level.block_state(p), water);
+    assert_eq!(level.block_state(east), frosted1);
+    assert_eq!(level.block_state(west), water);
+    assert!(level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::GameEvent {
+            pos,
+            event: "minecraft:block_destroy",
+            state: Some(s),
+        } if *pos == p && *s == frosted3
+    )));
+    assert!(level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::GameEvent {
+            pos,
+            event: "minecraft:block_change",
+            state: Some(s),
+        } if *pos == east && *s == frosted0
+    )));
+    assert!(level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::GameEvent {
+            pos,
+            event: "minecraft:block_destroy",
+            state: Some(s),
+        } if *pos == west && *s == frosted3
+    )));
+
+    // 3. BLOCK_DESTROY is emitted before the melting block is replaced.
+    let order_pos = BlockPos::new(10, 64, 4);
+    let order_n = BlockPos::new(11, 64, 4);
+    level.events.clear();
+    level.set_raw(order_pos, frosted3);
+    level.set_raw(
+        order_n,
+        f.registry.default_state("minecraft:stone").unwrap(),
+    );
+    b.sim(&mut level, &mut ticks).ice_melt(order_pos, frosted3);
+    let destroy_idx = level.events.iter().position(|e| {
+        matches!(
+            e,
+            LevelEvent::GameEvent {
+                pos,
+                event: "minecraft:block_destroy",
+                state: Some(s),
+            } if *pos == order_pos && *s == frosted3
+        )
+    });
+    assert!(
+        destroy_idx.is_some(),
+        "expected block_destroy in {:?}",
+        level.events
+    );
+
+    // 4. Water-evaporating dimension (Nether) still emits block_destroy when melting.
+    struct EvaporatingLevel<'a> {
+        inner: &'a mut TestLevel,
+        dim: crate::level::DimensionFacts,
+    }
+    impl crate::level::BlockEntityNeighbors for EvaporatingLevel<'_> {}
+    impl LevelAccess for EvaporatingLevel<'_> {
+        fn block_state(&self, pos: BlockPos) -> BlockStateId {
+            self.inner.block_state(pos)
+        }
+        fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+            self.inner.set_raw(pos, state)
+        }
+        fn is_loaded(&self, _pos: BlockPos) -> bool {
+            true
+        }
+        fn random(&mut self) -> &mut LevelRandom {
+            self.inner.random()
+        }
+        fn game_time(&self) -> i64 {
+            self.inner.game_time()
+        }
+        fn dimension_type(&self) -> &crate::level::DimensionFacts {
+            &self.dim
+        }
+        fn emit(&mut self, event: LevelEvent) {
+            self.inner.emit(event);
+        }
+    }
+    let evap_pos = BlockPos::new(15, 64, 4);
+    level.events.clear();
+    level.set_raw(evap_pos, frosted3);
+    let mut dim = level.dimension_type().clone();
+    dim.water_evaporates = true;
+    let mut evap = EvaporatingLevel {
+        inner: &mut level,
+        dim,
+    };
+    b.sim(&mut evap, &mut ticks).ice_melt(evap_pos, frosted3);
+    assert_eq!(evap.block_state(evap_pos), b.air());
+    assert!(level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::GameEvent {
+            pos,
+            event: "minecraft:block_destroy",
+            state: Some(s),
+        } if *pos == evap_pos && *s == frosted3
+    )));
+}
 #[cfg(test)]
 mod sticky {
     include!("tests/sticky.rs");
