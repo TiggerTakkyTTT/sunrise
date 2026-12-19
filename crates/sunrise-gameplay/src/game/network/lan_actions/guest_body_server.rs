@@ -746,6 +746,13 @@ impl crate::game::ServerGame<'_> {
             else {
                 return (events, None);
             };
+            // 26.4 (`ServerLevel.tick` calls `ChunkMap.sendEntityChanges()` before
+            // `ServerPlayer.doTick()`): capture velocity marked during entity ticking
+            // before `server_travel()` damps it by one tick.
+            let pre_travel_velocity = player
+                .health
+                .take_sync_velocity()
+                .then_some(player.velocity);
             events.append(&mut player.events);
             player.carry_client_movement(tick_movement);
             let side = server_game_side!(lp; game);
@@ -772,10 +779,12 @@ impl crate::game::ServerGame<'_> {
             }
             // Landing damage from this travel reaches the tracker too.
             events.append(&mut player.events);
-            // A hurt since the last tick marked the velocity (Entity.markHurt):
-            // ServerEntity.sendChanges sends it as it is after this travel.
-            let marked = player.health.take_sync_velocity();
-            let velocity = marked.then_some(player.velocity);
+            // Also capture any velocity marked during `server_travel()` / `touch_pufferfish()`.
+            let post_travel_velocity = player
+                .health
+                .take_sync_velocity()
+                .then_some(player.velocity);
+            let velocity = post_travel_velocity.or(pre_travel_velocity);
             game.record_guest_motion_combat(lp, &events);
             (events, velocity)
         });

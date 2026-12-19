@@ -308,23 +308,23 @@ def check_side(label, rec, failures):
         failures.append(f'{label}: inventory sync failed ({rec})')
     if not rec.get('reconnect_alive'):
         failures.append(f'{label}: client reconnect failed ({rec})')
-    if rec.get('snowball_survival_hp') != 200 or (rec.get('snowball_survival_x') or 0) <= 8600:
-        failures.append(f'{label}: snowball_survival want hp=200 & x>8600 got {rec}')
+    if rec.get('snowball_survival_hp') != 200 or (rec.get('snowball_survival_x') or 0) < 10400:
+        failures.append(f'{label}: snowball_survival want hp=200 & x>=10400 got {rec}')
     if rec.get('untagged_snowball_x') != 8500:
         failures.append(f'{label}: untagged_snowball should stay at x=8500 got {rec.get("untagged_snowball_x")}')
     if rec.get('egg_survival_x') != 8500:
         failures.append(f'{label}: egg_survival should stay at x=8500 got {rec.get("egg_survival_x")}')
     if rec.get('pvp_off_x') != 8500:
         failures.append(f'{label}: pvp_off should stay at x=8500 got {rec.get("pvp_off_x")}')
-    if rec.get('pvp_on_hp') != 200 or (rec.get('pvp_on_x') or 0) <= 8600:
-        failures.append(f'{label}: pvp_on want hp=200 & x>8600 got {rec}')
+    if rec.get('pvp_on_hp') != 200 or (rec.get('pvp_on_x') or 0) < 10400:
+        failures.append(f'{label}: pvp_on want hp=200 & x>=10400 got {rec}')
     if rec.get('snowball_creative_x') != 8500:
         failures.append(f'{label}: snowball_creative should stay at x=8500 got {rec.get("snowball_creative_x")}')
     if 'shield_front_x' in rec:
         if rec.get('shield_front_hp') != 200 or rec.get('shield_front_x') != 8500 or rec.get('shield_front_damage') != 0:
             failures.append(f'{label}: shield_front want hp=200 x=8500 damage=0 got {rec}')
-        if rec.get('shield_behind_hp') != 200 or (rec.get('shield_behind_x') or 0) <= 8600:
-            failures.append(f'{label}: shield_behind want hp=200 x>8600 got {rec}')
+        if rec.get('shield_behind_hp') != 200 or (rec.get('shield_behind_x') or 0) < 10400:
+            failures.append(f'{label}: shield_behind want hp=200 x>=10400 got {rec}')
     if rec.get('snowball_blaze_hp') != 170:
         failures.append(f'{label}: snowball_blaze_hp want 170 got {rec.get("snowball_blaze_hp")}')
 
