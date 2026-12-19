@@ -38,7 +38,7 @@ use std::{
 use sunrise_protocol::{
     PROTOCOL_VERSION,
     connection::{ConnWriter, Connection, Counters},
-    crypto::{offline_uuid, server_hash, uuid_string},
+    crypto::{offline_uuid, uuid_string},
     packets::{
         Empty,
         configuration::{self as cfg, ClientInformation, KnownPack},
@@ -1691,14 +1691,19 @@ fn authenticate(
     address: std::net::SocketAddr,
     user: &str,
 ) -> Result<Result<(u128, Vec<sunrise_core::profile::AccountProperty>), String>, String> {
+    use sunrise_protocol::x25519::{DEFAULT_SERVER_ID, SessionKeys, X25519KeyPair};
     let e = |e: sunrise_protocol::Error| e.to_string();
-    let mut challenge = [0u8; 4];
-    sunrise_protocol::crypto::random_bytes(&mut challenge).map_err(e)?;
+    let protocol_error = || "Protocol error".to_owned();
+    let mut salt_bytes = [0u8; 8];
+    sunrise_protocol::crypto::random_bytes(&mut salt_bytes).map_err(e)?;
+    let salt = i64::from_be_bytes(salt_bytes);
+    let keypair = X25519KeyPair::generate().map_err(e)?;
+    let server_der = keypair.public_der().to_vec();
     c.send(
         &login::Clientbound::Hello(login::Hello {
-            server_id: String::new(),
-            public_key: online.public_der.clone(),
-            challenge: challenge.to_vec(),
+            salt,
+            server_id: DEFAULT_SERVER_ID.to_owned(),
+            public_key: server_der.clone(),
             should_authenticate: true,
         })
         .encode(),
@@ -1709,19 +1714,31 @@ fn authenticate(
         login::Serverbound::Key(k) => k,
         _ => return Err("Unexpected packet during login".into()),
     };
-    // ServerboundKeyPacket.isChallengeValid and getSecretKey.
-    let protocol_error = || "Protocol error".to_owned();
-    if online.key.decrypt(&key.challenge).ok().as_deref() != Some(&challenge[..]) {
+    let shared_secret = keypair
+        .agree(&key.public_key)
+        .map_err(|_| protocol_error())?;
+    let session_keys = SessionKeys::derive(
+        &shared_secret,
+        salt,
+        sunrise_protocol::PROTOCOL_VERSION,
+        DEFAULT_SERVER_ID,
+        name,
+    )
+    .map_err(|_| protocol_error())?;
+    let expected_sig = session_keys.integrity_digest(
+        sunrise_protocol::PROTOCOL_VERSION,
+        salt,
+        true,
+        DEFAULT_SERVER_ID,
+        &server_der,
+        name,
+        &key.public_key,
+    );
+    if !SessionKeys::verify_integrity_digest(&expected_sig, &key.signature) {
         return Err(protocol_error());
     }
-    let secret: [u8; 16] = online
-        .key
-        .decrypt(&key.key)
-        .ok()
-        .and_then(|s| s.try_into().ok())
-        .ok_or_else(protocol_error)?;
-    let digest = server_hash("", &secret, &online.public_der);
-    c.enable_encryption(&secret);
+    let ciphers = session_keys.cipher_pair(&expected_sig);
+    let digest = session_keys.auth_digest(&server_der, &key.public_key);
     let thread = format!(
         "User Authenticator #{}",
         AUTHENTICATORS.fetch_add(1, Ordering::Relaxed) + 1
@@ -1737,6 +1754,27 @@ fn authenticate(
             log(
                 "INFO",
                 &format!("UUID of player {name} is {}", uuid_string(profile.uuid)),
+            );
+            // 26.4 (`ServerLoginPacketListenerImpl.applyConnectionEncryption` + `handleOptionsEnabled`):
+            // send `ApplyOptions(FLAG_ENCRYPTION)` unencrypted, wait for `OptionsApplied` unencrypted,
+            // then enable directional AES-128-CFB8 encryption in both directions.
+            c.send(
+                &login::Clientbound::ApplyOptions(login::ApplyOptions {
+                    options: login::FLAG_ENCRYPTION,
+                })
+                .encode(),
+            )
+            .map_err(e)?;
+            let (ack_id, ack_payload) = c.recv().map_err(e)?;
+            match login::Serverbound::decode(ack_id, &ack_payload).map_err(e)? {
+                login::Serverbound::OptionsApplied(_) => {}
+                _ => return Err("Unexpected acknowledgement packet".into()),
+            }
+            c.enable_directional_encryption(
+                &ciphers.server_to_client_key,
+                &ciphers.server_to_client_iv,
+                &ciphers.client_to_server_key,
+                &ciphers.client_to_server_iv,
             );
             Ok(Ok((profile.uuid, profile.properties)))
         }
@@ -6541,6 +6579,200 @@ mod hold_and_budget_tests {
             outbox.queued_contents(),
             [vec![1], vec![2], vec![3], vec![4]]
         );
+    }
+
+    #[test]
+    fn x25519_encryption_and_compression_handshake_and_tamper_rejection() {
+        use sunrise_protocol::x25519::{SessionKeys, X25519KeyPair};
+        let verified_uuid = 0x1111_2222_3333_4444_5555_6666_7777_8888_u128;
+        let seen_digest = Arc::new(Mutex::new(None::<String>));
+        let seen_clone = Arc::clone(&seen_digest);
+        let online = crate::lan::OnlineMode::generate(
+            false,
+            Arc::new(move |name, digest, _ip| {
+                assert_eq!(name, "Alice");
+                assert_eq!(digest.len(), 40);
+                *seen_clone.lock().unwrap() = Some(digest.to_owned());
+                Ok(Some(crate::lan::VerifiedSession {
+                    uuid: verified_uuid,
+                    properties: Vec::new(),
+                }))
+            }),
+        )
+        .unwrap();
+        let config = crate::lan::NetConfig {
+            announce: false,
+            compression_threshold: 256,
+            online: Some(Arc::new(online)),
+            ..crate::lan::NetConfig::loopback(0, "test".into(), 8)
+        };
+        let lan =
+            crate::lan::Lan::start_with(Arc::new(crate::lan::data::SyncData::empty()), config)
+                .unwrap();
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], lan.port));
+
+        // 1. Valid X25519 handshake + ApplyOptions(FLAG_ENCRYPTION) + SetupCompression(256)
+        //    + LoginFinished(FLAG_COMPRESSION) -> encrypted & compressed Configuration packet.
+        {
+            let stream = std::net::TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut c = Connection::from_stream(stream).unwrap();
+            c.send(
+                &handshake::Serverbound::Intention(handshake::Intention {
+                    protocol: PROTOCOL_VERSION,
+                    host: "127.0.0.1".into(),
+                    port: lan.port,
+                    intent: handshake::LOGIN,
+                })
+                .encode(),
+            )
+            .unwrap();
+            c.send(
+                &login::Serverbound::Hello(login::ServerHello {
+                    name: "Alice".into(),
+                    uuid: offline_uuid("Alice"),
+                })
+                .encode(),
+            )
+            .unwrap();
+            let (id, body) = c.recv().unwrap();
+            let login::Clientbound::Hello(hello) = login::Clientbound::decode(id, &body).unwrap()
+            else {
+                panic!("expected ClientboundKeyPacket");
+            };
+            assert!(hello.should_authenticate);
+            assert_eq!(hello.server_id, "server");
+
+            let client_kp = X25519KeyPair::generate().unwrap();
+            let client_der = client_kp.public_der().to_vec();
+            let shared = client_kp.agree(&hello.public_key).unwrap();
+            let keys = SessionKeys::derive(
+                &shared,
+                hello.salt,
+                PROTOCOL_VERSION,
+                &hello.server_id,
+                "Alice",
+            )
+            .unwrap();
+            let sig = keys.integrity_digest(
+                PROTOCOL_VERSION,
+                hello.salt,
+                hello.should_authenticate,
+                &hello.server_id,
+                &hello.public_key,
+                "Alice",
+                &client_der,
+            );
+            let expected_auth = keys.auth_digest(&hello.public_key, &client_der);
+            let ciphers = keys.cipher_pair(&sig);
+
+            c.send(
+                &login::Serverbound::Key(login::Key {
+                    public_key: client_der,
+                    signature: sig,
+                })
+                .encode(),
+            )
+            .unwrap();
+
+            // Server sends ApplyOptions(FLAG_ENCRYPTION) unencrypted.
+            let (id, body) = c.recv().unwrap();
+            let login::Clientbound::ApplyOptions(opts) =
+                login::Clientbound::decode(id, &body).unwrap()
+            else {
+                panic!("expected ApplyOptions");
+            };
+            assert_eq!(opts.options, login::FLAG_ENCRYPTION);
+            assert_eq!(
+                seen_digest.lock().unwrap().as_deref(),
+                Some(expected_auth.as_str())
+            );
+
+            // Client enables inbound decrypt, sends OptionsApplied unencrypted, enables outbound encrypt.
+            c.enable_inbound_encryption(
+                &ciphers.server_to_client_key,
+                &ciphers.server_to_client_iv,
+            );
+            c.send(&login::Serverbound::OptionsApplied(Empty).encode())
+                .unwrap();
+            c.enable_outbound_encryption(
+                &ciphers.client_to_server_key,
+                &ciphers.client_to_server_iv,
+            );
+
+            // Encrypted, uncompressed SetupCompression(256) + LoginFinished(FLAG_COMPRESSION).
+            let mut staged_compression = None;
+            loop {
+                let (id, body) = c.recv().unwrap();
+                match login::Clientbound::decode(id, &body).unwrap() {
+                    login::Clientbound::Compression(p) => staged_compression = Some(p.threshold),
+                    login::Clientbound::LoginFinished(fin) => {
+                        assert_eq!(fin.profile.uuid, verified_uuid);
+                        assert_eq!(fin.options, login::FLAG_COMPRESSION);
+                        assert_eq!(staged_compression, Some(256));
+                        c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                            .unwrap();
+                        c.set_compression(256);
+                        break;
+                    }
+                    other => panic!("unexpected encrypted login packet: {other:?}"),
+                }
+            }
+
+            // Now in Configuration: both encryption AND compression (threshold=256) are active!
+            let (id, body) = c.recv().unwrap();
+            assert!(
+                cfg::Clientbound::decode(id, &body).is_ok(),
+                "must decode encrypted + compressed Configuration packet cleanly"
+            );
+        }
+
+        // 2. Tampered signature in ServerboundKeyPacket must be rejected cleanly.
+        {
+            let stream = std::net::TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut c = Connection::from_stream(stream).unwrap();
+            c.send(
+                &handshake::Serverbound::Intention(handshake::Intention {
+                    protocol: PROTOCOL_VERSION,
+                    host: "127.0.0.1".into(),
+                    port: lan.port,
+                    intent: handshake::LOGIN,
+                })
+                .encode(),
+            )
+            .unwrap();
+            c.send(
+                &login::Serverbound::Hello(login::ServerHello {
+                    name: "Alice".into(),
+                    uuid: offline_uuid("Alice"),
+                })
+                .encode(),
+            )
+            .unwrap();
+            let (id, body) = c.recv().unwrap();
+            let login::Clientbound::Hello(_) = login::Clientbound::decode(id, &body).unwrap()
+            else {
+                panic!("expected ClientboundKeyPacket");
+            };
+            let bad_kp = X25519KeyPair::generate().unwrap();
+            c.send(
+                &login::Serverbound::Key(login::Key {
+                    public_key: bad_kp.public_der().to_vec(),
+                    signature: [0xFF; 32],
+                })
+                .encode(),
+            )
+            .unwrap();
+            assert!(
+                c.recv().is_err(),
+                "server must close connection on tampered X25519 integrity signature"
+            );
+        }
     }
 }
 

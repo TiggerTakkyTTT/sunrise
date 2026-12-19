@@ -33,6 +33,7 @@ pub mod registry;
 mod resolver;
 pub use resolver::server_redirect;
 pub mod rsa;
+pub mod x25519;
 pub mod secure_chat;
 pub mod servers;
 pub mod text;

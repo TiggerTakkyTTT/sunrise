@@ -104,11 +104,10 @@ use sunrise_protocol::{
     PROTOCOL_VERSION,
     buf::Reader,
     connection::{ConnReader, Connection, Counters},
-    crypto::{generate_secret, offline_uuid, server_hash},
+    crypto::offline_uuid,
     item::{Names, NoNames},
     packets::{Empty, configuration as cfg, handshake, login, play},
     registry::Dynamic,
-    rsa::RsaPublicKey,
     servers::parse_address,
     text::{Language, plain, plain_with, translatable},
 };
@@ -1625,112 +1624,178 @@ fn run(
     )
     .map_err(e)?;
     let mut pending_compression: Option<i32> = None;
-    let profile = loop {
-        let (id, payload) = c.recv().map_err(e)?;
-        match login::Clientbound::decode(id, &payload).map_err(e)? {
-            // 26.4 (`ClientHandshakePacketListenerImpl.handleCompression`):
-            // stage the threshold; compression activates on `LoginFinished` when
-            // `FLAG_COMPRESSION` is set in `options` (after sending `LoginAcknowledged`).
-            login::Clientbound::Compression(p) => pending_compression = Some(p.threshold),
-            login::Clientbound::ApplyOptions(p) => {
-                c.send(&login::Serverbound::OptionsApplied(Empty).encode())
-                    .map_err(e)?;
-                if (p.options & login::FLAG_COMPRESSION) != 0
-                    && let Some(threshold) = pending_compression.take()
-                {
-                    c.set_compression(threshold);
-                }
-            }
-            login::Clientbound::LoginFinished(p) => {
-                // ClientHandshakePacketListenerImpl.handleLoginFinished installs
-                // ClientConfigurationPacketListenerImpl (a ClientCommonPacketListenerImpl)
-                // before sending LoginAcknowledged, then enables outbound options.
-                *after_login = true;
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-                    .map_err(e)?;
-                if (p.options & login::FLAG_COMPRESSION) != 0
-                    && let Some(threshold) = pending_compression.take()
-                {
-                    c.set_compression(threshold);
-                }
-                break p.profile;
-            }
-            login::Clientbound::Disconnect(p) => {
-                return Ok(Reason::component(&p.reason_json, lang));
-            }
-            login::Clientbound::Hello(hello) => {
-                status(send, &tr(lang, "connect.authorizing"));
-                let key = RsaPublicKey::from_der(&hello.public_key)
-                    .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
-                let secret = generate_secret().map_err(e)?;
-                if hello.should_authenticate {
-                    let signed_in = auth.is_some();
-                    let authenticated = auth
-                        .ok_or_else(|| Reason::keyed("sunrise.multiplayer.not_signed_in", lang))
-                        .and_then(|account| {
-                            let hash = server_hash(&hello.server_id, &secret, &hello.public_key);
-                            // The session service's refusal: the wrapped
-                            // `disconnect.loginFailedInfo` text is shown, and
-                            // the reason retains the inner key.
-                            crate::auth::join_server(account, &hash).map_err(|err| {
-                                let (reason, key) = match err.reason() {
-                                    Ok(key) => (tr(lang, key), Some(key.to_owned())),
-                                    Err(message) => (message.to_owned(), None),
-                                };
-                                Reason {
-                                    text: plain(
-                                        &translatable("disconnect.loginFailedInfo", &[&reason]),
-                                        lang,
-                                    ),
-                                    key,
-                                    from_server: false,
-                                }
-                            })
-                        });
-                    if let Err(reason) = authenticated {
-                        if !continues_after_failed_join(lan, signed_in) {
-                            return Err(reason);
-                        }
-                        log::warn!("Authentication failed: {}", reason.text);
+    let mut pending_ciphers: Option<sunrise_protocol::x25519::SessionCipherPair> = None;
+    let profile =
+        loop {
+            let (id, payload) = c.recv().map_err(e)?;
+            match login::Clientbound::decode(id, &payload).map_err(e)? {
+                // 26.4 (`ClientHandshakePacketListenerImpl.handleCompression`):
+                // stage the threshold; compression activates on `LoginFinished` when
+                // `FLAG_COMPRESSION` is set in `options` (after sending `LoginAcknowledged`).
+                login::Clientbound::Compression(p) => pending_compression = Some(p.threshold),
+                login::Clientbound::ApplyOptions(p) => {
+                    // 26.4 (`ClientHandshakePacketListenerImpl.handleEnableOptions`):
+                    // enable inbound options, send `OptionsApplied` unencrypted/uncompressed,
+                    // then enable outbound options.
+                    let ciphers =
+                        if (p.options & login::FLAG_ENCRYPTION) != 0 {
+                            Some(pending_ciphers.take().ok_or_else(|| {
+                                Reason::plain("Protocol error: key not initialized")
+                            })?)
+                        } else {
+                            None
+                        };
+                    if let Some(ref pair) = ciphers {
+                        c.enable_inbound_encryption(
+                            &pair.server_to_client_key,
+                            &pair.server_to_client_iv,
+                        );
+                    }
+                    c.send(&login::Serverbound::OptionsApplied(Empty).encode())
+                        .map_err(e)?;
+                    if let Some(ref pair) = ciphers {
+                        c.enable_outbound_encryption(
+                            &pair.client_to_server_key,
+                            &pair.client_to_server_iv,
+                        );
+                    }
+                    if (p.options & login::FLAG_COMPRESSION) != 0
+                        && let Some(threshold) = pending_compression.take()
+                    {
+                        c.set_compression(threshold);
                     }
                 }
-                status(send, &tr(lang, "connect.encrypting"));
-                c.send(
-                    &login::Serverbound::Key(login::Key {
-                        key: key.encrypt(&secret).map_err(e)?,
-                        challenge: key.encrypt(&hello.challenge).map_err(e)?,
-                    })
-                    .encode(),
-                )
-                .map_err(e)?;
-                c.enable_encryption(&secret);
+                login::Clientbound::LoginFinished(p) => {
+                    // ClientHandshakePacketListenerImpl.handleLoginFinished installs
+                    // ClientConfigurationPacketListenerImpl (a ClientCommonPacketListenerImpl)
+                    // before sending LoginAcknowledged, then enables outbound options.
+                    *after_login = true;
+                    let ciphers =
+                        if (p.options & login::FLAG_ENCRYPTION) != 0 {
+                            Some(pending_ciphers.take().ok_or_else(|| {
+                                Reason::plain("Protocol error: key not initialized")
+                            })?)
+                        } else {
+                            None
+                        };
+                    if let Some(ref pair) = ciphers {
+                        c.enable_inbound_encryption(
+                            &pair.server_to_client_key,
+                            &pair.server_to_client_iv,
+                        );
+                    }
+                    c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                        .map_err(e)?;
+                    if let Some(ref pair) = ciphers {
+                        c.enable_outbound_encryption(
+                            &pair.client_to_server_key,
+                            &pair.client_to_server_iv,
+                        );
+                    }
+                    if (p.options & login::FLAG_COMPRESSION) != 0
+                        && let Some(threshold) = pending_compression.take()
+                    {
+                        c.set_compression(threshold);
+                    }
+                    break p.profile;
+                }
+                login::Clientbound::Disconnect(p) => {
+                    return Ok(Reason::component(&p.reason_json, lang));
+                }
+                login::Clientbound::Hello(hello) => {
+                    use sunrise_protocol::x25519::{SessionKeys, X25519KeyPair};
+                    status(send, &tr(lang, "connect.authorizing"));
+                    let keypair = X25519KeyPair::generate().map_err(e)?;
+                    let client_der = keypair.public_der().to_vec();
+                    let shared_secret = keypair
+                        .agree(&hello.public_key)
+                        .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
+                    let session_keys = SessionKeys::derive(
+                        &shared_secret,
+                        hello.salt,
+                        sunrise_protocol::PROTOCOL_VERSION,
+                        &hello.server_id,
+                        name,
+                    )
+                    .map_err(e)?;
+                    let signature = session_keys.integrity_digest(
+                        sunrise_protocol::PROTOCOL_VERSION,
+                        hello.salt,
+                        hello.should_authenticate,
+                        &hello.server_id,
+                        &hello.public_key,
+                        name,
+                        &client_der,
+                    );
+                    let ciphers = session_keys.cipher_pair(&signature);
+                    if hello.should_authenticate {
+                        let signed_in = auth.is_some();
+                        let authenticated = auth
+                            .ok_or_else(|| Reason::keyed("sunrise.multiplayer.not_signed_in", lang))
+                            .and_then(|account| {
+                                let hash = session_keys.auth_digest(&hello.public_key, &client_der);
+                                // The session service's refusal: the wrapped
+                                // `disconnect.loginFailedInfo` text is shown, and
+                                // the reason retains the inner key.
+                                crate::auth::join_server(account, &hash).map_err(|err| {
+                                    let (reason, key) = match err.reason() {
+                                        Ok(key) => (tr(lang, key), Some(key.to_owned())),
+                                        Err(message) => (message.to_owned(), None),
+                                    };
+                                    Reason {
+                                        text: plain(
+                                            &translatable("disconnect.loginFailedInfo", &[&reason]),
+                                            lang,
+                                        ),
+                                        key,
+                                        from_server: false,
+                                    }
+                                })
+                            });
+                        if let Err(reason) = authenticated {
+                            if !continues_after_failed_join(lan, signed_in) {
+                                return Err(reason);
+                            }
+                            log::warn!("Authentication failed: {}", reason.text);
+                        }
+                    }
+                    status(send, &tr(lang, "connect.encrypting"));
+                    pending_ciphers = Some(ciphers);
+                    c.send(
+                        &login::Serverbound::Key(login::Key {
+                            public_key: client_der,
+                            signature,
+                        })
+                        .encode(),
+                    )
+                    .map_err(e)?;
+                }
+                login::Clientbound::CustomQuery(q) => {
+                    c.send(
+                        &login::Serverbound::CustomQueryAnswer(login::CustomQueryAnswer {
+                            transaction: q.transaction,
+                            payload: None,
+                        })
+                        .encode(),
+                    )
+                    .map_err(e)?;
+                }
+                // ClientHandshakePacketListenerImpl.handleRequestCookie: the
+                // cookies a transfer carried over (none on a plain join).
+                login::Clientbound::CookieRequest(q) => {
+                    let payload = cookies.lock().unwrap().get(&q.key).cloned();
+                    c.send(
+                        &login::Serverbound::CookieResponse(login::CookieResponse {
+                            key: q.key,
+                            payload,
+                        })
+                        .encode(),
+                    )
+                    .map_err(e)?;
+                }
+                login::Clientbound::Unknown(..) => {}
             }
-            login::Clientbound::CustomQuery(q) => {
-                c.send(
-                    &login::Serverbound::CustomQueryAnswer(login::CustomQueryAnswer {
-                        transaction: q.transaction,
-                        payload: None,
-                    })
-                    .encode(),
-                )
-                .map_err(e)?;
-            }
-            // ClientHandshakePacketListenerImpl.handleRequestCookie: the
-            // cookies a transfer carried over (none on a plain join).
-            login::Clientbound::CookieRequest(q) => {
-                let payload = cookies.lock().unwrap().get(&q.key).cloned();
-                c.send(
-                    &login::Serverbound::CookieResponse(login::CookieResponse {
-                        key: q.key,
-                        payload,
-                    })
-                    .encode(),
-                )
-                .map_err(e)?;
-            }
-            login::Clientbound::Unknown(..) => {}
-        }
-    };
+        };
     status(send, &tr(lang, "connect.joining"));
     // ClientHandshakePacketListenerImpl.handleLoginFinished: the brand, then
     // the client information.
@@ -5949,14 +6014,15 @@ mod tests {
                 let mut server = Connection::from_stream(stream).unwrap();
                 server.recv().unwrap(); // intention
                 server.recv().unwrap(); // profile
-                let key = sunrise_protocol::rsa::RsaPrivateKey::generate(1024).unwrap();
-                let challenge = vec![1, 2, 3, 4];
+                let key = sunrise_protocol::x25519::X25519KeyPair::generate().unwrap();
+                let server_der = key.public_der().to_vec();
+                let salt = 0x1122_3344_5566_7788_i64;
                 server
                     .send(
                         &login::Clientbound::Hello(login::Hello {
-                            server_id: String::new(),
-                            public_key: key.public_der(),
-                            challenge: challenge.clone(),
+                            salt,
+                            server_id: sunrise_protocol::x25519::DEFAULT_SERVER_ID.to_owned(),
+                            public_key: server_der.clone(),
                             should_authenticate: true,
                         })
                         .encode(),
@@ -5969,9 +6035,50 @@ mod tests {
                 else {
                     panic!("client did not send encryption reply")
                 };
-                assert_eq!(key.decrypt(&reply.challenge).unwrap(), challenge);
-                let secret: [u8; 16] = key.decrypt(&reply.key).unwrap().try_into().unwrap();
-                server.enable_encryption(&secret);
+                let shared = key.agree(&reply.public_key).unwrap();
+                let session_keys = sunrise_protocol::x25519::SessionKeys::derive(
+                    &shared,
+                    salt,
+                    sunrise_protocol::PROTOCOL_VERSION,
+                    sunrise_protocol::x25519::DEFAULT_SERVER_ID,
+                    "Tester",
+                )
+                .unwrap();
+                let expected_sig = session_keys.integrity_digest(
+                    sunrise_protocol::PROTOCOL_VERSION,
+                    salt,
+                    true,
+                    sunrise_protocol::x25519::DEFAULT_SERVER_ID,
+                    &server_der,
+                    "Tester",
+                    &reply.public_key,
+                );
+                assert!(
+                    sunrise_protocol::x25519::SessionKeys::verify_integrity_digest(
+                        &expected_sig,
+                        &reply.signature,
+                    )
+                );
+                let ciphers = session_keys.cipher_pair(&expected_sig);
+                server
+                    .send(
+                        &login::Clientbound::ApplyOptions(login::ApplyOptions {
+                            options: login::FLAG_ENCRYPTION,
+                        })
+                        .encode(),
+                    )
+                    .unwrap();
+                let (ack_id, ack_body) = server.recv().unwrap();
+                assert!(matches!(
+                    login::Serverbound::decode(ack_id, &ack_body).unwrap(),
+                    login::Serverbound::OptionsApplied(_)
+                ));
+                server.enable_directional_encryption(
+                    &ciphers.server_to_client_key,
+                    &ciphers.server_to_client_iv,
+                    &ciphers.client_to_server_key,
+                    &ciphers.client_to_server_iv,
+                );
                 server
                     .send(
                         &login::Clientbound::Disconnect(login::Disconnect {

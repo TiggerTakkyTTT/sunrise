@@ -290,14 +290,32 @@ impl Connection {
         self.reader.threshold = t;
         self.writer.threshold = t;
     }
-    /// Connection.setEncryptionKey: both directions keyed with the shared secret.
+    /// Connection.setEncryptionKey: both directions keyed with the shared secret (symmetric).
     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
-        let mut decrypt = Cfb8::new(secret, secret);
+        self.enable_directional_encryption(secret, secret, secret, secret);
+    }
+    /// 26.4 `Connection.setEncryptionKey`: separate directional AES-128-CFB8 keys & IVs.
+    pub fn enable_directional_encryption(
+        &mut self,
+        encrypt_key: &[u8; 16],
+        encrypt_iv: &[u8; 16],
+        decrypt_key: &[u8; 16],
+        decrypt_iv: &[u8; 16],
+    ) {
+        self.enable_inbound_encryption(decrypt_key, decrypt_iv);
+        self.enable_outbound_encryption(encrypt_key, encrypt_iv);
+    }
+    /// Enable inbound AES-128-CFB8 decryption (decrypting any already-buffered unread bytes).
+    pub fn enable_inbound_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        let mut decrypt = Cfb8::new(key, iv);
         // Bytes already read past the last packet were sent encrypted.
         let r = &mut self.reader;
         decrypt.decrypt(&mut r.buffer[r.start..r.end]);
         self.reader.decrypt = Some(decrypt);
-        self.writer.encrypt = Some(Cfb8::new(secret, secret));
+    }
+    /// Enable outbound AES-128-CFB8 encryption.
+    pub fn enable_outbound_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        self.writer.encrypt = Some(Cfb8::new(key, iv));
     }
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
         self.writer.send(body)
