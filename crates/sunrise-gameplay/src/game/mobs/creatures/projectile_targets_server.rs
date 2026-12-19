@@ -275,12 +275,38 @@ impl<'r> crate::game::ServerGame<'r> {
         }
     }
 
-    /// `Entity.getRootVehicle`: climb vehicle pointers to the root entity.
+    /// `EnderDragonPart.getGraphRoot`: map synthetic dragon-part target ids
+    /// (`SPECIAL..SPECIAL + 8`) back to the live resident dragon's entity id.
+    fn dragon_part_parent(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        id: u32,
+    ) -> Option<Who> {
+        let base = sunrise_gameplay_common::game::dragon_common::SPECIAL;
+        if !(base..base + 8).contains(&id) {
+            return None;
+        }
+        lp.common
+            .lv
+            .bodies
+            .dragons
+            .iter()
+            .find(|&(key, _)| lp.common.lv.store.is_live(key))
+            .map(|(_, dragon)| Who::Mob(dragon.id))
+    }
+
+    /// `Entity.getRootVehicle` / `Entity.getGraphRoot`: climb vehicle pointers
+    /// (and dragon-part parent links) to the root entity.
     pub(in crate::game) fn root_vehicle_of(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         mut who: Who,
     ) -> Who {
+        if let Who::Mob(id) = who
+            && let Some(parent) = self.dragon_part_parent(lp, id)
+        {
+            who = parent;
+        }
         for _ in 0..16 {
             let Some(next) = self.mount_of(lp, who) else {
                 break;
@@ -293,7 +319,7 @@ impl<'r> crate::game::ServerGame<'r> {
         who
     }
 
-    /// `Entity.isPassengerOfSameVehicle`: whether `a` and `b` share the same root vehicle tree.
+    /// `Entity.isPartOfSameEntityGraph`: whether `a` and `b` share the same root entity graph.
     pub(in crate::game) fn in_same_vehicle_tree(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -304,7 +330,7 @@ impl<'r> crate::game::ServerGame<'r> {
     }
 
     /// `Projectile.isOutsideOwnerCollisionRange`: true when `swept` touches no pickable entity
-    /// in `owner.getRootVehicle().getSelfAndPassengers()`.
+    /// in `owner.getRootVehicle().getSelfAndPassengers()` (or the owner dragon's own bounding box).
     pub(in crate::game) fn outside_owner_collision_range(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -312,6 +338,19 @@ impl<'r> crate::game::ServerGame<'r> {
         swept: Aabb,
     ) -> bool {
         let root = self.root_vehicle_of(lp, owner);
+        if let Who::Mob(root_id) = root
+            && lp.common.lv.bodies.dragons.iter().any(|(key, dragon)| {
+                dragon.id == root_id
+                    && lp
+                        .common
+                        .lv
+                        .store
+                        .bounds(key)
+                        .is_some_and(|b| b.intersects(swept))
+            })
+        {
+            return false;
+        }
         let mut outside = true;
         self.visit_projectile_targets(
             lp,
@@ -990,6 +1029,15 @@ impl<'r> crate::game::ServerGame<'r> {
                 if self
                     .mob_and_base(lp, id)
                     .is_some_and(|(_, _, base)| !base.is_removed())
+                    || lp.common.lv.bodies.dragons.iter().any(|(key, dragon)| {
+                        dragon.id == id
+                            && lp
+                                .common
+                                .lv
+                                .store
+                                .base(key)
+                                .is_some_and(|base| !base.is_removed())
+                    })
                     || self.lan_guest_conn_by_id(id).is_some()
                 {
                     Some(Who::Mob(id))

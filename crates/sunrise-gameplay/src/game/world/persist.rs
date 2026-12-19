@@ -2395,7 +2395,7 @@ impl crate::game::ServerGame<'_> {
         }
         let store = &lp.common.lv.store;
         let key = store.by_uuid(raw)?.entity_key()?;
-        if !lp.common.lv.bodies.mobs.contains(key) {
+        if !lp.common.lv.bodies.mobs.contains(key) && !lp.common.lv.bodies.dragons.contains(key) {
             return None;
         }
         Some(Who::Mob(store.base(key)?.id.get()))

@@ -2390,22 +2390,6 @@ impl Projectile {
             nearest.consider(c, search_area, from, end, margin);
         });
         let best = nearest.finish();
-        // DragonFireball.onHit does nothing for its own owner (`ownedBy`): the
-        // selected hit is not replaced by what lies behind it, nothing happens,
-        // and the fireball keeps its motion. AbstractHurtingProjectile.tick
-        // still moves it to the hit's location, as for any hit that is not a
-        // MISS, so it stops there this tick.
-        if impact
-            && self.kind == ProjectileKind::DragonFireball
-            && let Some((who, at)) = best
-            && self.owner == Some(who)
-        {
-            *pos = at;
-            self.turn_hurting(*vel);
-            self.finish_post_move(w, *pos, vel, random, from, owner);
-            let alive = pos.y >= w.below_world_y() && self.age < 1200;
-            return (alive, Hit::None);
-        }
         // LlamaSpit never discards on an entity: `onHitEntity` only hurts, so
         // the spit flies on through what it hit (its block hit discards).
         let spit = self.kind == ProjectileKind::LlamaSpit;
@@ -3214,18 +3198,18 @@ mod tests {
             }
         }
     }
-    // Controls added for the DragonFireball owner-hit adapter
-    // (`DragonFireball.onHit` ignores its own owner, `ownedBy`): a fireball
-    // that has left its owner and flies through the owner's box, with another
-    // mob and a wall at x = 1 behind it.
-    fn dragon_fireball_through(owner: Who) -> (Rig, (bool, Hit)) {
+    // Controls for DragonFireball owner exclusion (26.4 RC1 MC-227327):
+    // `Projectile.canHitEntity` skips entities in the owner's entity graph
+    // while `!left_owner`, and once `left_owner` is true `DragonFireball.onHit`
+    // no longer suppresses hits against its owner.
+    fn dragon_fireball_through(owner: Who, left_owner: bool) -> (Rig, (bool, Hit)) {
         let mut p = Rig::new(
             ProjectileKind::DragonFireball,
             Vec3::new(0.0, 100.5, 0.5),
             Some(owner),
         );
         p.vel = Vec3::new(0.5, 0.0, 0.0);
-        p.left_owner = true;
+        p.left_owner = left_owner;
         let boxed = |x: f64| Aabb::new(Vec3::new(x, 100.0, 0.0), Vec3::new(x + 0.2, 101.0, 1.0));
         let w = Wall(vec![(Who::Mob(7), boxed(0.4)), (Who::Mob(8), boxed(0.8))]);
         let result = p.tick(&w);
@@ -3233,21 +3217,47 @@ mod tests {
     }
 
     #[test]
-    fn control_a_dragon_fireball_stops_at_its_owner_and_flies_on() {
-        let (p, (keep, hit)) = dragon_fireball_through(Who::Mob(7));
-        assert!(keep, "no discard");
-        assert_eq!(hit, Hit::None, "no impact");
-        // AbstractHurtingProjectile.tick: the position is the owner hit's
-        // location (the owner's box, at x = 0.4, less the margin), not the free
-        // step of (0.5 + 0.1) × 0.95F; the motion is kept for the next tick.
-        assert!(p.pos.x > 0.0 && p.pos.x <= 0.4, "{:?}", p.pos);
-        assert_eq!((p.pos.y, p.pos.z), (100.5, 0.5));
-        assert!(p.vel.x > 0.5, "{:?}", p.vel);
+    fn control_a_dragon_fireball_ignores_its_owner_before_leaving_it() {
+        let (mut p, (keep, hit)) = dragon_fireball_through(Who::Mob(7), false);
+        assert!(keep, "flies past owner instead of hitting it");
+        assert_eq!(hit, Hit::None, "no impact on owner");
+        assert!(p.pos.x > 0.5, "advanced past owner box: {:?}", p.pos);
+        // Next tick reaches the non-owner mob behind the owner.
+        let boxed = |x: f64| Aabb::new(Vec3::new(x, 100.0, 0.0), Vec3::new(x + 0.2, 101.0, 1.0));
+        let w = Wall(vec![(Who::Mob(7), boxed(0.4)), (Who::Mob(8), boxed(0.8))]);
+        let (keep2, hit2) = p.tick(&w);
+        assert!(!keep2, "hits target behind owner");
+        assert!(
+            matches!(
+                hit2,
+                Hit::Entity {
+                    who: Who::Mob(8),
+                    ..
+                }
+            ),
+            "{hit2:?}"
+        );
+    }
+
+    #[test]
+    fn control_a_dragon_fireball_hits_its_owner_after_leaving_it() {
+        let (_, (keep, hit)) = dragon_fireball_through(Who::Mob(7), true);
+        assert!(!keep);
+        assert!(
+            matches!(
+                hit,
+                Hit::Entity {
+                    who: Who::Mob(7),
+                    ..
+                }
+            ),
+            "{hit:?}"
+        );
     }
 
     #[test]
     fn control_a_dragon_fireball_hits_an_entity_that_is_not_its_owner() {
-        let (_, (keep, hit)) = dragon_fireball_through(Who::Mob(9));
+        let (_, (keep, hit)) = dragon_fireball_through(Who::Mob(9), false);
         assert!(!keep);
         assert!(
             matches!(

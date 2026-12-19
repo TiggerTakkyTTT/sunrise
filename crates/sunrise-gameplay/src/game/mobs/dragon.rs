@@ -3201,7 +3201,11 @@ impl crate::game::ServerGame<'_> {
             return;
         }
         d.record();
+        let phase_before = dragon_ref(lp).map(|d| d.phase.id());
         self.tick_phase(lp);
+        if dragon_ref(lp).is_some_and(|d| Some(d.phase.id()) != phase_before) {
+            self.tick_phase(lp);
+        }
         // Steering towards the phase's fly target.
         let Some(d) = dragon_mut(lp) else {
             return;
@@ -3214,7 +3218,7 @@ impl crate::game::ServerGame<'_> {
             if horizontal > 0.0 {
                 yd = (yd / horizontal).clamp(-max, max);
             }
-            d.velocity.y += yd * 0.01;
+            d.velocity.y += yd * 0.1;
             d.yaw = mth::wrap_degrees_f32(d.yaw);
             // Mth.sin / Mth.cos (the table) and Mth.atan2, as vanilla computes them: a hovering
             // dragon's target is a hair away, where the exact functions turn it another way.

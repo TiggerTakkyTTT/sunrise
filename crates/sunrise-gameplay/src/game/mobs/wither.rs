@@ -426,6 +426,23 @@ impl ServerGame<'_> {
         }
         // Projectile.onHit emits PROJECTILE_LAND after onHitEntity and before WitherSkull.onHit explodes.
         self.projectile_hit_landed_event(lp, shot, p.owner, hit);
+        self.wither_skull_explode(lp, key, shot, p, at)
+    }
+
+    /// `WitherSkull.explode`: power 1 explosion without fire (used by both `onHit` and `killFromHeight`).
+    pub(in crate::game) fn wither_skull_explode(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        shot: u32,
+        p: &Projectile,
+        at: [f64; 3],
+    ) -> sunrise_game_data::Result<()> {
+        let live_owner = self.resolved_projectile_owner(lp, p.owner, p.guest);
+        let owner = match live_owner {
+            Some(Who::Mob(id)) => Some(id),
+            _ => None,
+        };
         lp.pl.combat.0.explosion_owner = owner;
         lp.pl.combat.0.explosion_in_water = p.touching_water;
         // The blast's source names a player owner, for the dragon's kill credit.

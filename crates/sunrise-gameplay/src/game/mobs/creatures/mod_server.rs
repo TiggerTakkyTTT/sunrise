@@ -6592,10 +6592,6 @@ impl crate::game::ServerGame<'_> {
                 self.projectile_hit_landed_event(lp, shot, p.owner, hit);
             }
             (ProjectileKind::LargeFireball { power }, hit) => {
-                let owner = match p.owner {
-                    Some(Who::Mob(id)) => Some(id),
-                    _ => None,
-                };
                 if let Hit::Entity { who, .. } = hit {
                     let dmg_type = self.projectile_damage_type(lp, p);
                     match who {
@@ -6626,29 +6622,7 @@ impl crate::game::ServerGame<'_> {
                     }
                 }
                 self.projectile_hit_landed_event(lp, shot, p.owner, hit);
-                lp.pl.combat.0.explosion_owner = owner;
-                lp.pl.combat.0.explosion_in_water = p.touching_water;
-                self.set_blast_by_player(lp, p.owner == Some(Who::Player));
-                let fire = self.large_fireball_fire(lp, p.owner, p.guest);
-                lp.pl.combat.0.explosion_direct = Some((shot, p.entity_type()));
-                let result = self.explode_mob(
-                    lp,
-                    atp,
-                    *power as f32,
-                    fire,
-                    super::explosion::ExplosionSource::default()
-                        .with_silence(self.entity_silent(lp, shot))
-                        .with_entity(
-                            shot,
-                            "minecraft:fireball",
-                            sunrise_sim::health::DirectEntity::LargeFireball,
-                        ),
-                );
-                lp.pl.combat.0.explosion_direct = None;
-                self.set_blast_by_player(lp, false);
-                lp.pl.combat.0.explosion_owner = None;
-                lp.pl.combat.0.explosion_in_water = false;
-                result?;
+                self.large_fireball_explode(lp, shot, p, *power, atp)?;
             }
             (ProjectileKind::Potion(..) | ProjectileKind::ExperienceBottle, hit) => {
                 self.projectile_hit_landed_event(lp, shot, p.owner, hit);
@@ -9167,6 +9141,58 @@ impl crate::game::ServerGame<'_> {
             *tick_count = tick_count.wrapping_add(1);
         }
         let section_from = pos;
+        // AbstractHurtingProjectile.killIfTooHigh (26.4 RC1 MC-297931): before movement
+        // and hit tests, discard (or explode then discard) hurting projectiles above
+        // level.getMaxY() + 30.
+        if crate::game::wind::above_the_top(lp.common.lv.world.shape, pos.y) {
+            match p.kind {
+                ProjectileKind::DragonFireball | ProjectileKind::SmallFireball => {
+                    crate::game::record_departure!(
+                        lp.common.lv.dim(),
+                        pid,
+                        p.entity_type(),
+                        Some("discarded")
+                    );
+                    self.remove_projectile_row(lp, key);
+                    return Ok(());
+                }
+                ProjectileKind::LargeFireball { power } => {
+                    self.large_fireball_explode(lp, pid, &p, power, pos.components())?;
+                    crate::game::record_departure!(
+                        lp.common.lv.dim(),
+                        pid,
+                        p.entity_type(),
+                        Some("discarded")
+                    );
+                    self.remove_projectile_row(lp, key);
+                    return Ok(());
+                }
+                ProjectileKind::WitherSkull { .. } => {
+                    self.wither_skull_explode(lp, key, pid, &p, pos.components())?;
+                    crate::game::record_departure!(
+                        lp.common.lv.dim(),
+                        pid,
+                        p.entity_type(),
+                        Some("discarded")
+                    );
+                    self.remove_projectile_row(lp, key);
+                    return Ok(());
+                }
+                ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge => {
+                    if let Some(ceiling) = self.wind_ceiling_contact(lp, pos) {
+                        crate::game::record_departure!(
+                            lp.common.lv.dim(),
+                            pid,
+                            p.entity_type(),
+                            Some("discarded")
+                        );
+                        self.remove_projectile_row(lp, key);
+                        return self.apply_projectile_hit(lp, key, &p, ceiling);
+                    }
+                }
+                _ => {}
+            }
+        }
         let before = (self.native_hears_impacts() && !p.stuck).then(|| ProjectileSnapshot {
             key,
             id: pid,
@@ -9372,23 +9398,6 @@ impl crate::game::ServerGame<'_> {
         }
         for event in pending_arrow_events {
             self.server_arrow_event(lp, pos, event);
-        }
-        let wind = matches!(
-            p.kind,
-            ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge
-        );
-        if wind
-            && keep
-            && let Some(ceiling) = self.wind_ceiling_contact(lp, pos)
-        {
-            crate::game::record_departure!(
-                lp.common.lv.dim(),
-                pid,
-                p.entity_type(),
-                Some("discarded")
-            );
-            self.remove_projectile_row(lp, key);
-            return self.apply_projectile_hit(lp, key, &p, ceiling);
         }
         if (keep || hit != Hit::None && p.arrow.is_none()) && !swept {
             self.sweep_projectile_inside(
@@ -10453,6 +10462,44 @@ impl crate::game::ServerGame<'_> {
                 None => None,
             },
         )
+    }
+    /// `LargeFireball.explode`: mob-interaction explosion with `power` and fire controlled by `mob_griefing`
+    /// (used by both `onHit` and `killFromHeight`).
+    pub(in crate::game) fn large_fireball_explode(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        shot: u32,
+        p: &Projectile,
+        power: i32,
+        atp: [f64; 3],
+    ) -> Result<()> {
+        let owner = match p.owner {
+            Some(Who::Mob(id)) => Some(id),
+            _ => None,
+        };
+        lp.pl.combat.0.explosion_owner = owner;
+        lp.pl.combat.0.explosion_in_water = p.touching_water;
+        self.set_blast_by_player(lp, p.owner == Some(Who::Player));
+        let fire = self.large_fireball_fire(lp, p.owner, p.guest);
+        lp.pl.combat.0.explosion_direct = Some((shot, p.entity_type()));
+        let result = self.explode_mob(
+            lp,
+            atp,
+            power as f32,
+            fire,
+            super::explosion::ExplosionSource::default()
+                .with_silence(self.entity_silent(lp, shot))
+                .with_entity(
+                    shot,
+                    "minecraft:fireball",
+                    sunrise_sim::health::DirectEntity::LargeFireball,
+                ),
+        );
+        lp.pl.combat.0.explosion_direct = None;
+        self.set_blast_by_player(lp, false);
+        lp.pl.combat.0.explosion_owner = None;
+        lp.pl.combat.0.explosion_in_water = false;
+        result
     }
     /// Whether a mod may answer `can_entity_grief` differently from the rule:
     /// the sites that skip their whole work while griefing is off skip it only
