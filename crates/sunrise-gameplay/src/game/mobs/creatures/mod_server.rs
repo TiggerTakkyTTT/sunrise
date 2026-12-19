@@ -3407,10 +3407,7 @@ impl crate::game::ServerGame<'_> {
                         pending.actions_mut().active_broke_mut().push(mob);
                     }
                     let old = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
-                    // Block.spawnDestroyParticles: fire breaks leave nothing.
-                    if !self.common.res.facts().get(old).has_class("BaseFireBlock") {
-                        self.server_level_event_at(lp, 2001, pos, old.0 as i32);
-                    }
+                    self.server_level_event_at(lp, 2001, pos, old.0 as i32);
                     if drop {
                         let entity = by.or(breaker);
                         let key = (pos[0], pos[1], pos[2]);

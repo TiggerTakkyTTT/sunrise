@@ -812,7 +812,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             .count() as i32
     }
     /// `FlowingFluid.spreadTo` (with LavaFluid's water-to-stone override).
-    fn spread_to(
+    pub(super) fn spread_to(
         &mut self,
         kind: FluidKind,
         pos: BlockPos,
@@ -848,6 +848,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 } else {
                     self.drop_resources(state, pos);
                 }
+                self.destroy_particles(pos, state);
+                self.game_event_state(pos, "minecraft:block_destroy", state);
             }
             let legacy = b.legacy_block(target);
             self.set_block_and_update(pos, legacy);

@@ -293,16 +293,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 }
                 any
             }
-            Class::Mushroom => {
-                let below_pos = below(pos);
-                let below_state = self.state(below_pos);
-                if b.in_set(below_state, &t.overrides_mushroom_light_requirement) {
-                    true
-                } else {
-                    self.raw_brightness(pos, 0) < 13
-                        && self.may_place_on(state, below_state, below_pos)
-                }
-            }
+            Class::Mushroom => self.can_support_center(below(pos), Direction::Up),
             Class::Path => {
                 let above = self.above_state(pos);
                 !b.is_solid(above) || b.instance_of(above, Class::FenceGate)
@@ -451,7 +442,6 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                         && above.kind() == crate::fluid::FluidKind::Empty
                 }
                 Class::MangrovePropagule => b.in_set(ground, &t.supports_mangrove_propagule),
-                Class::Mushroom => b.solid_render(ground),
                 Class::NetherSprouts => b.in_set(ground, &t.supports_nether_sprouts),
                 Class::NetherWart => b.in_set(ground, &t.supports_nether_wart),
                 Class::SeaPickle => {

@@ -3369,28 +3369,18 @@ fn player_breaks_fire_with_extinguish_not_generic_break_event() {
             true,
             Some(player)
         ));
-        let is_fire = name != "white_wool";
-        let expected_source = if is_fire { None } else { Some(player) };
+        // 26.4 (MC-312766): fire/soul_fire emit 2001 from playerWillDestroy (no 1009).
         assert!(w.level.events.iter().any(|event| matches!(
             event,
-            LevelEvent::LevelEvent { id: 1009 | 2001, pos: at, source, .. }
-                if *at == pos && *source == expected_source
+            LevelEvent::LevelEvent { id: 2001, pos: at, data, source }
+                if *at == pos && *data == state.0 as i32 && *source == Some(player)
         )));
-        assert_eq!(
-            w.level
+        assert!(
+            !w.level
                 .events
                 .iter()
-                .any(|e| matches!(e,LevelEvent::LevelEvent {id:1009,pos:p,..} if *p==pos)),
-            is_fire,
-            "extinguish for {name}"
-        );
-        assert_eq!(
-            w.level
-                .events
-                .iter()
-                .any(|e| matches!(e,LevelEvent::LevelEvent {id:2001,pos:p,..} if *p==pos)),
-            !is_fire,
-            "generic break for {name}"
+                .any(|e| matches!(e, LevelEvent::LevelEvent { id: 1009, pos: p, .. } if *p == pos)),
+            "1009 must not be emitted for {name}"
         );
         assert_eq!(w.get(pos), w.b().air());
     }
@@ -5861,6 +5851,91 @@ fn snow_layers_follow_26_4_ice_support_rules() {
     level.set_raw(top, snow1);
     b.set_block(&mut level, &mut ticks, base, b.air(), flags::UPDATE_ALL);
     assert_eq!(level.block_state(top), b.air());
+}
+
+#[test]
+#[ignore = "daily"]
+fn mushroom_placement_and_spread_rules_26_4() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    let base = BlockPos::new(4, 64, 4);
+    let top = BlockPos::new(4, 65, 4);
+    let stone = f.registry.default_state("minecraft:stone").unwrap();
+    let mycelium = f.registry.default_state("minecraft:mycelium").unwrap();
+
+    for name in ["minecraft:brown_mushroom", "minecraft:red_mushroom"] {
+        let mushroom = f.registry.default_state(name).unwrap();
+        // Placement/survival allowed in full daylight (sky_light=15) on stone.
+        level.sky_light = Some(15);
+        level.set_raw(base, stone);
+        level.set_raw(top, b.air());
+        assert!(b.can_survive(&mut level, &mut ticks, top, mushroom));
+        // Spreading blocked in light >= 13 on stone, allowed on mycelium, allowed in light 12.
+        assert!(!b.sim(&mut level, &mut ticks).mushroom_can_spread_to(top));
+        level.set_raw(base, mycelium);
+        assert!(b.sim(&mut level, &mut ticks).mushroom_can_spread_to(top));
+        level.set_raw(base, stone);
+        level.sky_light = Some(12);
+        assert!(b.sim(&mut level, &mut ticks).mushroom_can_spread_to(top));
+        // Refused on air regardless of light.
+        level.set_raw(base, b.air());
+        assert!(!b.can_survive(&mut level, &mut ticks, top, mushroom));
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn fire_break_on_support_loss_and_water_spread_emits_2001() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    let soil = f.registry.default_state("minecraft:soul_soil").unwrap();
+    let water = f.registry.default_state("minecraft:water").unwrap();
+
+    for name in ["minecraft:fire", "minecraft:soul_fire"] {
+        let fire = f.registry.default_state(name).unwrap();
+        let base = BlockPos::new(2, 64, 2);
+        let pos = BlockPos::new(2, 65, 2);
+        level.events.clear();
+        level.set_raw(base, soil);
+        level.set_raw(pos, fire);
+        b.set_block(&mut level, &mut ticks, base, b.air(), flags::UPDATE_ALL);
+        assert_eq!(level.block_state(pos), b.air());
+        assert!(
+            level.events.iter().any(|e| matches!(
+                e,
+                LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
+                    if *at == pos && *data == fire.0 as i32
+            )),
+            "support loss under {name} must emit 2001"
+        );
+    }
+
+    // Flowing water spreading onto fire emits 2001 and block_destroy.
+    let fire = f.registry.default_state("minecraft:fire").unwrap();
+    let pos = BlockPos::new(6, 65, 6);
+    level.events.clear();
+    level.set_raw(BlockPos::new(6, 64, 6), soil);
+    level.set_raw(pos, fire);
+    b.sim(&mut level, &mut ticks).spread_to(
+        crate::fluid::FluidKind::Water,
+        pos,
+        fire,
+        Direction::North,
+        b.fluid(water),
+        false,
+    );
+    assert!(
+        level.events.iter().any(|e| matches!(
+            e,
+            LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
+                if *at == pos && *data == fire.0 as i32
+        )),
+        "water spreading onto fire must emit 2001"
+    );
 }
 #[cfg(test)]
 mod sticky {

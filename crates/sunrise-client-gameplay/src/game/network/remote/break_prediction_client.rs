@@ -118,18 +118,9 @@ impl crate::game::ClientGame<'_> {
     ) {
         self.tutorial_destroy(lp, state, 1.0);
         // Block.playerWillDestroy's destroy event (particles and the break
-        // sound), which BaseFireBlock skips: the server's extinguish sound
-        // is all a player hears.
-        if !self
-            .common
-            .res
-            .facts()
-            .get(state)
-            .has_class("BaseFireBlock")
-        {
-            self.play_break_sound(lp, pos, state);
-            self.destroy_particles(lp, pos, state);
-        }
+        // sound; fire plays `block.fire.extinguish` with no terrain debris).
+        self.play_break_sound(lp, pos, state);
+        self.destroy_particles(lp, pos, state);
         // Run the local shape updates over the removal, including the fluid left behind.
         // Keep every resulting write under the break's sequence, so packet reconciliation
         // can correct them without running the local rules again.

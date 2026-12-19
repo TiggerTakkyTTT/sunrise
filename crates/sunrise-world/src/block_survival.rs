@@ -81,7 +81,6 @@ enum Rule {
     Fire,
     Cactus,
     Path,
-    Mushroom,
     Multiface(u8),
     Vine(u8),
     HangingMoss,
@@ -186,11 +185,9 @@ pub struct BlockSurvivalRegistry<'r> {
     collision: Arc<BlockCollisionRegistry<'r>>,
     solid: BoundBlockProperty,
     liquid: BoundBlockProperty,
-    solid_render: BoundBlockProperty,
-    flammable: BTreeSet<BlockStateId>,               // LOOKUP
-    fence_gates: BTreeSet<BlockStateId>,             // LOOKUP
-    cactus_support: BTreeSet<BlockStateId>,          // LOOKUP
-    mushroom_light_override: BTreeSet<BlockStateId>, // LOOKUP
+    flammable: BTreeSet<BlockStateId>,      // LOOKUP
+    fence_gates: BTreeSet<BlockStateId>,    // LOOKUP
+    cactus_support: BTreeSet<BlockStateId>, // LOOKUP
     rules: Vec<Option<Rule>>,
     unstable_bottom_center: BTreeSet<BlockStateId>, // LOOKUP
     supports_bamboo: BTreeSet<BlockStateId>,        // LOOKUP
@@ -308,7 +305,11 @@ impl<'r> BlockSurvivalRegistry<'r> {
                     SurvivalRule::Fire => Rule::Fire,
                     SurvivalRule::Cactus => Rule::Cactus,
                     SurvivalRule::Path => Rule::Path,
-                    SurvivalRule::Mushroom => Rule::Mushroom,
+                    SurvivalRule::Mushroom => Rule::Support {
+                        face: Direction::Up,
+                        kind: SupportType::Center,
+                        center_restriction: true,
+                    },
                     SurvivalRule::Multiface => Rule::Multiface(faces()?),
                     SurvivalRule::Vine => Rule::Vine(faces()?),
                     SurvivalRule::HangingMoss => Rule::HangingMoss,
@@ -490,7 +491,6 @@ impl<'r> BlockSurvivalRegistry<'r> {
             collision,
             solid: properties.bind(BlockProperty::Solid),
             liquid: properties.bind(BlockProperty::Liquid),
-            solid_render: properties.bind(BlockProperty::SolidRender),
             flammable: (0..registry.len())
                 .map(|i| BlockStateId(i as u32))
                 .filter(|id| {
@@ -514,7 +514,6 @@ impl<'r> BlockSurvivalRegistry<'r> {
                 })
                 .collect(),
             cactus_support: tag_states("minecraft:supports_cactus")?,
-            mushroom_light_override: tag_states("minecraft:overrides_mushroom_light_requirement")?,
             rules,
             unstable_bottom_center: tag_states("minecraft:unstable_bottom_center")?,
             supports_bamboo: tag_states("minecraft:supports_bamboo")?,
@@ -721,17 +720,6 @@ impl<'r> BlockSurvivalRegistry<'r> {
             Rule::Path => {
                 let above = self.read(world, relative(position, Direction::Up))?;
                 Ok(!self.solid.contains(above) || self.fence_gates.contains(&above))
-            }
-            Rule::Mushroom => {
-                let below = self.read(world, relative(position, Direction::Down))?;
-                if self.mushroom_light_override.contains(&below) {
-                    return Ok(true);
-                }
-                Ok(world
-                    .raw_brightness(position, 0)
-                    .map_err(SurvivalError::World)?
-                    < 13
-                    && self.solid_render.contains(below))
             }
             Rule::Multiface(faces) => {
                 for direction in Direction::ALL {

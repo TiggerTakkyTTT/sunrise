@@ -89,6 +89,7 @@ sunrise-world level::tests::doors_beds_and_plants_place_both_halves lib daily re
 sunrise-world level::tests::dripstone_fills_cauldrons lib daily resources
 sunrise-world level::tests::dust_on_a_downward_piston_survives_extend_and_retract lib daily resources
 sunrise-world level::tests::fences_connect_and_disconnect lib daily resources
+sunrise-world level::tests::fire_break_on_support_loss_and_water_spread_emits_2001 lib daily resources
 sunrise-world level::tests::flowers_and_saplings_can_be_placed_in_flower_pots lib daily resources
 sunrise-world level::tests::fluid_tick::flowing_water_and_lava_are_not_sources_and_drain_when_removed lib daily resources
 sunrise-world level::tests::fluid_tick::refused_fluid_tick_leaves_the_water_alone lib daily resources
@@ -96,6 +97,7 @@ sunrise-world level::tests::fluid_tick::refused_non_source_tick_keeps_exact_stat
 sunrise-world level::tests::fluid_tick::water_spreads_on_a_floor lib daily resources
 sunrise-world level::tests::fresh_chunk_block_events_do_not_wait_for_ticking_readiness lib daily resources
 sunrise-world level::tests::frosted_ice_state_changes_emit_vibrations lib daily resources
+sunrise-world level::tests::mushroom_placement_and_spread_rules_26_4 lib daily resources
 sunrise-world level::tests::snow_layers_follow_26_4_ice_support_rules lib daily resources
 sunrise-world level::tests::fresh_chunk_sculk_charge_does_not_wait_for_ticking_readiness lib daily resources
 sunrise-world level::tests::interact::a_cactus_flower_follows_a_shulker_boxs_live_support_shape lib daily resources

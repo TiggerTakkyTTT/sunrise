@@ -10,7 +10,12 @@ Minecraft 26.4 is being delivered through one consolidated change tracked by [#8
 - [#8102 Brittle Ice](https://github.com/sunrise-org/sunrise/issues/8102): implemented. Cracking, 24-tick cooldown, 6-direction propagation, water + horizontal Blue Ice formation, entity exemptions, Shulker/Armor Stand/mob griefing, lily pad survival, golem floor exclusion, and Silk Touch loot have unit and vanilla 26.4 differential coverage.
 - [#8108 Frosted Ice vibrations](https://github.com/sunrise-org/sunrise/issues/8108): implemented. Aging (`age=0..2 -> age+1`) emits `minecraft:block_change` (frequency 11) with pre-increment state; melting (`age=3 -> water` / evaporating `air`) emits `minecraft:block_destroy` (frequency 12) before replacement.
 - [#8106 Snow Layers on Packed Ice](https://github.com/sunrise-org/sunrise/issues/8106): verified against Vanilla 26.4 RC1. Already satisfied by Sunrise's data-driven `cannot_support_snow_layer` / `support_override_snow_layer` tag checks; added unit and live parity coverage.
-- The remaining 176 issues in #8276 remain pending.
+- [#8105 Mushroom placement in bright light](https://github.com/sunrise-org/sunrise/issues/8105): implemented. Placement/survival uses `can_support_center` at any light level; `randomTick` spreading keeps `< 13` unless substrate overrides it.
+- [#8112 Mob fall damage after falling through lava](https://github.com/sunrise-org/sunrise/issues/8112): implemented. Mobs that start a tick in lava halve accumulated fall distance (`* 0.5`) before landing damage/dust.
+- [#8114 Pig and Strider boost duration](https://github.com/sunrise-org/sunrise/issues/8114): implemented. `ItemBasedSteering.boost` draws inclusive `140..=700` ticks (down from 26.3's `140..=980`).
+- [#8115 Fire break extinguish sound (MC-312766)](https://github.com/sunrise-org/sunrise/issues/8115): implemented. Fire and Soul Fire emit level event `2001` (`block.fire.extinguish`, no debris) on player break, support loss, mob break, and water spread instead of legacy `1009`.
+- [#8107 Snowball knockback on players](https://github.com/sunrise-org/sunrise/issues/8107): deferred for follow-up. Requires coordinated edits across `player_hurt.rs`, `living_hurt.rs`, `environment.rs`, `death_weapon_server.rs`, and `mod_server.rs` (zero-damage weapon tag gate, zero-damage shield blocking without durability wear, projectile velocity knockback direction, and guest->host PvP attribution).
+- The remaining 172 issues in #8276 remain pending.
 
 The Sunrise version and launcher switching are outside this implementation.
 
@@ -49,6 +54,11 @@ Terrain settings use vanilla's 26.4 material-rule structure and upscale modes. I
 | #8276 | 26.4 fluid source-vs-flowing classification (`BuiltInRegistries.FLUID` collapse) & uncontained water spreading | `sunrise-world` unit & `fluid_tick` tests (`6/6`), `tools/test_brittle_ice_parity.py` (`276/276`), and two-seed Vanilla 26.4 RC1 water-count checks (`0` vs `0` above sea level) passed | Complete |
 | #8108 | Frosted Ice intermediate aging (`block_change`), final melt (`block_destroy` incl. evaporating dims), neighbor propagation, vibration timing & wool occlusion | `sunrise-world` daily unit test and `tools/test_frosted_ice_parity.py` matched Vanilla 26.4 RC1 (`s1` freq `11`, `s3` freq `12`, wool-occluded `s2` inactive); shared `ice_melt` change preserves ordinary `IceBlock.melt` (`tick.rs:395`) | Complete (RNG timing limitation noted below) |
 | #8106 | Snow Layers on Packed Ice & ice variants, stacking (`layers=1..8`), and support removal | `sunrise-world` daily unit test (`snow_layers_follow_26_4_ice_support_rules`) and `tools/test_snow_layer_ice_parity.py` (`72/72` commands matched Vanilla 26.4 RC1) | Complete (automated + manual verified) |
+| #8105 | Mushroom placement in bright light vs `randomTick` light/substrate spread rules | `sunrise-world` daily test `mushroom_placement_and_spread_rules_26_4` (both mushrooms, light 12/15, `mycelium`, air) | Automated passed; manual pending |
+| #8112 | Mob fall damage halved when falling through lava | `sunrise-sim` daily test `a_strider_landing_in_lava_takes_no_fall_damage` (Strider + Pig in lava, Strider on stone) | Automated passed; manual pending |
+| #8114 | Mounted Pig & Strider boost duration `140..=700` & in-progress rejection | `sunrise-sim` unit test `boost_duration_uses_26_4_range_and_rejects_in_progress` (200 seeds each) | Automated passed; manual pending |
+| #8115 | Fire & Soul Fire break extinguish sound via level event `2001` (MC-312766) incl. support loss & water spread | `sunrise-world` daily tests `player_breaks_fire_with_extinguish_not_generic_break_event` and `fire_break_on_support_loss_and_water_spread_emits_2001` | Automated passed; manual pending |
+| #8107 | Snowball knockback hitting players | Deferred (touches shared player-hurt, shield-blocking, and PvP attribution pipeline) | Deferred |
 
 ## Verification record
 
