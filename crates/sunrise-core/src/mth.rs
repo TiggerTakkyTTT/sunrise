@@ -75,6 +75,12 @@ pub fn ceil_f32(v: f32) -> i32 {
     }
 }
 
+/// `Mth.sqrt(float)` (`Mth.java:66`): `(float) Math.sqrt(v)`.
+#[inline]
+pub fn sqrt(v: f32) -> f32 {
+    crate::jmath::sqrt(f64::from(v)) as f32
+}
+
 /// `Mth.wrapDegrees(float)` (`Mth.java:216`): wraps into `[-180, 180)`.
 #[inline]
 pub fn wrap_degrees_f32(angle: f32) -> f32 {
@@ -238,6 +244,18 @@ mod tests {
             (i32::MIN, i32::MAX)
         );
         assert_eq!((floor(f64::NAN), ceil_f32(f32::NAN)), (0, 0));
+    }
+
+    #[test]
+    fn sqrt_matches_vanilla_float_rounding() {
+        for (input, expected_bits) in [
+            (0.0_f32, 0x0000_0000),
+            (0.25, 0x3f00_0000),
+            (2.0, 0x3fb5_04f3),
+            (16.0, 0x4080_0000),
+        ] {
+            assert_eq!(sqrt(input).to_bits(), expected_bits, "sqrt({input})");
+        }
     }
 
     #[test]

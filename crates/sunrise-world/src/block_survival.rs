@@ -42,6 +42,7 @@ pub enum SurvivalRule {
     TallSeagrass,
     BigDripleaf,
     BigDripleafStem,
+    CrystalCluster,
     Farmland,
     Cocoa,
     Crop,
@@ -110,6 +111,7 @@ enum Rule {
     TallSeagrass(bool),
     BigDripleaf,
     BigDripleafStem,
+    CrystalCluster(Direction),
     Farmland,
     Cocoa(Direction),
     Crop,
@@ -394,6 +396,7 @@ impl<'r> BlockSurvivalRegistry<'r> {
                     SurvivalRule::TallSeagrass => Rule::TallSeagrass(upper_half()?),
                     SurvivalRule::BigDripleaf => Rule::BigDripleaf,
                     SurvivalRule::BigDripleafStem => Rule::BigDripleafStem,
+                    SurvivalRule::CrystalCluster => Rule::CrystalCluster(facing()?),
                     SurvivalRule::Farmland => Rule::Farmland,
                     SurvivalRule::Cocoa => Rule::Cocoa(facing()?),
                     SurvivalRule::Crop => Rule::Crop,
@@ -887,6 +890,13 @@ impl<'r> BlockSurvivalRegistry<'r> {
                                 .unwrap()
                                 .properties
                                 .get("vertical_direction")))
+            }
+            Rule::CrystalCluster(direction) => {
+                let at = relative(position, direction.opposite());
+                let neighbor = self.read(world, at)?;
+                self.support
+                    .is_face_sturdy(world, neighbor, at, direction, SupportType::Full)
+                    .map_err(SurvivalError::Support)
             }
             Rule::Scaffolding => {
                 let below = relative(position, Direction::Down);
@@ -1450,5 +1460,187 @@ mod rule_or_skip_tests {
         assert!(survival.can_survive(&mut world, cane, [0, 1, 0]).unwrap());
         world.blocks.insert([1, 0, 0], flowing_id);
         assert!(!survival.can_survive(&mut world, cane, [0, 1, 0]).unwrap());
+    }
+
+    #[test]
+    fn crystal_cluster_requires_a_sturdy_face_behind_its_facing() {
+        use super::{
+            BlockCollisionRegistry, BlockPropertiesRegistry, BlockRegistry, BlockStateId,
+            BlockSupportRegistry, BlockSurvivalRegistry, DynamicCollisionWorld, FluidState,
+            SurvivalDefinitions, SurvivalRule, SurvivalWorld, relative,
+        };
+        use crate::block_collision::ShulkerCollisionState;
+        use crate::collision::CachedCollisionRegistry;
+        use crate::dynamic_support::DynamicSupportWorld;
+        use std::{collections::BTreeMap, sync::Arc};
+        use sunrise_core::{geometry::Direction, nbt::Tag};
+
+        let facings = [
+            ("down", Direction::Down),
+            ("up", Direction::Up),
+            ("north", Direction::North),
+            ("south", Direction::South),
+            ("west", Direction::West),
+            ("east", Direction::East),
+        ];
+        let names = ["minecraft:air", "minecraft:stone", "minecraft:ice_crystal"];
+        let mut states: Vec<Tag> = names[..2]
+            .iter()
+            .map(|name| Tag::String((*name).into()))
+            .collect();
+        let mut crystal_states = Vec::with_capacity(facings.len());
+        for (facing, direction) in facings {
+            let id = BlockStateId(states.len() as u32);
+            states.push(Tag::compound([
+                ("id", Tag::String("minecraft:ice_crystal".into())),
+                (
+                    "properties",
+                    Tag::compound([
+                        ("facing", Tag::String(facing.into())),
+                        ("waterlogged", Tag::String("false".into())),
+                    ]),
+                ),
+            ]));
+            crystal_states.push((id, direction));
+        }
+        let mut defaults = sunrise_core::nbt::Compound::new();
+        defaults.insert("minecraft:air".into(), Tag::Int(0));
+        defaults.insert("minecraft:stone".into(), Tag::Int(1));
+        defaults.insert("minecraft:ice_crystal".into(), Tag::Int(2));
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            ("states", Tag::List(states.clone())),
+            ("defaults", Tag::Compound(defaults)),
+        ]))
+        .unwrap();
+
+        let empty_shape = Tag::compound([
+            ("x", Tag::LongArray(vec![0])),
+            ("y", Tag::LongArray(vec![0])),
+            ("z", Tag::LongArray(vec![0])),
+            ("occupied", Tag::ByteArray(vec![])),
+            ("cube", Tag::Byte(0)),
+            ("cube_axes", Tag::Byte(0)),
+            ("discrete_min", Tag::IntArray(vec![0; 3])),
+            ("discrete_max", Tag::IntArray(vec![0; 3])),
+        ]);
+        let full_shape = Tag::compound([
+            ("x", Tag::LongArray(vec![0, 1.0f64.to_bits() as i64])),
+            ("y", Tag::LongArray(vec![0, 1.0f64.to_bits() as i64])),
+            ("z", Tag::LongArray(vec![0, 1.0f64.to_bits() as i64])),
+            ("occupied", Tag::ByteArray(vec![1])),
+            ("cube", Tag::Byte(1)),
+            ("cube_axes", Tag::Byte(7)),
+            ("discrete_min", Tag::IntArray(vec![0; 3])),
+            ("discrete_max", Tag::IntArray(vec![1; 3])),
+        ]);
+        let collision_tag = Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            ("states", Tag::List(states.clone())),
+            ("shapes", Tag::List(vec![empty_shape.clone()])),
+            ("cached_shapes", Tag::IntArray(vec![0; states.len()])),
+        ]);
+        let support_tag = Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            ("Kind", Tag::String("block_support".into())),
+            ("states", Tag::List(states.clone())),
+            ("shapes", Tag::List(vec![empty_shape, full_shape])),
+            (
+                "cached_shapes",
+                Tag::IntArray(
+                    std::iter::once(0)
+                        .chain(std::iter::once(1))
+                        .chain(std::iter::repeat_n(0, crystal_states.len()))
+                        .collect(),
+                ),
+            ),
+        ]);
+        let collisions = CachedCollisionRegistry::from_nbt(&collision_tag, &registry).unwrap();
+        let support = Arc::new(BlockSupportRegistry::from_nbt(&support_tag, &registry).unwrap());
+        let blocks = names
+            .iter()
+            .map(|name| ((*name).into(), Tag::Byte(0)))
+            .collect();
+        let properties = BlockPropertiesRegistry::from_nbt(
+            &Tag::compound([
+                ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+                ("states", Tag::List(states.clone())),
+                ("blocks", Tag::Compound(blocks)),
+                ("occlusion", collision_tag),
+            ]),
+            &collisions,
+        )
+        .unwrap();
+        let collision = Arc::new(BlockCollisionRegistry::new(Arc::new(collisions)).unwrap());
+        let definitions = SurvivalDefinitions {
+            rules: BTreeMap::from([("minecraft:ice_crystal".into(), SurvivalRule::CrystalCluster)]),
+            ..Default::default()
+        };
+        let survival = BlockSurvivalRegistry::new(
+            &registry,
+            &properties,
+            support,
+            collision,
+            &definitions,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+
+        struct MapWorld {
+            blocks: BTreeMap<[i32; 3], BlockStateId>,
+            default: BlockStateId,
+        }
+        impl DynamicSupportWorld for MapWorld {
+            type Error = std::convert::Infallible;
+
+            fn shulker_is_closed(&mut self, _: [i32; 3]) -> Result<Option<bool>, Self::Error> {
+                Ok(None)
+            }
+
+            fn moving_piston_shape(
+                &mut self,
+                _: [i32; 3],
+            ) -> Result<Option<sunrise_core::geometry::VoxelShape>, Self::Error> {
+                Ok(None)
+            }
+        }
+        impl DynamicCollisionWorld for MapWorld {
+            fn shulker_collision_state(
+                &mut self,
+                _: [i32; 3],
+            ) -> Result<Option<ShulkerCollisionState>, Self::Error> {
+                Ok(None)
+            }
+        }
+        impl SurvivalWorld for MapWorld {
+            fn fluid_state(&mut self, _: [i32; 3]) -> Result<FluidState, Self::Error> {
+                Ok(FluidState::EMPTY)
+            }
+
+            fn raw_brightness(&mut self, _: [i32; 3], _: i32) -> Result<i32, Self::Error> {
+                Ok(15)
+            }
+
+            fn block_state(&mut self, position: [i32; 3]) -> Result<BlockStateId, Self::Error> {
+                Ok(self.blocks.get(&position).copied().unwrap_or(self.default))
+            }
+        }
+
+        let air = registry.default_state("minecraft:air").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let position = [8, 10, 12];
+        let mut world = MapWorld {
+            blocks: BTreeMap::new(),
+            default: air,
+        };
+        for (crystal, facing) in crystal_states {
+            let support_pos = relative(position, facing.opposite());
+            world.blocks.insert(support_pos, stone);
+            assert!(survival.can_survive(&mut world, crystal, position).unwrap());
+            world.blocks.insert(support_pos, air);
+            assert!(!survival.can_survive(&mut world, crystal, position).unwrap());
+            world.blocks.clear();
+        }
     }
 }

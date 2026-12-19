@@ -144,7 +144,8 @@ impl BelowZeroRetrogen {
 
 /// The native decoration decision is captured when the resolver is created.
 /// Removing upgrade metadata afterwards does not unwrap an existing resolver.
-/// Candidate sampling runs before deciding whether to read an old column biome.
+/// Candidate sampling runs before deciding whether to read an old column biome;
+/// eligibility comes from the bound `generated_in_below_zero_retrogen` tag.
 pub struct RetrogenBiomeResolver<F> {
     upgrading: bool,
     resolve: F,
@@ -160,18 +161,14 @@ impl<F> RetrogenBiomeResolver<F> {
         &mut self,
         quart: [i32; 3],
         biome_key: impl FnOnce(&T) -> Option<&str>,
+        generated_in_below_zero_retrogen: impl FnOnce(&str) -> bool,
         old_biome: impl FnOnce([i32; 3]) -> Result<T, E>,
     ) -> Result<T, E>
     where
         F: FnMut([i32; 3]) -> Result<T, E>,
     {
         let candidate = (self.resolve)(quart)?;
-        if !self.upgrading
-            || matches!(
-                biome_key(&candidate),
-                Some("minecraft:lush_caves" | "minecraft:dripstone_caves" | "minecraft:deep_dark")
-            )
-        {
+        if !self.upgrading || biome_key(&candidate).is_some_and(generated_in_below_zero_retrogen) {
             Ok(candidate)
         } else {
             old_biome([quart[0], 0, quart[2]])

@@ -21,36 +21,39 @@ fn candidates_precede_old_columns_and_errors_short_circuit() {
         Ok("sunrise:old")
     };
     assert_eq!(
-        resolver.sample([-3, -15, 8], |v| Some(*v), old),
+        resolver.sample([-3, -15, 8], |v| Some(*v), |_| false, old),
         Ok("sunrise:old")
     );
     assert_eq!(*events.borrow(), [[-3, -15, 8], [-3, 0, 8]]);
     events.borrow_mut().clear();
     assert_eq!(
-        resolver.sample([1, 99, 2], |v| Some(*v), old),
+        resolver.sample([1, 99, 2], |v| Some(*v), |_| false, old),
         Err("candidate")
     );
     assert_eq!(*events.borrow(), [[1, 99, 2]]);
     assert_eq!(
-        resolver.sample([1, -1, 2], |v| Some(*v), |_| Err("old")),
+        resolver.sample([1, -1, 2], |v| Some(*v), |_| false, |_| Err("old")),
         Err("old")
     );
     for name in [
         "minecraft:lush_caves",
         "minecraft:dripstone_caves",
         "minecraft:deep_dark",
+        // The 26.4 generated_in_below_zero_retrogen tag includes Ice Caves.
+        "minecraft:ice_caves",
     ] {
         let mut resolver = RetrogenBiomeResolver::new(true, |_| Ok::<_, ()>(name));
         assert_eq!(
             resolver.sample(
                 [0, -1, 0],
                 |v| Some(*v),
+                |key| key == name,
                 |_| panic!("retained candidate must not read old column")
             ),
             Ok(name)
         );
         assert_eq!(
-            resolver.sample([0, -1, 0], |_| None, |_| Ok("old")),
+            resolver.sample([0, -1, 0], |_| None, |_| true, |_| Ok("old")),
             Ok("old")
         );
     }
@@ -59,6 +62,7 @@ fn candidates_precede_old_columns_and_errors_short_circuit() {
         normal.sample(
             [0, 0, 0],
             |_| panic!("normal resolver must not inspect keys"),
+            |_| panic!("normal resolver must not inspect tags"),
             |_| panic!("normal resolver must not read old columns")
         ),
         Ok("candidate")
@@ -86,6 +90,7 @@ fn upgrade_fill_preserves_columns_and_section_atomicity() {
             }
         },
         |name| Some(name),
+        |name| name == "minecraft:lush_caves",
     );
     assert_eq!(result, Err(BiomeFillError::Resolve("failure")));
     for y in -16..-12 {
@@ -108,6 +113,7 @@ fn upgrade_fill_preserves_columns_and_section_atomicity() {
             true,
             |_| Ok::<_, ()>("minecraft:lush_caves".to_owned()),
             |name| Some(name),
+            |name| name == "minecraft:lush_caves",
         )
         .unwrap();
     assert_eq!(chunk.noise_biome([-4, -16, 8]), "minecraft:lush_caves");

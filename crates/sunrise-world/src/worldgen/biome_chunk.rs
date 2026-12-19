@@ -64,7 +64,12 @@ impl<T: Clone> BiomeChunk<T> {
     /// The caller is responsible for selecting the chunk containing X/Z.
     pub fn noise_biome(&self, quart: [i32; 3]) -> &T {
         let bottom = self.min_y >> 2;
-        let y = quart[1].clamp(bottom, bottom + (self.height >> 2) - 1);
+        // Vanilla subtracts the bottom quart before clamping. Keep the i32
+        // overflow behavior of that subtraction for extreme query coordinates.
+        let y = bottom
+            + quart[1]
+                .wrapping_sub(bottom)
+                .clamp(0, (self.height >> 2) - 1);
         let section = ((y - bottom) >> 2) as usize;
         &self.sections[section][index(quart[0], y, quart[2])]
     }
@@ -95,10 +100,16 @@ impl<T: Clone> BiomeChunk<T> {
         upgrading: bool,
         resolve: impl FnMut([i32; 3]) -> Result<T, E>,
         biome_key: impl Fn(&T) -> Option<&str>,
+        generated_in_below_zero_retrogen: impl Fn(&str) -> bool,
     ) -> Result<(), BiomeFillError<E>> {
         let mut resolver = crate::retrogen::RetrogenBiomeResolver::new(upgrading, resolve);
         self.fill_using_chunk(min_y, max_y, |quart, chunk| {
-            resolver.sample(quart, &biome_key, |old| Ok(chunk.noise_biome(old).clone()))
+            resolver.sample(
+                quart,
+                &biome_key,
+                &generated_in_below_zero_retrogen,
+                |old| Ok(chunk.noise_biome(old).clone()),
+            )
         })
     }
     fn fill_using_chunk<E>(
@@ -234,6 +245,18 @@ impl<T: Clone> BiomeRegion<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_biome_y_clamp_matches_vanilla_for_extreme_coordinates() {
+        let mut chunk = BiomeChunk::new(ChunkPos::new(0, 0), -64, 16, 0).unwrap();
+        chunk.fill(-64, -49, |quart| Ok::<_, ()>(quart[1])).unwrap();
+
+        assert_eq!(*chunk.noise_biome([0, -17, 0]), -16);
+        assert_eq!(*chunk.noise_biome([0, -14, 0]), -14);
+        assert_eq!(*chunk.noise_biome([0, -12, 0]), -13);
+        assert_eq!(*chunk.noise_biome([0, i32::MIN, 0]), -16);
+        assert_eq!(*chunk.noise_biome([0, i32::MAX, 0]), -16);
+    }
 
     /// A region built from shared chunks holds those very chunks and answers as one built from copies.
     #[test]

@@ -32,6 +32,139 @@ impl Column {
             _ => None,
         }
     }
+
+    fn filter_placement(self, mode: SpeleothemPlacementMode) -> Self {
+        Self {
+            floor: (mode != SpeleothemPlacementMode::CeilingOnly)
+                .then_some(self.floor)
+                .flatten(),
+            ceiling: (mode != SpeleothemPlacementMode::FloorOnly)
+                .then_some(self.ceiling)
+                .flatten(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeleothemPlacementMode {
+    FloorAndCeiling,
+    FloorOnly,
+    CeilingOnly,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SpeleothemBaseBlockTransformer {
+    None,
+    SetAttached,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpeleothemPlacementOptions {
+    mode: SpeleothemPlacementMode,
+    base_block_transformer: SpeleothemBaseBlockTransformer,
+    allow_water_placement: bool,
+}
+impl SpeleothemPlacementOptions {
+    const DEFAULT: Self = Self {
+        mode: SpeleothemPlacementMode::FloorAndCeiling,
+        base_block_transformer: SpeleothemBaseBlockTransformer::None,
+        allow_water_placement: true,
+    };
+
+    fn decode(raw: &serde_json::value::RawValue) -> Result<Self, DecodeError> {
+        let object: Object = serde_json::from_str(raw.get())?;
+        let mode_name: String = serde_json::from_str(required(&object, "placement_mode")?.get())?;
+        let mode = match mode_name.as_str() {
+            "floor_and_ceiling" => SpeleothemPlacementMode::FloorAndCeiling,
+            "floor_only" => SpeleothemPlacementMode::FloorOnly,
+            "ceiling_only" => SpeleothemPlacementMode::CeilingOnly,
+            _ => return Err(DecodeError::Field("speleothem placement mode")),
+        };
+        let transformer_name: String =
+            serde_json::from_str(required(&object, "base_block_transformer")?.get())?;
+        let base_block_transformer = match transformer_name.as_str() {
+            "none" => SpeleothemBaseBlockTransformer::None,
+            "set_attached" => SpeleothemBaseBlockTransformer::SetAttached,
+            _ => return Err(DecodeError::Field("speleothem base block transformer")),
+        };
+        let allow_water_placement =
+            serde_json::from_str(required(&object, "allow_water_placement")?.get())?;
+        Ok(Self {
+            mode,
+            base_block_transformer,
+            allow_water_placement,
+        })
+    }
+}
+
+fn decode_speleothem_placement_options(
+    raw: Option<&serde_json::value::RawValue>,
+) -> Result<SpeleothemPlacementOptions, DecodeError> {
+    raw.map(SpeleothemPlacementOptions::decode)
+        .transpose()
+        .map(|options| options.unwrap_or(SpeleothemPlacementOptions::DEFAULT))
+}
+
+fn can_place_speleothem_state(is_air: bool, is_water: bool, allow_water: bool) -> bool {
+    is_air || (allow_water && is_water)
+}
+
+fn transform_speleothem_base(
+    state: BlockStateId,
+    transformer: SpeleothemBaseBlockTransformer,
+    with_property: impl FnOnce(BlockStateId, &str, &str) -> Option<BlockStateId>,
+) -> BlockStateId {
+    match transformer {
+        SpeleothemBaseBlockTransformer::None => state,
+        SpeleothemBaseBlockTransformer::SetAttached => {
+            with_property(state, "attached", "true").unwrap_or(state)
+        }
+    }
+}
+
+fn available_speleothem_height<W: FeatureWorld>(
+    world: &mut W,
+    base: [i32; 3],
+    step: i32,
+    desired_height: i32,
+    mut can_place: impl FnMut(BlockStateId) -> bool,
+) -> TreeResult<i32, W::Error> {
+    let mut position = base;
+    let mut available_height = 0;
+    while available_height < desired_height && can_place(read(world, position)?) {
+        available_height += 1;
+        position[1] = position[1].wrapping_add(step);
+    }
+    Ok(available_height)
+}
+
+fn max_speleothem_height_for_column(
+    mode: SpeleothemPlacementMode,
+    scanned_column: Column,
+    cluster_height: i32,
+) -> i32 {
+    if mode != SpeleothemPlacementMode::FloorAndCeiling
+        && let Some(column_height) = scanned_column.height()
+    {
+        cluster_height.min(column_height)
+    } else {
+        cluster_height
+    }
+}
+
+fn max_speleothem_height_for_formation(
+    mode: SpeleothemPlacementMode,
+    scanned_column: Column,
+    floor: Option<i32>,
+    ceiling: Option<i32>,
+    cluster_height: i32,
+) -> i32 {
+    match (mode, floor, ceiling) {
+        (SpeleothemPlacementMode::FloorAndCeiling, Some(floor), Some(ceiling)) => {
+            cluster_height.min(ceiling - floor)
+        }
+        _ => max_speleothem_height_for_column(mode, scanned_column, cluster_height),
+    }
 }
 
 /// Shared speleothem block classification.
@@ -80,9 +213,10 @@ impl Speleothem {
         world: &mut W,
         pos: [i32; 3],
         range: i32,
+        allow_water: bool,
         edge: impl Fn(&Self, BlockStateId) -> bool,
     ) -> TreeResult<Option<Column>, W::Error> {
-        if !self.empty_or_water(read(world, pos)?) {
+        if !self.can_place_at(read(world, pos)?, allow_water) {
             return Ok(None);
         }
         // Column.scan: up to range - 1 empty blocks from pos, then the edge.
@@ -95,7 +229,7 @@ impl Speleothem {
             };
             let mut stop = None;
             let y = scan_column(world, start, step, limit, |s| {
-                let keep = self.empty_or_water(s);
+                let keep = self.can_place_at(s, allow_water);
                 if !keep {
                     stop = Some(s);
                 }
@@ -110,6 +244,13 @@ impl Speleothem {
         let ceiling = scan(1)?;
         let floor = scan(-1)?;
         Ok(Some(Column { floor, ceiling }))
+    }
+    fn can_place_at(&self, state: BlockStateId, allow_water: bool) -> bool {
+        can_place_speleothem_state(
+            self.blocks.is_air(state),
+            self.blocks.has(state, tb::WATER_BLOCK),
+            allow_water,
+        )
     }
     fn pointed_state(&self, up: bool, thickness: &str) -> Option<BlockStateId> {
         let state = self.blocks.with(
@@ -128,27 +269,34 @@ impl Speleothem {
         up: bool,
         height: i32,
         merged: bool,
+        transformer: SpeleothemBaseBlockTransformer,
     ) -> TreeResult<(), W::Error> {
         let step = if up { 1 } else { -1 };
         if !self.is_base(read(world, tb::offset(start, 0, -step, 0))?) {
             return Ok(());
         }
-        let mut sequence = Vec::new();
-        if height >= 3 {
-            sequence.push("base");
-            sequence.extend(std::iter::repeat_n("middle", (height - 3) as usize));
-        }
-        if height >= 2 {
-            sequence.push("frustum");
-        }
-        if height >= 1 {
-            sequence.push(if merged { "tip_merge" } else { "tip" });
-        }
         let mut p = start;
-        for thickness in sequence {
-            let mut state = self
+        for index in 0..height {
+            let remaining = height - index;
+            let thickness = if remaining == 2 {
+                "frustum"
+            } else if remaining == 1 {
+                if merged { "tip_merge" } else { "tip" }
+            } else if index == 0 {
+                "base"
+            } else {
+                "middle"
+            };
+            let state = self
                 .pointed_state(up, thickness)
                 .ok_or(FeatureExecutionError::InvalidState)?;
+            let mut state = if index == 0 {
+                transform_speleothem_base(state, transformer, |state, property, value| {
+                    self.blocks.with(state, property, value)
+                })
+            } else {
+                state
+            };
             let water = self.blocks.has(read(world, p)?, tb::WATER_FLUID);
             state = self.blocks.waterlogged(state, water);
             write(world, p, state, 2)?;
@@ -226,6 +374,7 @@ fn clamped_lerp_f32(factor: f32, min: f32, max: f32) -> f32 {
 #[derive(Clone, Debug)]
 pub struct SpeleothemClusterFeature {
     speleothem: Speleothem,
+    placement_options: SpeleothemPlacementOptions,
     search_range: i32,
     height: IntProvider,
     radius: IntProvider,
@@ -286,6 +435,10 @@ impl SpeleothemClusterFeature {
                 64,
             )?,
             max_distance_from_center: int("max_distance_from_center_affecting_height_bias", 1, 64)?,
+            placement_options: decode_speleothem_placement_options(optional(
+                &object,
+                "placement_options",
+            ))?,
         })
     }
     pub(crate) fn place<W: FeatureWorld + PlacementContext, R: RandomSource>(
@@ -330,13 +483,19 @@ impl SpeleothemClusterFeature {
         density: f32,
     ) -> TreeResult<(), W::Error> {
         let s = &self.speleothem;
-        let Some(base_column) =
-            s.scan(world, pos, self.search_range, |s, st| !s.empty_or_water(st))?
+        let Some(scanned_column) = s.scan(
+            world,
+            pos,
+            self.search_range,
+            self.placement_options.allow_water_placement,
+            |s, st| !s.empty_or_water(st),
+        )?
         else {
             return Ok(());
         };
-        let ceiling = base_column.ceiling;
-        let base_floor = base_column.floor;
+        let placement_column = scanned_column.filter_placement(self.placement_options.mode);
+        let ceiling = placement_column.ceiling;
+        let base_floor = placement_column.floor;
         if ceiling.is_none() && base_floor.is_none() {
             return Ok(());
         }
@@ -355,7 +514,7 @@ impl SpeleothemClusterFeature {
                     ceiling,
                 }
             }
-            _ => base_column,
+            _ => placement_column,
         };
         let floor = column.floor;
         let want_stalactite = random.next_double() < chance;
@@ -368,10 +527,13 @@ impl SpeleothemClusterFeature {
             {
                 let thickness = self.layer_thickness.sample(random)?;
                 self.replace_with_base(world, [pos[0], c, pos[2]], thickness, 1)?;
-                let max = match floor {
-                    Some(f) => cluster_height.min(c - f),
-                    None => cluster_height,
-                };
+                let max = max_speleothem_height_for_formation(
+                    self.placement_options.mode,
+                    scanned_column,
+                    floor,
+                    Some(c),
+                    cluster_height,
+                );
                 self.speleothem_height(random, dx, dz, density, max)?
             }
             _ => 0,
@@ -390,7 +552,12 @@ impl SpeleothemClusterFeature {
                     let diff = self.max_height_diff;
                     0.max(stalactite_height + random.next_int_bound(diff * 2 + 1)? - diff)
                 } else {
-                    self.speleothem_height(random, dx, dz, density, cluster_height)?
+                    let max = max_speleothem_height_for_column(
+                        self.placement_options.mode,
+                        scanned_column,
+                        cluster_height,
+                    );
+                    self.speleothem_height(random, dx, dz, density, max)?
                 }
             }
             _ => 0,
@@ -405,6 +572,27 @@ impl SpeleothemClusterFeature {
             }
             _ => (stalactite_height, stalagmite_height),
         };
+        let allow_water = self.placement_options.allow_water_placement;
+        let mut actual_stalactite = actual_stalactite;
+        let mut actual_stalagmite = actual_stalagmite;
+        if let Some(c) = ceiling {
+            actual_stalactite = available_speleothem_height(
+                world,
+                [pos[0], c - 1, pos[2]],
+                -1,
+                actual_stalactite,
+                |state| s.can_place_at(state, allow_water),
+            )?;
+        }
+        if let Some(f) = floor {
+            actual_stalagmite = available_speleothem_height(
+                world,
+                [pos[0], f + 1, pos[2]],
+                1,
+                actual_stalagmite,
+                |state| s.can_place_at(state, allow_water),
+            )?;
+        }
         let merge = random.next_boolean()
             && actual_stalactite > 0
             && actual_stalagmite > 0
@@ -418,6 +606,7 @@ impl SpeleothemClusterFeature {
                 false,
                 actual_stalactite,
                 merge,
+                self.placement_options.base_block_transformer,
             )?;
         }
         if let Some(f) = floor {
@@ -427,6 +616,7 @@ impl SpeleothemClusterFeature {
                 true,
                 actual_stalagmite,
                 merge,
+                self.placement_options.base_block_transformer,
             )?;
         }
         Ok(())
@@ -505,6 +695,146 @@ impl SpeleothemClusterFeature {
             p[1] = p[1].wrapping_add(step);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod speleothem_cluster_tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct MemoryWorld {
+        states: std::collections::BTreeMap<[i32; 3], BlockStateId>,
+    }
+    impl FeatureWorld for MemoryWorld {
+        type Error = std::convert::Infallible;
+
+        fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, Self::Error> {
+            Ok(self
+                .states
+                .get(&position)
+                .copied()
+                .unwrap_or(BlockStateId(2)))
+        }
+
+        fn set_block(
+            &mut self,
+            position: [i32; 3],
+            state: BlockStateId,
+            _flags: i32,
+        ) -> Result<bool, Self::Error> {
+            Ok(self.states.insert(position, state) != Some(state))
+        }
+    }
+
+    #[test]
+    fn ice_cave_options_filter_to_ceiling_limit_water_and_attach_base() {
+        let raw: Box<serde_json::value::RawValue> = serde_json::from_str(
+            r#"{"placement_mode":"ceiling_only","base_block_transformer":"set_attached","allow_water_placement":false}"#,
+        )
+        .unwrap();
+        let options = SpeleothemPlacementOptions::decode(&raw).unwrap();
+        assert_eq!(
+            options,
+            SpeleothemPlacementOptions {
+                mode: SpeleothemPlacementMode::CeilingOnly,
+                base_block_transformer: SpeleothemBaseBlockTransformer::SetAttached,
+                allow_water_placement: false,
+            }
+        );
+        assert_eq!(
+            SpeleothemPlacementOptions::DEFAULT,
+            SpeleothemPlacementOptions {
+                mode: SpeleothemPlacementMode::FloorAndCeiling,
+                base_block_transformer: SpeleothemBaseBlockTransformer::None,
+                allow_water_placement: true,
+            }
+        );
+        assert_eq!(
+            decode_speleothem_placement_options(None).unwrap(),
+            SpeleothemPlacementOptions::DEFAULT
+        );
+
+        let scanned = Column {
+            floor: Some(10),
+            ceiling: Some(20),
+        };
+        let ceiling_only = scanned.filter_placement(options.mode);
+        assert_eq!((ceiling_only.floor, ceiling_only.ceiling), (None, Some(20)));
+        assert_eq!(
+            max_speleothem_height_for_formation(options.mode, scanned, Some(10), Some(20), 12,),
+            9
+        );
+        assert_eq!(
+            max_speleothem_height_for_formation(
+                SpeleothemPlacementMode::FloorAndCeiling,
+                scanned,
+                Some(10),
+                Some(20),
+                12,
+            ),
+            10
+        );
+
+        assert!(can_place_speleothem_state(true, false, false));
+        assert!(!can_place_speleothem_state(false, true, false));
+        assert!(can_place_speleothem_state(false, true, true));
+
+        let default_pointed = BlockStateId(3);
+        let attached_pointed = BlockStateId(4);
+        let mut transformed = false;
+        let actual = transform_speleothem_base(
+            default_pointed,
+            options.base_block_transformer,
+            |state, property, value| {
+                assert_eq!(state, default_pointed);
+                assert_eq!(property, "attached");
+                assert_eq!(value, "true");
+                transformed = true;
+                Some(attached_pointed)
+            },
+        );
+        assert!(transformed);
+        assert_eq!(actual, attached_pointed);
+        assert_eq!(
+            transform_speleothem_base(
+                default_pointed,
+                options.base_block_transformer,
+                |_, property, value| {
+                    assert_eq!(property, "attached");
+                    assert_eq!(value, "true");
+                    None
+                },
+            ),
+            default_pointed
+        );
+    }
+
+    #[test]
+    fn growth_height_stops_at_the_first_block_placement_refuses() {
+        let air = BlockStateId(0);
+        let water = BlockStateId(1);
+        let solid = BlockStateId(2);
+        let mut world = MemoryWorld {
+            states: [
+                ([0, 0, 0], air),
+                ([0, -1, 0], water),
+                ([0, -2, 0], solid),
+                ([0, -3, 0], air),
+            ]
+            .into(),
+        };
+        let blocked_by_water = available_speleothem_height(&mut world, [0, 0, 0], -1, 4, |state| {
+            can_place_speleothem_state(state == air, state == water, false)
+        })
+        .unwrap();
+        assert_eq!(blocked_by_water, 1);
+
+        let water_allowed = available_speleothem_height(&mut world, [0, 0, 0], -1, 4, |state| {
+            can_place_speleothem_state(state == air, state == water, true)
+        })
+        .unwrap();
+        assert_eq!(water_allowed, 2);
     }
 }
 
@@ -651,7 +981,7 @@ impl LargeDripstoneFeature {
         if !s.empty_or_water(read(world, origin)?) {
             return Ok(false);
         }
-        let Some(column) = s.scan(world, origin, self.search_range, |s, st| {
+        let Some(column) = s.scan(world, origin, self.search_range, true, |s, st| {
             s.is_base(st) || s.blocks.same_block(st, s.lava)
         })?
         else {

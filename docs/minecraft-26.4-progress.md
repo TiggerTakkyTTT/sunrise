@@ -5,7 +5,7 @@
 Minecraft 26.4 is being delivered through one consolidated change tracked by [#8276](https://github.com/sunrise-org/sunrise/issues/8276), which lists 182 issues.
 
 - [#8100 Ice Balls](https://github.com/sunrise-org/sunrise/issues/8100): implemented. All currently testable acceptance requirements have targeted automated coverage.
-- [#8099 Frostbite](https://github.com/sunrise-org/sunrise/issues/8099): partially implemented. Natural spawning in Ice Caves depends on [#8096](https://github.com/sunrise-org/sunrise/issues/8096); Frostbite's Brittle Ice interaction depends on [#8102](https://github.com/sunrise-org/sunrise/issues/8102). These requirements remain incomplete.
+- [#8099 Frostbite](https://github.com/sunrise-org/sunrise/issues/8099): partially implemented. Its natural Ice Caves spawn witness is covered; Frostbite's Brittle Ice interaction depends on [#8102](https://github.com/sunrise-org/sunrise/issues/8102) and remains incomplete.
 - The other 180 issues in #8276 remain pending.
 
 The Sunrise version and launcher switching are outside this implementation.
@@ -34,7 +34,10 @@ Terrain settings use vanilla's 26.4 material-rule structure and upscale modes. I
 | #8099 | Melee freezing, ranged Ice Balls, target selection, difficulty, range switching, and no-ammo behavior | Nine Frostbite AI scenarios matched vanilla for 1,251/1,251 ticks | Complete |
 | #8099 | Freezing accumulation, thaw, damage, armor/fire interactions, and synchronization | Freezing differential passed 48/48 commands; burning-freezing witness passed; resource-backed freeze and conversion regressions passed | Complete |
 | #8099 | Zombie/Husk/Drowned conversion, Frostbite immunity, water conversion, powder-snow behavior | Focused conversion, spawn, and finalize-spawn tests passed; spawn-rule coverage exercised 20,403 cases over 88 entity types | Complete for implemented requirements |
-| #8099 | Natural spawning in Ice Caves | Requires #8096 Ice Caves | Blocked; incomplete |
+| #8096 | Natural Ice Caves biome selection and representative feature placement | Seed-0 biome and feature witnesses passed; Noise/Surface/Carvers snapshots exercised three natural Ice Caves chunks | Partial; shared terrain differences remain |
+| #8096 | Aquifer water and Ice Caves terrain against vanilla | Seed-0 Ice Caves cells in three chunks had no water-cell differences; full chunk differential reports 475 non-water block differences | Water verified for samples; terrain parity incomplete |
+| #8096 | Natural Frostbite spawning in Ice Caves | Seed-0 natural spawn witness matched vanilla | Complete for tested spawn witness |
+| #8099 | Natural spawning in Ice Caves | Seed-0 natural Frostbite spawn witness matched vanilla | Complete for tested spawn witness |
 | #8099 | Frostbite interaction with Brittle Ice | Requires #8102 Brittle Ice | Blocked; incomplete |
 
 ## Verification record
@@ -48,6 +51,9 @@ Manual gameplay retesting passed for Ice Balls, Frostbite, and freezing. Audio p
 ## Known limitations and unverified checks
 
 - Twelve unrelated placed-feature decoders still reject 26.4 generation fields and can affect terrain generation.
+- The seed-0 Ice Caves full-chunk differential still reports 475 block differences across three nearby chunks: shared ore placement, terrain/carver or neighboring-feature behavior, and density-driven surface replacement. No difference has been proven to arise from missing Ice Caves feature data. Full terrain parity is not claimed; the exact 475-cell source breakdown remains unverified.
+- Seed-0 water parity was checked only in the three existing Ice Caves witness chunks. The two manually created worlds' seed/coordinate metadata was not available for differential comparison.
+- Biome transition boundaries, surface-height boundaries, and Ice Caves feature continuity across chunk edges do not yet have dedicated differential fixtures.
 - The latest workspace test run reported 890 passed, 2 failed, and 354 ignored. The two failures are tracker metadata tests in code unchanged from the upstream base.
 - Required Clippy warning gates reported warnings in unchanged upstream files. `pr_ready.py --quick` did not complete. Neither result is reported as a pass.
 - Recovery of the original save that showed the slot-20 panic remains unverified. The corrected field layout has a regression test, and a copied Zombie Villager save loaded without reproducing the panic.

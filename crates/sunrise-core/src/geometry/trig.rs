@@ -6,15 +6,18 @@ pub const RAD_TO_DEG: f32 = f32::from_bits(0x4265_2ee0);
 const SCALE: f64 = 10430.378350470453;
 static SINE: OnceLock<Box<[f32]>> = OnceLock::new();
 
-/// `Mth.SIN`: entry `i` is `(float) Math.sin(i / 10430.378350470453)`, built
-/// with `jmath::sin` as HotSpot computes it on this machine, with no bundled
-/// vanilla artifact. Differential validation checks all 65,536 entries.
+/// `Mth.SIN`: entry `i` is `(float) Math.sin(i / 10430.378350470453)`, with
+/// vanilla's four exact cardinal entries pinned after table construction.
+/// The axis overrides matter for wind and other quantized trigonometry.
 pub fn sine_table() -> &'static [f32] {
     SINE.get_or_init(|| {
-        (0..65536)
+        let mut table = (0..65536)
             .map(|i| crate::jmath::sin(f64::from(i) / SCALE) as f32)
-            .collect::<Vec<_>>()
-            .into_boxed_slice()
+            .collect::<Vec<_>>();
+        for (index, value) in [(0, 0.0), (16384, 1.0), (32768, 0.0), (49152, -1.0)] {
+            table[index] = value;
+        }
+        table.into_boxed_slice()
     })
 }
 pub fn sin(angle: f64) -> f32 {
@@ -371,6 +374,14 @@ mod tests {
         assert_eq!(sin(f64::NEG_INFINITY), -sine_table()[65535]);
         assert_eq!(cos(0.0), 1.0);
         assert_eq!(sin(std::f64::consts::FRAC_PI_2), 1.0);
+    }
+
+    #[test]
+    fn sine_table_cardinal_entries_match_vanilla_26_4() {
+        assert_eq!(
+            [0, 16384, 32768, 49152].map(|index| sine_table()[index].to_bits()),
+            [0.0_f32, 1.0, 0.0, -1.0].map(f32::to_bits)
+        );
     }
 
     /// Minecraft 26.4's Mth rounds absolute radians to the nearest sine-table entry and applies

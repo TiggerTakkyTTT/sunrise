@@ -7,6 +7,12 @@ pub mod hotspot_pow;
 #[cfg(target_arch = "x86_64")]
 pub mod intel_trig;
 
+/// `java.lang.Math.sqrt`: correctly-rounded square root for finite nonnegative values.
+#[inline]
+pub fn sqrt(x: f64) -> f64 {
+    x.sqrt()
+}
+
 /// `Math.sin` and `Math.cos` as HotSpot computes them on AArch64 (fdlibm with FMA).
 pub mod aarch64 {
     pub use super::fdlibm::{cos_fma as cos, sin_fma as sin};

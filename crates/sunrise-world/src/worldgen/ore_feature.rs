@@ -199,7 +199,6 @@ impl OreFeature {
         let y_start = origin[1].wrapping_sub(2).wrapping_sub(max_radius);
         let z_start = origin[2].wrapping_sub(spread_ceil).wrapping_sub(max_radius);
         let size_xz = 2 * (spread_ceil + max_radius);
-        let size_y = 2 * (2 + max_radius);
         if let Some(found) = world
             .any_height_at_least(
                 HeightmapType::OceanFloorWg,
@@ -217,7 +216,6 @@ impl OreFeature {
                     [y0, y1],
                     [x_start, y_start, z_start],
                     size_xz,
-                    size_y,
                 ),
                 false => Ok(false),
             };
@@ -236,7 +234,6 @@ impl OreFeature {
                         [y0, y1],
                         [x_start, y_start, z_start],
                         size_xz,
-                        size_y,
                     );
                 }
             }
@@ -252,19 +249,9 @@ impl OreFeature {
         ys: [f64; 2],
         start: [i32; 3],
         size_xz: i32,
-        size_y: i32,
     ) -> Result<bool, FeatureExecutionError<W::Error>> {
         let mut scratch = world.take_ore_scratch().unwrap_or_default();
-        let placed = self.place_blob(
-            world,
-            random,
-            &mut scratch,
-            ends,
-            ys,
-            start,
-            size_xz,
-            size_y,
-        );
+        let placed = self.place_blob(world, random, &mut scratch, ends, ys, start, size_xz);
         world.put_ore_scratch(scratch);
         placed
     }
@@ -273,16 +260,11 @@ impl OreFeature {
         &self,
         world: &mut W,
         random: &mut impl RandomSource,
-        OreScratch {
-            data,
-            tested,
-            squares,
-        }: &mut OreScratch,
+        OreScratch { data, columns }: &mut OreScratch,
         [x0, x1, z0, z1]: [f64; 4],
         [y0, y1]: [f64; 2],
         [x_start, y_start, z_start]: [i32; 3],
         size_xz: i32,
-        size_y: i32,
     ) -> Result<bool, FeatureExecutionError<W::Error>> {
         let size = self.size as usize;
         data.clear();
@@ -319,105 +301,177 @@ impl OreFeature {
                 }
             }
         }
-        let tested_len = (size_xz as usize) * (size_y as usize) * (size_xz as usize);
-        tested.clear();
-        tested.resize(tested_len.div_ceil(64), 0);
-        let mut placed = 0;
-        let mut matches = TargetMemo::default();
-        for &sphere in data.iter() {
-            if sphere[3] < 0.0 {
+        self.place_spheres(
+            world,
+            random,
+            data,
+            columns,
+            [x_start, y_start, z_start],
+            size_xz,
+        )
+    }
+
+    /// Mirrors `OreFeature.doPlace`: collect each sphere's vertical span per
+    /// X/Z column, then test the union in global X, Z, Y order. The order is
+    /// observable because target rules and air exposure can draw from `random`.
+    fn place_spheres<W: FeatureWorld + PlacementContext>(
+        &self,
+        world: &mut W,
+        random: &mut impl RandomSource,
+        spheres: &[[f64; 4]],
+        columns: &mut Vec<[i32; 2]>,
+        [x_start, _y_start, z_start]: [i32; 3],
+        size_xz: i32,
+    ) -> Result<bool, FeatureExecutionError<W::Error>> {
+        let min_y = world.min_y().map_err(FeatureExecutionError::Query)?;
+        let max_y = world.max_y().map_err(FeatureExecutionError::Query)?;
+        let grid_max_x = x_start.wrapping_add(size_xz).wrapping_sub(1);
+        let grid_max_z = z_start.wrapping_add(size_xz).wrapping_sub(1);
+        let column_count = (size_xz as usize) * (size_xz as usize);
+        columns.clear();
+        columns.resize(column_count, [i32::MAX, i32::MIN]);
+        let mut touched_min_x = size_xz;
+        let mut touched_max_x = -1;
+        let mut touched_min_z = size_xz;
+        let mut touched_max_z = -1;
+
+        for &[xx, yy, zz, radius] in spheres {
+            if radius < 0.0 {
                 continue;
             }
-            squares.each_cell(sphere, [x_start, y_start, z_start], |[x, y, z]| {
-                if world
-                    .outside_build_height(y)
-                    .map_err(FeatureExecutionError::Query)?
-                {
-                    return Ok(());
+            let radius_squared = radius * radius;
+            let x_min = sunrise_core::mth::floor(xx - radius).max(x_start);
+            let z_min = sunrise_core::mth::floor(zz - radius).max(z_start);
+            let x_max = sunrise_core::mth::floor(xx + radius).clamp(x_min, grid_max_x);
+            let z_max = sunrise_core::mth::floor(zz + radius).clamp(z_min, grid_max_z);
+            touched_min_x = touched_min_x.min(x_min.wrapping_sub(x_start));
+            touched_max_x = touched_max_x.max(x_max.wrapping_sub(x_start));
+            touched_min_z = touched_min_z.min(z_min.wrapping_sub(z_start));
+            touched_max_z = touched_max_z.max(z_max.wrapping_sub(z_start));
+
+            for x in x_min..=x_max {
+                let dx = f64::from(x) + 0.5 - xx;
+                let remaining_after_x_squared = radius_squared - dx * dx;
+                if remaining_after_x_squared <= 0.0 {
+                    continue;
                 }
-                let index = i64::from(x.wrapping_sub(x_start))
-                    + i64::from(y.wrapping_sub(y_start)) * i64::from(size_xz)
-                    + i64::from(z.wrapping_sub(z_start)) * i64::from(size_xz) * i64::from(size_y);
-                // The sphere bounds keep indices inside the native BitSet.
-                let Some(index) = usize::try_from(index).ok().filter(|&i| i < tested_len) else {
-                    return Err(FeatureExecutionError::WorkLimit);
-                };
-                let (word, bit) = (&mut tested[index / 64], 1u64 << (index % 64));
-                if *word & bit != 0 {
-                    return Ok(());
-                }
-                *word |= bit;
-                let p = [x, y, z];
-                if !world
-                    .ensure_can_write(p)
-                    .map_err(FeatureExecutionError::Query)?
-                {
-                    return Ok(());
-                }
-                let Some(state) = world
-                    .section_block(p)
-                    .map_err(FeatureExecutionError::Query)?
-                else {
-                    return Ok(());
-                };
-                let matched = match &self.heights {
-                    Some(heights) => {
-                        let ranges = heights.iter().enumerate().fold(0u64, |m, (i, &(lo, hi))| {
-                            m | u64::from(lo <= p[1] && p[1] <= hi) << i
-                        });
-                        matches.get(state, ranges, || {
-                            self.targets
-                                .iter()
-                                .enumerate()
-                                .fold(0u32, |m, (i, (rule, _))| {
-                                    // `self.heights.is_some()` only when `pure_heights`
-                                    // succeeded, which excludes `Node::Mod` (infallible).
-                                    let hit = rule
-                                        .test(state, p, random)
-                                        .expect("pure rule test cannot fail");
-                                    m | u32::from(hit) << i
-                                })
-                        })
+                let row_offset = (x.wrapping_sub(x_start) as usize) * size_xz as usize;
+                for z in z_min..=z_max {
+                    let dz = f64::from(z) + 0.5 - zz;
+                    let remaining_squared = remaining_after_x_squared - dz * dz;
+                    if remaining_squared <= 0.0 {
+                        continue;
                     }
-                    None => u32::MAX,
-                };
-                for (i, (rule, target)) in self.targets.iter().enumerate() {
-                    if self.heights.is_some() {
-                        if matched >> i & 1 == 0 {
-                            continue;
-                        }
-                    } else if !rule
-                        .test(state, p, random)
-                        .map_err(|e| FeatureExecutionError::Query(PlacementQueryError::Failed(e)))?
+                    let half_span = remaining_squared.sqrt();
+                    let y_low = sunrise_core::mth::floor(yy - 0.5 - half_span)
+                        .wrapping_add(1)
+                        .max(min_y);
+                    let y_high = sunrise_core::mth::ceil(yy - 0.5 + half_span)
+                        .wrapping_sub(1)
+                        .min(max_y);
+                    if y_low <= y_high {
+                        let column = &mut columns[row_offset + z.wrapping_sub(z_start) as usize];
+                        column[0] = column[0].min(y_low);
+                        column[1] = column[1].max(y_high);
+                    }
+                }
+            }
+        }
+
+        let mut placed = 0;
+        let mut matches = TargetMemo::default();
+        for grid_x in touched_min_x..=touched_max_x {
+            let x = x_start.wrapping_add(grid_x);
+            let row_offset = grid_x as usize * size_xz as usize;
+            for grid_z in touched_min_z..=touched_max_z {
+                let column = columns[row_offset + grid_z as usize];
+                let [y_min, y_max] = column;
+                if y_min == i32::MAX {
+                    continue;
+                }
+                let z = z_start.wrapping_add(grid_z);
+                let first = [x, y_min, z];
+                let can_write_whole_column = world
+                    .ensure_can_write(first)
+                    .map_err(FeatureExecutionError::Query)?
+                    && (y_max == y_min
+                        || world
+                            .ensure_can_write([x, y_max, z])
+                            .map_err(FeatureExecutionError::Query)?);
+                for y in y_min..=y_max {
+                    let position = [x, y, z];
+                    if !can_write_whole_column
+                        && !world
+                            .ensure_can_write(position)
+                            .map_err(FeatureExecutionError::Query)?
                     {
                         continue;
                     }
-                    if !skip_air_check(random, self.discard) {
-                        let mut exposed = false;
-                        for direction in Direction::ALL {
-                            let n = direction.normal();
-                            let q = std::array::from_fn(|i| p[i].wrapping_add(n[i]));
-                            let neighbor = world
-                                .section_block(q)
-                                .map_err(FeatureExecutionError::Query)?
-                                .unwrap_or(self.air[0]);
-                            if self.air.contains(&neighbor) {
-                                exposed = true;
+                    let Some(state) = world
+                        .section_block(position)
+                        .map_err(FeatureExecutionError::Query)?
+                    else {
+                        continue;
+                    };
+                    let matched = match &self.heights {
+                        Some(heights) => {
+                            let ranges =
+                                heights.iter().enumerate().fold(0u64, |m, (i, &(lo, hi))| {
+                                    m | u64::from(lo <= y && y <= hi) << i
+                                });
+                            matches.get(state, ranges, || {
+                                self.targets
+                                    .iter()
+                                    .enumerate()
+                                    .fold(0u32, |m, (i, (rule, _))| {
+                                        // `self.heights.is_some()` only when `pure_heights`
+                                        // succeeded, which excludes `Node::Mod` (infallible).
+                                        let hit = rule
+                                            .test(state, position, random)
+                                            .expect("pure rule test cannot fail");
+                                        m | u32::from(hit) << i
+                                    })
+                            })
+                        }
+                        None => u32::MAX,
+                    };
+                    for (i, (rule, target)) in self.targets.iter().enumerate() {
+                        if self.heights.is_some() {
+                            if matched >> i & 1 == 0 {
+                                continue;
+                            }
+                        } else if !rule.test(state, position, random).map_err(|e| {
+                            FeatureExecutionError::Query(PlacementQueryError::Failed(e))
+                        })? {
+                            continue;
+                        }
+                        if !skip_air_check(random, self.discard) {
+                            let mut exposed = false;
+                            for direction in Direction::ALL {
+                                let n = direction.normal();
+                                let neighbor_position =
+                                    std::array::from_fn(|i| position[i].wrapping_add(n[i]));
+                                let neighbor = world
+                                    .section_block(neighbor_position)
+                                    .map_err(FeatureExecutionError::Query)?
+                                    .unwrap_or(self.air[0]);
+                                if self.air.contains(&neighbor) {
+                                    exposed = true;
+                                    break;
+                                }
+                            }
+                            if exposed {
                                 break;
                             }
                         }
-                        if exposed {
-                            continue;
-                        }
+                        world
+                            .set_section_block(position, *target)
+                            .map_err(FeatureExecutionError::Query)?;
+                        placed += 1;
+                        break;
                     }
-                    world
-                        .set_section_block(p, *target)
-                        .map_err(FeatureExecutionError::Query)?;
-                    placed += 1;
-                    break;
                 }
-                Ok(())
-            })?;
+            }
         }
         Ok(placed > 0)
     }
@@ -426,103 +480,18 @@ impl OreFeature {
 #[derive(Default)]
 pub struct OreScratch {
     data: Vec<[f64; 4]>,
-    tested: Vec<u64>,
-    squares: SphereSquares,
+    columns: Vec<[i32; 2]>,
 }
 impl OreScratch {
     /// Empties the buffers, keeping their capacity.
     pub fn clear(&mut self) {
         self.data.clear();
-        self.tested.clear();
-        for axis in &mut self.squares.axes {
-            axis.clear();
-        }
+        self.columns.clear();
     }
     /// Frees the buffers' memory.
     pub fn release(&mut self) {
         *self = Self::default();
     }
-}
-/// The cells OreFeature.doPlace tests for one sphere `[x, y, z, r]` of a
-/// blob: those of the sphere's box (clamped below to the blob's `start`)
-/// whose `xd * xd + yd * yd + zd * zd` is under 1, in vanilla's x, y, z order.
-///
-/// Along one axis, `d * d` depends on that coordinate alone, so each axis's
-/// squares are worked out once per sphere with vanilla's expression, and
-/// every sum is bit for bit vanilla's. Along an axis the squares fall and then
-/// rise (each step rounds a monotonic function, as does adding a fixed sum),
-/// so the cells of a row that pass form one run around the smallest square:
-/// it is found from there outwards, and the cells outside the sphere are
-/// never visited.
-#[derive(Default)]
-struct SphereSquares {
-    axes: [Vec<f64>; 3],
-}
-impl SphereSquares {
-    fn each_cell<E>(
-        &mut self,
-        [xx, yy, zz, r]: [f64; 4],
-        start: [i32; 3],
-        mut cell: impl FnMut([i32; 3]) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let centre = [xx, yy, zz];
-        let mut from = [0; 3];
-        let mut lowest = [0; 3];
-        for axis in 0..3 {
-            let low = ((centre[axis] - r).floor() as i32).max(start[axis]);
-            let high = ((centre[axis] + r).floor() as i32).max(low);
-            let squares = &mut self.axes[axis];
-            squares.clear();
-            squares.extend((low..=high).map(|v| {
-                let d = (f64::from(v) + 0.5 - centre[axis]) / r;
-                d * d
-            }));
-            from[axis] = low;
-            lowest[axis] = (0..squares.len())
-                .min_by(|&a, &b| squares[a].total_cmp(&squares[b]))
-                .unwrap_or(0);
-        }
-        let [xs, ys, zs] = &self.axes;
-        // Vanilla's `xd * xd >= 1.0` is `0.0 + xd * xd >= 1.0`: a square is
-        // never negative zero, and adding zero to it rounds nothing.
-        let Some((x_low, x_high)) = pass_run(xs, lowest[0], 0.0) else {
-            return Ok(());
-        };
-        for i in x_low..=x_high {
-            let xd2 = xs[i];
-            let Some((y_low, y_high)) = pass_run(ys, lowest[1], xd2) else {
-                continue;
-            };
-            for j in y_low..=y_high {
-                let xy = xd2 + ys[j];
-                let Some((z_low, z_high)) = pass_run(zs, lowest[2], xy) else {
-                    continue;
-                };
-                for k in z_low..=z_high {
-                    cell([from[0] + i as i32, from[1] + j as i32, from[2] + k as i32])?;
-                }
-            }
-        }
-        Ok(())
-    }
-}
-/// The run of `squares` around index `lowest` (a smallest one) where vanilla's
-/// `base + square >= 1.0` fails, or None when even the smallest reaches 1.
-/// The sums are never NaN (a sphere's radius is at least 0.5), so failing
-/// that test is being under 1.
-fn pass_run(squares: &[f64], lowest: usize, base: f64) -> Option<(usize, usize)> {
-    let passes = |i: usize| base + squares[i] < 1.0;
-    if !passes(lowest) {
-        return None;
-    }
-    let (mut low, mut high) = (lowest, lowest);
-    while low > 0 && passes(low - 1) {
-        low -= 1;
-    }
-    while high + 1 < squares.len() && passes(high + 1) {
-        high += 1;
-    }
-    Some((low, high))
 }
 /// Recent (state, Y ranges) -> matching targets of a pure-rule ore.
 #[derive(Default)]
@@ -660,10 +629,7 @@ mod tests {
             .collect();
         let junk = OreScratch {
             data: vec![[9.0; 4]; 300],
-            tested: vec![u64::MAX; 5000],
-            squares: SphereSquares {
-                axes: [vec![0.0; 7], vec![0.25; 3], vec![-1.0; 11]],
-            },
+            columns: vec![[i32::MIN; 2]; 5000],
         };
         let world = |scratch| OreWorld {
             written: BTreeMap::new(),
@@ -693,92 +659,137 @@ mod tests {
         assert_eq!(a.next_long(), b.next_long());
         let mut scratch = reused.scratch.take().unwrap();
         scratch.clear();
-        assert!(scratch.data.is_empty() && scratch.tested.is_empty());
+        assert!(scratch.data.is_empty() && scratch.columns.is_empty());
         assert!(scratch.data.capacity() > 0);
         scratch.release();
-        assert_eq!(scratch.tested.capacity(), 0);
-    }
-
-    /// OreFeature.doPlace's loops over one sphere's whole box, as vanilla
-    /// writes them: the cells it goes on to test.
-    fn box_scan([xx, yy, zz, r]: [f64; 4], [x_start, y_start, z_start]: [i32; 3]) -> Vec<[i32; 3]> {
-        let x_min = ((xx - r).floor() as i32).max(x_start);
-        let y_min = ((yy - r).floor() as i32).max(y_start);
-        let z_min = ((zz - r).floor() as i32).max(z_start);
-        let x_max = ((xx + r).floor() as i32).max(x_min);
-        let y_max = ((yy + r).floor() as i32).max(y_min);
-        let z_max = ((zz + r).floor() as i32).max(z_min);
-        let mut cells = Vec::new();
-        for x in x_min..=x_max {
-            let xd = (f64::from(x) + 0.5 - xx) / r;
-            if xd * xd >= 1.0 {
-                continue;
-            }
-            for y in y_min..=y_max {
-                let yd = (f64::from(y) + 0.5 - yy) / r;
-                if xd * xd + yd * yd >= 1.0 {
-                    continue;
-                }
-                for z in z_min..=z_max {
-                    let zd = (f64::from(z) + 0.5 - zz) / r;
-                    if xd * xd + yd * yd + zd * zd >= 1.0 {
-                        continue;
-                    }
-                    cells.push([x, y, z]);
-                }
-            }
-        }
-        cells
+        assert_eq!(scratch.columns.capacity(), 0);
     }
 
     #[test]
-    fn a_sphere_visits_exactly_the_cells_vanillas_box_scan_tests() {
-        // SplitMix64: any fixed spread of spheres will do.
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut unit = move || {
-            seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-            let mut z = seed;
-            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-            ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+    fn discard_checks_follow_vanillas_global_x_z_y_order() {
+        let state = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let names = [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:dirt",
+            "minecraft:cave_air",
+            "minecraft:void_air",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(names.iter().map(|&n| state(n)).collect()),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (*n, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let bindings = FeatureBlockBindings::new(&registry, BTreeSet::new()).unwrap();
+        let ore = OreFeature::from_json(
+            r#"{"type":"minecraft:ore","discard_chance_on_air_exposure":0.5,"size":8,"targets":[{"state":{"id":"minecraft:dirt"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}}]}"#,
+            &bindings,
+        )
+        .unwrap();
+        let mut world = OreWorld {
+            written: BTreeMap::new(),
+            log: Vec::new(),
+            scratch: None,
         };
-        let mut squares = SphereSquares::default();
-        let mut visited = 0;
-        for _ in 0..20_000 {
-            // Centres and radii on whole and half blocks put cells exactly on
-            // the sphere's edge, where a sum is exactly 1.
-            let mut sphere = [0.0; 4];
-            let r = 0.5 + unit() * 4.0;
-            sphere[3] = if unit() < 0.3 {
-                (r * 2.0).round() / 2.0
-            } else {
-                r
-            };
-            let mut start = [0; 3];
-            for axis in 0..3 {
-                let c = (unit() - 0.5) * 80_000.0;
-                sphere[axis] = match (unit() * 3.0) as u32 {
-                    0 => c.floor(),
-                    1 => c.floor() + 0.5,
-                    _ => c,
-                };
-                // Sometimes the blob's start cuts the sphere's box.
-                start[axis] = (sphere[axis] - sphere[3]).floor() as i32 + (unit() * 5.0) as i32 - 1;
-            }
-            let mut cells = Vec::new();
-            squares
-                .each_cell::<()>(sphere, start, |p| {
-                    cells.push(p);
-                    Ok(())
-                })
-                .unwrap();
-            assert_eq!(
-                cells,
-                box_scan(sphere, start),
-                "sphere {sphere:?}, start {start:?}"
-            );
-            visited += cells.len();
-        }
-        assert!(visited > 100_000, "only {visited} cells");
+        let mut scratch = OreScratch::default();
+        let mut random = LegacyRandom::new(42);
+
+        assert!(
+            ore.place_spheres(
+                &mut world,
+                &mut random,
+                &[[0.0, 10.0, 0.0, 0.9]],
+                &mut scratch.columns,
+                [-3, 6, -3],
+                6,
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            world.log,
+            [
+                ([-1, 9, -1], BlockStateId(2)),
+                ([-1, 10, -1], BlockStateId(2)),
+                ([-1, 9, 0], BlockStateId(2)),
+                ([-1, 10, 0], BlockStateId(2)),
+                ([0, 10, -1], BlockStateId(2)),
+            ]
+        );
+        assert_eq!(random.next_long(), -5_391_787_952_107_853_122);
+    }
+
+    #[test]
+    fn discarded_first_matching_target_stops_before_overlapping_target() {
+        let state = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let names = [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:dirt",
+            "minecraft:cave_air",
+            "minecraft:void_air",
+            "minecraft:deepslate_coal_ore",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(names.iter().map(|&n| state(n)).collect()),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (*n, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let bindings = FeatureBlockBindings::new(&registry, BTreeSet::new()).unwrap();
+        let ore = OreFeature::from_json(
+            r#"{"type":"minecraft:ore","discard_chance_on_air_exposure":0.5,"size":8,"targets":[{"state":{"id":"minecraft:dirt"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}},{"state":{"id":"minecraft:deepslate_coal_ore"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}}]}"#,
+            &bindings,
+        )
+        .unwrap();
+        let mut world = OreWorld {
+            written: BTreeMap::new(),
+            log: Vec::new(),
+            scratch: None,
+        };
+        let mut columns = Vec::new();
+        let mut random = LegacyRandom::new(4096);
+
+        assert!(
+            !ore.place_spheres(
+                &mut world,
+                &mut random,
+                &[[0.5, 20.5, 0.5, 0.9]],
+                &mut columns,
+                [0, 18, 0],
+                1,
+            )
+            .unwrap()
+        );
+        assert!(
+            world.log.is_empty(),
+            "a discarded target must not fall through"
+        );
+        assert_eq!(world.state([0, 20, 0]), BlockStateId(1));
+        // Seed 4096 gives a first float below 0.5 and a second above it. Vanilla
+        // consumes only the first: the matching target loop ends after discard.
+        assert_eq!(random.next_long(), -2_297_027_267_632_269_370);
     }
 }

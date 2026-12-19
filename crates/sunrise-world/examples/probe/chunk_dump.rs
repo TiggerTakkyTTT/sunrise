@@ -7,6 +7,7 @@
 //! SUNRISE_SAVED_STARTS names a JSON file of saved starts (`[{"id", "chunk":
 //! [x, z], "pieces": [...]}]`, jigsaw pieces as a save lists them) that take
 //! the place of the starts generation builds in their chunks.
+//! SUNRISE_STAGE=noise|surface|carvers dumps one pre-decoration terrain stage.
 //!
 //! Chunks are generated through biomes, terrain and carvers, then decorated in
 //! row-major order over the target rectangle grown by one chunk (or in the
@@ -30,7 +31,7 @@ use {
         worldgen::{
             biome::BiomeId,
             blending::{BlendingData, Direction8, OldChunk, OldWorld, Sides},
-            generator::{FlatSettings, GeneratorData, OverworldGenerator, ProtoChunk},
+            generator::{FlatSettings, GeneratorData, OverworldGenerator, ProtoChunk, ProtoStage},
             overrides::WorldgenOverrides,
         },
     },
@@ -156,6 +157,69 @@ fn datapacks(dir: &Path) -> Result<WorldgenOverrides, Error> {
         .collect();
     packs.sort();
     pack_reader::overrides(&packs.iter().map(|p| p.as_path()).collect::<Vec<_>>())
+}
+
+fn write_stage_chunk(
+    w: &mut impl std::io::Write,
+    chunk: &ProtoChunk,
+    x: i32,
+    z: i32,
+) -> Result<(), Error> {
+    writeln!(w, "chunk {x} {z}")?;
+    let (min, height) = (chunk.terrain.min_y(), chunk.terrain.height());
+    for qy in min >> 2..=(min + height - 1) >> 2 {
+        let mut line = format!("q {qy}");
+        for qz in 0..4 {
+            for qx in 0..4 {
+                line.push(' ');
+                line.push_str(chunk.biome_at(x * 16 + qx * 4, qy * 4, z * 16 + qz * 4));
+            }
+        }
+        writeln!(w, "{line}")?;
+    }
+    for y in min..min + height {
+        let mut line = format!("y {y}");
+        for zz in 0..16 {
+            for xx in 0..16 {
+                write!(line, " {}", chunk.block(x * 16 + xx, y, z * 16 + zz).0)?;
+            }
+        }
+        writeln!(w, "{line}")?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+fn write_noise_solid_rows(
+    w: &mut impl std::io::Write,
+    chunk: &ProtoChunk,
+    solid: &[u8],
+) -> Result<(), Error> {
+    let (min, height) = (chunk.terrain.min_y(), chunk.terrain.height());
+    let height = usize::try_from(height)?;
+    if solid.len() != 16 * 16 * height {
+        return Err(format!(
+            "noise solid mask has {} cells for height {height}",
+            solid.len()
+        )
+        .into());
+    }
+    for offset in 0..height {
+        let mut line = format!("o {}", min + offset as i32);
+        line.push(' ');
+        for z in 0..16 {
+            let mut row = 0u16;
+            for x in 0..16 {
+                let index = (z * 16 + x) * height + offset;
+                if solid[index] != 0 {
+                    row |= 1 << x;
+                }
+            }
+            line.push_str(&format!("{row:04x}"));
+        }
+        writeln!(w, "{line}")?;
+    }
+    Ok(())
 }
 
 /// SUNRISE_OLD_CHUNKS=SEED:x0,z0,x1,z1: chunks another seed generated that
@@ -290,6 +354,43 @@ pub fn main() -> Result<(), Error> {
         }
     };
     let mut worker = generator.worker();
+    let stage = match std::env::var("SUNRISE_STAGE").as_deref() {
+        Ok("noise") => Some(ProtoStage::Noise),
+        Ok("surface") => Some(ProtoStage::Surface),
+        Ok("carvers") => Some(ProtoStage::Carvers),
+        Ok(_) => return Err("SUNRISE_STAGE must be noise, surface, or carvers".into()),
+        Err(_) => None,
+    };
+    if let Some(stage) = stage {
+        let stdout = std::io::stdout();
+        let mut w = std::io::BufWriter::new(stdout.lock());
+        for [x0, z0, x1, z1] in rects {
+            worker.forget_structure_starts();
+            for z in z0..=z1 {
+                for x in x0..=x1 {
+                    #[cfg(feature = "test-support")]
+                    let (chunk, solid_mask) = if stage == ProtoStage::Noise {
+                        let (chunk, solid) =
+                            worker.generate_noise_stage_with_solid_mask(ChunkPos::new(x, z))?;
+                        (chunk, Some(solid))
+                    } else {
+                        (
+                            worker.generate_proto_stage(ChunkPos::new(x, z), stage)?,
+                            None,
+                        )
+                    };
+                    #[cfg(not(feature = "test-support"))]
+                    let chunk = worker.generate_proto_stage(ChunkPos::new(x, z), stage)?;
+                    write_stage_chunk(&mut w, &chunk, x, z)?;
+                    #[cfg(feature = "test-support")]
+                    if let Some(solid) = solid_mask {
+                        write_noise_solid_rows(&mut w, &chunk, &solid)?;
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
     let old_spec = std::env::var("SUNRISE_OLD_CHUNKS").ok();
     let old_rect = match &old_spec {
         Some(spec) => {

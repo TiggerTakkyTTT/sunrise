@@ -158,12 +158,13 @@ public final class VanillaNaturalSpawnOracle {
     }
 
     static final class Lvl extends ServerLevel {
-        Lvl() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        Lvl() { super(null, null, null, null, null, null, List.of(), false); }
         RegistryAccess registries;
         net.minecraft.server.MinecraftServer fake;
         @Override public net.minecraft.server.MinecraftServer getServer() { return fake; }
         List<Map.Entry<Box, BlockState>> blocks = new ArrayList<>();
         List<Map.Entry<Box, int[]>> lights = new ArrayList<>();
+        boolean requireExplicitLight;
         List<Map.Entry<Box, Holder<Biome>>> biomes = new ArrayList<>();
         Holder<Biome> biome;
         int sky, block, darken, sea;
@@ -219,6 +220,7 @@ public final class VanillaNaturalSpawnOracle {
         int[] light(BlockPos pos) {
             for (int i = lights.size() - 1; i >= 0; i--)
                 if (lights.get(i).getKey().has(pos.getX(), pos.getY(), pos.getZ())) return lights.get(i).getValue();
+            if (requireExplicitLight) throw new IllegalStateException("light data missing at " + pos);
             return new int[] {sky, block};
         }
         @Override public int getBrightness(LightLayer layer, BlockPos pos) { int[] l = light(pos); return layer == LightLayer.SKY ? l[0] : l[1]; }
@@ -241,7 +243,8 @@ public final class VanillaNaturalSpawnOracle {
             return biome;
         }
         @Override public Holder<Biome> getBiome(BlockPos pos) { return biomeAt(pos.getX(), pos.getY(), pos.getZ()); }
-        @Override public BiomeManager getBiomeManager() { return biomeManager; }
+        @Override public Holder<Biome> getBiome(int x, int y, int z) { return biomeAt(x, y, z); }
+        @Override public Holder<Biome> getUncachedBiome(int x, int y, int z) { return biomeAt(x, y, z); }
         @Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() { return attributes; }
         @Override public WorldBorder getWorldBorder() { return border; }
         @Override public GameRules getGameRules() { return rules; }
@@ -440,7 +443,7 @@ public final class VanillaNaturalSpawnOracle {
         @Override public void fillStartsForStructure(Structure structure, LongSet references, Consumer<StructureStart> consumer) {
             for (long i : references) {
                 StructureStart start = level.starts.get((int) i).start();
-                if (start.isValid()) consumer.accept(start);
+                consumer.accept(start);
             }
         }
         @Override public List<StructureStart> startsForStructure(int sectionX, int sectionZ, Structure structure) {
@@ -668,6 +671,21 @@ public final class VanillaNaturalSpawnOracle {
         var blockLookup = access.lookupOrThrow(Registries.BLOCK);
         var structureLookup = access.lookupOrThrow(Registries.STRUCTURE);
 
+        if (args.length == 2 && args[0].equals("--ice-caves-spawn-list")) {
+            var iceCaves = biomes.getOrThrow(ResourceKey.create(Registries.BIOME, Identifier.parse("minecraft:ice_caves"))).value();
+            var naturalSpawns = iceCaves.getAttributes().applyModifier(
+                net.minecraft.world.attribute.EnvironmentAttributes.NATURAL_MOB_SPAWNS,
+                net.minecraft.world.level.biome.MobSpawnSettings.EMPTY);
+            try (var out = new PrintWriter(Files.newBufferedWriter(Path.of(args[1]), StandardCharsets.UTF_8))) {
+                for (var weighted : naturalSpawns.getMobsToSpawn(MobCategory.MONSTER).unwrap()) {
+                    var spawn = weighted.value();
+                    out.println(BuiltInRegistries.ENTITY_TYPE.getKey(spawn.type()) + "\t" + weighted.weight() + "\t"
+                        + spawn.count().minInclusive() + "\t" + spawn.count().maxInclusive());
+                }
+            }
+            return;
+        }
+
         // A server that only answers debug subscribers (path navigation asks).
         var server = (OracleServer) alloc(OracleServer.class);
         server.registries = new net.minecraft.server.ReloadableServerRegistries.Holder(lookup);
@@ -740,6 +758,7 @@ public final class VanillaNaturalSpawnOracle {
                         level.blocks.add(Map.entry(Box.parse(p[0]), net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(blockLookup, p[1], false).blockState()));
                     }
                     level.lights.clear();
+                    level.requireExplicitLight = c.getOrDefault("requirelight", "0").equals("1");
                     for (int i = 0; c.containsKey("l" + i); i++) {
                         String[] p = c.get("l" + i).split("/", 2);
                         String[] v = p[1].split(",");

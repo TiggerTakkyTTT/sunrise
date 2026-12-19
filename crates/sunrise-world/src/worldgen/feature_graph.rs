@@ -76,6 +76,8 @@ pub enum FeatureDefinition {
     MonsterRoom(Box<super::cave::MonsterRoomFeature>),
     Geode(Box<super::cave::GeodeFeature>),
     Iceberg(Box<super::iceberg::IcebergFeature>),
+    Crevasse(super::crevasse::CrevasseFeature),
+    LargeSpeleothem(super::speleothem::LargeSpeleothemFeature),
     RootSystem(Box<super::root_system::RootSystemFeature>),
     SpeleothemCluster(Box<super::dripstone::SpeleothemClusterFeature>),
     LargeDripstone(Box<super::dripstone::LargeDripstoneFeature>),
@@ -117,6 +119,8 @@ pub enum FeatureExecutionError<E> {
     BonusChest(super::bonus_chest::BonusChestError<E>),
     ChorusPlant(super::chorus_plant::ChorusPlantError<E>),
     Speleothem(super::speleothem::SpeleothemError<E>),
+    Crevasse(super::crevasse::CrevasseError<E>),
+    LargeSpeleothem(super::speleothem::LargeSpeleothemError<E>),
     Spike(super::spike::SpikeError<E>),
     BlueIce(super::blue_ice::BlueIceError<E>),
     UnderwaterMagma(super::underwater_magma::UnderwaterMagmaError<E>),
@@ -146,6 +150,8 @@ impl<E: std::fmt::Display> std::fmt::Display for FeatureExecutionError<E> {
             Self::BonusChest(e) => e.fmt(f),
             Self::ChorusPlant(e) => e.fmt(f),
             Self::Speleothem(e) => e.fmt(f),
+            Self::Crevasse(e) => e.fmt(f),
+            Self::LargeSpeleothem(e) => e.fmt(f),
             Self::Spike(e) => e.fmt(f),
             Self::BlueIce(e) => e.fmt(f),
             Self::UnderwaterMagma(e) => e.fmt(f),
@@ -336,6 +342,20 @@ impl FeatureDefinition {
                 blocks.ok_or(DecodeError::Field("speleothem bindings"))?,
             )
             .map(Self::Speleothem),
+            "minecraft:crevasse" => super::crevasse::CrevasseFeature::decode(
+                json,
+                blocks.ok_or(DecodeError::Field("crevasse bindings"))?,
+                depth + 1,
+                remaining,
+            )
+            .map(Self::Crevasse),
+            "minecraft:large_speleothem" => super::speleothem::LargeSpeleothemFeature::decode(
+                json,
+                blocks.ok_or(DecodeError::Field("large speleothem bindings"))?,
+                depth + 1,
+                remaining,
+            )
+            .map(Self::LargeSpeleothem),
             "minecraft:chorus_plant" => super::chorus_plant::ChorusPlantFeature::new(
                 blocks.ok_or(DecodeError::Field("chorus plant bindings"))?,
             )
@@ -851,6 +871,12 @@ impl FeatureDefinition {
             Self::Speleothem(feature) => feature
                 .place(world, random, origin)
                 .map_err(FeatureExecutionError::Speleothem),
+            Self::Crevasse(feature) => feature
+                .place(world, random, origin, blocks)
+                .map_err(FeatureExecutionError::Crevasse),
+            Self::LargeSpeleothem(feature) => feature
+                .place(world, random, origin)
+                .map_err(FeatureExecutionError::LargeSpeleothem),
             Self::ChorusPlant(feature) => feature
                 .place(world, random, origin)
                 .map_err(FeatureExecutionError::ChorusPlant),

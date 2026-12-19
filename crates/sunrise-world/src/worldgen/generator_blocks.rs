@@ -109,6 +109,26 @@ pub(super) fn double_plant_blocks(behaviours: &Value) -> Result<BTreeSet<String>
         .map(|block| block.name)
         .collect())
 }
+/// The common vanilla base class supplies the facing-backed, full-face support
+/// rule for Ice Crystals and the existing amethyst cluster family.
+fn crystal_cluster_blocks(behaviours: &Value) -> Result<BTreeSet<String>, GeneratorError> {
+    #[derive(serde::Deserialize)]
+    struct BlockClasses {
+        name: String,
+        class: Vec<String>,
+    }
+    let blocks: Vec<BlockClasses> = serde_json::from_value(behaviours["blocks"].clone())?;
+    Ok(blocks
+        .into_iter()
+        .filter(|block| {
+            block
+                .class
+                .iter()
+                .any(|name| name == "AbstractCrystalClusterBlock")
+        })
+        .map(|block| block.name)
+        .collect())
+}
 impl BlockBehavior {
     /// Files: `block-properties.nbt`, `cached-collision.nbt`,
     /// `cached-support.nbt`, `survival-rules.json`,
@@ -131,6 +151,13 @@ impl BlockBehavior {
         let json = |name: &str| -> Result<Value, GeneratorError> {
             Ok(serde_json::from_str(&fs::read_to_string(dir.join(name))?)?)
         };
+        let root = dir
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| resource("missing worldgen resource root"))?;
+        let behaviours: Value =
+            serde_json::from_str(&fs::read_to_string(root.join("block-behaviours.json"))?)?;
+        let crystal_clusters = crystal_cluster_blocks(&behaviours)?;
         // The support table reads on its own thread while the collision and
         // property tables (which need the collisions) read on this one.
         let (collisions, properties, support) = std::thread::scope(|scope| {
@@ -152,7 +179,7 @@ impl BlockBehavior {
             Ok::<_, GeneratorError>((collisions, properties, Arc::new(support)))
         })?;
         let collision = Arc::new(BlockCollisionRegistry::new(Arc::new(collisions))?);
-        let rules = json("survival-rules.json")?
+        let mut rules: BTreeMap<String, SurvivalRule> = json("survival-rules.json")?
             .as_object()
             .ok_or_else(|| resource("survival rules"))?
             .iter()
@@ -165,6 +192,11 @@ impl BlockBehavior {
                     .ok_or_else(|| resource(format!("unknown survival rule {text}")))
             })
             .collect::<Result<_, _>>()?;
+        // Vanilla's exporter does not emit a rule for this new 26.4 base class.
+        // Derive it from the exported class chain instead of naming individual blocks.
+        for name in crystal_clusters {
+            rules.entry(name).or_insert(SurvivalRule::CrystalCluster);
+        }
         let extra = json("survival-extra-definitions.json")?;
         let definitions = SurvivalDefinitions {
             rules,
@@ -181,14 +213,6 @@ impl BlockBehavior {
             fluid_tags,
         )?;
         let placement = json("placement-definitions.json")?;
-        // `dir` is <resolved resources>/worldgen/blocks. Class chains live
-        // at that resolved root, where mod registration merges its blocks.
-        let root = dir
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| resource("missing worldgen resource root"))?;
-        let behaviours: Value =
-            serde_json::from_str(&fs::read_to_string(root.join("block-behaviours.json"))?)?;
         Ok(Some(Self {
             double_plants: double_plant_blocks(&behaviours)?,
             mossy_carpets: serde_json::from_value(placement["mossy_carpets"].clone())?,
@@ -197,5 +221,40 @@ impl BlockBehavior {
             collision,
             survival,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crystal_cluster_blocks;
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn crystal_cluster_class_chains_include_ice_and_amethyst_clusters() {
+        let behaviours = json!({
+            "blocks": [
+                {
+                    "name": "minecraft:ice_crystal",
+                    "class": ["IceCrystalBlock", "AbstractCrystalClusterBlock", "Block"]
+                },
+                {
+                    "name": "minecraft:amethyst_cluster",
+                    "class": ["AmethystClusterBlock", "AbstractCrystalClusterBlock", "Block"]
+                },
+                {
+                    "name": "minecraft:stone",
+                    "class": ["Block"]
+                }
+            ]
+        });
+
+        assert_eq!(
+            crystal_cluster_blocks(&behaviours).unwrap(),
+            BTreeSet::from([
+                "minecraft:amethyst_cluster".to_owned(),
+                "minecraft:ice_crystal".to_owned(),
+            ])
+        );
     }
 }

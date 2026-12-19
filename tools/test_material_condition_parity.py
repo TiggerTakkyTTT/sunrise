@@ -145,6 +145,57 @@ def noise_corpus(noises):
                 yield {'seed':seed,'legacy':legacy,'context':[-64,384,63],'conditions':selected,'real_noise':real,'ops':operations}
 
 
+ICE_CAVES_GRADIENT_BANDS = [
+    (-0.6000000238418579, -0.5),
+    (-0.5, 0.20000000298023224),
+    (0.20000000298023224, 0.30000001192092896),
+    (0.30000001192092896, 0.5),
+    (0.5, 0.699999988079071),
+]
+ICE_CAVES_GRADIENT_POINTS = [
+    # Seed 0, chunk (-7632, -1462): first packed ice and first calcite mismatches.
+    (-122100, 0, -23379),
+    (-122102, 14, -23378),
+    # Seed 0, chunk (-7637, -1461): first stone mismatch.
+    (-122177, 18, -23362),
+    # Natural Ice Caves quart sample and the ice crystal in its feature witness.
+    (-122182, -18, -23374),
+    (-122126, -4, -23351),
+]
+
+
+def ice_caves_corpus(noises):
+    """The actual 26.4 Ice Caves material-noise bands at deterministic seed-0 sites."""
+    import struct
+    name = "minecraft:ice_cave_gradient"
+    if name not in noises:
+        raise ValueError(f"missing {name} resource")
+    bits = lambda value: struct.pack(">d", value).hex()
+    conditions = [["noise", name, bits(low), bits(high), True] for low, high in ICE_CAVES_GRADIENT_BANDS]
+    operations = []
+    for x, y, z in ICE_CAVES_GRADIENT_POINTS:
+        operations += [
+            ["xz", x, z, 0, 0],
+            ["y", 0, 0, 0, y],
+            ["eval"],
+            ["eval"],
+            # Changing Y must invalidate the 3D noise result; returning to Y
+            # must reproduce the first decision at the same X/Z.
+            ["y", 0, 0, 0, y + 1],
+            ["eval"],
+            ["y", 0, 0, 0, y],
+            ["eval"],
+        ]
+    yield {
+        "seed": 0,
+        "legacy": False,
+        "context": [-64, 384, 63],
+        "conditions": conditions,
+        "real_noise": True,
+        "ops": operations,
+    }
+
+
 def biome_corpus(biomes):
     names=sorted(biomes)
     conditions=[['temperature'],['not',['temperature']],['biome',[]],['biome',names]]
@@ -259,7 +310,7 @@ def ore_corpus():
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--prepare",action="store_true");args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--prepare",action="store_true");parser.add_argument("--ice-caves",action="store_true",help="run only the focused seed-0 Ice Caves gradient corpus");args=parser.parse_args()
     build=lab.LOCAL/"rust-material-condition-parity";build.mkdir(parents=True,exist_ok=True)
     report_path=build/"report.json";report_path.unlink(missing_ok=True)
     # The shared fixture binary has an optional bundled-library mode.
@@ -289,28 +340,29 @@ def main():
     sources=[oracle,anchor_oracle,biome_oracle,lab.ROOT/"tools/test_biome_temperature_parity.py",Path(__file__),lab.ROOT/"tools/test_worldgen_parity.py",lab.ROOT/"tools/test_rust_parity.py",lab.ROOT/"tools/lab.py",lab.ROOT/"Cargo.toml",lab.ROOT/"Cargo.lock",lab.ROOT/"crates/sunrise-core/Cargo.toml",lab.ROOT/"crates/sunrise-world/Cargo.toml",
              *sorted((lab.ROOT/"crates/sunrise-core/src").rglob("*.rs")),*sorted((lab.ROOT/"crates/sunrise-world/src").rglob("*.rs")),lab.ROOT/"crates/sunrise-world/examples/probe/material_condition_fixture.rs"]
     tested_sources=base.source_hashes(sources)
-    fixtures=[*corpus(),*codec_corpus(conditions),*rule_corpus(conditions),*noise_corpus(noises),*biome_corpus(biomes),*biome_tag_corpus(biomes,biome_tags),*preliminary_corpus(),*ore_corpus()]
+    fixtures=list(ice_caves_corpus(noises)) if args.ice_caves else [*corpus(),*codec_corpus(conditions),*rule_corpus(conditions),*noise_corpus(noises),*biome_corpus(biomes),*biome_tag_corpus(biomes,biome_tags),*preliminary_corpus(),*ore_corpus()]
 
-    # Add the synthetic catalog after building the ordinary biome/tag corpora,
-    # so only this rule exercises the new keys. Both probes load the same files.
-    members = [f"sunrise:catalog/biome_{i}" for i in range(8193)]
-    nonmember = "sunrise:catalog/nonmember"
-    climate = '{"has_precipitation":false,"temperature":0.5,"downfall":0.0}'
-    biomes.update(dict.fromkeys([*members, nonmember], climate))
-    # 8192 x 8 padding memberships plus the wide tag cross both catalog
-    # bounds as well as the old 8192-member compilation limit for a named tag.
-    padding = json.dumps({"values": members[:8]})
-    biome_tags.update((f"sunrise:catalog/tag_{i}", padding) for i in range(8192))
-    biome_tags["sunrise:catalog/wide"] = json.dumps({"values": members})
-    tagged = ["json", json.dumps({"type": "biome", "biome_is": "#sunrise:catalog/wide"})]
-    ops = [["xz", 0, 0, 0, 0]]
-    for name in (members[-1], nonmember):
-        ops += [["biome", name], ["y", 0, 0, 0, 64], ["apply", 0, 64, 0]]
-    fixtures.append({
-        "seed": 0, "legacy": False, "context": [-64, 384, 63], "conditions": [],
-        "rules": [["sequence", [["if", tagged, ["block", 7]], ["block", 9]]]],
-        "ops": ops,
-    })
+    if not args.ice_caves:
+        # Add the synthetic catalog after building the ordinary biome/tag corpora,
+        # so only this rule exercises the new keys. Both probes load the same files.
+        members = [f"sunrise:catalog/biome_{i}" for i in range(8193)]
+        nonmember = "sunrise:catalog/nonmember"
+        climate = '{"has_precipitation":false,"temperature":0.5,"downfall":0.0}'
+        biomes.update(dict.fromkeys([*members, nonmember], climate))
+        # 8192 x 8 padding memberships plus the wide tag cross both catalog
+        # bounds as well as the old 8192-member compilation limit for a named tag.
+        padding = json.dumps({"values": members[:8]})
+        biome_tags.update((f"sunrise:catalog/tag_{i}", padding) for i in range(8192))
+        biome_tags["sunrise:catalog/wide"] = json.dumps({"values": members})
+        tagged = ["json", json.dumps({"type": "biome", "biome_is": "#sunrise:catalog/wide"})]
+        ops = [["xz", 0, 0, 0, 0]]
+        for name in (members[-1], nonmember):
+            ops += [["biome", name], ["y", 0, 0, 0, 64], ["apply", 0, 64, 0]]
+        fixtures.append({
+            "seed": 0, "legacy": False, "context": [-64, 384, 63], "conditions": [],
+            "rules": [["sequence", [["if", tagged, ["block", 7]], ["block", 9]]]],
+            "ops": ops,
+        })
     (build/"biomes.json").write_text(json.dumps(biomes,separators=(",",":")),encoding="utf-8")
     (build/"biome_tags.json").write_text(json.dumps(biome_tags,separators=(",",":")),encoding="utf-8")
     inputs=build/"inputs.txt";inputs.write_text("".join(json.dumps(f,separators=(",",":"))+"\n" for f in fixtures),encoding="utf-8")

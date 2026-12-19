@@ -45,7 +45,7 @@ use {
             material_surface::{ClayBandBlocks, MaterialSurface},
             router::{NoiseRouter, RouterField},
             tags::TagDefinitions,
-            terrain::{TerrainAquifer, TerrainBlockStates, TerrainChunk, fill_noise},
+            terrain::{TerrainAquifer, TerrainBlockStates, TerrainChunk, fill_noise_with_scratch},
         },
     },
 };
@@ -362,6 +362,10 @@ where
         [cx.wrapping_shl(4), n(&f["noise_min"]), cz.wrapping_shl(4)],
         [1; 3],
     )?;
+    // A 26.4 NoiseChunk carries positive density as SOLID markers until the
+    // material rule chooses blocks. Keep those exact samples for the surface
+    // stage, including writes made by the badlands and frozen-ocean extensions.
+    let mut density = vec![0.0; volume.size()];
     let air = data.registry.default_state("minecraft:air").unwrap();
     let picker = GlobalFluidPicker::new(
         n(&f["sea"]),
@@ -384,23 +388,31 @@ where
     } else {
         Box::new(DisabledAquifer::new(picker, air))
     };
-    if let Some(ref router) = router {
-        fill_noise(
-            &mut chunk,
-            volume,
-            router.get(RouterField::FinalDensity).as_ref(),
-            &mut context,
-            aquifer.as_mut(),
-            Some(BlockStateId(f["default"].as_u64().unwrap() as u32)),
-        )?;
-        writeln!(out, "terrain {}", aquifer.should_schedule_fluid_update())?;
-        dump(&mut chunk, height, out)?;
-    }
+    // The vanilla oracle runs ChunkTerrainBuilder for every fixture. Synthetic
+    // fixtures without a router use a zero-density NoiseChunk, whose aquifer
+    // still fills the global fluid picker below its sea level. Keep that fill
+    // stage here too instead of letting the preexisting blocks bypass it.
+    let zero_density = sunrise_core::density::ConstantSampler(0.0);
+    let final_density: &dyn sunrise_core::density::DensitySampler = match router.as_ref() {
+        Some(router) => router.get(RouterField::FinalDensity).as_ref(),
+        None => &zero_density,
+    };
+    fill_noise_with_scratch(
+        &mut chunk,
+        volume,
+        final_density,
+        &mut context,
+        aquifer.as_mut(),
+        f.get("solid_block")
+            .filter(|value| !value.is_null())
+            .map(|value| BlockStateId(value.as_u64().unwrap() as u32)),
+        &mut density,
+    )?;
     for repeat in 0..n(&f["repeats"]) {
         let inputs = SurfaceInputs::<R, _> {
             generation: WorldGenerationContext::new(min, height, n(&f["sea"])),
             noise_volume: volume,
-            noise_density: None,
+            noise_density: Some(&mut density),
             root: root.clone(),
             surface: &mut surface,
             preliminary_surface: preliminary.clone(),

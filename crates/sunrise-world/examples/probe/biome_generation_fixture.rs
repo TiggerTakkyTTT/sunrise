@@ -27,6 +27,8 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     let noises: BTreeMap<String, String> = serde_json::from_value(bundle["noises"].clone())?;
     let densities: BTreeMap<String, String> = serde_json::from_value(bundle["densities"].clone())?;
     let presets: BTreeMap<String, String> = serde_json::from_value(bundle["presets"].clone())?;
+    let generated_in_below_zero_retrogen: std::collections::BTreeSet<String> =
+        serde_json::from_value(bundle["generated_in_below_zero_retrogen"].clone())?;
     let mut out = io::BufWriter::new(fs::File::create(dir.join("rust.txt"))?);
     for line in fs::read_to_string(dir.join("inputs.txt"))?.lines() {
         let f: Value = serde_json::from_str(line)?;
@@ -106,6 +108,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .map(str::to_owned)
                 },
                 |name| Some(name),
+                |name| generated_in_below_zero_retrogen.contains(name),
             )?;
             writeln!(out, "fill {repeat}")?;
             for section in 0..height as usize / 16 {

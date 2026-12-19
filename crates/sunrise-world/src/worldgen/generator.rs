@@ -3457,6 +3457,35 @@ impl GeneratorWorker {
         self.state.timings.chunks += 1;
         result
     }
+    /// Generate the Noise stage and return its already-sampled positive-density
+    /// mask in `DensityVolume` order (`z`, `x`, then `y`). This diagnostic is
+    /// available only to test-support consumers; production generation keeps
+    /// using `generate_proto_stage` and does not retain or expose this result.
+    #[cfg(feature = "test-support")]
+    pub fn generate_noise_stage_with_solid_mask(
+        &mut self,
+        pos: ChunkPos,
+    ) -> Result<(ProtoChunk, Vec<u8>), GeneratorError> {
+        let chunk = self.generate_proto_stage(pos, ProtoStage::Noise)?;
+        let height = usize::try_from(chunk.terrain.height()).expect("positive chunk height");
+        let expected = 16 * 16 * height;
+        if self.state.fill_densities.len() != expected {
+            return Err(GeneratorError::Stage(
+                "noise occupancy",
+                format!(
+                    "density buffer has {} cells, expected {expected}",
+                    self.state.fill_densities.len()
+                ),
+            ));
+        }
+        let solid = self
+            .state
+            .fill_densities
+            .iter()
+            .map(|density| u8::from(*density > 0.0))
+            .collect();
+        Ok((chunk, solid))
+    }
     /// Noise/aquifer surface and its material rule, without chunks, structures or features.
     pub fn surface_sample(&mut self, x: i32, z: i32) -> Option<SurfaceSample> {
         self.pipeline.surface_sample(&mut self.state, x, z, None)

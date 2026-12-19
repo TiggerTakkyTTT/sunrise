@@ -33,10 +33,12 @@ import platform
 import random
 import subprocess
 import sys
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import lab, test_rust_parity as base
+from tools import test_chunk_generation_parity as chunk_parity
 
 R = 48  # world boxes span [-R, 16 + R) around chunk (0, 0)
 
@@ -109,6 +111,223 @@ CATEGORIES = ['monster', 'creature', 'ambient', 'axolotls', 'underground_water_c
               'water_ambient']
 TORCH_LIGHT = [0, 0, 0, 1, 4, 7, 8, 9, 12, 14]
 
+ICE_CAVES_MONSTER_SPAWNS = (
+    ('minecraft:creeper', 100, 4, 4),
+    ('minecraft:skeleton', 90, 4, 4),
+    ('minecraft:stray', 10, 4, 4),
+    ('minecraft:frostbite', 50, 4, 4),
+    ('minecraft:slime', 100, 4, 4),
+    ('minecraft:spider', 100, 4, 4),
+    ('minecraft:zombie', 50, 4, 4),
+    ('minecraft:enderman', 10, 1, 4),
+    ('minecraft:witch', 5, 1, 1),
+    ('minecraft:zombie_villager', 5, 1, 1),
+)
+ICE_CAVES_BIOME_PATH = 'data/minecraft/worldgen/biome/ice_caves.json'
+ICE_CAVES_GENERATED_SPAWN_SITE = (0, -122124, 0, -23350)
+ICE_CAVES_GENERATED_SPAWN_SEED = 73
+ICE_CAVES_GENERATED_SPAWN_RADIUS = 20
+ICE_CAVES_GENERATED_SPAWN_Y = (-1, 3)
+ICE_CAVES_GENERATED_LIGHT_Y = (-8, 4)
+
+
+def _assert_spawn_row_coverage(boxes, x0, y0, z0, x1, y1, z1, label):
+    rows = {}
+    for item in boxes:
+        dimensions = item.split('/', 1)[0].split(',')
+        if len(dimensions) != 6:
+            raise ValueError(f'invalid {label} box: {item!r}')
+        bx0, by0, bz0, bx1, by1, bz1 = map(int, dimensions)
+        if by0 != by1 or bz0 != bz1:
+            raise ValueError(f'{label} box does not describe one row: {item!r}')
+        rows.setdefault((by0, bz0), []).append((bx0, bx1))
+    for y in range(y0, y1 + 1):
+        for z in range(z0, z1 + 1):
+            intervals = sorted(rows.get((y, z), ()))
+            cursor = x0
+            for lo, hi in intervals:
+                if lo != cursor or hi < lo:
+                    raise ValueError(f'{label} boxes leave a gap or overlap at y={y}, z={z}, x={cursor}')
+                cursor = hi + 1
+            if cursor != x1 + 1:
+                raise ValueError(f'{label} boxes leave a gap at y={y}, z={z}, x={cursor}')
+
+
+def generated_ice_caves_spawn_world(chunks, lights, names, seed=ICE_CAVES_GENERATED_SPAWN_SEED):
+    """Build one NaturalSpawner case from a generated snapshot and explicit light rows."""
+    expected_y = set(range(ICE_CAVES_GENERATED_LIGHT_Y[0], ICE_CAVES_GENERATED_LIGHT_Y[1] + 1))
+    if not chunks or set(chunks) != set(lights):
+        raise ValueError('generated Ice Caves block and light chunk sets differ')
+    for pos, light_rows in lights.items():
+        if set(light_rows) != expected_y:
+            raise ValueError(f'generated Ice Caves light rows are incomplete for chunk {pos}')
+
+    _, x, y, z = ICE_CAVES_GENERATED_SPAWN_SITE
+    radius = ICE_CAVES_GENERATED_SPAWN_RADIUS
+    x0, x1, z0, z1 = x - radius, x + radius, z - radius, z + radius
+    y0, y1 = ICE_CAVES_GENERATED_SPAWN_Y
+    chunk_parity.assert_ice_caves_spawn_site(chunks, names, ICE_CAVES_GENERATED_SPAWN_SITE)
+
+    world = World(random.Random(seed))
+    world.kv.update(
+        dim='minecraft:overworld', biome='minecraft:plains', chunk=f'{x >> 4},{z >> 4}',
+        start=f'{x},{y},{z}', seed=str(seed), wseed='0', darken='11', chunkcount='289',
+    )
+    world.players.append(f'{x + 64.5},{y},{z + 64.5}/survival')
+    world.require_explicit_light()
+
+    block_rows = {}
+    for pos, chunk in chunks.items():
+        for block_y in range(y0, y1 + 1):
+            row = chunk['y'].get(block_y)
+            if row is None:
+                raise ValueError(f'generated Ice Caves block row is missing at {pos}, y={block_y}')
+            block_rows[(pos, block_y)] = row.split()
+    for block_y in range(y0, y1 + 1):
+        for block_z in range(z0, z1 + 1):
+            run_start = x0
+            previous = None
+            for block_x in range(x0, x1 + 1):
+                pos = (block_x >> 4, block_z >> 4)
+                index = (block_z & 15) * 16 + (block_x & 15)
+                state_id = block_rows[(pos, block_y)][index]
+                if previous is None:
+                    previous = state_id
+                elif state_id != previous:
+                    world.block(box(run_start, block_y, block_z, block_x - 1, block_y, block_z), names[int(previous)])
+                    run_start, previous = block_x, state_id
+            world.block(box(run_start, block_y, block_z, x1, block_y, block_z), names[int(previous)])
+
+    for block_y in range(y0, y1 + 1):
+        for block_z in range(z0, z1 + 1):
+            run_start = x0
+            previous = None
+            for block_x in range(x0, x1 + 1):
+                pos = (block_x >> 4, block_z >> 4)
+                index = (block_z & 15) * 16 + (block_x & 15)
+                sky, block = lights[pos][block_y]
+                value = (int(sky[index], 16), int(block[index], 16))
+                if previous is None:
+                    previous = value
+                elif value != previous:
+                    world.light(box(run_start, block_y, block_z, block_x - 1, block_y, block_z), *previous)
+                    run_start, previous = block_x, value
+            world.light(box(run_start, block_y, block_z, x1, block_y, block_z), *previous)
+
+    biome_cells = 0
+    for quart_y in range(y0 >> 2, (y1 >> 2) + 1):
+        for quart_z in range(z0 >> 2, (z1 >> 2) + 1):
+            for quart_x in range(x0 >> 2, (x1 >> 2) + 1):
+                bx0, bx1 = max(x0, quart_x * 4), min(x1, quart_x * 4 + 3)
+                by0, by1 = max(y0, quart_y * 4), min(y1, quart_y * 4 + 3)
+                bz0, bz1 = max(z0, quart_z * 4), min(z1, quart_z * 4 + 3)
+                pos = (bx0 >> 4, bz0 >> 4)
+                row = chunks[pos]['q'].get(quart_y)
+                if row is None:
+                    raise ValueError(f'generated Ice Caves quart biome row is missing at {pos}, y={quart_y}')
+                index = (((bz0 & 15) >> 2) * 4) + ((bx0 & 15) >> 2)
+                biome = row.split()[index]
+                world.biomes.append(f'{box(bx0, by0, bz0, bx1, by1, bz1)}/{biome}')
+                biome_cells += 1
+
+    _assert_spawn_row_coverage(world.blocks, x0, y0, z0, x1, y1, z1, 'block')
+    _assert_spawn_row_coverage(world.lights, x0, y0, z0, x1, y1, z1, 'light')
+    expected_biome_cells = (
+        ((x1 >> 2) - (x0 >> 2) + 1)
+        * ((y1 >> 2) - (y0 >> 2) + 1)
+        * ((z1 >> 2) - (z0 >> 2) + 1)
+    )
+    if biome_cells != expected_biome_cells:
+        raise ValueError(f'generated Ice Caves biome coverage is incomplete: {biome_cells}/{expected_biome_cells}')
+    return world
+
+
+def generated_ice_caves_spawn_case(chunks, lights, names, seed=ICE_CAVES_GENERATED_SPAWN_SEED):
+    world = generated_ice_caves_spawn_world(chunks, lights, names, seed)
+    _, x, y, z = ICE_CAVES_GENERATED_SPAWN_SITE
+    return f'ice-caves-generated/{seed} mode=pos cat=monster start={x},{y},{z} {world.tokens()}'
+
+
+def generated_ice_caves_inputs(build):
+    """Consume the ignored full 3x3 seed-0 dumps and rebuild side-specific spawn inputs."""
+    snapshot_dir = chunk_parity.build_dir()
+    names = chunk_parity.state_names()
+    paths = {}
+    center_x, center_z = ICE_CAVES_GENERATED_SPAWN_SITE[1] >> 4, ICE_CAVES_GENERATED_SPAWN_SITE[3] >> 4
+    expected_chunks = {
+        (chunk_x, chunk_z)
+        for chunk_x in range(center_x - 1, center_x + 2)
+        for chunk_z in range(center_z - 1, center_z + 2)
+    }
+    raw = {}
+    for side in ('vanilla', 'rust'):
+        raw_path = snapshot_dir / f'{side}-seed0-natural-spawn-3x3.txt'
+        if not raw_path.exists():
+            raise FileNotFoundError(f'missing generated 3x3 snapshot {raw_path}; create it with the Ice Caves chunk oracle')
+        chunks = chunk_parity.parse(raw_path)
+        if set(chunks) != expected_chunks:
+            raise ValueError(f'{side} seed-0 generated snapshot is not the expected complete 3x3: {sorted(chunks)}')
+        raw[side] = chunks
+
+    chunk_oracle = chunk_parity.Oracle()
+    cases = {}
+    for side in ('vanilla', 'rust'):
+        light_path = snapshot_dir / f'{side}-seed0-natural-spawn-light.txt'
+        chunk_oracle.run_lighting(
+            light_path, snapshot_dir / f'{side}-seed0-natural-spawn-3x3.txt', 0, 'overworld',
+            *ICE_CAVES_GENERATED_LIGHT_Y,
+        )
+        lights = chunk_parity.parse_light(light_path, *ICE_CAVES_GENERATED_LIGHT_Y)
+        case = generated_ice_caves_spawn_case(raw[side], lights, names)
+        path = build / f'ice-caves-generated-{side}-inputs.txt'
+        path.write_text(case + '\n', encoding='utf-8')
+        cases[side] = path
+    return cases
+
+
+def ice_caves_monster_spawns(jar):
+    with zipfile.ZipFile(jar) as archive:
+        biome = json.loads(archive.read(ICE_CAVES_BIOME_PATH))
+    natural_spawns = biome['attributes']['minecraft:gameplay/natural_mob_spawns']
+    if natural_spawns['modifier'] != 'overlay':
+        raise AssertionError(f"unexpected Ice Caves natural spawn modifier in {jar}: {natural_spawns['modifier']!r}")
+    monster_spawns = natural_spawns['argument']['spawns_by_category']['monster']
+    entries = []
+    for spawn in monster_spawns:
+        count = spawn['count']
+        if isinstance(count, int):
+            minimum = maximum = count
+        elif count.get('type') == 'minecraft:uniform':
+            minimum = count['min_inclusive']
+            maximum = count['max_inclusive']
+        else:
+            raise AssertionError(f"unexpected Ice Caves monster group size in {jar}: {count!r}")
+        entries.append((spawn['type'], spawn['weight'], minimum, maximum))
+    return tuple(entries)
+
+
+def check_ice_caves_monster_spawns(jars, libraries, classes, build, run):
+    official = {side: ice_caves_monster_spawns(jars[side]) for side in ('client', 'server')}
+    if official['client'] != official['server']:
+        raise AssertionError(f"Ice Caves client/server monster lists differ: {official!r}")
+    missing = {'minecraft:frostbite', 'minecraft:stray'} - {entry[0] for entry in official['client']}
+    if missing:
+        raise AssertionError(f"Ice Caves monster list omits required entries: {sorted(missing)}")
+    if official['client'] != ICE_CAVES_MONSTER_SPAWNS:
+        raise AssertionError(f"Ice Caves monster list differs from the pinned full list: {official['client']!r}")
+
+    output = build / 'ice-caves-monster-spawns.tsv'
+    oracle_classpath = os.pathsep.join([str(classes), str(jars['server']), *map(str, libraries)])
+    run(['java', '-Xmx3G', '-cp', oracle_classpath,
+         'dev.sunriselab.parity.VanillaNaturalSpawnOracle', '--ice-caves-spawn-list', output], 'ice-caves-spawns')
+    decoded = tuple(
+        (parts[0], int(parts[1]), int(parts[2]), int(parts[3]))
+        for line in output.read_text(encoding='utf-8').splitlines()
+        if (parts := line.split('\t'))
+    )
+    if decoded != official['client'] or decoded != official['server']:
+        raise AssertionError(f"Ice Caves loaded server registry differs from official client/server lists: {decoded!r}")
+
 
 def java_next_int(seed, bound):
     """java.util.Random(seed).nextInt(bound)."""
@@ -151,6 +370,10 @@ class World:
 
     def light(self, b, sky, block):
         self.lights.append(f'{b}/{sky},{block}')
+
+    def require_explicit_light(self):
+        """Make the vanilla oracle reject any spawn query outside supplied light boxes."""
+        self.kv['requirelight'] = '1'
 
     def tokens(self):
         out = dict(self.kv)
@@ -518,6 +741,19 @@ def corpus():
         if biome in ('minecraft:swamp', 'minecraft:mangrove_swamp'):
             w.kv['slime'] = rng.choice([0.0, 0.25, 0.5])
         cases.append(f'target/{k} mode=pos cat={category} start={x},{y},{z} {w.tokens()}')
+    # Pin the 26.4 Ice Caves monster list against vanilla in an identical
+    # dark cave, then contrast it with the adjacent cold cave biome. Keep the
+    # block volume and random seed fixed so only the biome spawn list changes.
+    for biome in ('minecraft:ice_caves', 'minecraft:sulfur_caves'):
+        w = make_world(random.Random(0x8096), 0x8096, dim='overworld',
+                       biome='minecraft:plains', ocean=False)
+        x, y, z = 8, -20, 8
+        w.block(box(x - 6, y, z - 6, x + 6, y + 4, z + 6), 'minecraft:cave_air')
+        w.block(box(x - 6, y - 1, z - 6, x + 6, y - 1, z + 6), 'minecraft:stone')
+        w.light(box(x - 6, y, z - 6, x + 6, y + 4, z + 6), 0, 0)
+        w.biomes.append(f'{box(x - 8, y - 3, z - 8, x + 8, y + 6, z + 8)}/{biome}')
+        w.kv.update(darken=11, chunk='0,0')
+        cases.append(f'ice-caves/{biome} mode=pos cat=monster start={x},{y},{z} {w.tokens()}')
     # Chunk generation: creature packs placed on the surface.
     for k in range(1500):
         w = World(rng)
@@ -551,7 +787,16 @@ def corpus():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--prepare', action='store_true')
+    parser.add_argument('--filter', help='run only corpus cases whose name starts with this prefix')
+    parser.add_argument('--ice-caves-spawns-only', action='store_true',
+                        help='check the complete Ice Caves monster list against vanilla client and server data')
+    parser.add_argument('--ice-caves-generated', action='store_true',
+                        help='run the seed-0 generated-terrain Ice Caves Frostbite witness from local 3x3 snapshots')
+    parser.add_argument('--prebuilt-rust-probe', type=Path,
+                        help='use this existing client_probe instead of building it with Cargo')
     args = parser.parse_args()
+    if args.ice_caves_generated and (args.filter or args.ice_caves_spawns_only):
+        parser.error('--ice-caves-generated selects its own single fixture and cannot be combined with --filter or --ice-caves-spawns-only')
     build = lab.LOCAL / 'rust-natural-spawn-parity'
     build.mkdir(parents=True, exist_ok=True)
     if args.prepare:
@@ -563,10 +808,20 @@ def main():
                lab.ROOT / 'crates/sunrise-sim/src/mobs/spawn_selection.rs',
                lab.ROOT / 'crates/sunrise-level/src/biome.rs',
                lab.ROOT / 'crates/sunrise-sim/src/mobs/spawn_rules.rs']
+    if args.ice_caves_generated:
+        sources.extend([chunk_parity.ORACLE, Path(chunk_parity.__file__)])
     tested = base.source_hashes(sources)
     inputs = build / 'inputs.txt'
-    cases = corpus()
-    inputs.write_text(''.join(line + '\n' for line in cases), encoding='utf-8')
+    if args.ice_caves_generated:
+        side_inputs = generated_ice_caves_inputs(build)
+        cases = [f'ice-caves-generated/{ICE_CAVES_GENERATED_SPAWN_SEED}']
+        vanilla_inputs, rust_inputs = side_inputs['vanilla'], side_inputs['rust']
+    else:
+        cases = corpus()
+        if args.filter:
+            cases = [case for case in cases if case.startswith(args.filter)]
+        inputs.write_text(''.join(line + '\n' for line in cases), encoding='utf-8')
+        vanilla_inputs = rust_inputs = inputs
     classes = build / 'classes'
     classes.mkdir(exist_ok=True)
     deps = os.pathsep.join(map(str, libraries))
@@ -576,21 +831,38 @@ def main():
             base.run(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT)
     run(['javac', '--release', lock['minecraft']['java_major'], '-proc:none', '-sourcepath', str(lab.ROOT / 'mods/sunrise/src/test/java'),
          '-cp', str(jars['server']) + os.pathsep + deps, '-d', classes, oracle], 'compile-java')
+    check_ice_caves_monster_spawns(jars, libraries, classes, build, run)
+    if args.ice_caves_spawns_only:
+        base.ensure_sources_unchanged(sources, tested)
+        print('Ice Caves monster spawn list matches the pinned vanilla 26.4 client and server data')
+        return
     run(['java', '-Xmx3G', '-cp', os.pathsep.join([str(classes), str(jars['server']), deps]),
-         'dev.sunriselab.parity.VanillaNaturalSpawnOracle', inputs, build / 'server.txt'], 'server')
-    run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-client-lib', '--example', 'client_probe'], 'compile-rust')
-    metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=lab.ROOT, text=True))
-    binary = Path(metadata['target_directory']) / 'fast/examples/client_probe'
-    run([binary, 'natural_spawn_fixture', resources, inputs, build / 'rust.txt'], 'rust')
+         'dev.sunriselab.parity.VanillaNaturalSpawnOracle', vanilla_inputs, build / 'server.txt'], 'server')
+    if args.prebuilt_rust_probe:
+        binary = args.prebuilt_rust_probe if args.prebuilt_rust_probe.is_absolute() else lab.ROOT / args.prebuilt_rust_probe
+        if not binary.is_file() or not os.access(binary, os.X_OK):
+            raise SystemExit(f'prebuilt Rust probe is missing or not executable: {binary}')
+    else:
+        run(['cargo', 'build', '--profile', 'fast', '-p', 'sunrise-client-lib', '--example', 'client_probe'], 'compile-rust')
+        metadata = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=lab.ROOT, text=True))
+        binary = Path(metadata['target_directory']) / 'fast/examples/client_probe'
+    run([binary, 'natural_spawn_fixture', resources, rust_inputs, build / 'rust.txt'], 'rust')
     vanilla = (build / 'server.txt').read_text().splitlines()
     errors = [l for l in vanilla if ' error ' in l]
     if errors:
         raise SystemExit(f'oracle errors ({len(errors)}): {errors[:5]}')
     rust = (build / 'rust.txt').read_text().splitlines()
+    rust_errors = [line for line in rust if ' error ' in line]
+    if rust_errors:
+        raise SystemExit(f'Rust fixture errors ({len(rust_errors)}): {rust_errors[:5]}')
     bad = [(a, b) for a, b in zip(vanilla, rust) if a != b]
     if bad or len(vanilla) != len(rust):
         report = '\n'.join(f'  vanilla {a[:1500]}\n  rust    {b[:1500]}' for a, b in bad[:20])
         raise SystemExit(f'{len(bad)} of {len(vanilla)} cases differ (rust {len(rust)} lines):\n{report}')
+    if args.ice_caves_generated:
+        frostbite = [line for line in vanilla if 'spawn minecraft:frostbite ' in line]
+        if not frostbite:
+            raise SystemExit('generated seed-0 Ice Caves fixture produced no Frostbite spawn')
     base.ensure_sources_unchanged(sources, tested)
     spawns = sum(line.count(' ; spawn ') for line in vanilla)
     attempts = sum(line.count(' ; try ') + line.count(' ; col ') for line in vanilla)
@@ -604,8 +876,9 @@ def main():
                  'SpawnPlacements; isValidPositionForMob with each class\'s checkSpawnRules, checkSpawnObstruction and '
                  'removeWhenFarAway; cluster and group sizes) and spawnMobsForChunkGeneration, with every random draw. '
                  'finalizeSpawn runs with a fixed random in the oracle; its own outcomes are not compared.'})
+    suffix = f', Frostbite spawns {sum("spawn minecraft:frostbite " in line for line in vanilla)}' if args.ice_caves_generated else ''
     print(f'{len(cases):,} natural spawn cases match vanilla ({attempts:,} attempts, {tests:,} type checks passed, '
-          f'{spawns:,} spawns)')
+          f'{spawns:,} spawns{suffix})')
 
 
 if __name__ == '__main__':
