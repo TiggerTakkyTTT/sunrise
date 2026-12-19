@@ -97,7 +97,7 @@ def make_console(server, label):
     return reply, advance
 
 
-def launch_client(binary, port, name, client_dir, log_path):
+def launch_client(binary, port, name, client_dir, log_path, ctl_socket=None):
     client_dir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env.update({
@@ -108,17 +108,20 @@ def launch_client(binary, port, name, client_dir, log_path):
         'SUNRISE_LAUNCHER_NO_SELF_UPDATE': '1',
         'SUNRISE_NO_AUDIO': '1',
     })
+    cmd = [
+        str(binary),
+        '--resources', str(lab.RESOURCES),
+        '--offscreen',
+        '--game-dir', str(client_dir / 'game'),
+        '--home', str(client_dir / 'home'),
+        '--server', f'127.0.0.1:{port}',
+        '--name', name,
+    ]
+    if ctl_socket is not None:
+        cmd.extend(['--control-socket', str(ctl_socket)])
     log = log_path.open('w')
     proc = subprocess.Popen(
-        [
-            str(binary),
-            '--resources', str(lab.RESOURCES),
-            '--offscreen',
-            '--game-dir', str(client_dir / 'game'),
-            '--home', str(client_dir / 'home'),
-            '--server', f'127.0.0.1:{port}',
-            '--name', name,
-        ],
+        cmd,
         cwd=client_dir,
         env=env,
         stdout=log,
@@ -154,8 +157,11 @@ def run_server_suite(label, server_cmd, binary, out, compression='256'):
 
     try:
         server.wait_for(r'Done \(')
+        victim_sock = directory / 'victim-ctl.sock'
+        ctl_bin = binary.parent / ('sunrise-ctl.exe' if os.name == 'nt' else 'sunrise-ctl')
         for name in (VICTIM, THROWER):
-            p, lg = launch_client(binary, port, name, directory / f'client-{name}', out / f'{label}-{name}.log')
+            sock = victim_sock if (name == VICTIM and ctl_bin.exists()) else None
+            p, lg = launch_client(binary, port, name, directory / f'client-{name}', out / f'{label}-{name}.log', ctl_socket=sock)
             procs[name] = p
             logs.append(lg)
             server.wait_for(rf'{name} joined the game', timeout=60)
@@ -173,8 +179,12 @@ def run_server_suite(label, server_cmd, binary, out, compression='256'):
         reply(f'tp {THROWER} 12.5 64.0 8.5 0 0')
         # Give Victim an item to verify Play inventory packet round-trip.
         reply(f'give {VICTIM} minecraft:shield 1')
-        # Wait past ServerPlayer's 60-tick spawnInvulnerableTime.
-        time.sleep(3.5)
+        # Wait past ServerPlayer's 60-tick spawnInvulnerableTime using authoritative game_time.
+        t0 = game_time(server)
+        deadline = time.monotonic() + 30
+        while game_time(server) < t0 + 70:
+            assert time.monotonic() < deadline, f'{label}: stalled waiting past spawn invulnerability'
+            time.sleep(0.1)
 
         # Verify both clients are still connected in Play (no protocol decode kick).
         records['both_clients_alive'] = all(p.poll() is None for p in procs.values())
@@ -205,6 +215,57 @@ def run_server_suite(label, server_cmd, binary, out, compression='256'):
         reply('gamerule minecraft:pvp true')
         fire_and_measure('pvp_on', f'summon minecraft:snowball 7.8 65.0 8.5 {{Owner:{thrower_uuid},Motion:[1.0d,0.0d,0.0d]}}')
         time.sleep(0.6)
+
+        # Live shield blocking + 0-durability-wear verification (even with item_damage threshold=0.0f).
+        if ctl_bin.exists() and victim_sock.exists():
+            def ctl(*args):
+                subprocess.check_call([str(ctl_bin), '--socket', str(victim_sock), *args], stdout=subprocess.DEVNULL)
+
+            reply(f'clear {VICTIM}')
+            reply(
+                f'give {VICTIM} minecraft:shield[minecraft:blocks_attacks={{block_delay_seconds:0.25f,'
+                f'damage_reductions:[{{horizontal_blocking_angle:90.0f,base:0.0f,factor:1.0f}}],'
+                f'item_damage:{{threshold:0.0f,base:1.0f,factor:1.0f}}}}] 1'
+            )
+            ctl('select', '1')
+            # Front block: yaw 90 faces -X (toward snowball at x=7.8 moving +X).
+            reply(f'tp {VICTIM} 8.5 64.0 8.5 90 0')
+            time.sleep(0.4)
+            try:
+                ctl('mouse', 'right', 'down')
+                t_block = game_time(server)
+                deadline = time.monotonic() + 15
+                while game_time(server) < t_block + 10:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.05)
+                reply('summon minecraft:snowball 7.8 65.0 8.5 {Motion:[1.0d,0.0d,0.0d]}')
+                t_hit = game_time(server)
+                deadline = time.monotonic() + 15
+                while game_time(server) < t_hit + 10:
+                    assert time.monotonic() < deadline
+                    time.sleep(0.05)
+            finally:
+                ctl('mouse', 'right', 'up')
+            records['shield_front_hp'] = parse_scaled_int(reply(f'data get entity {VICTIM} Health 10'))
+            records['shield_front_x'] = parse_scaled_int(reply(f'data get entity {VICTIM} Pos[0] 1000'))
+            sel_item = ' '.join(reply(f'data get entity {VICTIM} SelectedItem'))
+            dmg_match = re.search(r'"minecraft:damage"\s*:\s*(\d+)', sel_item)
+            records['shield_front_damage'] = int(dmg_match.group(1)) if dmg_match else 0
+            time.sleep(0.6)
+
+            # Back hit while blocking: yaw -90 faces +X (back turned to snowball).
+            reply(f'tp {VICTIM} 8.5 64.0 8.5 -90 0')
+            time.sleep(0.25)
+            try:
+                ctl('mouse', 'right', 'down')
+                time.sleep(0.45)
+                reply('summon minecraft:snowball 7.8 65.0 8.5 {Motion:[1.0d,0.0d,0.0d]}')
+                time.sleep(0.45)
+            finally:
+                ctl('mouse', 'right', 'up')
+            records['shield_behind_hp'] = parse_scaled_int(reply(f'data get entity {VICTIM} Health 10'))
+            records['shield_behind_x'] = parse_scaled_int(reply(f'data get entity {VICTIM} Pos[0] 1000'))
+            time.sleep(0.6)
 
         reply(f'gamemode creative {VICTIM}')
         fire_and_measure('snowball_creative', 'summon minecraft:snowball 7.8 65.0 8.5 {Motion:[1.0d,0.0d,0.0d]}')
@@ -259,6 +320,11 @@ def check_side(label, rec, failures):
         failures.append(f'{label}: pvp_on want hp=200 & x>8600 got {rec}')
     if rec.get('snowball_creative_x') != 8500:
         failures.append(f'{label}: snowball_creative should stay at x=8500 got {rec.get("snowball_creative_x")}')
+    if 'shield_front_x' in rec:
+        if rec.get('shield_front_hp') != 200 or rec.get('shield_front_x') != 8500 or rec.get('shield_front_damage') != 0:
+            failures.append(f'{label}: shield_front want hp=200 x=8500 damage=0 got {rec}')
+        if rec.get('shield_behind_hp') != 200 or (rec.get('shield_behind_x') or 0) <= 8600:
+            failures.append(f'{label}: shield_behind want hp=200 x>8600 got {rec}')
     if rec.get('snowball_blaze_hp') != 170:
         failures.append(f'{label}: snowball_blaze_hp want 170 got {rec.get("snowball_blaze_hp")}')
 
