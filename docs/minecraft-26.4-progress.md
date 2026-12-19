@@ -48,7 +48,7 @@ Terrain settings use vanilla's 26.4 material-rule structure and upscale modes. I
 | #8102 | Exempt Frostbite/Stray, `mob_griefing`, lily pad survival, `LEGACY_IRON_GOLEM` exclusion, Silk Touch loot & air-melt override | `tools/test_brittle_ice_parity.py`, `sunrise-items`, `sunrise-sim`, `sunrise-world`, and `sunrise-gameplay` player sneak/spectator/spawn-protection tests passed | Complete |
 | #8276 | 26.4 fluid source-vs-flowing classification (`BuiltInRegistries.FLUID` collapse) & uncontained water spreading | `sunrise-world` unit & `fluid_tick` tests (`6/6`), `tools/test_brittle_ice_parity.py` (`276/276`), and two-seed Vanilla 26.4 RC1 water-count checks (`0` vs `0` above sea level) passed | Complete |
 | #8108 | Frosted Ice intermediate aging (`block_change`), final melt (`block_destroy` incl. evaporating dims), neighbor propagation, vibration timing & wool occlusion | `sunrise-world` daily unit test and `tools/test_frosted_ice_parity.py` matched Vanilla 26.4 RC1 (`s1` freq `11`, `s3` freq `12`, wool-occluded `s2` inactive); shared `ice_melt` change preserves ordinary `IceBlock.melt` (`tick.rs:395`) | Complete (RNG timing limitation noted below) |
-| #8106 | Snow Layers on Packed Ice & ice variants, stacking (`layers=1..8`), and support removal | `sunrise-world` daily unit test (`snow_layers_follow_26_4_ice_support_rules`) and `tools/test_snow_layer_ice_parity.py` (`72/72` commands matched Vanilla 26.4 RC1) | Complete (automated; ready for manual check) |
+| #8106 | Snow Layers on Packed Ice & ice variants, stacking (`layers=1..8`), and support removal | `sunrise-world` daily unit test (`snow_layers_follow_26_4_ice_support_rules`) and `tools/test_snow_layer_ice_parity.py` (`72/72` commands matched Vanilla 26.4 RC1) | Complete (automated + manual verified) |
 
 ## Verification record
 
@@ -56,7 +56,7 @@ Targeted vanilla checks passed for Ice Ball behavior (7/7 witnesses), Frostbite 
 
 Registry, command-argument, convention-tag, entity-class, protocol, and 26.4 fixture checks passed. Focused synchronization coverage verifies the 26.4 Zombie and Zombie Villager field slots and types. A copied save containing a Zombie Villager loaded without reproducing the reported slot-20 panic; the original affected save was unavailable.
 
-Manual gameplay retesting passed for Ice Balls, Frostbite, freezing, Brittle Ice (#8102), Frosted Ice vibrations (#8108), and the 26.4 fluid source-vs-flowing fix (verified on jungle seed `-564661581522231229`). Audio playback and live advancement-toast presentation were not confirmed in an audio-enabled gameplay session; their behavior has automated coverage.
+Manual gameplay retesting passed for Ice Balls, Frostbite, freezing, Brittle Ice (#8102), Frosted Ice vibrations (#8108), Snow Layers on Packed Ice (#8106), and the 26.4 fluid source-vs-flowing fix (verified on jungle seed `-564661581522231229`). Audio playback and live advancement-toast presentation were not confirmed in an audio-enabled gameplay session; their behavior has automated coverage.
 
 ## Known limitations and unverified checks
 
