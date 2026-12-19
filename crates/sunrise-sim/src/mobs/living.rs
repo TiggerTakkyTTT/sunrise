@@ -1288,6 +1288,7 @@ impl Mob {
         events: &mut Vec<MobEvent>,
         owner: LandingOwner,
     ) -> Option<FallPause> {
+        let in_lava_at_tick_start = base.flags.contains(BaseFlags::IN_LAVA);
         if !base.flags.contains(BaseFlags::IN_WATER) {
             self.update_fluids(base, synced.read(), w, events);
         }
@@ -1300,6 +1301,12 @@ impl Mob {
         }
         if !base.flags.contains(BaseFlags::IN_WATER) && moved.y < 0.0 {
             base.fall_distance -= f64::from(moved.y as f32);
+        }
+        // 26.4 RC1 `Entity.updateFallDistanceAndCheckFallDamage` / `EntityFluidInteraction`:
+        // lava (fallDistanceMultiplier 0.5F) halves accumulated fall distance only when
+        // the mob was already in lava at `baseTick()` (`height > 0.0`).
+        if in_lava_at_tick_start && !base.flags.contains(BaseFlags::IN_WATER) {
+            base.fall_distance *= 0.5;
         }
         if base.flags.contains(BaseFlags::ON_GROUND) {
             if base.fall_distance > 0.0 {
@@ -5320,10 +5327,11 @@ mod tests {
             (0.0, 0.0, vec![]),
             "a strider in lava"
         );
-        // `calculateFallDamage`: floor(6 + 1e-6 - 3) = 3; the dust is (int) (150 * (0.2F + 3 / 15.0)) = 60.
+        // 26.4 RC1: lava halves accumulated fall distance (`6.0 * 0.5 = 3.0`), yielding 0 damage
+        // and no landing dust for a pig that started the tick in lava.
         assert_eq!(
             landed("minecraft:pig", true),
-            (3.0, 0.0, vec![60]),
+            (0.0, 0.0, vec![]),
             "a pig in the same lava"
         );
         assert_eq!(
