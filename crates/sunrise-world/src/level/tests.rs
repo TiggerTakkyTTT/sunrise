@@ -5523,6 +5523,120 @@ fn a_shulker_lid_updates_the_shapes_and_redstone_of_its_neighbours() {
         );
     }
 }
+
+#[test]
+#[ignore = "daily"]
+fn brittle_ice_cracking_propagation_mining_and_water_formation() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    for cx in 0..=2 {
+        for cz in 0..=1 {
+            ticks.add_empty_chunk(ChunkPos::new(cx, cz)).unwrap();
+        }
+    }
+    let advance = |level: &mut TestLevel, ticks: &mut Ticks, n: i64| {
+        for _ in 0..n {
+            level.time += 1;
+            b.tick_scheduled(level, ticks);
+        }
+    };
+
+    let brittle0 = f.registry.default_state("minecraft:brittle_ice").unwrap();
+    let brittle1 = b.table.set_int(brittle0, b.props.age, 1);
+    let brittle2 = b.table.set_int(brittle0, b.props.age, 2);
+    let brittle3 = b.table.set_int(brittle0, b.props.age, 3);
+    let blue_ice = f.registry.default_state("minecraft:blue_ice").unwrap();
+    let water = f.registry.default_state("minecraft:water").unwrap();
+    let stone = f.registry.default_state("minecraft:stone").unwrap();
+
+    // 1. Cracking progression, 24-tick cooldown, 0->1 level event 2014, and non-recursive propagation.
+    let center = BlockPos::new(10, 64, 10);
+    let east = BlockPos::new(11, 64, 10);
+    let west = BlockPos::new(9, 64, 10);
+    let far_west = BlockPos::new(8, 64, 10);
+    level.set_raw(center, brittle0);
+    level.set_raw(east, brittle0);
+    level.set_raw(west, brittle3);
+    level.set_raw(far_west, brittle0);
+
+    // First step: 0 -> 1, schedules 24-tick cooldown, emits sound + level event 2014.
+    b.brittle_ice_step_on(&mut level, &mut ticks, center, brittle0);
+    assert_eq!(level.block_state(center), brittle1);
+    assert!(ticks.has_block_tick(center, b.block(brittle0)));
+    assert!(level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::LevelEvent { id: 2014, pos, data, .. } if *pos == center && *data == brittle0.0 as i32
+    )));
+    assert!(level.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::Sound { pos, sound, .. } if *pos == center && &**sound == "minecraft:block.brittle_ice.crack"
+    )));
+
+    // Stepping again during cooldown does nothing.
+    level.events.clear();
+    b.brittle_ice_step_on(&mut level, &mut ticks, center, brittle1);
+    assert_eq!(level.block_state(center), brittle1);
+    assert!(level.events.is_empty());
+
+    // Advance 24 ticks -> cooldown clears (tick is a no-op), next step advances 1 -> 2 WITHOUT level event 2014.
+    advance(&mut level, &mut ticks, 24);
+    assert_eq!(level.block_state(center), brittle1);
+    b.brittle_ice_step_on(&mut level, &mut ticks, center, brittle1);
+    assert_eq!(level.block_state(center), brittle2);
+    assert!(
+        !level
+            .events
+            .iter()
+            .any(|e| matches!(e, LevelEvent::LevelEvent { id: 2014, .. }))
+    );
+
+    // Advance to age=3 and then break -> propagates once to east (0->1) and west (3->air), NOT far_west.
+    advance(&mut level, &mut ticks, 24);
+    b.brittle_ice_step_on(&mut level, &mut ticks, center, brittle2);
+    assert_eq!(level.block_state(center), brittle3);
+    advance(&mut level, &mut ticks, 24);
+    b.brittle_ice_step_on(&mut level, &mut ticks, center, brittle3);
+    assert_eq!(level.block_state(center), b.air());
+    assert_eq!(level.block_state(east), brittle1);
+    assert!(ticks.has_block_tick(east, b.block(brittle0)));
+    assert_eq!(level.block_state(west), b.air());
+    assert_eq!(level.block_state(far_west), brittle0);
+
+    // 2. Player destroy without Silk Touch stays air (never melts into water like normal ice).
+    let mined = BlockPos::new(20, 64, 10);
+    level.set_raw(BlockPos::new(20, 63, 10), stone);
+    level.set_raw(mined, b.air());
+    b.ice_destroyed_by_player(&mut level, &mut ticks, mined, brittle0, false);
+    assert_eq!(level.block_state(mined), b.air());
+
+    // 3. Water + horizontal blue ice forms brittle ice (age=0) without fizz; vertical blue ice does not.
+    let horiz_blue = BlockPos::new(30, 64, 10);
+    let horiz_water = BlockPos::new(31, 64, 10);
+    level.events.clear();
+    level.set_raw(horiz_blue, blue_ice);
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        horiz_water,
+        water,
+        flags::UPDATE_ALL,
+    );
+    assert_eq!(level.block_state(horiz_water), brittle0);
+    assert!(
+        !level
+            .events
+            .iter()
+            .any(|e| matches!(e, LevelEvent::LevelEvent { id: 1501, .. }))
+    );
+
+    let vert_water = BlockPos::new(35, 64, 10);
+    level.set_raw(BlockPos::new(35, 63, 10), blue_ice);
+    level.set_raw(BlockPos::new(35, 65, 10), blue_ice);
+    b.set_block(&mut level, &mut ticks, vert_water, water, flags::UPDATE_ALL);
+    assert_eq!(level.block_state(vert_water), water);
+}
 #[cfg(test)]
 mod sticky {
     include!("tests/sticky.rs");

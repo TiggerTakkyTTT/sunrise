@@ -1007,53 +1007,69 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     // ---- LiquidBlock ----
 
     /// `LiquidBlock.shouldSpreadLiquid`, through the open world's fluid interactions (vanilla's
-    /// two lava rules and the mods' entries, `fluid_interactions`). A fluid with none spreads.
-    /// A match goes through the `fluid_place_block` veto, fizzes and stops the spread.
+    /// lava rules, 26.4 water + horizontal blue ice → brittle ice, and mods' entries).
     pub(crate) fn should_spread_liquid(&mut self, pos: BlockPos, state: BlockStateId) -> bool {
         let b = self.b;
-        let Some(interactions) = b.fluid_interactions(b.fluid(state).kind()) else {
-            return true;
-        };
-        let neighbours = POSSIBLE_FLOW_DIRECTIONS.map(|direction| {
-            let neighbour = rel(pos, direction.opposite());
-            Cell {
-                fluid: self.fluid_at(neighbour).kind(),
-                block: b.block(self.state(neighbour)),
-            }
-        });
-        let below = b.block(self.below_state(pos));
-        let fluid = self.fluid_at(pos);
-        let relative = |neighbour: usize| rel(pos, POSSIBLE_FLOW_DIRECTIONS[neighbour].opposite());
-        let level = &*self.level;
-        let matched = first_match(
-            &interactions,
-            neighbours,
-            below,
-            fluid.is_source(),
-            |handler, neighbour| {
-                level.fluid_interaction_test(handler, pos, relative(neighbour), fluid)
-            },
-        );
-        match matched {
-            None => true,
-            Some(Matched::Becomes(result)) => {
-                if let Some(state) = self.level.fluid_place_block(pos, pos, result) {
-                    self.set_block_and_update(pos, state);
+        let kind = b.fluid(state).kind();
+        if let Some(interactions) = b.fluid_interactions(kind) {
+            let neighbours = POSSIBLE_FLOW_DIRECTIONS.map(|direction| {
+                let neighbour = rel(pos, direction.opposite());
+                Cell {
+                    fluid: self.fluid_at(neighbour).kind(),
+                    block: b.block(self.state(neighbour)),
                 }
-                self.level_event(1501, pos, 0);
-                false
-            }
-            Some(Matched::Handler { handler, neighbour }) => {
-                self.level.fluid_interaction_interact(
-                    self.ticks,
-                    handler,
-                    pos,
-                    relative(neighbour),
-                    fluid,
-                );
-                false
+            });
+            let below = b.block(self.below_state(pos));
+            let fluid = self.fluid_at(pos);
+            let relative =
+                |neighbour: usize| rel(pos, POSSIBLE_FLOW_DIRECTIONS[neighbour].opposite());
+            let level = &*self.level;
+            let matched = first_match(
+                &interactions,
+                neighbours,
+                below,
+                fluid.is_source(),
+                |handler, neighbour| {
+                    level.fluid_interaction_test(handler, pos, relative(neighbour), fluid)
+                },
+            );
+            match matched {
+                None => {}
+                Some(Matched::Becomes(result)) => {
+                    if let Some(state) = self.level.fluid_place_block(pos, pos, result) {
+                        self.set_block_and_update(pos, state);
+                    }
+                    self.level_event(1501, pos, 0);
+                    return false;
+                }
+                Some(Matched::Handler { handler, neighbour }) => {
+                    self.level.fluid_interaction_interact(
+                        self.ticks,
+                        handler,
+                        pos,
+                        relative(neighbour),
+                        fluid,
+                    );
+                    return false;
+                }
             }
         }
+        // Vanilla 26.4 `LiquidBlock.shouldSpreadLiquid`: water touching blue ice
+        // horizontally turns into brittle ice (age=0) without fizzing or scheduling a tick.
+        if matches!(kind, FluidKind::Water | FluidKind::FlowingWater) {
+            for dir in HORIZONTAL {
+                if b.block(self.state(rel(pos, dir))) == b.named.blue_ice {
+                    if let Some(brittle) =
+                        self.level
+                            .fluid_place_block(pos, pos, b.default_of(b.named.brittle_ice))
+                    {
+                        self.set_block_and_update(pos, brittle);
+                    }
+                    return false;
+                }
+            }
+        }
+        true
     }
     /// `LiquidBlock.onPlace` / `neighborChanged`.
     pub(crate) fn liquid_block_changed(&mut self, pos: BlockPos, state: BlockStateId) {
@@ -1061,11 +1077,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             let kind = self.b.fluid(state).kind();
             let delay = self.fluid_tick_delay(kind, pos);
             self.schedule_fluid_tick(pos, kind, delay);
-        }
-        if self.should_bubble_column_occupy(state) {
-            let below_state = self.below_state(pos);
-            let block = self.b.block(state);
-            self.try_schedule_bubble_column(pos, below_state, block);
+            if self.should_bubble_column_occupy(state) {
+                let below_state = self.below_state(pos);
+                let block = self.b.block(state);
+                self.try_schedule_bubble_column(pos, below_state, block);
+            }
         }
     }
 

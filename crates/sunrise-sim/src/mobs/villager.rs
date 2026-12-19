@@ -986,6 +986,7 @@ fn golem_floor_ok(name: &str) -> bool {
             | "minecraft:beacon"
             | "minecraft:sea_lantern"
             | "minecraft:frosted_ice"
+            | "minecraft:brittle_ice"
             | "minecraft:tinted_glass"
             | "minecraft:glass"
     ) && !name.ends_with("_stained_glass_pane")
@@ -2047,5 +2048,12 @@ mod tests {
         assert_eq!(hungry.villager.as_ref().map(|v| v.food_points), Some(0));
         assert!(!hungry.in_love && hungry.villager.unwrap().wants_more_food());
         assert!(can_breed(&m, &vanilla) && !can_breed(&m, &starved));
+    }
+
+    #[test]
+    fn golem_floor_rejects_brittle_ice() {
+        assert!(!golem_floor_ok("minecraft:brittle_ice"));
+        assert!(!golem_floor_ok("minecraft:ice"));
+        assert!(golem_floor_ok("minecraft:packed_ice"));
     }
 }

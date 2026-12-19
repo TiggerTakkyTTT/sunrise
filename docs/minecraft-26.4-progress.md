@@ -5,8 +5,10 @@
 Minecraft 26.4 is being delivered through one consolidated change tracked by [#8276](https://github.com/sunrise-org/sunrise/issues/8276), which lists 182 issues.
 
 - [#8100 Ice Balls](https://github.com/sunrise-org/sunrise/issues/8100): implemented. All currently testable acceptance requirements have targeted automated coverage.
-- [#8099 Frostbite](https://github.com/sunrise-org/sunrise/issues/8099): partially implemented. Its natural Ice Caves spawn witness is covered; Frostbite's Brittle Ice interaction depends on [#8102](https://github.com/sunrise-org/sunrise/issues/8102) and remains incomplete.
-- The other 180 issues in #8276 remain pending.
+- [#8099 Frostbite](https://github.com/sunrise-org/sunrise/issues/8099): implemented, including natural Ice Caves spawning and `#minecraft:does_not_break_brittle_ice` exemption.
+- [#8096 Ice Caves](https://github.com/sunrise-org/sunrise/issues/8096): checkpointed with natural biome selection, features, Frostbite spawn, and sampled water parity; broader terrain-density discrepancies remain documented.
+- [#8102 Brittle Ice](https://github.com/sunrise-org/sunrise/issues/8102): implemented. Cracking, 24-tick cooldown, 6-direction propagation, water + horizontal Blue Ice formation, entity exemptions, Shulker/Armor Stand/mob griefing, lily pad survival, golem floor exclusion, and Silk Touch loot have unit and vanilla 26.4 differential coverage.
+- The remaining 178 issues in #8276 remain pending.
 
 The Sunrise version and launcher switching are outside this implementation.
 
@@ -38,7 +40,10 @@ Terrain settings use vanilla's 26.4 material-rule structure and upscale modes. I
 | #8096 | Aquifer water and Ice Caves terrain against vanilla | Seed-0 Ice Caves cells in three chunks had no water-cell differences; full chunk differential reports 475 non-water block differences | Water verified for samples; terrain parity incomplete |
 | #8096 | Natural Frostbite spawning in Ice Caves | Seed-0 natural spawn witness matched vanilla | Complete for tested spawn witness |
 | #8099 | Natural spawning in Ice Caves | Seed-0 natural Frostbite spawn witness matched vanilla | Complete for tested spawn witness |
-| #8099 | Frostbite interaction with Brittle Ice | Requires #8102 Brittle Ice | Blocked; incomplete |
+| #8099 | Frostbite interaction with Brittle Ice | Exempt via `#minecraft:does_not_break_brittle_ice`; verified in `tools/test_brittle_ice_parity.py` and `sunrise-items` unit test | Complete |
+| #8102 | Brittle Ice cracking, 24-tick cooldown, 6-direction non-recursive propagation, sound & 0→1 particle | `sunrise-world` daily unit test and `tools/test_brittle_ice_parity.py` matched vanilla 26.4 for live zombie, down-attached shulker, and armor stand | Complete |
+| #8102 | Water + horizontal Blue Ice formation vs vertical non-formation, no fizz | `sunrise-world` daily unit test and `tools/test_brittle_ice_parity.py` matched vanilla 26.4 | Complete |
+| #8102 | Exempt Frostbite/Stray, `mob_griefing`, lily pad survival, `LEGACY_IRON_GOLEM` exclusion, Silk Touch loot & air-melt override | `tools/test_brittle_ice_parity.py`, `sunrise-items`, `sunrise-sim`, and `sunrise-world` tests passed; spawn-protection check wired on server player path | Complete (spawn-protection live non-op check pending manual test) |
 
 ## Verification record
 
@@ -51,6 +56,7 @@ Manual gameplay retesting passed for Ice Balls, Frostbite, and freezing. Audio p
 ## Known limitations and unverified checks
 
 - Twelve unrelated placed-feature decoders still reject 26.4 generation fields and can affect terrain generation.
+- Unrelated to #8102: an uncontained water source on flat ground in Sunrise's 26.4 server formed unexpected secondary water sources while spreading (observed when isolating the Brittle Ice parity scene). Kept separate for later fluid-flow investigation.
 - The seed-0 Ice Caves full-chunk differential still reports 475 block differences across three nearby chunks: shared ore placement, terrain/carver or neighboring-feature behavior, and density-driven surface replacement. No difference has been proven to arise from missing Ice Caves feature data. Full terrain parity is not claimed; the exact 475-cell source breakdown remains unverified.
 - Seed-0 water parity was checked only in the three existing Ice Caves witness chunks. The two manually created worlds' seed/coordinate metadata was not available for differential comparison.
 - Biome transition boundaries, surface-height boundaries, and Ice Caves feature continuity across chunk edges do not yet have dedicated differential fixtures.

@@ -1462,6 +1462,30 @@ impl crate::game::ServerGame<'_> {
                 self.crack_turtle_egg(lp, [p.x, p.y, p.z])?;
             }
         }
+        let brittle_ice = self
+            .common
+            .pack
+            .assets
+            .registry
+            .state(lp.common.lv.world.block(p.x, p.y, p.z))
+            .is_some_and(|s| s.name == "minecraft:brittle_ice");
+        if brittle_ice
+            && self
+                .common
+                .ui
+                .rules
+                .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
+            && !self
+                .common
+                .res
+                .items()
+                .enchantments
+                .entity_tags
+                .get("minecraft:does_not_break_brittle_ice")
+                .is_some_and(|s| s.contains("minecraft:armor_stand"))
+        {
+            self.step_on_brittle_ice(lp, [p.x, p.y, p.z])?;
+        }
         Ok(())
     }
     /// `ArmorStand.brokenByAnything` rolls the stand's entity loot table before

@@ -163,6 +163,7 @@ classes! {
     Frogspawn = "FrogspawnBlock" => "sunrise:class/frogspawn",
     Ice = "IceBlock" => "sunrise:class/ice",
     FrostedIce = "FrostedIceBlock" => "sunrise:class/frosted_ice",
+    BrittleIce = "BrittleIceBlock" => "sunrise:class/brittle_ice",
     AbstractFurnace = "AbstractFurnaceBlock" => "sunrise:class/abstract_furnace",
     GlazedTerracotta = "GlazedTerracottaBlock" => "sunrise:class/glazed_terracotta",
     Multiface = "MultifaceBlock" => "sunrise:class/multiface",

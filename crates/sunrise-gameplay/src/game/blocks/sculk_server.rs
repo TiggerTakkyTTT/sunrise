@@ -1087,6 +1087,27 @@ impl crate::game::ServerGame<'_> {
             let crouch = self.server_acting_sneak(lp);
             if on_ground && !self.common.spectator(&lp.common) {
                 self.step_on_redstone_ore(lp, at, crouch);
+                let on_pos = [
+                    at[0].floor() as i32,
+                    (at[1] - 0.2).floor() as i32,
+                    at[2].floor() as i32,
+                ];
+                let protected = lp.pl.action.spawn_protection.is_some_and(|radius| {
+                    self.common
+                        .spawn_protects(radius, lp.common.lv.dim().id(), on_pos)
+                });
+                if !protected
+                    && !self
+                        .common
+                        .res
+                        .items()
+                        .enchantments
+                        .entity_tags
+                        .get("minecraft:does_not_break_brittle_ice")
+                        .is_some_and(|s| s.contains("minecraft:player"))
+                {
+                    let _ = self.step_on_brittle_ice(lp, on_pos);
+                }
             }
             let vehicle = self.server_acting_vehicle_id(lp);
             self.mount_events(lp, Who::Player, vehicle, true);

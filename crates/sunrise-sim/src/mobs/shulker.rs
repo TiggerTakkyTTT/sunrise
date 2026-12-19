@@ -575,6 +575,22 @@ pub fn shell_tick(
     if new != old {
         on_peek_change(m, base, old, new, events);
     }
+    // Shulker.tick (26.4): a shulker attached to DOWN cracks brittle ice below it.
+    if w.loop_context.side() == sunrise_world::native_load_context::LoopSide::Server
+        && m.extra.variant3 == DOWN
+        && synced.alive()
+    {
+        let below = [p[0], p[1] - 1, p[2]];
+        if w.block_name(below[0], below[1], below[2]) == "minecraft:brittle_ice"
+            && !w.entity_tag_bit(
+                &m.kind,
+                crate::items::EntityTypeTags::DOES_NOT_BREAK_BRITTLE_ICE,
+            )
+            && w.can_grief(base.id.get())
+        {
+            events.push(MobEvent::StepOnBrittleIce { pos: below });
+        }
+    }
 }
 /// `Shulker.getPhysicalPeek`: the lid's lift for a peek amount.
 fn physical_peek(amount: f32) -> f32 {

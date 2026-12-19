@@ -389,7 +389,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     }
                 }
                 Class::Ice => {
-                    if self.level.block_light(pos) > 11 - i32::from(b.facts(state).dampening) {
+                    if !b.data(state).is(Class::BrittleIce)
+                        && self.level.block_light(pos) > 11 - i32::from(b.facts(state).dampening)
+                    {
                         self.ice_melt(pos, state);
                     }
                 }

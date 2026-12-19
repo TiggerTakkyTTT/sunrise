@@ -99,7 +99,7 @@ harnesses = [
   "dripleaf_projectiles", "geyser_*", "sulfur_bucket", "nether_portal", "portal_*", "gateway_*", "level_place",
   "level_shape", "flat_place", "geometry", "chest_*", "anvil_turtle_egg", "hive_default_patch", "lodestone_default",
   "structure_blocks", "sign_literal", "skull_profile", "cuboid_model", "tick_order", "tick", "tick_step_network",
-  "frozen_first_tick_water",
+  "frozen_first_tick_water", "brittle_ice",
 ]
 lan = [
   "machines", "piston-*", "plates", "plate-projectiles", "doors", "sculk_*", "cauldron", "farmland", "growth",

@@ -1874,6 +1874,16 @@ impl Behaviours {
         self.sim(level, ticks)
             .ice_destroyed_by_player(pos, destroyed, prevents_melting);
     }
+    /// `BrittleIceBlock.stepOn` after the caller verified `shouldEntityIncreaseCracking`.
+    pub fn brittle_ice_step_on<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) {
+        self.sim(level, ticks).brittle_ice_step_on(pos, state);
+    }
     /// `TurtleEggBlock.playerDestroy` after the drops: a mined stack of eggs
     /// loses one egg and the rest stay. `destroyed` is the state that was broken.
     pub fn turtle_egg_destroyed_by_player<L: LevelAccess + ?Sized>(

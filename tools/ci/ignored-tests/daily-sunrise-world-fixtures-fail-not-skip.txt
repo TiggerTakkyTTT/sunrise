@@ -70,6 +70,7 @@ sunrise-world level::tests::an_empty_hand_snuffs_a_lit_candle lib daily resource
 sunrise-world level::tests::barrel::a_barrel_recount_with_openers_left_on_both_sides_changes_nothing lib daily resources
 sunrise-world level::tests::big_dripleaf_tilts_under_an_entity_standing_on_it lib daily resources
 sunrise-world level::tests::block_update_notifications_follow_client_and_invisible_flags lib daily resources
+sunrise-world level::tests::brittle_ice_cracking_propagation_mining_and_water_formation lib daily resources
 sunrise-world level::tests::bucket_source_removal_drains_spread_water lib daily resources
 sunrise-world level::tests::cake_tests::a_candle_on_an_uneaten_cake_makes_a_candle_cake lib daily resources
 sunrise-world level::tests::cake_tests::cake_eligibility_is_asked_only_for_a_bite_and_controls_the_written_state lib daily resources

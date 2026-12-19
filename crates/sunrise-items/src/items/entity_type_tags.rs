@@ -127,6 +127,7 @@ impl EntityTypeTags {
     pub const RAIDERS: u32 = 1 << 19;
     pub const NOT_AFFECTED_BY_GEYSERS: u32 = 1 << 20;
     pub const REDIRECTABLE_PROJECTILE: u32 = 1 << 21;
+    pub const DOES_NOT_BREAK_BRITTLE_ICE: u32 = 1 << 22;
 
     /// The component registry's entity type index, including content-mod types.
     pub fn registry_ids(
@@ -159,12 +160,17 @@ impl EntityTypeTags {
             .map(|(tag, values)| (tag.clone(), values.iter().cloned().collect()))
             .collect();
         let flags = FLAGS.map(|(tag, bit)| (members.get(tag.id()), bit));
+        let does_not_break_brittle_ice = members.get("minecraft:does_not_break_brittle_ice");
         let bits = ids
             .iter()
             .map(|id| {
-                flags.iter().fold(0, |bits, &(tag, bit)| {
+                let mut bits = flags.iter().fold(0, |bits, &(tag, bit)| {
                     bits | (u32::from(tag.is_some_and(|tag| tag.contains(id))) * bit)
-                })
+                });
+                if does_not_break_brittle_ice.is_some_and(|tag| tag.contains(id)) {
+                    bits |= Self::DOES_NOT_BREAK_BRITTLE_ICE;
+                }
+                bits
             })
             .collect();
         Self {
@@ -258,5 +264,39 @@ mod tests {
             FLAGS.iter().fold(0, |all, (_, bit)| all | bit).count_ones(),
             22
         );
+    }
+
+    #[test]
+    fn does_not_break_brittle_ice_bit_tracks_tag_members() {
+        let ids: Arc<[String]> = [
+            "minecraft:frostbite".to_owned(),
+            "minecraft:stray".to_owned(),
+            "minecraft:zombie".to_owned(),
+        ]
+        .into();
+        let tags = EntityTypeTags::from_ordered(
+            [(
+                "minecraft:does_not_break_brittle_ice".to_owned(),
+                vec![
+                    "minecraft:frostbite".to_owned(),
+                    "minecraft:stray".to_owned(),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+            ids,
+        );
+        assert!(tags.has_flag(
+            "minecraft:frostbite",
+            EntityTypeTags::DOES_NOT_BREAK_BRITTLE_ICE
+        ));
+        assert!(tags.has_flag(
+            "minecraft:stray",
+            EntityTypeTags::DOES_NOT_BREAK_BRITTLE_ICE
+        ));
+        assert!(!tags.has_flag(
+            "minecraft:zombie",
+            EntityTypeTags::DOES_NOT_BREAK_BRITTLE_ICE
+        ));
     }
 }

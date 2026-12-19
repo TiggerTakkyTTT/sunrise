@@ -581,6 +581,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     ) {
         let b = self.b;
         if !b.data(destroyed).is(Class::Ice)
+            || b.data(destroyed).is(Class::BrittleIce)
             || prevents_melting
             || self.level.dimension_type().water_evaporates
         {
@@ -744,6 +745,70 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `FrostedIceBlock.melt` → `IceBlock.melt`.
     pub(crate) fn frosted_ice_melt(&mut self, pos: BlockPos, state: BlockStateId) {
         self.ice_melt(pos, state);
+    }
+    /// `BrittleIceBlock.stepOn` after the caller verified `shouldEntityIncreaseCracking`:
+    /// respects the 24-tick per-block cooldown (`hasScheduledTick`), cracks or breaks
+    /// `pos`, propagates one step to the 6 adjacent brittle-ice blocks when `pos` breaks,
+    /// and schedules the 24-tick cooldown tick.
+    pub(crate) fn brittle_ice_step_on(&mut self, pos: BlockPos, state: BlockStateId) {
+        const BRITTLE_ICE_TICK_DELAY: i32 = 24;
+        let b = self.b;
+        if !b.data(state).is(Class::BrittleIce) {
+            return;
+        }
+        let block = b.block(state);
+        if self.ticks.has_block_tick(pos, block) {
+            return;
+        }
+        if self.brittle_ice_slightly_melt(pos, state) {
+            self.brittle_ice_propagate_melting(pos);
+        }
+        self.schedule_tick(pos, block, BRITTLE_ICE_TICK_DELAY);
+    }
+    /// `CrackingIceBlock.slightlyMelt` for `BrittleIceBlock`: advances `age` 0..3 with
+    /// flag 2, crack sound, level event 2014 on 0 → 1 only, and `block_change`; at
+    /// `age == 3` destroys the block without drops (`melt`).
+    fn brittle_ice_slightly_melt(&mut self, pos: BlockPos, state: BlockStateId) -> bool {
+        const BRITTLE_ICE_MAX_AGE: i32 = 3;
+        let b = self.b;
+        let age = b.table.int(state, b.props.age);
+        if age < BRITTLE_ICE_MAX_AGE {
+            let next = b.table.set_int(state, b.props.age, age + 1);
+            self.set_block(pos, next, 2);
+            let crack: std::sync::Arc<str> =
+                std::sync::Arc::from("minecraft:block.brittle_ice.crack");
+            self.sound(pos, &crack, 1.0, 1.0);
+            if age == 0 {
+                self.level_event(2014, pos, state.0 as i32);
+            }
+            self.game_event_state(pos, "minecraft:block_change", state);
+            false
+        } else {
+            self.destroy_block(pos, false, 512);
+            true
+        }
+    }
+    /// `CrackingIceBlock.propagateMelting`: non-recursively cracks all 6 adjacent
+    /// brittle-ice blocks (ignoring any existing cooldown) and schedules a 24-tick
+    /// cooldown on neighbors that survived.
+    fn brittle_ice_propagate_melting(&mut self, pos: BlockPos) {
+        const BRITTLE_ICE_TICK_DELAY: i32 = 24;
+        let b = self.b;
+        for dir in [
+            Direction::Down,
+            Direction::Up,
+            Direction::North,
+            Direction::South,
+            Direction::West,
+            Direction::East,
+        ] {
+            let npos = rel(pos, dir);
+            let nstate = self.state(npos);
+            if b.data(nstate).is(Class::BrittleIce) && !self.brittle_ice_slightly_melt(npos, nstate)
+            {
+                self.schedule_tick(npos, b.block(nstate), BRITTLE_ICE_TICK_DELAY);
+            }
+        }
     }
     /// `IceBlock.melt`.
     pub(crate) fn ice_melt(&mut self, pos: BlockPos, state: BlockStateId) {

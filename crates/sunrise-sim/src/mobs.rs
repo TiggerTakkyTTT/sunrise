@@ -1839,6 +1839,12 @@ pub enum MobEvent {
     CrackTurtleEgg {
         pos: [i32; 3],
     },
+    /// `BrittleIceBlock.stepOn` after an eligible mob (not in
+    /// `#minecraft:does_not_break_brittle_ice` and `mobGriefing` enabled)
+    /// stands on brittle ice, or a down-attached shulker ticks on it.
+    StepOnBrittleIce {
+        pos: [i32; 3],
+    },
     /// `LivingEntity.startSleeping` / `stopSleeping`: the bed head at `pos`
     /// gets `occupied` (`setBlockAndUpdate`; the foot follows it).
     BedOccupied {

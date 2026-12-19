@@ -3246,6 +3246,7 @@ impl crate::game::ServerGame<'_> {
                     }
                 }
                 MobEvent::CrackTurtleEgg { pos } => self.crack_turtle_egg(lp, pos)?,
+                MobEvent::StepOnBrittleIce { pos } => self.step_on_brittle_ice(lp, pos)?,
                 MobEvent::BedOccupied { pos, occupied } => self.set_bed_occupied(lp, pos, occupied),
                 MobEvent::SetDoorOpen { pos, open } => {
                     let pos = BlockPos::new(pos[0], pos[1], pos[2]);
@@ -8844,6 +8845,29 @@ impl crate::game::ServerGame<'_> {
                 if eggs <= 1 {
                     b.destroy_block(level, ticks, at, false);
                 }
+            });
+            self.server_process_level_events(lp)?;
+        }
+        Ok(())
+    }
+    /// `BrittleIceBlock.stepOn` after the caller checked `shouldEntityIncreaseCracking`.
+    pub(in crate::game) fn step_on_brittle_ice(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: [i32; 3],
+    ) -> Result<()> {
+        let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
+        if self
+            .common
+            .pack
+            .assets
+            .registry
+            .state(state)
+            .is_some_and(|s| s.name == "minecraft:brittle_ice")
+        {
+            let at = BlockPos::new(pos[0], pos[1], pos[2]);
+            self.with_level(lp, |b, level, ticks| {
+                b.brittle_ice_step_on(level, ticks, at, state);
             });
             self.server_process_level_events(lp)?;
         }

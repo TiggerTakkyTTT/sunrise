@@ -130,6 +130,18 @@ pub(super) fn start_block_walk(
         {
             events.push(MobEvent::CrackTurtleEgg { pos: [x, y, z] });
         }
+        // BrittleIceBlock.stepOn: sneaking does not exempt; only entities in
+        // `#minecraft:does_not_break_brittle_ice` (frostbite, stray) or
+        // `mobGriefing == false` are exempt.
+        if w.block_name(x, y, z) == "minecraft:brittle_ice"
+            && !w.entity_tag_bit(
+                &m.kind,
+                crate::items::EntityTypeTags::DOES_NOT_BREAK_BRITTLE_ICE,
+            )
+            && w.can_grief(base.id.get())
+        {
+            events.push(MobEvent::StepOnBrittleIce { pos: [x, y, z] });
+        }
         if crate::block_contact::step_listens(state) {
             use crate::block_contact::{Contact, StepContact, StepLevel};
             let step = StepContact {
