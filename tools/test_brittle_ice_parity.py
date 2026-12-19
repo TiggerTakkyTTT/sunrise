@@ -174,10 +174,8 @@ def run_side(command, out, label):
         # Horizontal flowing water: water[level=1] next to blue_ice -> brittle_ice[age=0]
         record('setblock 5 200 10 blue_ice', 's7_setup')
         record('setblock 6 200 10 water[level=1]', 's7_setup')
-        # Vertical (above/below blue_ice): must remain water! (walled to isolate from other scenes)
+        # Vertical (above/below blue_ice): must remain water and spread normally (no secondary sources)
         record('setblock 8 199 10 blue_ice', 's7_setup')
-        for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            record(f'setblock {8 + dx} 200 {10 + dz} stone', 's7_setup')
         record('setblock 8 200 10 water[level=0]', 's7_setup')
         record('setblock 8 201 10 blue_ice', 's7_setup')
 
@@ -208,6 +206,12 @@ def run_side(command, out, label):
             check_age(14, 200, 2, ('brittle_ice[age=0]', 'brittle_ice[age=1]', 'brittle_ice[age=2]', 'brittle_ice[age=3]', 'air'), f'{t}_shulker')
             check_age(17, 200, 2, ('brittle_ice[age=0]', 'brittle_ice[age=1]', 'brittle_ice[age=2]', 'brittle_ice[age=3]', 'air'), f'{t}_armor_stand')
             record('execute if block 20 201 2 lily_pad', f'{t}_lily_pad')
+        # Verify uncontained water from (8, 200, 10) spread normally without secondary sources
+        # and turned flowing water adjacent to (5, 200, 10) blue_ice into brittle_ice.
+        record('execute if block 7 200 9 water[level=2]', 't98_water_diag_flowing')
+        record('execute if block 8 200 3 water[level=7]', 't98_water_edge_7')
+        record('execute if block 8 200 2 air', 't98_water_past_7_air')
+        record('execute if block 5 200 9 brittle_ice[age=0]', 't98_water_spread_to_blue_ice')
 
         # Scene 8: mob_griefing false prevents live zombie, shulker, and armor stand cracking
         record('gamerule minecraft:mob_griefing false', 's8_setup')

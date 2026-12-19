@@ -272,10 +272,16 @@ impl Behaviours {
     /// The fluids of the `minecraft:water` and `minecraft:lava` fluid tags the prepared data
     /// gives.
     pub fn tag_fluids(&self, mask: u8) -> Vec<FluidKind> {
-        FluidKind::ALL
-            .into_iter()
-            .filter(|kind| kind.mask() & mask != 0)
-            .collect()
+        [
+            FluidKind::Empty,
+            FluidKind::FlowingWater,
+            FluidKind::Water,
+            FluidKind::FlowingLava,
+            FluidKind::Lava,
+        ]
+        .into_iter()
+        .filter(|kind| kind.mask() & mask != 0)
+        .collect()
     }
     /// The table of the prepared data alone, which a world without data packs or mods keeps.
     pub(super) fn install_vanilla_fluid_interactions(&self) {

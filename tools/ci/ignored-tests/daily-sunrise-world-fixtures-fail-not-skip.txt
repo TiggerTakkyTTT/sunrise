@@ -90,6 +90,7 @@ sunrise-world level::tests::dripstone_fills_cauldrons lib daily resources
 sunrise-world level::tests::dust_on_a_downward_piston_survives_extend_and_retract lib daily resources
 sunrise-world level::tests::fences_connect_and_disconnect lib daily resources
 sunrise-world level::tests::flowers_and_saplings_can_be_placed_in_flower_pots lib daily resources
+sunrise-world level::tests::fluid_tick::flowing_water_and_lava_are_not_sources_and_drain_when_removed lib daily resources
 sunrise-world level::tests::fluid_tick::refused_fluid_tick_leaves_the_water_alone lib daily resources
 sunrise-world level::tests::fluid_tick::refused_non_source_tick_keeps_exact_state_and_schedules_nothing lib daily resources
 sunrise-world level::tests::fluid_tick::water_spreads_on_a_floor lib daily resources

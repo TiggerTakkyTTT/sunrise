@@ -56,7 +56,6 @@ Manual gameplay retesting passed for Ice Balls, Frostbite, and freezing. Audio p
 ## Known limitations and unverified checks
 
 - Twelve unrelated placed-feature decoders still reject 26.4 generation fields and can affect terrain generation.
-- Unrelated to #8102: an uncontained water source on flat ground in Sunrise's 26.4 server formed unexpected secondary water sources while spreading (observed when isolating the Brittle Ice parity scene). Kept separate for later fluid-flow investigation.
 - The seed-0 Ice Caves full-chunk differential still reports 475 block differences across three nearby chunks: shared ore placement, terrain/carver or neighboring-feature behavior, and density-driven surface replacement. No difference has been proven to arise from missing Ice Caves feature data. Full terrain parity is not claimed; the exact 475-cell source breakdown remains unverified.
 - Seed-0 water parity was checked only in the three existing Ice Caves witness chunks. The two manually created worlds' seed/coordinate metadata was not available for differential comparison.
 - Biome transition boundaries, surface-height boundaries, and Ice Caves feature continuity across chunk edges do not yet have dedicated differential fixtures.

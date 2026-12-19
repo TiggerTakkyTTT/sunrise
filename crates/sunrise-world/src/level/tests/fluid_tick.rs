@@ -144,3 +144,47 @@ fn published_half_faces_close_the_wall_only_together() {
     }
     assert_ne!(w.get(wall), air, "water passes through the gap");
 }
+
+#[test]
+#[ignore = "daily"]
+fn flowing_water_and_lava_are_not_sources_and_drain_when_removed() {
+    let mut w = world!();
+    for block in ["water", "lava"] {
+        let src = w.id(block, &[("level", "0")]);
+        assert!(
+            w.b().fluid(src).is_source(),
+            "{block}[level=0] must be a source"
+        );
+        for level in 1..=15 {
+            let lv = level.to_string();
+            let flowing = w.id(block, &[("level", lv.as_str())]);
+            assert!(
+                !w.b().fluid(flowing).is_source(),
+                "{block}[level={level}] must be flowing, not a source"
+            );
+        }
+    }
+    w.floor(0, 10, "stone");
+    let origin = BlockPos::new(0, 1, 0);
+    w.set(origin, w.id("water", &[]));
+    for _ in 0..60 {
+        w.tick();
+    }
+    // Diagonal (1, 1, 1) must be flowing level 2, never a secondary source block.
+    assert_eq!(w.prop(BlockPos::new(1, 1, 1), "level"), "2");
+    assert!(!w.b().fluid(w.get(BlockPos::new(1, 1, 1))).is_source());
+    // Removing the single source drains every flowing block back to air.
+    w.set(origin, w.b().air());
+    for _ in 0..100 {
+        w.tick();
+    }
+    for dx in -8..=8 {
+        for dz in -8..=8 {
+            assert_eq!(
+                w.get(BlockPos::new(dx, 1, dz)),
+                w.b().air(),
+                "stale water remained at ({dx}, 1, {dz})"
+            );
+        }
+    }
+}
