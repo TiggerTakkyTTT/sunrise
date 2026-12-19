@@ -3848,6 +3848,7 @@ impl crate::game::ServerGame<'_> {
     ) -> bool {
         let rocket = std::mem::take(&mut lp.pl.combat.0.rocket_hit);
         let pierce = std::mem::take(&mut lp.pl.combat.0.piercing_hit);
+        let knockback_dir = lp.pl.combat.0.projectile_knockback_dir.take();
         let melee = lp.pl.combat.0.melee_mob.take();
         let projectile = rocket
             || world_stations!(self)
@@ -3933,7 +3934,7 @@ impl crate::game::ServerGame<'_> {
         let damage_outcome = if let Some(id) = self.common.health_resources.damage.id(damage_type) {
             let weapon =
                 self.player_armor_weapon(&attack, attack.player_source(damage_type, causing));
-            self.hurt_player_equipment(
+            let res = self.hurt_player_equipment(
                 lp,
                 id,
                 amount,
@@ -3943,8 +3944,11 @@ impl crate::game::ServerGame<'_> {
                 by_creative_player,
                 &attack,
                 weapon,
-            )
+            );
+            lp.pl.combat.0.knocks_back_on_zero_damage = false;
+            res
         } else {
+            lp.pl.combat.0.knocks_back_on_zero_damage = false;
             Ok(Default::default())
         };
         if let Ok(o) = damage_outcome
@@ -3955,9 +3959,13 @@ impl crate::game::ServerGame<'_> {
             }
             && o.knockback
         {
-            let (xd, zd) = from.map_or((0.0, 0.0), |from| {
-                (from[0] - player.position.x, from[2] - player.position.z)
-            });
+            let (xd, zd) = if let Some([kx, kz]) = knockback_dir {
+                (kx, kz)
+            } else {
+                from.map_or((0.0, 0.0), |from| {
+                    (from[0] - player.position.x, from[2] - player.position.z)
+                })
+            };
             if o.blocked <= 0.0 {
                 player.health.indicate_damage(xd, zd, player.yaw);
             }
@@ -4021,7 +4029,7 @@ impl crate::game::ServerGame<'_> {
                     source,
                     original: amount,
                     actual: outcome.dealt,
-                    blocked: outcome.blocked > 0.0,
+                    blocked: outcome.blocked > 0.0 || outcome.fully_blocked,
                 },
             );
         }
@@ -6173,6 +6181,16 @@ impl crate::game::ServerGame<'_> {
                     who: Who::Player, ..
                 } = hit
                 {
+                    let weapon_id = p
+                        .custom_thrown_item()
+                        .or(p.item.as_ref())
+                        .map_or("minecraft:snowball", |s| &*s.item);
+                    lp.pl.combat.0.knocks_back_on_zero_damage = self
+                        .items()
+                        .item_tags
+                        .get("minecraft:knocks_back_players_even_with_zero_damage")
+                        .is_some_and(|tags| tags.contains(weapon_id));
+                    lp.pl.combat.0.projectile_knockback_dir = Some([-vel.x, -vel.z]);
                     self.mob_hits_player(
                         lp,
                         0.0,
@@ -9180,6 +9198,7 @@ impl crate::game::ServerGame<'_> {
                 }
                 ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge => {
                     if let Some(ceiling) = self.wind_ceiling_contact(lp, pos) {
+                        let result = self.apply_projectile_hit(lp, key, &p, ceiling);
                         crate::game::record_departure!(
                             lp.common.lv.dim(),
                             pid,
@@ -9187,7 +9206,7 @@ impl crate::game::ServerGame<'_> {
                             Some("discarded")
                         );
                         self.remove_projectile_row(lp, key);
-                        return self.apply_projectile_hit(lp, key, &p, ceiling);
+                        return result;
                     }
                 }
                 _ => {}
@@ -9597,7 +9616,8 @@ impl crate::game::ServerGame<'_> {
             return self.projectile_hits_player(lp, key, p, hit, victim);
         }
         // A guest's projectile lands as theirs: a pearl takes them, what it
-        // hurts answers to them. One hitting the host stays the host's hit.
+        // hurts answers to them. One hitting the host stays the host's hit,
+        // applying ServerPlayer.canHarmPlayer PvP gating and guest shooter attribution.
         match p.guest {
             Some(conn)
                 if !matches!(
@@ -9609,6 +9629,18 @@ impl crate::game::ServerGame<'_> {
                 ) =>
             {
                 self.guest_projectile_hit(lp, conn, key, p, hit)?;
+            }
+            Some(conn)
+                if p.owner == Some(Who::Player) && crate::game::lan_pvp::meets_players(&p.kind) =>
+            {
+                let refused = !self.guest_may_harm_host(lp, conn);
+                let prev_refuse = std::mem::replace(&mut lp.pl.combat.0.refuse_player_hit, refused);
+                let prev_attacker = lp.pl.combat.0.projectile_attacker.take();
+                lp.pl.combat.0.projectile_attacker = self.player_attacker(Some(conn));
+                let result = self.projectile_hit(lp, key, p, hit);
+                lp.pl.combat.0.refuse_player_hit = prev_refuse;
+                lp.pl.combat.0.projectile_attacker = prev_attacker;
+                result?;
             }
             _ => self.projectile_hit(lp, key, p, hit)?,
         }

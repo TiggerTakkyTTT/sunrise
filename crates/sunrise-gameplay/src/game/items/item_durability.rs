@@ -52,6 +52,7 @@ impl crate::game::ServerGame<'_> {
                     helmet,
                     !lp.pl.combat.0.refuse_player_hit,
                     armor_weapon,
+                    lp.pl.combat.0.knocks_back_on_zero_damage,
                 )?
         };
         if let Some(damage) = hit.helmet_damage() {

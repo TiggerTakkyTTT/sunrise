@@ -432,6 +432,23 @@ impl HurtWorld for Environment<'_> {
     #[inline]
     fn apply_blocking(&mut self, _: &mut State, damage: f32) -> io::Result<f32> {
         if damage <= 0.0 {
+            if !self.knocks_back_on_zero_damage {
+                return Ok(0.0);
+            }
+            let blocked = match &self.blocking {
+                Some(b) if !b.bypassed && !b.pierce => {
+                    b.rules.resolve(&mut MatchedSets, 1.0, b.angle)? > 0.0
+                }
+                _ => false,
+            };
+            if blocked {
+                // Vanilla 26.4 RC1 (`LivingEntity.applyItemBlocking`): zero-damage
+                // knockback weapons resolve blocking against 1.0F and return
+                // `Optional.of(0.0F)` before `hurtBlockingItem` (no durability loss).
+                self.blocked = 0.0;
+                self.blocked_zero_damage = true;
+                self.fully_blocked = true;
+            }
             return Ok(0.0);
         }
         // Nothing is stopped without a raised item, or when its `bypassed_by` or a
@@ -492,6 +509,10 @@ impl HurtWorld for Environment<'_> {
         };
         self.fully_blocked = self.blocked >= damage;
         Ok(self.blocked)
+    }
+    #[inline]
+    fn blocked_zero_damage(&self) -> bool {
+        self.blocked_zero_damage
     }
     #[inline]
     fn freeze_hurts_extra(&mut self, _: &mut State) -> io::Result<bool> {
@@ -678,6 +699,10 @@ impl PlayerHurtWorld for Environment<'_> {
     #[inline]
     fn difficulty(&mut self, _: &mut State) -> io::Result<Difficulty> {
         Ok(self.rules.difficulty)
+    }
+    #[inline]
+    fn knocks_back_on_zero_damage(&self) -> bool {
+        self.knocks_back_on_zero_damage
     }
 }
 impl ServerPlayerHurtWorld for Environment<'_> {

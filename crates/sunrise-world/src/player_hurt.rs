@@ -15,6 +15,10 @@ pub trait PlayerHurtWorld: HurtWorld {
         s: &mut HurtState<Self::Source>,
     ) -> Result<bool, Self::Error>;
     fn difficulty(&mut self, s: &mut HurtState<Self::Source>) -> Result<Difficulty, Self::Error>;
+    /// Whether `source.getWeaponItem()` is in `#minecraft:knocks_back_players_even_with_zero_damage`.
+    fn knocks_back_on_zero_damage(&self) -> bool {
+        false
+    }
 }
 fn min(a: f32, b: f32) -> f32 {
     if a.is_nan() || b.is_nan() {
@@ -61,7 +65,7 @@ pub fn player_hurt_until_helmet<W: PlayerHurtWorld>(
             damage = damage * 3.0 / 2.0;
         }
     }
-    if damage == 0.0 {
+    if damage == 0.0 && !w.knocks_back_on_zero_damage() {
         return Ok(None);
     }
     living_hurt::hurt_until_helmet(s, w, damage)

@@ -210,6 +210,81 @@ fn a_shield_fully_blocks_a_hit_scaled_down_by_easy() {
     assert!(o.fully_blocked && !o.knockback);
 }
 
+/// #8107: 26.4 RC1 zero-damage knockback weapon tag (`#minecraft:knocks_back_players_even_with_zero_damage`):
+/// untagged 0-damage hits are rejected; tagged 0-damage hits knock back with 0 health lost;
+/// a raised shield facing the hit blocks it with sound and zero durability consumption,
+/// while a hit from behind still knocks back.
+#[test]
+#[ignore = "daily"]
+fn zero_damage_knockback_and_shield_blocking_match_26_4() {
+    use sunrise_world::blocking_rules::{BlockingRules, DamageReduction, ItemDamageFunction};
+    let root = crate::prepared_test_root::prepared_root(&[]);
+    let assets = crate::assets::Assets::load(&root).unwrap();
+    let resources = crate::motion::MotionResources::load(&root, &assets).unwrap();
+    let health = &resources.health;
+    let rules = health::HealthRules::default();
+    let id = health.damage.id("minecraft:thrown").unwrap();
+    let make_shield = |angle| health::Blocking {
+        rules: BlockingRules {
+            delay_seconds: 0.25,
+            disable_scale: 1.0,
+            reductions: vec![DamageReduction {
+                horizontal_angle: 90.0,
+                types: None,
+                base: 0.0,
+                factor: 1.0,
+            }],
+            item_damage: ItemDamageFunction {
+                threshold: 0.0,
+                base: 1.0,
+                factor: 1.0,
+            },
+        },
+        bypassed: false,
+        pierce: false,
+        angle,
+    };
+    let run = |blocking, tagged| {
+        let mut test_level =
+            crate::health::TestLevel::new(0).with_items(crate::items::Items::empty());
+        let level = &mut test_level.level();
+        let mut player =
+            crate::motion::PlayerMotion::new(&resources, sunrise_core::geometry::Vec3::ZERO);
+        let hit = player
+            .start_hurt(
+                level, health, rules, id, 0.0, blocking, false, 0, false, false, true, None, tagged,
+            )
+            .unwrap();
+        let out = player.finish_hurt(level, health, rules, hit).unwrap();
+        (out, player.health.health())
+    };
+
+    // 1. Untagged 0-damage hit is rejected.
+    let (untagged, hp) = run(None, false);
+    assert!(!untagged.hurt && !untagged.knockback && hp == 20.0);
+
+    // 2. Tagged 0-damage hit without shield knocks back with 0 health loss.
+    let (unblocked, hp) = run(None, true);
+    assert!(unblocked.hurt && unblocked.knockback && unblocked.dealt == 0.0 && hp == 20.0);
+
+    // 3. Tagged 0-damage hit into a raised shield blocks with sound and zero wear.
+    let (blocked, hp) = run(Some(make_shield(0.0)), true);
+    assert!(
+        !blocked.hurt
+            && blocked.fully_blocked
+            && blocked.sound
+            && !blocked.knockback
+            && !blocked.blocking_item_used
+            && blocked.shield_damage == 0
+            && hp == 20.0,
+        "unexpected shield outcome: {blocked:?}"
+    );
+
+    // 4. Tagged 0-damage hit from behind (angle = PI) bypasses shield and knocks back.
+    let (behind, hp) = run(Some(make_shield(std::f64::consts::PI)), true);
+    assert!(behind.hurt && behind.knockback && !behind.fully_blocked && hp == 20.0);
+}
+
 /// #7309: on Hard a mob's 4 is scaled to 6 (`Player.hurtServer`), on
 /// Normal it stays 4, and a non-mob source is never scaled.
 #[test]

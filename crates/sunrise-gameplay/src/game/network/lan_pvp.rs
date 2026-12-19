@@ -261,13 +261,28 @@ impl crate::game::ServerGame<'_> {
         })
     }
 
-    /// The player a player's projectile hit, when it hit one.
+    /// The LAN guest connection owning projectile `p`, from `p.guest` or `p.owner_ref` UUID.
+    pub(in crate::game) fn projectile_guest_owner(&self, p: &Projectile) -> Option<u32> {
+        p.guest.or_else(|| {
+            let uuid = p.owner_ref?.uuid();
+            self.server
+                .lan
+                .as_ref()?
+                .hub
+                .guests
+                .iter()
+                .find(|g| g.uuid == uuid)
+                .map(|g| g.conn)
+        })
+    }
+
+    /// The LAN guest player a projectile hit, when it hit one.
     pub(in crate::game) fn projectile_pvp_victim(
         &self,
         p: &Projectile,
         hit: Hit,
     ) -> Option<Victim> {
-        if p.owner != Some(Who::Player) || !meets_players(&p.kind) {
+        if !meets_players(&p.kind) && !matches!(p.kind, ProjectileKind::IceBall) {
             return None;
         }
         let Hit::Entity { who, .. } = hit else {
@@ -340,6 +355,27 @@ impl crate::game::ServerGame<'_> {
         self.player_may_harm(attacker, victim, attacker_team, victim_team)
     }
 
+    /// [`player_may_harm`](Self::player_may_harm) for a hit on the host player by guest `attacker`.
+    pub fn guest_may_harm_host(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        attacker: u32,
+    ) -> bool {
+        let board = &self.common.score.board;
+        let (attacker_id, attacker_team) = self
+            .server
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.guest(attacker))
+            .map_or((-1, None), |g| (g.entity_id, board.players_team(&g.name)));
+        self.player_may_harm(
+            attacker_id,
+            self.own_entity_id(lp),
+            attacker_team,
+            self.player_team(lp),
+        )
+    }
+
     /// A player's projectile on a player: the hit runs as the victim, whose
     /// hurt refuses it when the `pvp` game rule or their teams forbid it
     /// (`ServerPlayer.canHarmPlayer`; `AbstractArrow.onHitEntity` then turns
@@ -358,15 +394,25 @@ impl crate::game::ServerGame<'_> {
         if self.server.lan.is_none() {
             return self.projectile_hit(lp, key, p, hit);
         }
-        let refused = match victim {
-            Victim::Guest(conn) => !self.guest_may_harm(lp, p.guest, conn),
+        let shooter_conn = self.projectile_guest_owner(p);
+        let player_owner = p.owner == Some(Who::Player) || shooter_conn.is_some();
+        let refused = if player_owner {
+            match victim {
+                Victim::Guest(conn) => !self.guest_may_harm(lp, shooter_conn, conn),
+            }
+        } else {
+            false
         };
         let on_player = Hit::Entity {
             who: Who::Player,
             at,
         };
-        let shooter = self.player_attacker(p.guest);
-        let effect_attacker = self.player_entity_id_by_connection(lp, p.guest);
+        let shooter = player_owner
+            .then(|| self.player_attacker(shooter_conn))
+            .flatten();
+        let effect_attacker = player_owner
+            .then(|| self.player_entity_id_by_connection(lp, shooter_conn))
+            .flatten();
         let Victim::Guest(conn) = victim;
         let mut landed_arrow = None;
         self.guest_hit_by(lp, conn, |g, lp| {

@@ -27,10 +27,29 @@ impl crate::game::ServerGame<'_> {
         p: &Projectile,
     ) {
         sunrise_gameplay_common::game::CommonGame::set_projectile_source(attack, shot, p);
-        let weapon = p
-            .arrow
-            .as_ref()
-            .and_then(|arrow| arrow.fired_from_weapon.as_ref());
+        let ball_weapon;
+        let weapon = match &p.kind {
+            ProjectileKind::Snowball => {
+                ball_weapon = p
+                    .custom_thrown_item()
+                    .or(p.item.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| ItemStack::new("minecraft:snowball", 1));
+                Some(&ball_weapon)
+            }
+            ProjectileKind::IceBall => {
+                ball_weapon = p
+                    .custom_thrown_item()
+                    .or(p.item.as_ref())
+                    .cloned()
+                    .unwrap_or_else(|| ItemStack::new("minecraft:ice_ball", 1));
+                Some(&ball_weapon)
+            }
+            _ => p
+                .arrow
+                .as_ref()
+                .and_then(|arrow| arrow.fired_from_weapon.as_ref()),
+        };
         self.set_projectile_weapon(attack, weapon);
     }
     pub(in crate::game) fn set_projectile_weapon(

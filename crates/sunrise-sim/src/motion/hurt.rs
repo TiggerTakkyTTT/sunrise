@@ -76,6 +76,7 @@ impl PlayerMotion {
             false,
             true,
             None,
+            false,
         )?;
         self.finish_hurt(level, resources, rules, hit)
     }
@@ -99,6 +100,7 @@ impl PlayerMotion {
         helmet: bool,
         can_harm_player: bool,
         armor_weapon: Option<ArmorWeapon>,
+        knocks_back_on_zero_damage: bool,
     ) -> Result<PausedHurt> {
         let mut hit = PausedHurt {
             pending: None,
@@ -123,6 +125,8 @@ impl PlayerMotion {
             creative_source,
             blocking,
             blocked: 0.0,
+            knocks_back_on_zero_damage,
+            blocked_zero_damage: false,
             shield_damage: 0,
             blocking_item_used: false,
             fully_blocked: false,
@@ -313,6 +317,8 @@ impl PlayerMotion {
             helmet: hit.helmet,
             blocking: hit.blocking.take(),
             blocked: hit.blocked,
+            knocks_back_on_zero_damage: hit.knocks_back_on_zero_damage,
+            blocked_zero_damage: hit.blocked_zero_damage,
             shield_damage: hit.shield_damage,
             blocking_item_used: hit.blocking_item_used,
             fully_blocked: hit.fully_blocked,
@@ -335,6 +341,7 @@ impl PlayerMotion {
         hit.invulnerability_checked = environment.invulnerability_checked;
         hit.blocking = environment.blocking;
         hit.blocked = environment.blocked;
+        hit.blocked_zero_damage = environment.blocked_zero_damage;
         hit.shield_damage = environment.shield_damage;
         hit.blocking_item_used = environment.blocking_item_used;
         hit.fully_blocked = environment.fully_blocked;

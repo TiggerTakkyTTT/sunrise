@@ -154,6 +154,7 @@ def run_side(command, out, label):
             ('large_fireball', 'minecraft:fireball', '{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d,ExplosionPower:1b}'),
             ('wither_skull', 'minecraft:wither_skull', '{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d}'),
             ('wind_charge', 'minecraft:wind_charge', '{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d}'),
+            ('breeze_wind_charge', 'minecraft:breeze_wind_charge', '{Motion:[0.0d,0.0d,0.0d],acceleration_power:0.0d}'),
         ]
         for short, entity_id, nbt in kinds:
             for case, y in (
@@ -167,6 +168,22 @@ def run_side(command, out, label):
                 advance(1)
                 record(f'execute if entity @e[type={entity_id}]', f'8243_{short}_{case}')
                 reply(f'kill @e[type={entity_id}]')
+
+        # --- #8243 killFromHeight effect witnesses at y=350.5 (explosion vs wind burst vs clean discard) ---
+        for short, entity_id, nbt in kinds:
+            reply('kill @e[type=minecraft:pig]')
+            reply('kill @e[type=minecraft:area_effect_cloud]')
+            reply(f'kill @e[type={entity_id}]')
+            reply('summon minecraft:pig 9.0 350.5 8.5 {NoGravity:1b,NoAI:1b}')
+            reply(f'summon {entity_id} 8.0 350.5 8.5 {nbt}')
+            advance(1)
+            record('data get entity @e[type=minecraft:pig,limit=1] Health 10', f'8243_fx_{short}_hp')
+            record('data get entity @e[type=minecraft:pig,limit=1] Motion[0] 1000', f'8243_fx_{short}_vx')
+            if short == 'dragon_fireball':
+                record('execute if entity @e[type=minecraft:area_effect_cloud]', '8243_fx_dragon_fireball_cloud')
+            reply('kill @e[type=minecraft:pig]')
+            reply('kill @e[type=minecraft:area_effect_cloud]')
+            reply(f'kill @e[type={entity_id}]')
     finally:
         server.stop()
 
@@ -242,7 +259,8 @@ def main():
             failures.append(f'{tag}: want={want} vanilla={vp} sunrise={sp}')
 
     # #8243 checks: every hurting projectile survives inside bounds and is discarded beyond bounds
-    for short in ('dragon_fireball', 'small_fireball', 'large_fireball', 'wither_skull', 'wind_charge'):
+    all_kinds = ('dragon_fireball', 'small_fireball', 'large_fireball', 'wither_skull', 'wind_charge', 'breeze_wind_charge')
+    for short in all_kinds:
         for case, want in (
             ('top_inside', True),
             ('top_above', False),
@@ -253,6 +271,33 @@ def main():
             vp, sp = passed(by_tag_v[tag]), passed(by_tag_s[tag])
             if vp != want or sp != want:
                 failures.append(f'{tag}: want={want} vanilla={vp} sunrise={sp}')
+
+    # #8243 killFromHeight effect checks: explosion vs wind burst vs clean discard
+    fx_report = {}
+    for short in all_kinds:
+        hp_v = parse_scaled_int(by_tag_v[f'8243_fx_{short}_hp'])
+        hp_s = parse_scaled_int(by_tag_s[f'8243_fx_{short}_hp'])
+        vx_v = parse_scaled_int(by_tag_v[f'8243_fx_{short}_vx'])
+        vx_s = parse_scaled_int(by_tag_s[f'8243_fx_{short}_vx'])
+        fx_report[short] = {'hp': {'vanilla': hp_v, 'sunrise': hp_s}, 'vx': {'vanilla': vx_v, 'sunrise': vx_s}}
+        if hp_v is None or hp_s is None or hp_v != hp_s:
+            failures.append(f'8243_fx_{short}_hp: vanilla={hp_v} sunrise={hp_s}')
+        if vx_v is None or vx_s is None or vx_v != vx_s:
+            failures.append(f'8243_fx_{short}_vx: vanilla={vx_v} sunrise={vx_s}')
+        if short in ('dragon_fireball', 'small_fireball'):
+            if hp_v != 100 or vx_v != 0:
+                failures.append(f'8243_fx_{short}: expected clean discard (hp=100, vx=0), got hp={hp_v}, vx={vx_v}')
+        elif short in ('large_fireball', 'wither_skull'):
+            if hp_v is None or hp_v >= 100 or vx_v is None or vx_v <= 0:
+                failures.append(f'8243_fx_{short}: expected explosion damage+push, got hp={hp_v}, vx={vx_v}')
+        elif short in ('wind_charge', 'breeze_wind_charge'):
+            if hp_v != 100 or vx_v is None or vx_v <= 0:
+                failures.append(f'8243_fx_{short}: expected wind burst push without damage, got hp={hp_v}, vx={vx_v}')
+    cloud_v = passed(by_tag_v['8243_fx_dragon_fireball_cloud'])
+    cloud_s = passed(by_tag_s['8243_fx_dragon_fireball_cloud'])
+    fx_report['dragon_fireball_cloud'] = {'vanilla': cloud_v, 'sunrise': cloud_s}
+    if cloud_v or cloud_s:
+        failures.append(f'8243_fx_dragon_fireball_cloud: expected False, got vanilla={cloud_v} sunrise={cloud_s}')
 
     report = {
         'minecraft': lock['minecraft']['version'],
@@ -271,9 +316,10 @@ def main():
                 'vanilla': passed(by_tag_v[f'8243_{short}_{case}']),
                 'sunrise': passed(by_tag_s[f'8243_{short}_{case}']),
             }
-            for short in ('dragon_fireball', 'small_fireball', 'large_fireball', 'wither_skull', 'wind_charge')
+            for short in all_kinds
             for case in ('top_inside', 'top_above', 'bot_inside', 'bot_below')
         },
+        '8243_effects': fx_report,
     }
     (build / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))

@@ -147,6 +147,12 @@ pub struct CombatTracker {
     /// The projectile hitting the player now is another player's that
     /// `ServerPlayer.canHarmPlayer` refuses (the `pvp` rule, an ally).
     pub(in crate::game) refuse_player_hit: bool,
+    /// The weapon item of the hit landing on the player now is in
+    /// `#minecraft:knocks_back_players_even_with_zero_damage` (26.4 RC1 `#8107`).
+    pub(in crate::game) knocks_back_on_zero_damage: bool,
+    /// Horizontal knockback direction `[-vel.x, -vel.z]` from a direct projectile
+    /// (`Projectile.calculateHorizontalHurtKnockbackDirection`).
+    pub(in crate::game) projectile_knockback_dir: Option<[f64; 2]>,
     /// The mob whose swing is being applied, when the caller knows it. Without
     /// it the attacker is the mob nearest to where the hit came from, which
     /// walks every mob.

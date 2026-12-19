@@ -436,6 +436,10 @@ pub(crate) struct Environment<'a> {
     /// The raised blocking item, if any, and what it blocked.
     pub(crate) blocking: Option<Blocking>,
     pub(crate) blocked: f32,
+    /// `ItemTags.KNOCKS_BACK_PLAYERS_EVEN_WITH_ZERO_DAMAGE` on `source.getWeaponItem()`.
+    pub(crate) knocks_back_on_zero_damage: bool,
+    /// `applyItemBlocking` returned `Optional.of(0.0F)` for a zero-damage knockback weapon.
+    pub(crate) blocked_zero_damage: bool,
     /// The durability the blocking item loses.
     pub(crate) shield_damage: i32,
     pub(crate) blocking_item_used: bool,
@@ -483,6 +487,8 @@ pub struct PausedHurt {
     pub(crate) creative_source: bool,
     pub(crate) blocking: Option<Blocking>,
     pub(crate) blocked: f32,
+    pub(crate) knocks_back_on_zero_damage: bool,
+    pub(crate) blocked_zero_damage: bool,
     pub(crate) shield_damage: i32,
     pub(crate) blocking_item_used: bool,
     pub(crate) fully_blocked: bool,

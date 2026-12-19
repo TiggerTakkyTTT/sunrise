@@ -245,6 +245,8 @@ impl FoodWorld for TickWorld<'_> {
             helmet: false,
             blocking: None,
             blocked: 0.0,
+            knocks_back_on_zero_damage: false,
+            blocked_zero_damage: false,
             shield_damage: 0,
             blocking_item_used: false,
             fully_blocked: false,

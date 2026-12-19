@@ -51,6 +51,10 @@ pub trait HurtWorld {
         s: &mut HurtState<Self::Source>,
         damage: f32,
     ) -> Result<f32, Self::Error>;
+    /// Whether `apply_blocking` blocked a zero-damage hit (26.4 RC1 `Optional.of(0.0F)`).
+    fn blocked_zero_damage(&self) -> bool {
+        false
+    }
     fn freeze_hurts_extra(&mut self, s: &mut HurtState<Self::Source>) -> Result<bool, Self::Error>;
     fn helmet_empty(&mut self, s: &mut HurtState<Self::Source>) -> Result<bool, Self::Error>;
     fn hurt_helmet(
@@ -140,6 +144,7 @@ pub struct PendingHurt<U> {
     original: f32,
     item: U,
     blocked_amount: f32,
+    blocked_zero_damage: bool,
     helmet: bool,
 }
 impl<U> PendingHurt<U> {
@@ -204,6 +209,7 @@ pub fn hurt_until_helmet<W: HurtWorld>(
     let original = damage;
     let item = w.use_item(s)?;
     let blocked_amount = w.apply_blocking(s, damage)?;
+    let blocked_zero_damage = w.blocked_zero_damage();
     damage -= blocked_amount;
     container.record_block(blocked_amount);
     container.record_new_damage(damage);
@@ -218,6 +224,7 @@ pub fn hurt_until_helmet<W: HurtWorld>(
         original,
         item,
         blocked_amount,
+        blocked_zero_damage,
         helmet,
     }))
 }
@@ -300,9 +307,10 @@ pub fn finish_equipment_hurt<W: HurtWorld>(
         original,
         item,
         blocked_amount,
+        blocked_zero_damage,
         ..
     } = hit;
-    let blocked = blocked_amount > 0.0;
+    let blocked = blocked_amount > 0.0 || blocked_zero_damage;
     if !fresh {
         s.last_hurt = damage;
     }
