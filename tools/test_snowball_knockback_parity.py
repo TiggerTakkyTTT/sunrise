@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Focused 26.4 RC1 verification for #8107 (Snowball knockback hitting players) and 26.4 Login.
+"""Live side-by-side Vanilla 26.4 RC1 vs Sunrise multiplayer differential test.
 
-Runs:
-1. Live Sunrise dedicated server with two real Sunrise clients (`Tester` and `Thrower`)
-   to verify end-to-end authoritative server behavior:
+Verifies both:
+1. Full 26.4 RC1 wire-protocol interoperability (Login + SetupCompression + Configuration + Play)
+   with default `network-compression-threshold=256` on both Vanilla 26.4 RC1 and Sunrise dedicated
+   servers: two real Sunrise clients (`Tester` and `Thrower`) join, stay connected across chunks,
+   movement, inventory updates, entity spawns, combat, and clean disconnect/reconnect.
+2. #8107 (Snowball knockback hitting players) exact parity between Vanilla 26.4 RC1 and Sunrise:
    - Survival player hit by `minecraft:snowball`: 0 damage (Health=200),
-     knockback in projectile velocity direction (+X).
+     knockback in projectile velocity direction (+X, x > 8600).
    - Survival player hit by `minecraft:snowball` with untagged Item (`minecraft:stone`):
      rejected by `#minecraft:knocks_back_players_even_with_zero_damage` (x=8500).
    - Survival player hit by `minecraft:egg`: rejected (x=8500).
-   - Creative player hit by `minecraft:snowball`: rejected (x=8500).
    - Multiplayer PvP (`Thrower`-owned snowball hitting `Tester`):
      - `gamerule minecraft:pvp false`: rejected (x=8500).
      - `gamerule minecraft:pvp true`: accepted (Health=200, x > 8600).
+   - Creative player hit by `minecraft:snowball`: rejected (x=8500).
    - Blaze hit by `minecraft:snowball`: 3 damage (Health 200 -> 170).
-2. Live Vanilla 26.4 RC1 dedicated server (with default `network-compression-threshold=256`):
-   - Confirms Sunrise client completes 26.4 Login (`ClientboundSetupCompressionPacket` staging +
-     `ClientboundLoginFinishedPacket` `options` byte) and Configuration (`Tester joined the game`).
-   - Confirms Blaze 3-damage parity (`170`).
 """
 import argparse
 import json
@@ -145,19 +144,19 @@ def parse_uuid_array(messages):
     return None
 
 
-def run_sunrise(binary, out):
-    directory = out / 'sunrise'
+def run_server_suite(label, server_cmd, binary, out, compression='256'):
+    directory = out / label
     port = free_port()
-    setup_dir(directory, port, compression='-1')
-    server = Server([str(binary), '--resources', str(lab.RESOURCES), '--dedicated', '--nogui'], directory, 'sunrise')
-    reply, advance = make_console(server, 'sunrise')
-    procs, logs, records = [], [], {}
+    setup_dir(directory, port, compression=compression)
+    server = Server(server_cmd, directory, label)
+    reply, advance = make_console(server, label)
+    procs, logs, records = {}, [], {}
 
     try:
         server.wait_for(r'Done \(')
         for name in (VICTIM, THROWER):
-            p, lg = launch_client(binary, port, name, directory / f'client-{name}', out / f'sunrise-{name}.log')
-            procs.append(p)
+            p, lg = launch_client(binary, port, name, directory / f'client-{name}', out / f'{label}-{name}.log')
+            procs[name] = p
             logs.append(lg)
             server.wait_for(rf'{name} joined the game', timeout=60)
 
@@ -172,11 +171,18 @@ def run_sunrise(binary, out):
         reply(f'gamemode survival {THROWER}')
         reply(f'tp {VICTIM} 8.5 64.0 8.5 0 0')
         reply(f'tp {THROWER} 12.5 64.0 8.5 0 0')
+        # Give Victim an item to verify Play inventory packet round-trip.
+        reply(f'give {VICTIM} minecraft:shield 1')
         # Wait past ServerPlayer's 60-tick spawnInvulnerableTime.
         time.sleep(3.5)
 
+        # Verify both clients are still connected in Play (no protocol decode kick).
+        records['both_clients_alive'] = all(p.poll() is None for p in procs.values())
+        inv_reply = ' '.join(reply(f'data get entity {VICTIM} Inventory'))
+        records['inventory_synced'] = 'shield' in inv_reply
+
         thrower_uuid = parse_uuid_array(reply(f'data get entity {THROWER} UUID'))
-        assert thrower_uuid, 'failed to read Thrower UUID'
+        assert thrower_uuid, f'{label}: failed to read Thrower UUID'
 
         def fire_and_measure(tag, summon_cmd):
             reply('kill @e[type=minecraft:snowball]')
@@ -203,6 +209,17 @@ def run_sunrise(binary, out):
         reply(f'gamemode creative {VICTIM}')
         fire_and_measure('snowball_creative', 'summon minecraft:snowball 7.8 65.0 8.5 {Motion:[1.0d,0.0d,0.0d]}')
 
+        # Verify disconnect + clean reconnect in Play.
+        procs[VICTIM].kill()
+        procs[VICTIM].wait(timeout=10)
+        server.wait_for(rf'{VICTIM} left the game', timeout=30)
+        p2, lg2 = launch_client(binary, port, VICTIM, directory / f'client-{VICTIM}-reconnect', out / f'{label}-{VICTIM}-reconnect.log')
+        procs[VICTIM] = p2
+        logs.append(lg2)
+        server.wait_for(rf'{VICTIM} joined the game', timeout=60)
+        time.sleep(1.0)
+        records['reconnect_alive'] = p2.poll() is None
+
         reply('tick freeze')
         reply('kill @e[type=minecraft:blaze]')
         reply('summon minecraft:blaze 10.5 64.0 8.5 {NoAI:1b,NoGravity:1b}')
@@ -213,7 +230,7 @@ def run_sunrise(binary, out):
         )
         reply('kill @e[type=minecraft:blaze]')
     finally:
-        for p in procs:
+        for p in procs.values():
             if p.poll() is None:
                 p.kill()
         for lg in logs:
@@ -223,46 +240,27 @@ def run_sunrise(binary, out):
     return records
 
 
-def run_vanilla_oracle(jars, libraries, binary, out):
-    directory = out / 'vanilla'
-    port = free_port()
-    setup_dir(directory, port, compression='256')
-    dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
-    server = Server(
-        ['java', '-Xmx2g', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui'],
-        directory,
-        'vanilla',
-    )
-    reply, advance = make_console(server, 'vanilla')
-    result = {}
-    proc = lg = None
-    try:
-        server.wait_for(r'Done \(')
-        # Verify 26.4 Login + Configuration handshake with default compression=256.
-        proc, lg = launch_client(binary, port, VICTIM, directory / 'client', out / 'vanilla-client.log')
-        server.wait_for(rf'{VICTIM} joined the game', timeout=30)
-        result['login_compression_256_joined'] = True
-        if proc.poll() is None:
-            proc.kill()
-
-        reply('tick freeze')
-        reply('tick rate 200')
-        reply('forceload add 0 0 15 15')
-        deadline = time.monotonic() + 60
-        while not any('Test passed' in m for m in reply('execute if loaded 8 64 8')):
-            assert time.monotonic() < deadline
-        reply('gamerule minecraft:spawn_mobs false')
-        reply('summon minecraft:blaze 10.5 64.0 8.5 {NoAI:1b,NoGravity:1b}')
-        reply('summon minecraft:snowball 9.8 65.0 8.5 {Motion:[1.0d,0.0d,0.0d]}')
-        advance(2)
-        result['snowball_blaze_hp'] = parse_scaled_int(reply('data get entity @e[type=minecraft:blaze,limit=1] Health 10'))
-    finally:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-        if lg is not None:
-            lg.close()
-        server.stop()
-    return result
+def check_side(label, rec, failures):
+    if not rec.get('both_clients_alive'):
+        failures.append(f'{label}: client disconnected during Play ({rec})')
+    if not rec.get('inventory_synced'):
+        failures.append(f'{label}: inventory sync failed ({rec})')
+    if not rec.get('reconnect_alive'):
+        failures.append(f'{label}: client reconnect failed ({rec})')
+    if rec.get('snowball_survival_hp') != 200 or (rec.get('snowball_survival_x') or 0) <= 8600:
+        failures.append(f'{label}: snowball_survival want hp=200 & x>8600 got {rec}')
+    if rec.get('untagged_snowball_x') != 8500:
+        failures.append(f'{label}: untagged_snowball should stay at x=8500 got {rec.get("untagged_snowball_x")}')
+    if rec.get('egg_survival_x') != 8500:
+        failures.append(f'{label}: egg_survival should stay at x=8500 got {rec.get("egg_survival_x")}')
+    if rec.get('pvp_off_x') != 8500:
+        failures.append(f'{label}: pvp_off should stay at x=8500 got {rec.get("pvp_off_x")}')
+    if rec.get('pvp_on_hp') != 200 or (rec.get('pvp_on_x') or 0) <= 8600:
+        failures.append(f'{label}: pvp_on want hp=200 & x>8600 got {rec}')
+    if rec.get('snowball_creative_x') != 8500:
+        failures.append(f'{label}: snowball_creative should stay at x=8500 got {rec.get("snowball_creative_x")}')
+    if rec.get('snowball_blaze_hp') != 170:
+        failures.append(f'{label}: snowball_blaze_hp want 170 got {rec.get("snowball_blaze_hp")}')
 
 
 def main():
@@ -285,26 +283,25 @@ def main():
         )
     assert binary.exists(), f'sunrise-client binary not found: {binary}'
 
-    sunrise = run_sunrise(binary, build)
-    vanilla = run_vanilla_oracle(jars, libraries, binary, build)
+    dependencies = os.pathsep.join(map(str, [jars['server'], *libraries]))
+    sunrise = run_server_suite(
+        'sunrise',
+        [str(binary), '--resources', str(lab.RESOURCES), '--dedicated', '--nogui'],
+        binary,
+        build,
+        compression='256',
+    )
+    vanilla = run_server_suite(
+        'vanilla',
+        ['java', '-Xmx2g', '-Duser.timezone=UTC', '-cp', dependencies, 'net.minecraft.server.Main', 'nogui'],
+        binary,
+        build,
+        compression='256',
+    )
 
     failures = []
-    if sunrise.get('snowball_survival_hp') != 200 or (sunrise.get('snowball_survival_x') or 0) <= 8600:
-        failures.append(f'snowball_survival want hp=200 & x>8600 got {sunrise}')
-    if sunrise.get('untagged_snowball_x') != 8500:
-        failures.append(f'untagged_snowball should stay at x=8500 got {sunrise.get("untagged_snowball_x")}')
-    if sunrise.get('egg_survival_x') != 8500:
-        failures.append(f'egg_survival should stay at x=8500 got {sunrise.get("egg_survival_x")}')
-    if sunrise.get('pvp_off_x') != 8500:
-        failures.append(f'pvp_off should stay at x=8500 got {sunrise.get("pvp_off_x")}')
-    if sunrise.get('pvp_on_hp') != 200 or (sunrise.get('pvp_on_x') or 0) <= 8600:
-        failures.append(f'pvp_on want hp=200 & x>8600 got {sunrise}')
-    if sunrise.get('snowball_creative_x') != 8500:
-        failures.append(f'snowball_creative should stay at x=8500 got {sunrise.get("snowball_creative_x")}')
-    if not vanilla.get('login_compression_256_joined'):
-        failures.append('Vanilla 26.4 RC1 login with compression=256 did not complete')
-    if sunrise.get('snowball_blaze_hp') != vanilla.get('snowball_blaze_hp') or vanilla.get('snowball_blaze_hp') != 170:
-        failures.append(f'snowball_blaze_hp mismatch: vanilla={vanilla.get("snowball_blaze_hp")} sunrise={sunrise.get("snowball_blaze_hp")}')
+    check_side('sunrise', sunrise, failures)
+    check_side('vanilla', vanilla, failures)
 
     report = {
         'minecraft': lock['minecraft']['version'],
