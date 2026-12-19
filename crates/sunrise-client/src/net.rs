@@ -1621,17 +1621,26 @@ fn run(
         .encode(),
     )
     .map_err(e)?;
+    let mut pending_compression: Option<i32> = None;
     let profile = loop {
         let (id, payload) = c.recv().map_err(e)?;
         match login::Clientbound::decode(id, &payload).map_err(e)? {
-            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+            // 26.4 (`ClientHandshakePacketListenerImpl.handleCompression`):
+            // stage the threshold; compression activates on `LoginFinished` when
+            // `FLAG_COMPRESSION` is set in `options` (after sending `LoginAcknowledged`).
+            login::Clientbound::Compression(p) => pending_compression = Some(p.threshold),
             login::Clientbound::LoginFinished(p) => {
                 // ClientHandshakePacketListenerImpl.handleLoginFinished installs
                 // ClientConfigurationPacketListenerImpl (a ClientCommonPacketListenerImpl)
-                // before sending LoginAcknowledged.
+                // before sending LoginAcknowledged, then enables outbound options.
                 *after_login = true;
                 c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
                     .map_err(e)?;
+                if (p.options & login::FLAG_COMPRESSION) != 0
+                    && let Some(threshold) = pending_compression.take()
+                {
+                    c.set_compression(threshold);
+                }
                 break p.profile;
             }
             login::Clientbound::Disconnect(p) => {
@@ -3828,6 +3837,7 @@ mod tests {
                             properties: vec![],
                         },
                         session: 1,
+                        options: 0,
                     })
                     .encode(),
                 )

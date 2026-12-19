@@ -1944,6 +1944,7 @@ fn login_and_configure(
                 properties: properties.clone(),
             },
             session: uuid,
+            options: 0,
         })
         .encode(),
     )

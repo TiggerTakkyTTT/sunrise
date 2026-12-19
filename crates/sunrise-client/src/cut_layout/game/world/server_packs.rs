@@ -243,6 +243,7 @@ mod tests {
                                 properties: vec![],
                             },
                             session: 1,
+                            options: 0,
                         });
                         peer.send(&finished.encode()).unwrap();
                         peer.recv().unwrap(); // Login acknowledged.

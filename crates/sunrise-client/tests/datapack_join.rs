@@ -545,6 +545,7 @@ fn an_incomplete_configuration_snapshot_refuses_finish_after_earlier_replies() {
                     properties: vec![],
                 },
                 session: 1,
+                options: 0,
             })
             .encode(),
         )

@@ -2,7 +2,7 @@
 //! login plugin queries and the finished game profile.
 use crate::{
     Result,
-    buf::{Bool, Bytes, Codec, Ident, Opt, Reader, RestN, Str, StrN, Uuid, VarInt},
+    buf::{Bool, Byte, Bytes, Codec, Ident, Opt, Reader, RestN, Str, StrN, Uuid, VarInt},
     packet, packet_enum,
     packets::Empty,
     retained::OwnedHeap,
@@ -52,7 +52,15 @@ packet!(Hello {
     challenge: Vec<u8> => Bytes,
     should_authenticate: bool => Bool,
 });
-packet!(LoginFinished { profile: GameProfile => GameProfile, session: u128 => Uuid });
+/// `ConnectionOptionsPacket.FLAG_ENCRYPTION` (26.4).
+pub const FLAG_ENCRYPTION: i8 = 1;
+/// `ConnectionOptionsPacket.FLAG_COMPRESSION` (26.4).
+pub const FLAG_COMPRESSION: i8 = 2;
+packet!(LoginFinished {
+    profile: GameProfile => GameProfile,
+    session: u128 => Uuid,
+    options: i8 => Byte,
+});
 packet!(Compression { threshold: i32 => VarInt });
 /// `ClientboundCustomQueryPacket.MAX_PAYLOAD_SIZE` and `ServerboundCustomQueryAnswerPacket.MAX_PAYLOAD_SIZE`.
 pub const MAX_QUERY_PAYLOAD: usize = 1_048_576;
@@ -126,6 +134,7 @@ mod tests {
             Clientbound::LoginFinished(LoginFinished {
                 profile,
                 session: 7,
+                options: FLAG_COMPRESSION,
             }),
             Clientbound::Compression(Compression { threshold: 256 }),
             Clientbound::CustomQuery(CustomQuery {
@@ -157,6 +166,40 @@ mod tests {
             }),
         ] {
             round_trip(p, Serverbound::encode, Serverbound::decode);
+        }
+    }
+
+    #[test]
+    fn login_finished_carries_26_4_options_byte() {
+        let profile = GameProfile {
+            uuid: crate::crypto::offline_uuid("Tester"),
+            name: "Tester".into(),
+            properties: vec![],
+        };
+        for options in [
+            0,
+            FLAG_ENCRYPTION,
+            FLAG_COMPRESSION,
+            FLAG_ENCRYPTION | FLAG_COMPRESSION,
+        ] {
+            let packet = Clientbound::LoginFinished(LoginFinished {
+                profile: profile.clone(),
+                session: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
+                options,
+            });
+            let wire = packet.encode();
+            let mut r = crate::buf::Reader::new(&wire);
+            let id = r.varint().unwrap();
+            assert_eq!(id, crate::ids::login::clientbound::LOGIN_FINISHED);
+            let payload = &wire[wire.len() - r.remaining()..];
+            assert_eq!(payload.last().copied(), Some(options as u8));
+            assert_eq!(Clientbound::decode(id, payload).unwrap(), packet);
+            // Missing the 26.4 options byte must fail decoding.
+            assert!(Clientbound::decode(id, &payload[..payload.len() - 1]).is_err());
+            // Any extra trailing byte beyond options must fail decoding.
+            let mut extra = payload.to_vec();
+            extra.push(0);
+            assert!(Clientbound::decode(id, &extra).is_err());
         }
     }
 

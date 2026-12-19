@@ -240,6 +240,7 @@ fn finish_play_test(
                     properties: vec![],
                 },
                 session: 1,
+                options: 0,
             })
             .encode(),
         )

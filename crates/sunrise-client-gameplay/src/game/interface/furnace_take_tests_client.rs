@@ -115,6 +115,7 @@ fn connect_menu_test(
                     properties: vec![],
                 },
                 session: 1,
+                options: 0,
             })
             .encode(),
         )

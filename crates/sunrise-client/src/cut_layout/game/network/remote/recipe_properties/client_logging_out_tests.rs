@@ -154,6 +154,7 @@ fn accept_into_configuration(server: &mut Connection, uuid: u128, name: &str) {
                     properties: vec![],
                 },
                 session: 1,
+                options: 0,
             })
             .encode(),
         )
