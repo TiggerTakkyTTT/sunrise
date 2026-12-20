@@ -966,7 +966,11 @@ impl ServerGame<'_> {
         } else {
             "minecraft:item.mace.smash_air"
         };
-        self.server_play_sound(sound, feet, 1.0, 1.0);
+        if !sunrise_gameplay_common::game::entity_sounds_common::saved_silent(
+            lp.pl.data.persistent.as_ref(),
+        ) {
+            self.server_play_sound(sound, feet, 1.0, 1.0);
+        }
         Some(fall)
     }
 }

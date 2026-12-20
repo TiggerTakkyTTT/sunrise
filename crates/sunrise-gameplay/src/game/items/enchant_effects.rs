@@ -2783,7 +2783,11 @@ impl ServerGame<'_> {
                         .player
                         .as_ref()
                         .map(|p| [p.position.x, p.position.y, p.position.z]);
-                    if let Some(at) = at {
+                    if let Some(at) = at
+                        && !sunrise_gameplay_common::game::entity_sounds_common::saved_silent(
+                            lp.pl.data.persistent.as_ref(),
+                        )
+                    {
                         self.server_play_sound(sound, at, float("volume"), float("pitch"));
                     }
                 }

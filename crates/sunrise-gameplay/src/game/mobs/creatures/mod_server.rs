@@ -3991,7 +3991,11 @@ impl crate::game::ServerGame<'_> {
             })
         {
             let at = [p.position.x, p.position.y, p.position.z];
-            self.server_play_sound("minecraft:enchant.thorns.hit", at, 1.0, 1.0);
+            if !sunrise_gameplay_common::game::entity_sounds_common::saved_silent(
+                lp.pl.data.persistent.as_ref(),
+            ) {
+                self.server_play_sound("minecraft:enchant.thorns.hit", at, 1.0, 1.0);
+            }
         }
         lp.pl.combat.0.forget_noted(outcome.canceled);
         if mod_api::__private::listened(mod_api::HookId::LivingKnockback)

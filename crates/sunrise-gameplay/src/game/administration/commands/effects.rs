@@ -20,14 +20,92 @@ pub(in crate::game) struct Tracker {
 }
 impl Tracker {
     pub(in crate::game) fn track(&mut self, t: Target, changed: bool) {
-        if changed {
-            self.total += 1;
+        self.track_count(t, i32::from(changed));
+    }
+    pub(in crate::game) fn track_count(&mut self, t: Target, count: i32) {
+        if count > 0 {
+            self.total += count;
             self.changed.push(t);
         }
     }
 }
 pub(in crate::game) fn effect_name(id: &str) -> Text {
     Text::translate(&brewing::description_id(id), &[])
+}
+fn resolve_effects(
+    id: &str,
+    tag_entries: impl FnOnce(&str) -> Vec<String>,
+) -> R<Vec<&'static brewing::EffectDef>> {
+    if let Some(tag) = id.strip_prefix('#') {
+        let entries = tag_entries(tag);
+        let mut out = Vec::with_capacity(entries.len());
+        let mut seen = std::collections::HashSet::new(); // LOOKUP: deduplicate tag members
+        for entry in entries {
+            if let Some(def) = brewing::effect(&entry)
+                && seen.insert(def.index)
+            {
+                out.push(def);
+            }
+        }
+        if out.is_empty() {
+            return Err(err("commands.effect.no_effects", &[]));
+        }
+        Ok(out)
+    } else {
+        brewing::effect(id).map(|def| vec![def]).ok_or_else(|| {
+            err(
+                "argument.resource.not_found",
+                &[&id, &"minecraft:mob_effect"],
+            )
+        })
+    }
+}
+fn clear_success_message(
+    changed: &[Target],
+    total: i32,
+    specific: bool,
+    target_name: impl FnOnce(Target) -> Text,
+) -> Text {
+    match (changed, specific) {
+        ([one], false) => Text::translate(
+            "commands.effect.clear.everything.success.single",
+            &[target_name(*one)],
+        ),
+        (many, false) => Text::translate(
+            "commands.effect.clear.everything.success.multiple",
+            &[Text::literal(many.len().to_string())],
+        ),
+        ([one], true) => Text::translate(
+            "commands.effect.clear.specific.success.single",
+            &[Text::literal(total.to_string()), target_name(*one)],
+        ),
+        (many, true) => Text::translate(
+            "commands.effect.clear.specific.success.multiple",
+            &texts(&[
+                Text::literal(total.to_string()),
+                Text::literal(many.len().to_string()),
+            ]),
+        ),
+    }
+}
+fn give_success_message(
+    changed: &[Target],
+    total: i32,
+    target_name: impl FnOnce(Target) -> Text,
+) -> Text {
+    match changed {
+        [one] => Text::translate(
+            "commands.effect.give.success.single",
+            &[Text::literal(total.to_string()), target_name(*one)],
+        ),
+        many => Text::translate(
+            "commands.effect.give.success.multiple",
+            &texts(&[
+                Text::literal(total.to_string()),
+                Text::literal(many.len().to_string()),
+            ]),
+        ),
+    }
 }
 fn clear_failed_error(
     targets: &[Target],
@@ -65,18 +143,14 @@ fn give_failed_error(
     }
 }
 impl crate::game::ServerGame<'_> {
-    pub(in crate::game::server_side) fn effect_arg(
+    pub(in crate::game::server_side) fn effects_arg(
+        &self,
         ctx: &Context,
-    ) -> R<&'static brewing::EffectDef> {
+    ) -> R<Vec<&'static brewing::EffectDef>> {
         let Some(Arg::Resource(id)) = ctx.get("effect") else {
             return Err(err("argument.resource.invalid_type", &[]));
         };
-        brewing::effect(id).ok_or_else(|| {
-            err(
-                "argument.resource.not_found",
-                &[id, &"minecraft:mob_effect"],
-            )
-        })
+        resolve_effects(id, |tag| self.tag_entries("mob_effect", tag))
     }
     /// The executing entity for argument-less forms (the player).
     pub(in crate::game::server_side) fn living_targets(
@@ -96,57 +170,64 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         ctx: &Context,
     ) -> R<i32> {
-        let effect = if ctx.get("effect").is_some() {
-            Some(Self::effect_arg(ctx)?)
+        let effects = if ctx.get("effect").is_some() {
+            Some(self.effects_arg(ctx)?)
         } else {
             None
         };
         let targets = self.living_targets(lp, ctx)?;
         let mut tracker = Tracker::default();
         for &t in &targets {
-            let changed = match (t, effect) {
+            let removed = match (t, effects.as_deref()) {
                 (Target::Player | Target::Guest(_), None) => self
                     .for_player(lp, t, |g, lp| g.remove_player_effects(lp, None))
-                    .unwrap_or(false),
-                (Target::Player | Target::Guest(_), Some(e)) => self
-                    .for_player(lp, t, |g, lp| g.remove_player_effects(lp, Some(e.index)))
-                    .unwrap_or(false),
-                (Target::Mob(id), e) => super::entity_key_of(&lp.common.lv.store, id)
+                    .map_or(0, i32::from),
+                (Target::Player | Target::Guest(_), Some(list)) => self
+                    .for_player(lp, t, |g, lp| {
+                        let mut count = 0;
+                        for e in list {
+                            if g.remove_player_effects(lp, Some(e.index)) {
+                                count += 1;
+                            }
+                        }
+                        count
+                    })
+                    .unwrap_or(0),
+                (Target::Mob(id), None) => super::entity_key_of(&lp.common.lv.store, id)
                     .and_then(|key| {
                         self.with_mob_turn(lp, key, |t| {
-                            t.mob.retain_effects(t.synced, |x| {
-                                e.is_some_and(|e| x.id != namespaced(e.id))
-                            })
+                            i32::from(t.mob.retain_effects(t.synced, |_| false))
                         })
                     })
-                    .unwrap_or(false),
-                _ => false,
+                    .unwrap_or(0),
+                (Target::Mob(id), Some(list)) => super::entity_key_of(&lp.common.lv.store, id)
+                    .and_then(|key| {
+                        self.with_mob_turn(lp, key, |t| {
+                            let mut count = 0;
+                            for e in list {
+                                if t.mob.retain_effects(t.synced, |x| x.id != namespaced(e.id)) {
+                                    count += 1;
+                                }
+                            }
+                            count
+                        })
+                    })
+                    .unwrap_or(0),
+                _ => 0,
             };
-            tracker.track(t, changed);
+            tracker.track_count(t, removed);
         }
-        let message = match (tracker.changed.as_slice(), effect) {
-            ([], e) => {
-                return Err(clear_failed_error(&targets, e.is_some(), |t| {
-                    self.target_name(lp, t)
-                }));
-            }
-            ([one], None) => Text::translate(
-                "commands.effect.clear.everything.success.single",
-                &[self.target_name(lp, *one)],
-            ),
-            (many, None) => Text::translate(
-                "commands.effect.clear.everything.success.multiple",
-                &[Text::literal(many.len().to_string())],
-            ),
-            ([one], Some(e)) => Text::translate(
-                "commands.effect.clear.specific.success.single",
-                &[effect_name(e.id), self.target_name(lp, *one)],
-            ),
-            (many, Some(e)) => Text::translate(
-                "commands.effect.clear.specific.success.multiple",
-                &texts(&[effect_name(e.id), Text::literal(many.len().to_string())]),
-            ),
-        };
+        if tracker.total == 0 {
+            return Err(clear_failed_error(&targets, effects.is_some(), |t| {
+                self.target_name(lp, t)
+            }));
+        }
+        let message = clear_success_message(
+            tracker.changed.as_slice(),
+            tracker.total,
+            effects.is_some(),
+            |t| self.target_name(lp, t),
+        );
         self.feedback(lp, message);
         Ok(tracker.total)
     }
@@ -303,7 +384,7 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         ctx: &Context,
     ) -> R<i32> {
-        let effect = Self::effect_arg(ctx)?;
+        let effects = self.effects_arg(ctx)?;
         let seconds = if ctx.has("infinite") {
             Some(-1)
         } else {
@@ -311,14 +392,6 @@ impl crate::game::ServerGame<'_> {
         };
         let amplifier = Self::int(ctx, "amplifier").unwrap_or(0);
         let particles = !matches!(ctx.get("hideParticles"), Some(Arg::Bool(true)));
-        // computeDurationInTicks
-        let duration = match seconds {
-            Some(s) if effect.instant => s,
-            Some(-1) => -1,
-            Some(s) => s * 20,
-            None if effect.instant => 1,
-            None => 600,
-        };
         let source = self.source_entity(lp).and_then(|t| {
             let id = match t {
                 Target::Player => self.own_entity_id(lp) as u32,
@@ -329,47 +402,61 @@ impl crate::game::ServerGame<'_> {
         let targets = self.living_targets(lp, ctx)?;
         let mut tracker = Tracker::default();
         for &t in &targets {
-            let changed = match t {
-                Target::Player | Target::Guest(_) => {
-                    // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
-                    let instance = EffectInstance::new(effect.id, duration, amplifier)
-                        .with_flags(false, particles);
-                    self.for_player(lp, t, |g, lp| {
-                        g.add_player_effect_from(lp, instance, source)
+            let added = match t {
+                Target::Player | Target::Guest(_) => self
+                    .for_player(lp, t, |g, lp| {
+                        let mut count = 0;
+                        for effect in &effects {
+                            // computeDurationInTicks
+                            let duration = match seconds {
+                                Some(s) if effect.instant => s,
+                                Some(-1) => -1,
+                                Some(s) => s * 20,
+                                None if effect.instant => 1,
+                                None => 600,
+                            };
+                            // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
+                            let instance = EffectInstance::new(effect.id, duration, amplifier)
+                                .with_flags(false, particles);
+                            if g.add_player_effect_from(lp, instance, source) {
+                                count += 1;
+                            }
+                        }
+                        count
                     })
-                    .unwrap_or(false)
-                }
+                    .unwrap_or(0),
                 Target::Mob(id) => {
-                    // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
-                    let instance = EffectInstance::new(effect.id, duration, amplifier)
-                        .with_flags(false, particles);
-                    self.add_mob_effect(lp, id, instance, source)
+                    let mut count = 0;
+                    for effect in &effects {
+                        // computeDurationInTicks
+                        let duration = match seconds {
+                            Some(s) if effect.instant => s,
+                            Some(-1) => -1,
+                            Some(s) => s * 20,
+                            None if effect.instant => 1,
+                            None => 600,
+                        };
+                        // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
+                        let instance = EffectInstance::new(effect.id, duration, amplifier)
+                            .with_flags(false, particles);
+                        if self.add_mob_effect(lp, id, instance, source) {
+                            count += 1;
+                        }
+                    }
+                    count
                 }
-                _ => false,
+                _ => 0,
             };
-            tracker.track(t, changed);
+            tracker.track_count(t, added);
         }
-        let message = match tracker.changed.as_slice() {
-            [] => {
-                return Err(give_failed_error(&targets, 1, |t| self.target_name(lp, t)));
-            }
-            [one] => Text::translate(
-                "commands.effect.give.success.single",
-                &[
-                    effect_name(effect.id),
-                    self.target_name(lp, *one),
-                    Text::literal((duration / 20).to_string()),
-                ],
-            ),
-            many => Text::translate(
-                "commands.effect.give.success.multiple",
-                &texts(&[
-                    effect_name(effect.id),
-                    Text::literal(many.len().to_string()),
-                    Text::literal((duration / 20).to_string()),
-                ]),
-            ),
-        };
+        if tracker.total == 0 {
+            return Err(give_failed_error(&targets, effects.len(), |t| {
+                self.target_name(lp, t)
+            }));
+        }
+        let message = give_success_message(tracker.changed.as_slice(), tracker.total, |t| {
+            self.target_name(lp, t)
+        });
         self.feedback(lp, message);
         Ok(tracker.total)
     }
@@ -381,7 +468,10 @@ use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_failed_error, give_failed_error};
+    use super::{
+        clear_failed_error, clear_success_message, give_failed_error, give_success_message,
+        resolve_effects,
+    };
     use crate::game::server_side::commands::Target;
     use sunrise_game_data::text::Text;
 
@@ -463,5 +553,72 @@ mod tests {
             clear_specific_multiple.message.component()["with"],
             serde_json::json!([2])
         );
+    }
+
+    #[test]
+    fn resolve_effects_handles_single_tag_dedup_empty_and_unknown() {
+        let single = resolve_effects("minecraft:speed", |_| vec![]).unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].id, "speed");
+
+        let unknown = resolve_effects("minecraft:not_an_effect", |_| vec![]).unwrap_err();
+        assert_eq!(unknown.key, "argument.resource.not_found");
+
+        let empty = resolve_effects("#minecraft:empty", |_| vec![]).unwrap_err();
+        assert_eq!(empty.key, "commands.effect.no_effects");
+
+        let tag = resolve_effects("#minecraft:beneficial", |t| {
+            assert_eq!(t, "minecraft:beneficial");
+            vec![
+                "minecraft:speed".into(),
+                "minecraft:speed".into(),
+                "minecraft:haste".into(),
+            ]
+        })
+        .unwrap();
+        assert_eq!(
+            tag.iter().map(|e| e.id).collect::<Vec<_>>(),
+            vec!["speed", "haste"]
+        );
+    }
+
+    #[test]
+    fn effect_success_messages_match_vanilla_26_4_keys_and_counts() {
+        let one = [Target::Player];
+        let two = [Target::Player, Target::Mob(7)];
+
+        let give_one = give_success_message(&one, 2, name);
+        assert_eq!(
+            give_one.component()["translate"],
+            "commands.effect.give.success.single"
+        );
+        assert_eq!(
+            give_one.component()["with"],
+            serde_json::json!([2, {"text": "Alex"}])
+        );
+
+        let give_two = give_success_message(&two, 4, name);
+        assert_eq!(
+            give_two.component()["translate"],
+            "commands.effect.give.success.multiple"
+        );
+        assert_eq!(give_two.component()["with"], serde_json::json!([4, 2]));
+
+        let clear_one = clear_success_message(&one, 3, true, name);
+        assert_eq!(
+            clear_one.component()["translate"],
+            "commands.effect.clear.specific.success.single"
+        );
+        assert_eq!(
+            clear_one.component()["with"],
+            serde_json::json!([3, {"text": "Alex"}])
+        );
+
+        let clear_two = clear_success_message(&two, 5, true, name);
+        assert_eq!(
+            clear_two.component()["translate"],
+            "commands.effect.clear.specific.success.multiple"
+        );
+        assert_eq!(clear_two.component()["with"], serde_json::json!([5, 2]));
     }
 }

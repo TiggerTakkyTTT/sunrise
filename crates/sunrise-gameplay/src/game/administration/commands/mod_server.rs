@@ -1177,7 +1177,7 @@ impl crate::game::ServerGame<'_> {
         }
         let relative = match ctx.get("location") {
             Some(Arg::Coords(Coordinates::World(coords))) => coords.each_ref().map(|c| c.relative),
-            Some(Arg::Coords(Coordinates::Local(_))) => [true; 3],
+            Some(Arg::Coords(Coordinates::Local(_) | Coordinates::LocalXZ(_))) => [true; 3],
             _ => [false; 3],
         };
         let rotation = match ctx.get("rotation") {
@@ -2095,7 +2095,9 @@ impl crate::game::ServerGame<'_> {
         c: &Coordinates,
     ) -> [f64; 3] {
         let origin = match (c, &self.server.command_source) {
-            (Coordinates::Local(_), Some(s)) => self.anchor_position(lp, s),
+            (Coordinates::Local(_) | Coordinates::LocalXZ(_), Some(s)) => {
+                self.anchor_position(lp, s)
+            }
             _ => self.source_position(lp),
         };
         c.position(origin, self.source_rotation(lp))

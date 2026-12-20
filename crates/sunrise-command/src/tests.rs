@@ -1761,14 +1761,52 @@ fn disallowed_local_coordinates_report_mixed_error_while_valid_forms_parse() {
         err_of(ArgType::Rotation, "^1 ^2"),
         ("argument.pos.mixed".into(), 0)
     );
+    // 2D commands (`Vec2`, `ColumnPos`) accept `^left ^forwards` (26.4) and reject mixed/incomplete forms.
     assert_eq!(
-        err_of(ArgType::Vec2 { center: true }, "^1 ^2"),
+        ok_of(ArgType::Vec2 { center: true }, "^1 ^2"),
+        Arg::Coords(Coordinates::LocalXZ([1.0, 2.0]))
+    );
+    assert_eq!(
+        ok_of(ArgType::Vec2 { center: true }, "^ ^"),
+        Arg::Coords(Coordinates::LocalXZ([0.0, 0.0]))
+    );
+    assert_eq!(
+        ok_of(ArgType::ColumnPos, "^-1.5 ^2.5"),
+        Arg::Coords(Coordinates::LocalXZ([-1.5, 2.5]))
+    );
+    assert_eq!(
+        err_of(ArgType::Vec2 { center: true }, "^1"),
+        ("argument.pos2d.incomplete".into(), 0)
+    );
+    assert_eq!(
+        err_of(ArgType::Vec2 { center: true }, "^1 ~"),
         ("argument.pos.mixed".into(), 0)
     );
     assert_eq!(
-        err_of(ArgType::ColumnPos, "^1 ^2"),
+        err_of(ArgType::Vec2 { center: true }, "^1 2"),
         ("argument.pos.mixed".into(), 0)
     );
+    assert_eq!(
+        err_of(ArgType::Vec2 { center: true }, "~ ^1"),
+        ("argument.pos.mixed".into(), 2)
+    );
+    assert_eq!(
+        err_of(ArgType::ColumnPos, "0 ^1"),
+        ("argument.pos.mixed".into(), 2)
+    );
+    // LocalXZ uses yaw only (pitch ignored) and leaves Y unchanged.
+    let xz_level = Coordinates::LocalXZ([2.0, 3.0]).position([10.0, 64.0, 20.0], [0.0, 0.0]);
+    let xz_pitched = Coordinates::LocalXZ([2.0, 3.0]).position([10.0, 64.0, 20.0], [0.0, 75.0]);
+    assert_eq!(xz_level, xz_pitched);
+    assert_eq!(xz_level[1], 64.0);
+    // At yaw 0 (facing +Z), forwards is +Z and left is +X.
+    assert!((xz_level[0] - 12.0).abs() < 1e-5);
+    assert!((xz_level[2] - 23.0).abs() < 1e-5);
+    // At yaw 90 (facing -X), forwards is -X and left is +Z (with negative offset).
+    let xz_rot90 = Coordinates::LocalXZ([-1.0, 4.0]).position([10.0, 70.0, 20.0], [90.0, -45.0]);
+    assert_eq!(xz_rot90[1], 70.0);
+    assert!((xz_rot90[0] - 6.0).abs() < 1e-5);
+    assert!((xz_rot90[2] - 19.0).abs() < 1e-5);
     assert_eq!(
         err_of(ArgType::Vec3 { center: true }, "~ ^1 ~"),
         ("argument.pos.mixed".into(), 2)

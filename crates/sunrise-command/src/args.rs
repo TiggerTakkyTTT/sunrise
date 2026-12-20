@@ -435,6 +435,8 @@ impl Coord {
 pub enum Coordinates {
     World([Coord; 3]),
     Local([f64; 3]),
+    /// `LocalCoordinates.XZ`: horizontal local offsets `(left, forwards)` using yaw only.
+    LocalXZ([f64; 2]),
 }
 impl Coordinates {
     /// WorldCoordinates/LocalCoordinates.getPosition from the source position
@@ -476,6 +478,22 @@ impl Coordinates {
                     pos[2] + (f[2] * forwards + u[2] * up + l[2] * left),
                 ]
             }
+            Coordinates::LocalXZ([left, forwards]) => {
+                use sunrise_core::geometry::trig;
+                // `LocalCoordinates.XZ.apply`: yaw only (pitch ignored), UP = (0, 1, 0),
+                // forwards = (cos(yaw+90), 0, sin(yaw+90)), left = -(forwards x UP).
+                let d = trig::DEG_TO_RAD;
+                let yaw = rot[0];
+                let cos_y = f64::from(trig::cos(f64::from((yaw + 90.0) * d)));
+                let sin_y = f64::from(trig::sin(f64::from((yaw + 90.0) * d)));
+                let f = [cos_y, 0.0, sin_y];
+                let l = [-(f[1] * 0.0 - f[2] * 1.0), 0.0, -(f[0] * 1.0 - f[1] * 0.0)];
+                [
+                    pos[0] + (f[0] * forwards + l[0] * left),
+                    pos[1],
+                    pos[2] + (f[2] * forwards + l[2] * left),
+                ]
+            }
         }
     }
     pub fn block(&self, pos: [f64; 3], rot: [f32; 2]) -> [i32; 3] {
@@ -493,7 +511,7 @@ impl Coordinates {
                 c[0].get(f64::from(rot[0])) as f32,
                 c[1].get(f64::from(rot[1])) as f32,
             ],
-            Coordinates::Local(_) => rot,
+            Coordinates::Local(_) | Coordinates::LocalXZ(_) => rot,
         }
     }
 }
@@ -909,7 +927,27 @@ fn parse_coord_double(reader: &mut Reader, center: bool) -> CmdResult<Coord> {
     }
     Ok(Coord { relative, value })
 }
-/// LocalCoordinates.parse / readDouble.
+/// `LocalCoordinates.readDouble`.
+fn read_local_double(reader: &mut Reader, start: usize) -> CmdResult<f64> {
+    if !reader.can_read() {
+        return Err(CommandError::tr_at(
+            "argument.pos.missing.double",
+            &[],
+            reader,
+        ));
+    }
+    if reader.peek() != '^' {
+        reader.cursor = start;
+        return Err(CommandError::tr_at("argument.pos.mixed", &[], reader));
+    }
+    reader.skip();
+    if reader.can_read() && reader.peek() != ' ' {
+        reader.read_double()
+    } else {
+        Ok(0.0)
+    }
+}
+/// LocalCoordinates.parseXYZ / readDouble.
 fn parse_local(reader: &mut Reader) -> CmdResult<Coordinates> {
     let start = reader.cursor;
     let mut v = [0.0; 3];
@@ -925,25 +963,25 @@ fn parse_local(reader: &mut Reader) -> CmdResult<Coordinates> {
             }
             reader.skip();
         }
-        if !reader.can_read() {
-            return Err(CommandError::tr_at(
-                "argument.pos.missing.double",
-                &[],
-                reader,
-            ));
-        }
-        if reader.peek() != '^' {
-            reader.cursor = start;
-            return Err(CommandError::tr_at("argument.pos.mixed", &[], reader));
-        }
-        reader.skip();
-        *slot = if reader.can_read() && reader.peek() != ' ' {
-            reader.read_double()?
-        } else {
-            0.0
-        };
+        *slot = read_local_double(reader, start)?;
     }
     Ok(Coordinates::Local(v))
+}
+/// LocalCoordinates.parseXZ / readDouble.
+fn parse_local_xz(reader: &mut Reader) -> CmdResult<Coordinates> {
+    let start = reader.cursor;
+    let left = read_local_double(reader, start)?;
+    if !reader.can_read() || reader.peek() != ' ' {
+        reader.cursor = start;
+        return Err(CommandError::tr_at(
+            "argument.pos2d.incomplete",
+            &[],
+            reader,
+        ));
+    }
+    reader.skip();
+    let forwards = read_local_double(reader, start)?;
+    Ok(Coordinates::LocalXZ([left, forwards]))
 }
 fn parse_world(reader: &mut Reader, block: bool, center: bool) -> CmdResult<Coordinates> {
     let start = reader.cursor;
@@ -1746,29 +1784,33 @@ impl ArgType {
             ArgType::FloatRange => Arg::DoubleRange(read_double_bounds(reader)?),
             ArgType::Name(_) => Arg::Str(reader.read_string()?),
             ArgType::Vec2 { .. } | ArgType::ColumnPos => {
-                let one = |reader: &mut Reader| match self {
-                    ArgType::Vec2 { center } => parse_coord_double(reader, *center),
-                    _ => parse_coord_int(reader),
-                };
-                let x = one(reader)?;
-                if !reader.can_read() || reader.peek() != ' ' {
-                    reader.cursor = start;
-                    return Err(CommandError::tr_at(
-                        "argument.pos2d.incomplete",
-                        &[],
-                        reader,
-                    ));
+                if reader.can_read() && reader.peek() == '^' {
+                    Arg::Coords(parse_local_xz(reader)?)
+                } else {
+                    let one = |reader: &mut Reader| match self {
+                        ArgType::Vec2 { center } => parse_coord_double(reader, *center),
+                        _ => parse_coord_int(reader),
+                    };
+                    let x = one(reader)?;
+                    if !reader.can_read() || reader.peek() != ' ' {
+                        reader.cursor = start;
+                        return Err(CommandError::tr_at(
+                            "argument.pos2d.incomplete",
+                            &[],
+                            reader,
+                        ));
+                    }
+                    reader.skip();
+                    let z = one(reader)?;
+                    Arg::Coords(Coordinates::World([
+                        x,
+                        Coord {
+                            relative: true,
+                            value: 0.0,
+                        },
+                        z,
+                    ]))
                 }
-                reader.skip();
-                let z = one(reader)?;
-                Arg::Coords(Coordinates::World([
-                    x,
-                    Coord {
-                        relative: true,
-                        value: 0.0,
-                    },
-                    z,
-                ]))
             }
             ArgType::Particle => {
                 // ParticleArgument.readParticle: the type, then SNBT options

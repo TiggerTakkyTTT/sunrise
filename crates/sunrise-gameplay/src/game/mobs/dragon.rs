@@ -2447,9 +2447,11 @@ impl crate::game::ServerGame<'_> {
                 d.last_source = Some(("minecraft:generic", None, None));
             }
             let pitch = 0.8 + lp.common.lv.world.random.get_mut().next_float() * 0.3;
-            self.server_play_sound("minecraft:entity.ender_dragon.hurt", at, 5.0, pitch);
-            if kind.is("minecraft:thorns") {
-                self.server_play_sound("minecraft:enchant.thorns.hit", at, 1.0, 1.0);
+            if !self.dragon_silent(lp) {
+                self.server_play_sound("minecraft:entity.ender_dragon.hurt", at, 5.0, pitch);
+                if kind.is("minecraft:thorns") {
+                    self.server_play_sound("minecraft:enchant.thorns.hit", at, 1.0, 1.0);
+                }
             }
         }
         hurt

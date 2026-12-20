@@ -289,13 +289,17 @@ impl crate::game::ServerGame<'_> {
                 return;
             };
             let at = m.center_at(pos).components();
+            let silent = sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key)
+                .is_some_and(|s| s.silent());
             // LivingEntity.getSoundSource and Entity.playSound: neutral source at the mount's position.
-            let name = format!("minecraft:{sound}");
-            g.send_level_sound(
-                lp,
-                LevelSound::new(&name, at, volume, 1.0).in_source(SoundSource::Neutral),
-                None,
-            );
+            if !silent {
+                let name = format!("minecraft:{sound}");
+                g.send_level_sound(
+                    lp,
+                    LevelSound::new(&name, at, volume, 1.0).in_source(SoundSource::Neutral),
+                    None,
+                );
+            }
             if let Some(id) = camel {
                 g.post_entity_event(
                     lp,
