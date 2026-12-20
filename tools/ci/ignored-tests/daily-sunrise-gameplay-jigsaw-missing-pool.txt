@@ -1,0 +1,3 @@
+# Daily fixture for #8249: deliver a Generate packet with an unresolved root pool.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+sunrise-gameplay game::server_side::jigsaw_blocks_server::tests::a_missing_jigsaw_root_pool_does_not_disconnect_the_guest lib daily resources

@@ -7,6 +7,103 @@ use sunrise_level::{
 use sunrise_protocol::packets::play;
 use {sunrise_core::nbt::Tag, sunrise_world::worldgen::generator::JigsawQuery};
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1;
+    use sunrise_core::game_mode::GameMode;
+    use sunrise_protocol::packets::play::{self, Serverbound};
+
+    /// An unresolved root pool must not disconnect its guest or remove the source jigsaw.
+    #[test]
+    #[ignore = "daily"]
+    fn a_missing_jigsaw_root_pool_does_not_disconnect_the_guest() {
+        const CONN: u32 = 12;
+        const POS: [i32; 3] = [2, 64, 2];
+
+        crate::game::native_guest_turn_tests::with_resident_guests(|game| {
+            game.with_turn(|game, lp| {
+                game.build_registries();
+                let state = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:jigsaw")
+                    .expect("the vanilla jigsaw block");
+                lp.common
+                    .lv
+                    .world
+                    .set(POS[0], POS[1], POS[2], state)
+                    .unwrap();
+                let mut block = JigsawBlock::default();
+                block.pool = "minecraft:missing_test_pool".into();
+                lp.common.lv.world.block_entities.insert(
+                    (POS[0], POS[1], POS[2]),
+                    BlockEntity::JigsawBlock(Box::new(block)),
+                );
+                assert!(
+                    game.common
+                        .jigsaw_front(&lp.common, (POS[0], POS[1], POS[2]))
+                        .is_some(),
+                    "the fixture reaches the root-pool lookup"
+                );
+
+                let key = game
+                    .server
+                    .lan
+                    .as_ref()
+                    .and_then(|host| host.hub.guest(CONN))
+                    .expect("the fixture guest")
+                    .player;
+                {
+                    let mut mode = game.server.players.get_mut(key).unwrap().mode_parts();
+                    mode.set_mode(GameMode::Creative);
+                    mode.abilities.instabuild = true;
+                    *mode.permission = 2;
+                }
+
+                let generate = || {
+                    Serverbound::JigsawGenerate(play::JigsawGenerate {
+                        pos: POS,
+                        levels: 1,
+                        keep_jigsaws: true,
+                    })
+                };
+                let missing = "minecraft:missing_test_pool".to_owned();
+                assert!(
+                    !game
+                        .common
+                        .ui
+                        .registries
+                        .ids("minecraft:worldgen/template_pool")
+                        .contains(&missing),
+                    "the root pool is genuinely unresolved"
+                );
+                game.lan_guest_packet(lp, CONN, generate());
+                assert!(
+                    game.server
+                        .lan
+                        .as_ref()
+                        .is_some_and(|host| host.hub.guest(CONN).is_some()),
+                    "the packet handler keeps the requesting guest connected"
+                );
+                assert!(
+                    game.server.players.get(key).is_some(),
+                    "guest record remains"
+                );
+                assert!(
+                    matches!(
+                        lp.common.lv.world.block_entities.get(&(POS[0], POS[1], POS[2])),
+                        Some(BlockEntity::JigsawBlock(block))
+                            if block.pool == "minecraft:missing_test_pool"
+                    ),
+                    "the unresolved request leaves its source jigsaw intact"
+                );
+            });
+        });
+    }
+}
+
 impl ServerGame<'_> {
     pub(in crate::game) fn jigsaw_block_mut<'a>(
         &mut self,
