@@ -2061,6 +2061,30 @@ mod poi_classification_tests {
             assert_eq!(sunrise_world::poi::poi_type(&state).is_some(), saved);
         }
     }
+
+    /// POI classification must not require the bed `part` property on a
+    /// non-bed state.
+    #[test]
+    fn a_non_bed_state_without_part_is_not_a_home_poi() {
+        let state = BlockState {
+            name: "minecraft:stone".into(),
+            properties: Default::default(),
+        };
+        assert_eq!(runtime_bed_poi(&state.name, None), None);
+        assert_eq!(sunrise_world::poi::saved_poi(&state), None);
+    }
+
+    /// A `part=head` property alone cannot make a non-bed a home POI, even if
+    /// an external block tag happens to include its block.
+    #[test]
+    fn a_non_bed_with_a_head_part_is_not_a_home_poi() {
+        let state = BlockState {
+            name: "minecraft:stone".into(),
+            properties: [("part".into(), "head".into())].into_iter().collect(),
+        };
+        assert_eq!(runtime_bed_poi(&state.name, Some("head")), None);
+        assert_eq!(sunrise_world::poi::saved_poi(&state), None);
+    }
 }
 
 #[cfg(test)]
