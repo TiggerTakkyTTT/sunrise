@@ -668,9 +668,12 @@ jobs:
         # Build the exact test graph on green. A workspace proc-macro can have different build/test
         # dependency profiles; cargo build first would make cargo test compile its consumers again.
         run: |
-          # Keep other compiles parallel, but prevent the two large lib tests from exhausting memory together.
+          # Keep other compiles parallel, but prevent the large test and game builds from exhausting memory together.
           export SUNRISE_TEST_RUSTC_WRAPPER="${RUSTC_WRAPPER:-}"
           export RUSTC_WRAPPER="$GITHUB_WORKSPACE/tools/ci/test-compile-lock.sh"
+          if [ "${RUNNER_KIND:-}" = github ] || [ "${RUNNER_KIND:-}" = boat ]; then
+            export SUNRISE_TEST_LOCK_SHARED_OTHERS=1
+          fi
           build_log=$(mktemp)
           trap 'rm -f "$build_log"' EXIT
           if cargo test $JOBS --profile test --workspace --lib --bins --tests --no-run --timings 2>&1 | tee "$build_log"; then
@@ -678,7 +681,7 @@ jobs:
           fi
           # Keep the fast parallel build on green. A killed compile gets one retry of the
           # same test graph, with finished units cached and no overlapping rustc processes.
-          if grep -Eq 'Compile terminated by signal [0-9]+|signal: [0-9]+, SIG[A-Z]+|terminated with signal [0-9]+' "$build_log"; then
+          if grep -Eq 'Compile terminated by signal [0-9]+|signal: [0-9]+, SIG[A-Z]+|terminated with signal [0-9]+|exit status: 137' "$build_log"; then
             failed_units=$(grep 'error: could not compile' "$build_log" | tr '\n' ';' || true)
             echo "::warning::A compile was killed by a signal; retrying the test build with -j1. Failed units: $failed_units"
             if cargo test -j1 --profile test --workspace --lib --bins --tests --no-run --timings; then

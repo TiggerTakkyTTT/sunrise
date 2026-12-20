@@ -1,6 +1,8 @@
 #[cfg(test)]
 pub(crate) mod block_entity_data_tests;
 #[cfg(test)]
+pub(crate) mod block_event_tests;
+#[cfg(test)]
 pub(crate) mod chat_audit_tests;
 #[cfg(test)]
 pub(crate) mod claimed_item_use_tests;

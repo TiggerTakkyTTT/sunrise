@@ -422,7 +422,7 @@ mod tests {
                         host,
                         &from,
                         &tank,
-                        |_| true,
+                        |_, _| true,
                         100,
                         Some(tx)
                     )),
@@ -432,7 +432,7 @@ mod tests {
                 let abort: Result<(), mod_api::TransactionError<()>> =
                     host.transaction(|host, tx| {
                         assert_eq!(
-                            move_resources(host, &from, &tank, |_| true, 100, Some(tx)),
+                            move_resources(host, &from, &tank, |_, _| true, 100, Some(tx)),
                             Ok(100)
                         );
                         Err(())

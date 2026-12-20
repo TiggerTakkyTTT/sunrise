@@ -521,7 +521,7 @@ pub(crate) mod tests {
                         false => (&bucket, &block),
                     };
                     host.transaction(|host, tx| {
-                        move_resources(host, from, to, |_| true, 1000, Some(tx))
+                        move_resources(host, from, to, |_, _| true, 1000, Some(tx))
                     })
                 };
                 let inventory = |game: &sunrise_gameplay::game::ServerGame<'_>| {
@@ -4988,7 +4988,7 @@ pub(crate) mod tests {
                     // Filling it would make it a water bucket, another item: refused.
                     let block = level.capability(host, &FLUIDS, [2, 64, 0], None).unwrap();
                     let held = place.capability(host, &ITEM_FLUIDS).unwrap();
-                    let filled = move_resources(host, &block, &held, |_| true, 1000, Some(tx));
+                    let filled = move_resources(host, &block, &held, |_, _| true, 1000, Some(tx));
                     assert_eq!(filled, Ok(0));
                     // Same-item inserts cap at the item's max stack size (16 for buckets).
                     assert_eq!(place.insert(host, tx, &buckets, 20), Ok(13));
@@ -5408,7 +5408,7 @@ pub(crate) mod tests {
                 let block = level.capability(host, &FLUIDS, [2, 64, 0], None).unwrap();
                 let bucket = one.capability(host, &ITEM_FLUIDS).unwrap();
                 let moved = host.transaction(|host, tx| {
-                    move_resources(host, &block, &bucket, |_| true, 1000, Some(tx))
+                    move_resources(host, &block, &bucket, |_, _| true, 1000, Some(tx))
                 });
                 assert_eq!(moved, Ok(1000));
                 let held = guest_record(game, 0).common.inventory.clone();

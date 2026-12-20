@@ -762,7 +762,7 @@ mod tests {
                 let source = level.capability(host, &FLUIDS, from, None).unwrap();
                 let target = level.capability(host, &FLUIDS, to, None).unwrap();
                 let moved = host.transaction(|host, tx| {
-                    move_resources(host, &source, &target, |_| true, 1000, Some(tx))
+                    move_resources(host, &source, &target, |_, _| true, 1000, Some(tx))
                 });
                 assert_eq!(moved, Ok(667));
                 assert_eq!(lp.common.lv.world.block(from[0], from[1], from[2]), one);
@@ -784,7 +784,7 @@ mod tests {
                 };
                 let host: &mut dyn ServerHost = &mut at;
                 let moved = host.transaction(|host, tx| {
-                    move_resources(host, &source, &target, |_| true, 500, Some(tx))
+                    move_resources(host, &source, &target, |_, _| true, 500, Some(tx))
                 });
                 assert_eq!(moved, Ok(0));
                 assert_eq!(lp.common.lv.world.block(from[0], from[1], from[2]), full);

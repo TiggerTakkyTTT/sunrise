@@ -61,7 +61,7 @@ READERS = {
     ],
     # The pinned Rust, the mods library's template and the packager's game/SDK lock pair.
     "sunrise-native-build": [
-        "crates/sunrise-client/src/native_mod_entry.rs.template", "extras/libraries/geckolib",
+        "crates/sunrise-client/src/native_mod_entry.rs.template",
         "tools/ci/rust-version", "tools/fixtures/sdk-git-patches",
     ],
     # The pipeline bench example links the bench mod's source in.
@@ -134,6 +134,7 @@ READERS = {
         "crates/sunrise-client/src/cut_layout/game/network/remote/fixtures/signed_textures.json",
         "crates/sunrise-core/src/prepared_test_root.rs",
     ],
+    "sunrise-relay": ["docs/play-with-friends.md"],
     "sunrise-release-sign": [
         "tests/install_ps1_signature.ps1", "tools/ci/sign_native_build.sh", "tools/ci/sign_release.sh",
     ],

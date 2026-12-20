@@ -442,7 +442,7 @@ pub(crate) mod tests {
                         host,
                         &source,
                         &target,
-                        |_| true,
+                        |_, _| true,
                         300,
                         Some(tx)
                     )),
@@ -544,7 +544,7 @@ pub(crate) mod tests {
                         host,
                         &source,
                         &target,
-                        |_| true,
+                        |_, _| true,
                         500,
                         Some(tx)
                     )),
@@ -595,7 +595,7 @@ pub(crate) mod tests {
                         host,
                         &source,
                         &target,
-                        |resource| resource == &water,
+                        |_, resource| resource == &water,
                         200,
                         Some(tx)
                     )),

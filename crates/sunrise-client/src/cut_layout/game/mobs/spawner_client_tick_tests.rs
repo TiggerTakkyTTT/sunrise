@@ -803,11 +803,6 @@ fn a_decorated_pots_wobble_survives_the_client_ticks() {
             let case = case_of(1000, [6.5, 64.0, 2.5], serde_json::json!([]), fills);
             start_case(game, lp, &case, &mut false);
             send_column(game, lp, &[], (0, 0), &[], &case["fills"]);
-            let remote = game.client.remote.as_mut().unwrap();
-            Arc::make_mut(&mut remote.builtin).registries.insert(
-                "minecraft:block".into(),
-                sunrise_protocol::registry::Ids::from_names(vec!["minecraft:decorated_pot".into()]),
-            );
             let event = || {
                 C::BlockEvent(play::BlockEvent {
                     pos,

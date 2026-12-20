@@ -945,6 +945,12 @@ kind = "shared_trait"
 lp = "shared"
 owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
 
+[host.client."LevelWorldgenBackend::level_biome_precipitation_at"]
+borrow = "shared"
+kind = "shared_trait"
+lp = "shared"
+owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
+
 [host.client."LevelWorldgenBackend::level_biome_properties"]
 borrow = "shared"
 kind = "shared_trait"
@@ -952,6 +958,12 @@ lp = "shared"
 owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
 
 [host.client."LevelWorldgenBackend::level_biome_spawners"]
+borrow = "shared"
+kind = "shared_trait"
+lp = "shared"
+owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
+
+[host.client."LevelWorldgenBackend::level_biome_temperature_at"]
 borrow = "shared"
 kind = "shared_trait"
 lp = "shared"
@@ -1337,6 +1349,11 @@ owner = "::sunrise_gameplay_common::game::native_hooks::ingredient_test::Ingredi
 borrow = "shared"
 kind = "common"
 owner = "::sunrise_gameplay_common::game::CommonGame"
+
+[host.client."RecipesHost::recipe_fluid_ingredient"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_hooks::base::BaseGameExt1<'_>"
 
 [host.client."RecipesHost::recipe_ingredient"]
 borrow = "shared"
@@ -2300,6 +2317,12 @@ kind = "shared_trait"
 lp = "shared"
 owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
 
+[host.server."LevelWorldgenBackend::level_biome_precipitation_at"]
+borrow = "shared"
+kind = "shared_trait"
+lp = "shared"
+owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
+
 [host.server."LevelWorldgenBackend::level_biome_properties"]
 borrow = "shared"
 kind = "shared_trait"
@@ -2307,6 +2330,12 @@ lp = "shared"
 owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
 
 [host.server."LevelWorldgenBackend::level_biome_spawners"]
+borrow = "shared"
+kind = "shared_trait"
+lp = "shared"
+owner = "::sunrise_gameplay_common::game::native_level_refs_common::NativeLevelRefsCommonGameExt1<'_>"
+
+[host.server."LevelWorldgenBackend::level_biome_temperature_at"]
 borrow = "shared"
 kind = "shared_trait"
 lp = "shared"
@@ -2728,6 +2757,11 @@ owner = "::sunrise_gameplay_common::game::native_hooks::ingredient_test::Ingredi
 borrow = "shared"
 kind = "common"
 owner = "::sunrise_gameplay_common::game::CommonGame"
+
+[host.server."RecipesHost::recipe_fluid_ingredient"]
+borrow = "shared"
+kind = "shared_trait"
+owner = "::sunrise_gameplay_common::game::native_hooks::base::BaseGameExt1<'_>"
 
 [host.server."RecipesHost::recipe_ingredient"]
 borrow = "shared"

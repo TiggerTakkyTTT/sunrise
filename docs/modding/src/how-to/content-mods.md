@@ -387,6 +387,15 @@ uses the template's top face and the declared `light` or `state_light` (the temp
 `dynamic_light` cell's (sunrise-org/sunrise#5518: a declared shape doesn't change the top face yet). Unset keeps
 the template's rule. In code, `BlockProperties::spawn_rule` takes the same rules as `SpawnRule`.
 
+`redstone_conductor` answers `BlockBehaviour.Properties.isRedstoneConductor` for the block: `false` makes every
+state of it pass no redstone through it, so a repeater or wire powering a machine cell activates that cell without
+relaying power through that one block to a wire or component on another face; `true` makes every state conduct. The
+answer is written once at load into `block-behaviours.json` (read by redstone and `is_redstone_conductor`, winning
+even over shulker-box templates) and into the spawn tables' own copy of the fact (`mob-data.json`); no hook runs per
+query. When unset, redstone and `is_redstone_conductor` follow vanilla's rule over a declared collision shape (a full
+cube conducts), else the template's answer, while the spawn tables keep the template's answer. In code,
+`BlockProperties::redstone_conductor` takes the same flag.
+
 `destroy_overlay: false` hides the breaking crack (`destroy_stage_0` to `9`) on the block, for one broken by use
 (a feast or a cake taken apart bite by bite). It is read once at load into the block's facts, and only the overlay
 is skipped: the mining progress, the server's progress and the destroy-progress packets other players see stay
@@ -1251,8 +1260,9 @@ entry's record schema. Its scalar kinds are `Bool`, `Int { min, max }`, `Float {
   fields are the entry's. A dispatch over a registry is required: it has no default (the variants it
   could default to are unknown when the schema is validated), so declare the field
   `DatapackField::optional` to let an entry leave it out;
-- Four vanilla codec kinds, decoded by the engine at load (and re-decoded on clients for synced registries) into
-  small `Copy` handles you copy out of `level.datapack_read` and evaluate afterwards:
+- Five vanilla codec kinds, decoded by the engine at load (the first four re-decode on clients for synced
+  registries, while `TextComponent` crosses the snapshot decoded), read from the entry `level.datapack_read` hands
+  your callback:
   - `IntProvider { min, max }` (`IntProviders.codec(min, max)`): `as_int_provider()` gives an `IntProviderValue`,
     evaluated with `value.sample(host, random)`;
   - `BlockStateProvider` (`BlockStateProvider.CODEC`): `as_block_state_provider()` gives a
@@ -1261,8 +1271,15 @@ entry's record schema. Its scalar kinds are `Bool`, `Int { min, max }`, `Float {
     with `value.test(host, level, pos)`;
   - `HolderSet { registry }` (`RegistryCodecs.homogeneousList`, `minecraft:block` only; any other registry is
     refused at registration): `as_holder_set()` gives a `HolderSetValue`, queried with `value.contains(host, block)`.
-  Handles carry the load's generation number: after `/reload` (or a client snapshot swap), evaluating an older
-  handle returns `Err(DatapackValueError::Stale)` instead of panicking.
+  Those four are engine objects, so they cross as small `Copy` handles that carry the load's generation number:
+  after `/reload` (or a client snapshot swap), evaluating an older handle returns `Err(DatapackValueError::Stale)`
+  instead of panicking.
+  - `TextComponent` (`ComponentSerialization.CODEC`): `as_text_component()` gives the `Text` itself, decoded
+    when the entry loaded — a display name written `{"translate": "upgrade.example.energy"}`, a plain string, or a
+    list of components, with its style, `extra` and content kinds (`text`, `translate`, `keybind`, `score`,
+    `selector`, `nbt`, `object`). It is the API's own `Text`, so nothing about it is load-bound and no client
+    re-decodes it: a snapshot carries the component, and a component the codec refuses fails the entry as
+    `DatapackDecodeError::InvalidVanillaValue` at its field's path.
 
 A dispatch over a variant registry is how a serializer another mod writes joins one. The library mod declares the
 registry and publishes the key and the type, the declaring mod names the key, and any mod registers a variant with
