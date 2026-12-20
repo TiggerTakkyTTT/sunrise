@@ -25,6 +25,26 @@ const TABLE: &str = r#"{"pools":[
         "predicate":{"minecraft:vehicle":{"minecraft:entity_type":"minecraft:oak_boat","minecraft:flags":{"is_on_fire":true}}}}}
 ]}"#;
 
+const GROUP_SEQUENCE_TABLE: &str = r#"{"pools":[
+    {"rolls":1,"entries":[{"type":"minecraft:sequence","children":[
+        {"type":"minecraft:group","children":[
+            {"type":"minecraft:group","children":[
+                {"type":"minecraft:item","name":"minecraft:diamond","condition":{"type":"minecraft:random_chance","chance":0.0}}
+            ]}
+        ]},
+        {"type":"minecraft:item","name":"minecraft:emerald"}
+    ]}]},
+    {"rolls":1,"entries":[{"type":"minecraft:sequence","children":[
+        {"type":"minecraft:group","children":[
+            {"type":"minecraft:group","children":[
+                {"type":"minecraft:item","name":"minecraft:diamond","condition":{"type":"minecraft:random_chance","chance":0.0}}
+            ]},
+            {"type":"minecraft:item","name":"minecraft:gold_ingot","condition":{"type":"minecraft:random_chance","chance":0.0}}
+        ]},
+        {"type":"minecraft:item","name":"minecraft:emerald"}
+    ]}]}
+]}"#;
+
 /// Binds `files` over an empty item registry and installs them as the server's loot.
 pub(in crate::game) fn install_loot(game: &mut ServerGame<'_>, files: &[(String, Vec<Vec<u8>>)]) {
     let root = tempfile::tempdir().unwrap();
@@ -234,6 +254,38 @@ fn the_target_projection_is_the_entity_the_roll_reads() {
             spawn_victim(game, lp, 71, 70);
 
             assert_eq!(table_drops(game, lp, 71), ["minecraft:diamond"]);
+        })
+    });
+}
+
+/// Failed nested children do not make a group fail to expand, so the following sequence entry is reached for both group sizes (`#8239`).
+#[test]
+#[ignore = "daily"]
+fn nested_single_and_multiple_child_groups_continue_sequences_after_failure() {
+    if run_fresh_cases(
+        "game::server_side::creatures_server::vehicle_loot_tests::nested_single_and_multiple_child_groups_continue_sequences_after_failure",
+        VEHICLE_LOOT_CHILD,
+        &["group_sequence"],
+    ) {
+        return;
+    }
+    mod_platform::__private::test_platform::install();
+    let files = vec![(
+        "loot_table/test:vehicle".to_owned(),
+        vec![GROUP_SEQUENCE_TABLE.as_bytes().to_vec()],
+    )];
+
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            install_loot(game, &files);
+            spawn_boat(game, lp, 70, "oak");
+            spawn_victim(game, lp, 71, 70);
+
+            assert_eq!(
+                table_drops(game, lp, 71),
+                ["minecraft:emerald", "minecraft:emerald"],
+                "one-child and multi-child nested groups both continue after all children fail"
+            );
         })
     });
 }
