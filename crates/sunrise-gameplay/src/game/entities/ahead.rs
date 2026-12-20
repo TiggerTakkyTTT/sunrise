@@ -16,7 +16,7 @@ use sunrise_core::{
 use sunrise_items::blocks::BlockFacts;
 use sunrise_level::world::World;
 use sunrise_sim::{
-    entities::{ItemEntity, ItemSplash, ItemStep, ObstacleGrid, update_entity_fluids},
+    entities::{ItemEntity, ItemSplash, ItemStep, ObstacleGrid},
     motion::MotionResources,
     store::base::EntityBase,
 };
@@ -107,7 +107,7 @@ impl ItemTables<'_> {
         // Entity.baseTick splashes before moving, except on the first tick, at
         // the motion before the currents push it.
         let before = *vel;
-        let (water, lava, _) = update_entity_fluids(
+        let fluid_contact = sunrise_sim::entities::scan_entity_fluids(
             item.bounds_at(*pos),
             *pos,
             item.fluid_eye_y(*pos),
@@ -116,8 +116,16 @@ impl ItemTables<'_> {
             &self.motion.fluids,
             self.context,
         );
-        item.water_entry(*pos, fall, water > 0.0, *ticks == 0, before, splash);
-        ItemEntity::lava_fall(fall, *ticks > 0 && lava > 0.0);
+        item.water_entry(
+            *pos,
+            fall,
+            fluid_contact.water > 0.0,
+            *ticks == 0,
+            before,
+            fluid_contact.water_surface_y,
+            splash,
+        );
+        ItemEntity::lava_fall(fall, *ticks > 0 && fluid_contact.lava > 0.0);
         let mut step = item.tick_move_before_block_effects(
             id,
             (&mut *pos, &mut *vel, &mut *fall, &mut *ticks),
@@ -126,7 +134,7 @@ impl ItemTables<'_> {
             self.collision,
             escape_speed.is_some(),
             escape_speed,
-            (water, lava),
+            (fluid_contact.water, fluid_contact.lava),
             entity_boxes,
             Some(self.border),
             Some(&self.motion.blocks),
@@ -219,7 +227,7 @@ impl ItemTables<'_> {
         );
         // ItemEntity.tick refreshes immersion and splashes on water entry.
         let before = *vel;
-        let (water, _, _) = update_entity_fluids(
+        let fluid_contact = sunrise_sim::entities::scan_entity_fluids(
             item.bounds_at(*pos),
             *pos,
             item.fluid_eye_y(*pos),
@@ -228,7 +236,15 @@ impl ItemTables<'_> {
             &self.motion.fluids,
             self.context,
         );
-        item.water_entry(*pos, fall, water > 0.0, false, before, splash);
+        item.water_entry(
+            *pos,
+            fall,
+            fluid_contact.water > 0.0,
+            false,
+            before,
+            fluid_contact.water_surface_y,
+            splash,
+        );
         alive
     }
 }

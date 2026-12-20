@@ -164,6 +164,7 @@ pub fn scan_entity_fluids(
     // whether the entity's eye is inside the water it scanned.
     let eye_in_water = interaction.is_eye_in_fluid(&FluidTags, WATER);
     let eye_in_lava = interaction.is_eye_in_fluid(&FluidTags, LAVA);
+    let water_surface_y = interaction.fluid_surface_y(&FluidTags, WATER);
     let _ = interaction.apply_current(&mut scene, WATER, 0.014);
     let _ = interaction.apply_current(
         &mut scene,
@@ -181,6 +182,7 @@ pub fn scan_entity_fluids(
         in_lava: lava_height > 0.0,
         eye_in_water,
         eye_in_lava,
+        water_surface_y,
         ..Fluids::default()
     }
 }

@@ -65,6 +65,12 @@ impl ProjectileWorld for ProjWorld<'_, '_> {
         self.w.fluids(bounds, bounds.max_position().y).in_water
     }
     #[inline]
+    fn water_surface_y(&self, bounds: Aabb) -> Option<f64> {
+        self.w
+            .fluids(bounds, bounds.max_position().y)
+            .water_surface_y
+    }
+    #[inline]
     fn in_lava_box(&self, bounds: Aabb) -> bool {
         self.w.fluids(bounds, bounds.max_position().y).in_lava
     }

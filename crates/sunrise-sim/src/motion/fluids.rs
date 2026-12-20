@@ -759,6 +759,12 @@ impl WaterSplashWorld for MotionWorld<'_, '_, '_> {
     fn position(&self) -> Vec3 {
         self.player.position
     }
+    fn water_surface_y(&self) -> Option<f64> {
+        self.player
+            .fluids
+            .interaction
+            .fluid_surface_y(&FluidTags, WATER)
+    }
     fn width(&self) -> f32 {
         self.player.dimensions.width
     }

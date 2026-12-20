@@ -240,6 +240,7 @@ pub fn water_splash_effect(
     position: Vec3,
     velocity: Vec3,
     width: f32,
+    water_surface_y: f64,
     random: &mut impl RandomSource,
     splash: &mut impl FnMut(ItemSplash),
 ) {
@@ -247,6 +248,7 @@ pub fn water_splash_effect(
         position,
         velocity,
         width,
+        water_surface_y,
         random,
         splash,
     };
@@ -256,6 +258,7 @@ struct ItemWater<'a, R, F> {
     position: Vec3,
     velocity: Vec3,
     width: f32,
+    water_surface_y: f64,
     random: &'a mut R,
     splash: &'a mut F,
 }
@@ -288,6 +291,9 @@ impl<R: RandomSource, F: FnMut(ItemSplash)> sunrise_world::water_splash::WaterSp
     }
     fn position(&self) -> Vec3 {
         self.position
+    }
+    fn water_surface_y(&self) -> Option<f64> {
+        Some(self.water_surface_y)
     }
     fn width(&self) -> f32 {
         self.width
@@ -709,6 +715,7 @@ pub(crate) mod placed {
                 water > 0.0,
                 self.ticks == 0,
                 before,
+                None,
                 &mut |_| {},
             );
             ItemEntity::lava_fall(&mut self.fall_distance, lava > 0.0);
@@ -754,6 +761,7 @@ pub(crate) mod placed {
                 water > 0.0,
                 false,
                 before,
+                None,
                 &mut |_| {},
             );
             alive
@@ -881,15 +889,20 @@ impl ItemEntity {
         in_water: bool,
         first_tick: bool,
         velocity: Vec3,
+        water_surface_y: Option<f64>,
         splash: &mut F,
     ) {
         if in_water {
             *fall_distance = 0.0;
         }
-        if in_water && !self.was_touching_water && !first_tick {
+        if in_water
+            && !self.was_touching_water
+            && !first_tick
+            && let Some(water_surface_y) = water_surface_y
+        {
             let mut random = sunrise_level::random_source::fresh_entity_random();
             let width = Self::WIDTH as f32;
-            water_splash_effect(pos, velocity, width, &mut random, splash);
+            water_splash_effect(pos, velocity, width, water_surface_y, &mut random, splash);
         }
         self.was_touching_water = in_water;
     }

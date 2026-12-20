@@ -409,6 +409,9 @@ impl Ticker<'_, '_, '_, '_> {
     fn position(&self) -> Vec3 {
         *self.body.pos
     }
+    fn water_surface_y(&self) -> Option<f64> {
+        self.st.fluids.fluid_surface_y(&crate::motion::FluidTags, crate::motion::WATER)
+    }
     fn block_position(&self) -> BlockPos {
         BlockPos::containing(*self.body.pos)
     }
@@ -1311,6 +1314,9 @@ impl WaterSplashWorld for Ticker<'_, '_, '_, '_> {
     }
     fn position(&self) -> Vec3 {
         *self.body.pos
+    }
+    fn water_surface_y(&self) -> Option<f64> {
+        Ticker::water_surface_y(self)
     }
     fn width(&self) -> f32 {
         WIDTH

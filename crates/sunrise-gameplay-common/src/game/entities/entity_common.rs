@@ -10,7 +10,7 @@ use sunrise_items::items::ItemStack;
 use sunrise_level::collisions::SceneCollisions;
 use sunrise_sim::{
     cushion::blocks_in,
-    entities::{ArmorStand, ItemEntity, Painting, update_entity_fluids},
+    entities::{ArmorStand, ItemEntity, Painting},
     store::key::EntityKey,
 };
 
@@ -472,7 +472,7 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
     ) -> (bool, bool) {
         let no_physics = escape_speed.is_some();
         let before = *vel;
-        let (water, lava, _) = update_entity_fluids(
+        let fluid_contact = sunrise_sim::entities::scan_entity_fluids(
             item.bounds_at(*pos),
             *pos,
             item.fluid_eye_y(*pos),
@@ -481,8 +481,16 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             &self.res.motion().fluids,
             &self.loop_context,
         );
-        item.water_entry(*pos, fall, water > 0.0, *ticks == 0, before, splash);
-        let in_lava = *ticks > 0 && lava > 0.0;
+        item.water_entry(
+            *pos,
+            fall,
+            fluid_contact.water > 0.0,
+            *ticks == 0,
+            before,
+            fluid_contact.water_surface_y,
+            splash,
+        );
+        let in_lava = *ticks > 0 && fluid_contact.lava > 0.0;
         ItemEntity::lava_fall(fall, in_lava);
         if client || *fire > 0 && !item_can_burn(self, item) {
             *fire = (*fire).min(0);
@@ -514,7 +522,7 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             self.collision,
             no_physics,
             escape_speed,
-            (water, lava),
+            (fluid_contact.water, fluid_contact.lava),
             entity_boxes,
             Some(lp.common.lv.border.geometry()),
             Some(&self.res.motion().blocks),
@@ -617,7 +625,7 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             &side,
         );
         let before = *vel;
-        let (water, _, _) = update_entity_fluids(
+        let fluid_contact = sunrise_sim::entities::scan_entity_fluids(
             item.bounds_at(*pos),
             *pos,
             item.fluid_eye_y(*pos),
@@ -626,7 +634,15 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
             &self.res.motion().fluids,
             &self.loop_context,
         );
-        item.water_entry(*pos, fall, water > 0.0, false, before, splash);
+        item.water_entry(
+            *pos,
+            fall,
+            fluid_contact.water > 0.0,
+            false,
+            before,
+            fluid_contact.water_surface_y,
+            splash,
+        );
         (alive, false)
     }
 }

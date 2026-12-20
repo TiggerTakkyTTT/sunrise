@@ -20,11 +20,23 @@ def corpus():
     def bits(v):return struct.pack('>d',float(v)).hex()
     def single(v):return struct.pack('>f',float(v)).hex()
     def row(**kw):
-        f=dict(position=[17.25,64.9,-33.5],width=.6,velocity=[.2,-.3,.1],other_velocity=[.8,-.9,1.2],after_position=[31.5,100.9,-52.25],after_width=.1,after_velocity=[1,2,3],after_other_velocity=[4,5,6],passenger=0,legacy=True,seed=42,fail=-1,mutate_at=-1);f.update(kw)
+        position=kw.get('position',[17.25,64.9,-33.5])
+        y=position[1]
+        water_y=kw.pop('water_y',0 if math.isnan(y) else max(-2**31,min(2**31-1,math.floor(y) if math.isfinite(y) else (2**31-1 if y>0 else -2**31))))
+        water_amount=kw.pop('water_amount',8)
+        water_source=kw.pop('water_source',True)
+        height=struct.unpack('>f',struct.pack('>f',water_amount/9.0))[0]
+        f=dict(position=position,width=.6,velocity=[.2,-.3,.1],other_velocity=[.8,-.9,1.2],after_position=[31.5,100.9,-52.25],after_width=.1,after_velocity=[1,2,3],after_other_velocity=[4,5,6],passenger=0,legacy=True,seed=42,fail=-1,mutate_at=-1,water_y=water_y,water_amount=water_amount,water_source=water_source,water_surface_y=water_y+height);f.update(kw)
+        f['water_y']=water_y;f['water_amount']=water_amount;f['water_source']=water_source;f['water_surface_y']=water_y+height
         for k in ['position','velocity','other_velocity','after_position','after_velocity','after_other_velocity']:f[k]=[bits(v) for v in f[k]]
+        f['water_surface_y']=bits(f['water_surface_y'])
         for k in ['width','after_width']:f[k]=single(f[k])
         return f
     yield row()
+    yield row(position=[17.25,10.75,-33.5],water_y=4,water_amount=8,water_source=False)
+    yield row(position=[-8.5,6.25,21.75],water_y=-3,water_amount=1,water_source=False)
+    yield row(position=[31.5,22.75,-40.25],water_y=18,water_amount=4,water_source=False)
+    yield row(position=[4.5,33.5,9.25],water_y=30,water_amount=7,water_source=False)
     widths=[-float('inf'),-1,-.050000004,-.05,-.049999997,-0.,0.,.0001,.049999997,.05,.050000004,.1,.6,1,2,float('nan')]
     vectors=[[0,0,0],[1,0,0],[0,1.2499999,0],[0,1.25,0],[0,1.2500001,0],[0,.2777777777777778,0],[10,20,30],[1,float('nan'),2],[float('inf'),0,0],[-0.,-0.,-0.]]
     for passenger in range(3):

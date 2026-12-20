@@ -16,6 +16,10 @@ pub struct FluidTracker {
     pub fluid: FluidKind,
     pub height: f64,
     pub eyes_inside: bool,
+    pub position: Option<BlockPos>,
+    pub surface_y: f64,
+    /// Index of this fluid's last cell in the entity's x/y/z scan.
+    pub surface_order: usize,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct CurrentAccumulator {
@@ -252,6 +256,9 @@ impl Default for EntityFluidInteraction {
                 fluid: FluidKind::Empty,
                 height: 0.0,
                 eyes_inside: false,
+                position: None,
+                surface_y: 0.0,
+                surface_order: 0,
             }),
             currents: SmallCopyVec::new((FluidTagId(0), CurrentAccumulator::default())),
         }
@@ -288,6 +295,14 @@ impl EntityFluidInteraction {
     pub fn is_in_fluid<W: FluidMembership>(&self, tags: &W, tag: FluidTagId) -> bool {
         self.fluid_height(tags, tag) > 0.0
     }
+    pub fn fluid_surface_y<W: FluidMembership>(&self, tags: &W, tag: FluidTagId) -> Option<f64> {
+        self.trackers
+            .as_slice()
+            .iter()
+            .filter(|t| tags.fluid_in_tag(t.fluid, tag))
+            .max_by_key(|t| t.surface_order)
+            .and_then(|t| t.position.map(|_| t.surface_y))
+    }
     pub fn is_eye_in_fluid<W: FluidMembership>(&self, tags: &W, tag: FluidTagId) -> bool {
         self.trackers
             .as_slice()
@@ -312,6 +327,9 @@ impl EntityFluidInteraction {
             }
             t.height = 0.0;
             t.eyes_inside = false;
+            t.position = None;
+            t.surface_y = 0.0;
+            t.surface_order = 0;
             true
         });
         for (_, c) in self.currents.as_mut_slice() {
@@ -371,6 +389,7 @@ impl EntityFluidInteraction {
         let eye = world.eye_y().map_err(FluidInteractionError::World)?;
         let block_z = world.block_z();
         let mut last: Option<(FluidKind, usize, Option<usize>)> = None;
+        let mut surface_order = 0;
         for x in low.x..=high.x {
             for y in low.y..=high.y {
                 for z in low.z..=high.z {
@@ -406,6 +425,9 @@ impl EntityFluidInteraction {
                                     fluid: kind,
                                     height: 0.0,
                                     eyes_inside: false,
+                                    position: None,
+                                    surface_y: 0.0,
+                                    surface_order: 0,
                                 });
                                 self.trackers.len() - 1
                             };
@@ -433,6 +455,10 @@ impl EntityFluidInteraction {
                         }
                     }
                     let tracker = &mut self.trackers.as_mut_slice()[index];
+                    tracker.position = Some(p);
+                    tracker.surface_y = surface;
+                    tracker.surface_order = surface_order;
+                    surface_order += 1;
                     tracker.height = java_max(surface - base_y, tracker.height);
                     let tracker_height = tracker.height;
                     if let Some(i) = current {
@@ -456,12 +482,94 @@ impl EntityFluidInteraction {
 mod tests {
     use super::*;
 
+    struct WaterCells;
+    impl FluidMembership for WaterCells {
+        fn fluid_in_tag(&self, fluid: FluidKind, _: FluidTagId) -> bool {
+            matches!(fluid, FluidKind::Water | FluidKind::FlowingWater)
+        }
+    }
+    impl FluidInteractionWorld for WaterCells {
+        type Error = std::convert::Infallible;
+        type Chunk = ();
+        fn interaction_box(&mut self) -> Result<Option<Aabb>, Self::Error> {
+            Ok(Some(Aabb::new(
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(2.0, 2.0, 1.0),
+            )))
+        }
+        fn loaded_chunk(&mut self, _: i32, _: i32) -> Result<Option<()>, Self::Error> {
+            Ok(Some(()))
+        }
+        fn chunk_sections(&mut self, _: ()) -> Result<FluidSections<'_>, Self::Error> {
+            static SECTIONS: [bool; 1] = [true];
+            Ok(FluidSections {
+                minimum_section_y: 0,
+                has_fluid: &SECTIONS,
+            })
+        }
+        fn bounding_box_min_y(&self) -> f64 {
+            0.0
+        }
+        fn block_x(&self) -> i32 {
+            10
+        }
+        fn eye_y(&mut self) -> Result<f64, Self::Error> {
+            Ok(-1.0)
+        }
+        fn block_z(&self) -> i32 {
+            10
+        }
+        fn fluid_state(&mut self, p: BlockPos) -> Result<FluidState, Self::Error> {
+            Ok(if p.x == 0 && p.y == 0 {
+                FluidState::new(FluidKind::Water, 8, false)
+            } else if p.x == 1 && p.y == 0 {
+                FluidState::new(FluidKind::FlowingWater, 1, false)
+            } else {
+                FluidState::EMPTY
+            })
+        }
+        fn fluid_height(&mut self, state: FluidState, _: BlockPos) -> Result<f32, Self::Error> {
+            Ok(
+                if matches!(state.kind(), FluidKind::Water | FluidKind::FlowingWater) {
+                    state.amount() as f32 / 9.0
+                } else {
+                    0.0
+                },
+            )
+        }
+        fn camera_height(&mut self, _: FluidState, _: BlockPos) -> Result<f32, Self::Error> {
+            Ok(0.0)
+        }
+        fn flow(&mut self, _: FluidState, _: BlockPos) -> Result<Vec3, Self::Error> {
+            Ok(Vec3::ZERO)
+        }
+    }
+
     /// A body the accumulator pushes: the player flag and the velocity it
     /// reads are the only things `apply_to` asks for.
     struct Body {
         player: bool,
         velocity: Vec3,
         added: Vec3,
+    }
+
+    #[test]
+    fn flowing_water_surface_tracks_last_cell_separately_from_max_immersion() {
+        let mut interaction = EntityFluidInteraction::default();
+        interaction.update(&mut WaterCells, true, 100).unwrap();
+        let tag = FluidTagId(1);
+        assert_eq!(
+            interaction.fluid_height(&WaterCells, tag),
+            f64::from(8.0_f32 / 9.0_f32)
+        );
+        assert_eq!(
+            interaction.fluid_surface_y(&WaterCells, tag),
+            Some(f64::from(1.0_f32 / 9.0_f32))
+        );
+        assert_eq!(
+            interaction.trackers()[2].position,
+            Some(BlockPos::new(1, 0, 0))
+        );
     }
     impl CurrentTarget for Body {
         type Error = std::convert::Infallible;

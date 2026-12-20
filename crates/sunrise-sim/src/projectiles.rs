@@ -629,6 +629,11 @@ pub trait ProjectileWorld {
     /// `Entity.isInWater` as `updateFluidInteraction` sets it: some water
     /// block's surface reaches the bottom of the box (deflated by 0.001).
     fn in_water(&self, bounds: Aabb) -> bool;
+    /// Surface of the last water cell visited for this box, as
+    /// `EntityFluidInteraction.getFluidPos(WATER)` reports.
+    fn water_surface_y(&self, _bounds: Aabb) -> Option<f64> {
+        None
+    }
     /// `Entity.fluidHeight(LAVA) > 0.0` as `updateFluidInteraction` sets it.
     fn in_lava_box(&self, _bounds: Aabb) -> bool {
         false
@@ -2226,12 +2231,19 @@ impl Projectile {
         if in_water {
             self.fall_distance = 0.0;
             if !self.touching_water && !self.first_tick {
-                let width = self.kind.size() as f32;
-                let mut splashes = Vec::new();
-                crate::entities::water_splash_effect(pos, *vel, width, random, &mut |s| {
-                    splashes.push(s);
-                });
-                self.water_splashes.extend(splashes);
+                if let Some(surface_y) = w.water_surface_y(self.bounds_at(pos)) {
+                    let width = self.kind.size() as f32;
+                    let mut splashes = Vec::new();
+                    crate::entities::water_splash_effect(
+                        pos,
+                        *vel,
+                        width,
+                        surface_y,
+                        random,
+                        &mut |s| splashes.push(s),
+                    );
+                    self.water_splashes.extend(splashes);
+                }
             }
         }
         self.touching_water = in_water;

@@ -116,6 +116,7 @@ impl MobWorld<'_> {
                             Fluid::Water => {
                                 out.water = out.water.max(depth);
                                 out.in_water = true;
+                                out.water_surface_y = Some(top);
                             }
                             Fluid::Lava => {
                                 out.lava = out.lava.max(depth);

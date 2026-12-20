@@ -85,6 +85,8 @@ pub struct Fluids {
     pub in_lava: bool,
     pub eye_in_water: bool,
     pub eye_in_lava: bool,
+    /// Surface from the last water cell visited by `EntityFluidInteraction.update`.
+    pub water_surface_y: Option<f64>,
 }
 /// `FluidFlowWorld` over the mob's scene: the neighbours a flow vector reads.
 struct FlowScene<'a, 'w>(&'a MobWorld<'w>);
@@ -2997,6 +2999,9 @@ impl sunrise_world::water_splash::WaterSplashWorld for Splash<'_> {
     }
     fn position(&self) -> Vec3 {
         self.base.position()
+    }
+    fn water_surface_y(&self) -> Option<f64> {
+        self.mob.fluids.water_surface_y
     }
     fn width(&self) -> f32 {
         self.mob.width()

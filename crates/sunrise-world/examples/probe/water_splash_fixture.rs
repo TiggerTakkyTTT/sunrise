@@ -107,6 +107,9 @@ impl<R: RandomSource> WaterSplashWorld for World<'_, R> {
     fn position(&self) -> Vec3 {
         self.position
     }
+    fn water_surface_y(&self) -> Option<f64> {
+        Some(number(&self.f["water_surface_y"]))
+    }
     fn width(&self) -> f32 {
         self.width
     }

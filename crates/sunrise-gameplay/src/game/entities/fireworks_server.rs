@@ -110,7 +110,7 @@ impl crate::game::ServerGame<'_> {
         }
         // Entity.baseTick fluid check: currents push, water resets fall and splashes, lava halves fall.
         let before = *vel;
-        let (water_height, lava_height, _) = sunrise_sim::entities::update_entity_fluids(
+        let fluid_contact = sunrise_sim::entities::scan_entity_fluids(
             r.bounds_of(*pos),
             *pos,
             pos.y + f64::from(0.2125_f32),
@@ -119,8 +119,8 @@ impl crate::game::ServerGame<'_> {
             &self.common.res.motion().fluids,
             &self.common.loop_context,
         );
-        let water = water_height > 0.0;
-        let lava = lava_height > 0.0;
+        let water = fluid_contact.water > 0.0;
+        let lava = fluid_contact.lava > 0.0;
         if let Some((mut actor, _)) = self.edit_server(lp).turn_view(key) {
             let flags = actor.flags_mut();
             flags.set(BaseFlags::IN_WATER, water);
@@ -129,7 +129,9 @@ impl crate::game::ServerGame<'_> {
         if water {
             r.fall_distance = 0.0;
             if !r.was_touching_water && !r.first_tick {
-                self.rocket_splash(lp, key, r, *pos, before);
+                if let Some(surface_y) = fluid_contact.water_surface_y {
+                    self.rocket_splash(lp, key, r, *pos, before, surface_y);
+                }
             }
         }
         // Entity.isInLava is false on the first tick (firstTick).
@@ -957,6 +959,7 @@ impl crate::game::ServerGame<'_> {
         r: &Rocket,
         pos: Vec3,
         velocity: Vec3,
+        water_surface_y: f64,
     ) {
         let mut random = lp
             .common
@@ -966,7 +969,14 @@ impl crate::game::ServerGame<'_> {
             .cloned()
             .unwrap_or_else(random_source::fresh_entity_random);
         let mut emit = |splash| self.server_apply_item_splash(splash);
-        sunrise_sim::entities::water_splash_effect(pos, velocity, 0.25, &mut random, &mut emit);
+        sunrise_sim::entities::water_splash_effect(
+            pos,
+            velocity,
+            0.25,
+            water_surface_y,
+            &mut random,
+            &mut emit,
+        );
         if let Some(slot) = lp.common.lv.store.random_mut(key) {
             *slot = random;
         }

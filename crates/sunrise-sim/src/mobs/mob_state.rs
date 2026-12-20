@@ -42,6 +42,7 @@ pub struct MobFluids {
     pub lava: f64,
     pub eye_in_water: bool,
     pub eye_in_lava: bool,
+    pub water_surface_y: Option<f64>,
 }
 
 impl MobFluids {
@@ -55,6 +56,7 @@ impl MobFluids {
             lava: fluids.lava,
             eye_in_water: fluids.eye_in_water,
             eye_in_lava: fluids.eye_in_lava,
+            water_surface_y: fluids.water_surface_y,
         }
     }
 }
