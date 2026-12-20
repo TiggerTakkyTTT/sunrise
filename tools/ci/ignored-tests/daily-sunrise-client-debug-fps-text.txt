@@ -1,2 +1,3 @@
 # Mod text on the F3 frame rate line (#5554): needs a Game with prepared resources.
 sunrise-client-gameplay game::client_side::debug_keys::tests::mods_add_their_text_to_the_frame_rate_line lib daily resources
+sunrise-client-gameplay game::client_side::debug_keys::tests::reduced_debug_info_suppresses_copy_location_and_debug_toggles lib daily resources

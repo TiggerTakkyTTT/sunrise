@@ -1906,6 +1906,101 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
+    fn reduced_debug_info_suppresses_copy_location_and_debug_toggles() {
+        use sunrise_client::clipboard::Clipboard;
+
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.with_here(|game, lp| {
+                let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+                game.connect_local(lp, client, "ReducedDebugInfoTest")
+                    .unwrap();
+                lp.common
+                    .pl
+                    .player
+                    .set_live(sunrise_sim::motion::PlayerMotion::new(
+                        game.motion,
+                        sunrise_core::geometry::Vec3::new(1.0, 64.0, 1.0),
+                    ));
+
+                game.client.clipboard.0.set("keep this text");
+                let chat_before = game.client.chat_ui.chat.recent_lines(8);
+                let hitboxes_before = game.client.debug_entries.0.status("entity_hitboxes");
+                let borders_before = game.client.debug_entries.0.status("chunk_borders");
+                game.client.settings.reduced_debug_info = true;
+                assert!(game.reduced_debug_info());
+                assert!(!game.run_debug_action(lp, DebugAction::CopyLocation, false));
+                assert!(!game.run_debug_action(lp, DebugAction::ShowHitboxes, false));
+                assert!(!game.run_debug_action(lp, DebugAction::ShowChunkBorders, false));
+                assert_eq!(game.client.clipboard.0.get(), "keep this text");
+                assert_eq!(
+                    game.client.chat_ui.chat.recent_lines(8),
+                    chat_before,
+                    "restricted debug shortcuts produce no feedback messages"
+                );
+                assert_eq!(
+                    game.client.debug_entries.0.status("entity_hitboxes"),
+                    hitboxes_before
+                );
+                assert_eq!(
+                    game.client.debug_entries.0.status("chunk_borders"),
+                    borders_before
+                );
+
+                game.client.settings.reduced_debug_info = false;
+                assert!(game.common.ui.rules.set(
+                    "reduced_debug_info",
+                    sunrise_game_data::gamerules::Value::Bool(true),
+                ));
+                assert!(
+                    game.reduced_debug_info(),
+                    "the synced server rule is active"
+                );
+                assert!(!game.run_debug_action(lp, DebugAction::CopyLocation, false));
+                assert!(!game.run_debug_action(lp, DebugAction::ShowHitboxes, false));
+                assert!(!game.run_debug_action(lp, DebugAction::ShowChunkBorders, false));
+                assert_eq!(game.client.clipboard.0.get(), "keep this text");
+                assert_eq!(
+                    game.client.chat_ui.chat.recent_lines(8),
+                    chat_before,
+                    "the server-provided gamerule also suppresses feedback messages"
+                );
+                assert_eq!(
+                    game.client.debug_entries.0.status("entity_hitboxes"),
+                    hitboxes_before
+                );
+                assert_eq!(
+                    game.client.debug_entries.0.status("chunk_borders"),
+                    borders_before
+                );
+                assert!(game.common.ui.rules.set(
+                    "reduced_debug_info",
+                    sunrise_game_data::gamerules::Value::Bool(false),
+                ));
+                assert!(!game.reduced_debug_info());
+                assert!(game.run_debug_action(lp, DebugAction::CopyLocation, false));
+                let location = game.client.clipboard.0.get();
+                assert!(location.starts_with("/execute in ") && location.contains(" run tp @s "));
+                assert!(game.run_debug_action(lp, DebugAction::ShowHitboxes, false));
+                assert!(game.run_debug_action(lp, DebugAction::ShowChunkBorders, false));
+                assert_ne!(
+                    game.client.debug_entries.0.status("entity_hitboxes"),
+                    hitboxes_before
+                );
+                assert_ne!(
+                    game.client.debug_entries.0.status("chunk_borders"),
+                    borders_before
+                );
+                assert_ne!(
+                    game.client.chat_ui.chat.recent_lines(8),
+                    chat_before,
+                    "unrestricted debug shortcuts retain their feedback messages"
+                );
+            });
+        });
+    }
+
+    #[test]
     fn a_debug_query_is_answered_once_and_only_the_newest() {
         let mut q = DebugQuery::default();
         // The first transaction is 0 (the handler starts at -1).
