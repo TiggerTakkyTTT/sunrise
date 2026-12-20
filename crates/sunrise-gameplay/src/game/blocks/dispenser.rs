@@ -322,6 +322,25 @@ impl crate::game::ServerGame<'_> {
         self.dispenser_event(lp, 2000, pos, data_value(facing));
     }
 
+    /// `IgniteDispenseBehavior.playSuccessSound` and its default smoke animation.
+    pub(in crate::game) fn commit_ignite_dispense_feedback(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+    ) {
+        self.dispenser_event(lp, 2000, pos, data_value(facing));
+        let pitch =
+            sunrise_items::items::fire_starter_pitch(false, lp.common.lv.world.random.get_mut());
+        self.server_play_sound_on(
+            mod_api::SoundSource::Blocks.index(),
+            "minecraft:item.flintandsteel.use",
+            Self::center(offset(pos, facing)),
+            1.0,
+            pitch,
+        );
+    }
+
     /// `DefaultDispenseItemBehavior.execute`: drop one item.
     pub(in crate::game) fn default_execute(
         &mut self,
@@ -692,6 +711,7 @@ impl crate::game::ServerGame<'_> {
         // A stack able to `shears_harvest` is dispensed as shears are, whatever its item.
         let shears = self.stack_shears(lp, &stack, ability::SHEARS_HARVEST);
         let mut projectile_sound = false;
+        let mut ignite_sound = false;
         let (left, event) = match item.as_str() {
             _ if shears => self.dispense_shears(lp, pos, facing, stack)?,
 
@@ -728,7 +748,11 @@ impl crate::game::ServerGame<'_> {
                 self.dispense_filled_bucket(lp, pos, facing, stack)?
             }
             "minecraft:bucket" => self.dispense_empty_bucket(lp, pos, facing, stack)?,
-            "minecraft:flint_and_steel" => self.dispense_flint_and_steel(lp, pos, facing, stack)?,
+            "minecraft:flint_and_steel" => {
+                let dispensed = self.dispense_flint_and_steel(lp, pos, facing, stack)?;
+                ignite_sound = dispensed.1 == CLICK;
+                dispensed
+            }
             "minecraft:bone_meal" => self.dispense_bone_meal(lp, pos, facing, stack)?,
             "minecraft:tnt" => self.dispense_tnt(lp, pos, facing, stack),
             "minecraft:wither_skeleton_skull" => {
@@ -764,6 +788,11 @@ impl crate::game::ServerGame<'_> {
         }
         let feedback = if projectile_sound {
             sunrise_gameplay_common::game::transactions::After::ProjectileDispenserFeedback {
+                pos,
+                facing,
+            }
+        } else if ignite_sound {
+            sunrise_gameplay_common::game::transactions::After::IgniteDispenserFeedback {
                 pos,
                 facing,
             }

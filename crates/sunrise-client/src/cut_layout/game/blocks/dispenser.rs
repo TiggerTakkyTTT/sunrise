@@ -1126,7 +1126,10 @@ pub(crate) mod tests {
 
     /// Vanilla 26.4 `IgniteDispenseBehavior` (MC-312654): when nothing in front of
     /// the dispenser can be ignited, the flint and steel is returned undamaged and
-    /// the dispenser emits the failure click (1001) instead of the success click (1000).
+    /// the dispenser emits the failure click (1001) instead of `FLINTANDSTEEL_USE`
+    /// or the default success click (1000). On success, it plays
+    /// `minecraft:item.flintandsteel.use` (`SoundSource.BLOCKS`) at the target block
+    /// center with volume `1.0` and pitch in `[0.8, 1.2)`, without emitting 1000.
     #[test]
     #[ignore = "daily"]
     fn flint_and_steel_dispenser_preserves_tool_and_fails_when_nothing_can_ignite() {
@@ -1157,6 +1160,7 @@ pub(crate) mod tests {
                 let dispense =
                     |game: &mut sunrise_gameplay::game::ServerGame<'_>,
                      lp: &mut sunrise_gameplay::game::server_side::ServerTurn| {
+                        game.start_audio_capture();
                         sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
                         let out = game
                             .dispense_item(
@@ -1171,21 +1175,45 @@ pub(crate) mod tests {
                             .unwrap();
                         let events =
                             sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
-                        (out, events)
+                        let sounds = std::mem::take(&mut game.server.pending_sounds);
+                        (out, events, sounds)
                     };
 
-                // Occupied invalid target: tool stays undamaged and emits FAIL (1001), not CLICK (1000).
+                let assert_ignite_sound =
+                    |events: &[String], sounds: &[sunrise_game_data::sound_source::ServerSound]| {
+                        assert!(!events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                        assert!(!events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                        assert!(
+                            events.iter().any(|e| e.starts_with("L 2000 5,64,5 ")),
+                            "{events:?}"
+                        );
+                        let flint_sounds: Vec<_> = sounds
+                            .iter()
+                            .filter(|s| s.event == "minecraft:item.flintandsteel.use")
+                            .collect();
+                        let [sound] = flint_sounds.as_slice() else {
+                            panic!("expected exactly one flint-and-steel sound, got {sounds:?}");
+                        };
+                        assert_eq!(sound.event, "minecraft:item.flintandsteel.use");
+                        assert_eq!(sound.source, mod_api::SoundSource::Blocks.index());
+                        assert_eq!(sound.position, [6.5, 64.5, 5.5]);
+                        assert_eq!(sound.volume, 1.0);
+                        assert!((0.8..1.2).contains(&sound.pitch), "pitch={}", sound.pitch);
+                    };
+
+                // Occupied invalid target: tool stays undamaged and emits FAIL (1001), not CLICK (1000) or ignition sound.
                 lp.common.lv.world.set(6, 63, 5, stone).unwrap();
                 lp.common.lv.world.set(6, 64, 5, stone).unwrap();
-                let (out, events) = dispense(game, lp);
+                let (out, events, sounds) = dispense(game, lp);
                 assert_eq!(out.damage, 0);
                 assert_eq!(lp.common.lv.world.block(6, 64, 5), stone);
                 assert!(events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
                 assert!(!events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert!(sounds.is_empty(), "{sounds:?}");
 
-                // Valid fire placement: air above stone -> fire placed, damage == 1, CLICK (1000).
+                // Valid fire placement: air above stone -> fire placed, damage == 1, FLINTANDSTEEL_USE at target center.
                 lp.common.lv.world.set(6, 64, 5, air).unwrap();
-                let (out, events) = dispense(game, lp);
+                let (out, events, sounds) = dispense(game, lp);
                 assert_eq!(out.damage, 1);
                 assert_eq!(
                     registry
@@ -1195,12 +1223,11 @@ pub(crate) mod tests {
                         .as_str(),
                     "minecraft:fire"
                 );
-                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
-                assert!(!events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                assert_ignite_sound(&events, &sounds);
 
-                // Unlit campfire -> lit, damage == 1, CLICK (1000).
+                // Unlit campfire -> lit, damage == 1, FLINTANDSTEEL_USE at target center.
                 lp.common.lv.world.set(6, 64, 5, unlit_campfire).unwrap();
-                let (out, events) = dispense(game, lp);
+                let (out, events, sounds) = dispense(game, lp);
                 assert_eq!(out.damage, 1);
                 assert_eq!(
                     registry
@@ -1211,11 +1238,11 @@ pub(crate) mod tests {
                         .map(String::as_str),
                     Some("true")
                 );
-                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert_ignite_sound(&events, &sounds);
 
-                // Unlit candle -> lit, damage == 1, CLICK (1000).
+                // Unlit candle -> lit, damage == 1, FLINTANDSTEEL_USE at target center.
                 lp.common.lv.world.set(6, 64, 5, unlit_candle).unwrap();
-                let (out, events) = dispense(game, lp);
+                let (out, events, sounds) = dispense(game, lp);
                 assert_eq!(out.damage, 1);
                 assert_eq!(
                     registry
@@ -1226,14 +1253,14 @@ pub(crate) mod tests {
                         .map(String::as_str),
                     Some("true")
                 );
-                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert_ignite_sound(&events, &sounds);
 
-                // TNT -> removed (primed), damage == 1, CLICK (1000).
+                // TNT -> removed (primed), damage == 1, FLINTANDSTEEL_USE at target center.
                 lp.common.lv.world.set(6, 64, 5, tnt).unwrap();
-                let (out, events) = dispense(game, lp);
+                let (out, events, sounds) = dispense(game, lp);
                 assert_eq!(out.damage, 1);
                 assert_eq!(lp.common.lv.world.block(6, 64, 5), air);
-                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert_ignite_sound(&events, &sounds);
             });
         });
     }

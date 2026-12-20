@@ -684,6 +684,11 @@ pub enum After {
         pos: Pos,
         facing: sunrise_core::geometry::Direction,
     },
+    /// `IgniteDispenseBehavior.playSuccessSound` plays flint-and-steel use at the target block and emits only the smoke level event.
+    IgniteDispenserFeedback {
+        pos: Pos,
+        facing: sunrise_core::geometry::Direction,
+    },
     /// `BlockEntity.setChanged`.
     Changed(Pos),
     /// `BlockEntity.setChanged` dirty/comparator updates without reentering `contents_changed`.
@@ -861,6 +866,7 @@ impl After {
             | Self::DispenserDrop { .. }
             | Self::DispenserFeedback { .. }
             | Self::ProjectileDispenserFeedback { .. }
+            | Self::IgniteDispenserFeedback { .. }
             | Self::Changed(_)
             | Self::ChangedWithoutHook(_)
             | Self::ChangedHolder { .. }

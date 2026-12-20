@@ -3160,6 +3160,9 @@ impl crate::game::ServerGame<'_> {
             After::ProjectileDispenserFeedback { pos, facing } => {
                 self.commit_projectile_dispense_feedback(lp, pos, facing);
             }
+            After::IgniteDispenserFeedback { pos, facing } => {
+                self.commit_ignite_dispense_feedback(lp, pos, facing);
+            }
             After::LevelWrite(write) => self.commit_level_write(lp, *write),
             After::PlacementEffect(effect) => self.publish_placement_effect(lp, *effect),
             After::WitherPattern(found, cells) => {
