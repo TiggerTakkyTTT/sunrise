@@ -18,6 +18,7 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
         kind::GLIDER | kind::WAXED => Ok(()),
         // Components without a network codec go as their NBT.
         kind::INTANGIBLE_PROJECTILE
+        | kind::DISPENSE_BEHAVIOR
         | kind::MAP_DECORATIONS
         | kind::DEBUG_STICK_STATE
         | kind::RECIPES

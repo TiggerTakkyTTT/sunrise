@@ -637,7 +637,14 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
             let first = resolvable_with::<O>(r, fixed_int_with::<O>)?;
             let speed = resolvable_with::<O>(r, fixed_float_with::<O>)?;
             Record::<O>::new()
-                .field(if kind == 85 { "burn_time" } else { "uses" }, first)
+                .field(
+                    if kind == kind::COOKING_FUEL {
+                        "burn_time"
+                    } else {
+                        "uses"
+                    },
+                    first,
+                )
                 .field("speed_multiplier", speed)
                 .build()
         }
