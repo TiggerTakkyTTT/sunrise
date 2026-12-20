@@ -862,10 +862,10 @@ impl crate::game::ServerGame<'_> {
                     m.extra.charged = true;
                     powered.push(id);
                 }
-                // CopperGolem.thunderHit (after Entity.thunderHit's fire and damage): once per bolt, an oxidized golem goes back one step and its weathering timer (or wax, -2) is reset to -1.
+                // CopperGolem.thunderHit (after Entity.thunderHit's fire and damage): once per bolt, an oxidized unwaxed golem goes back one step and its weathering timer is reset to -1.
                 Species::CopperGolem if !state.converted.contains(&id) => {
                     state.converted.push(id);
-                    if m.extra.variant > 0 {
+                    if m.extra.variant > 0 && m.extra.vector[0] as i64 != -2 {
                         m.extra.vector[0] = -1.0;
                         m.extra.variant =
                             sunrise_sim::mobs::copper_golem::weather_previous(m.extra.variant);
@@ -1323,6 +1323,102 @@ mod strike_tests {
                     assert_eq!(bolt.strike.hit, [spared, struck]);
                 })
             });
+        });
+    }
+    /// `CopperGolem.thunderHit` (MC-312803 / #8213): waxed golems keep their wax (`-2`) and oxidation stage at every stage, while unwaxed oxidized golems step back one stage and reset `next_weather_age` to `-1`.
+    #[test]
+    #[ignore = "daily"]
+    fn lightning_keeps_waxed_copper_golems_waxed_and_deoxidizes_unwaxed() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                let kind = game
+                    .res
+                    .mob_types()
+                    .get("minecraft:copper_golem")
+                    .unwrap()
+                    .clone();
+                let mut cases = Vec::new();
+                for stage in 0..=3u8 {
+                    for waxed in [true, false] {
+                        let id = 1000 + u32::from(stage) * 2 + u32::from(!waxed);
+                        let mut mob = Mob::new(kind.clone(), 0.0);
+                        mob.extra.variant = stage;
+                        mob.extra.vector[0] = if waxed { -2.0 } else { 12_345.0 };
+                        let base = EntityBase::new(
+                            EntityId::new(id).unwrap(),
+                            mob.kind.type_key,
+                            [0, 0, 0, id as i32],
+                            Vec3::new(0.0, 64.0, 0.0),
+                            DEFAULT_MAX_AIR,
+                        );
+                        game.admit_new_mob(lp, base, ColdBase::new(), mob);
+                        cases.push((id, stage, waxed));
+                    }
+                }
+                let mut bolt = Bolt::struck_at();
+                game.thunder_hit(lp, 78, [0.0, 64.0, 0.0], &mut bolt);
+                for (id, stage, waxed) in cases {
+                    let key = entity_key(lp, id).unwrap();
+                    let mob = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    if waxed {
+                        assert_eq!(mob.extra.variant, stage, "waxed stage {stage}");
+                        assert_eq!(
+                            mob.extra.vector[0] as i64, -2,
+                            "waxed marker preserved at stage {stage}"
+                        );
+                    } else if stage > 0 {
+                        assert_eq!(
+                            mob.extra.variant,
+                            stage - 1,
+                            "unwaxed stage {stage} deoxidizes"
+                        );
+                        assert_eq!(
+                            mob.extra.vector[0] as i64, -1,
+                            "unwaxed timer reset at stage {stage}"
+                        );
+                    } else {
+                        assert_eq!(mob.extra.variant, 0, "unwaxed unaffected stays 0");
+                        assert_eq!(
+                            mob.extra.vector[0] as i64, 12_345,
+                            "unwaxed unaffected timer unchanged"
+                        );
+                    }
+                }
+            })
+        });
+    }
+    /// `LightningBolt.clearCopperOnLightningStrike`: waxed copper blocks stay unchanged across every oxidation stage.
+    #[test]
+    #[ignore = "daily"]
+    fn lightning_leaves_waxed_copper_blocks_unchanged() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
+                lp.common
+                    .lv
+                    .block_ticks
+                    .add_empty_chunk(sunrise_core::position::ChunkPos::new(0, 0))
+                    .unwrap();
+                for name in [
+                    "minecraft:waxed_copper_block",
+                    "minecraft:waxed_exposed_copper",
+                    "minecraft:waxed_weathered_copper",
+                    "minecraft:waxed_oxidized_copper",
+                ] {
+                    let waxed = game.pack.assets.registry.default_state(name).unwrap();
+                    lp.common.lv.world.set(8, 64, 8, waxed).unwrap();
+                    game.bolt_clear_copper(lp, [8.5, 65.0, 8.5]);
+                    assert_eq!(
+                        lp.common.lv.world.block(8, 64, 8),
+                        waxed,
+                        "{name} stays unchanged"
+                    );
+                }
+            })
         });
     }
 }
