@@ -72,29 +72,45 @@ fn elements(tag: &Tag) -> Option<Vec<Tag>> {
         _ => return None,
     })
 }
-/// `DoubleTag.intValue` / `FloatTag.intValue` floor before the i32 conversion;
-/// integral tags use their intValue narrowing. Byte arrays then keep the low byte.
+/// `NumericTag.intValue`: float/double floor before saturating to `i32`;
+/// integral tags use their `intValue` narrowing.
 pub fn int_value(t: &Tag) -> Option<i32> {
     Some(match t {
         Tag::Byte(v) => i32::from(*v),
         Tag::Short(v) => i32::from(*v),
         Tag::Int(v) => *v,
         Tag::Long(v) => *v as i32,
-        Tag::Float(v) => f32::from_bits(*v).floor() as i32,
+        Tag::Float(v) => f64::from(f32::from_bits(*v)).floor() as i32,
         Tag::Double(v) => f64::from_bits(*v).floor() as i32,
         _ => return None,
     })
 }
-/// `FloatTag.longValue` truncates; `DoubleTag.longValue` floors before narrowing.
+/// `NumericTag.longValue`: float/double floor before saturating to `i64`;
+/// integral tags widen as signed integers.
 fn long_value(t: &Tag) -> Option<i64> {
     Some(match t {
         Tag::Byte(v) => i64::from(*v),
         Tag::Short(v) => i64::from(*v),
         Tag::Int(v) => i64::from(*v),
         Tag::Long(v) => *v,
-        // FloatTag.longValue truncates; DoubleTag.longValue floors first.
-        Tag::Float(v) => f32::from_bits(*v) as i64,
+        Tag::Float(v) => f64::from(f32::from_bits(*v)).floor() as i64,
         Tag::Double(v) => f64::from_bits(*v).floor() as i64,
+        _ => return None,
+    })
+}
+/// `NumericTag.byteValue`: float/double floor then `SignedBytes.saturatedCast`;
+/// integral tags keep their low byte.
+fn byte_value(t: &Tag) -> Option<i8> {
+    Some(match t {
+        Tag::Byte(v) => *v,
+        Tag::Short(v) => *v as i8,
+        Tag::Int(v) => *v as i8,
+        Tag::Long(v) => *v as i8,
+        Tag::Float(v) => (f64::from(f32::from_bits(*v)).floor() as i64)
+            .clamp(i64::from(i8::MIN), i64::from(i8::MAX)) as i8,
+        Tag::Double(v) => {
+            (f64::from_bits(*v).floor() as i64).clamp(i64::from(i8::MIN), i64::from(i8::MAX)) as i8
+        }
         _ => return None,
     })
 }
@@ -127,8 +143,9 @@ fn with_elements<R>(tag: &mut Tag, f: impl FnOnce(&mut Vec<Tag>, ElementKind) ->
             let mut v = elements(tag)?;
             let r = f(&mut v, ElementKind::NumericArray);
             match tag {
-                // Float/double byteValue uses intValue's floor, then narrows.
-                Tag::ByteArray(a) => *a = v.iter().filter_map(int_value).map(|n| n as u8).collect(),
+                Tag::ByteArray(a) => {
+                    *a = v.iter().filter_map(byte_value).map(|n| n as u8).collect()
+                }
                 Tag::IntArray(a) => *a = v.iter().filter_map(int_value).collect(),
                 Tag::LongArray(a) => *a = v.iter().filter_map(long_value).collect(),
                 _ => {}
@@ -1167,5 +1184,62 @@ mod tests {
             reinsert(target.get_mut("payload").unwrap()),
             "BBAaAaAa,AaBBAaAa,AaAaAaBB,AaAaAaAa,AaAaBBAa,AaBBAaBB,AaBBBBAa,AaBBBBBB,BBAaAaBB,BBAaBBAa,BBAaBBBB,BBBBAaAa,BBBBAaBB,BBBBBBAa,BBBBBBBB"
         );
+    }
+
+    #[test]
+    fn float_and_double_nbt_conversions_floor_and_saturate() {
+        let f = |v: f32| Tag::Float(v.to_bits());
+        let d = |v: f64| Tag::Double(v.to_bits());
+
+        // Positive and negative fractions floor for both FloatTag and DoubleTag.
+        assert_eq!(int_value(&f(1.9)), Some(1));
+        assert_eq!(int_value(&f(-1.1)), Some(-2));
+        assert_eq!(int_value(&d(1.9)), Some(1));
+        assert_eq!(int_value(&d(-1.1)), Some(-2));
+        assert_eq!(long_value(&f(1.9)), Some(1));
+        assert_eq!(long_value(&f(-1.1)), Some(-2));
+        assert_eq!(long_value(&d(1.9)), Some(1));
+        assert_eq!(long_value(&d(-1.1)), Some(-2));
+        assert_eq!(byte_value(&f(1.9)), Some(1));
+        assert_eq!(byte_value(&f(-1.1)), Some(-2));
+        assert_eq!(byte_value(&d(1.9)), Some(1));
+        assert_eq!(byte_value(&d(-1.1)), Some(-2));
+
+        // Out-of-range values saturate to target bounds and NaN becomes 0.
+        assert_eq!(byte_value(&f(127.9)), Some(127));
+        assert_eq!(byte_value(&f(128.0)), Some(127));
+        assert_eq!(byte_value(&f(-128.1)), Some(-128));
+        assert_eq!(byte_value(&d(1e20)), Some(i8::MAX));
+        assert_eq!(byte_value(&d(-1e20)), Some(i8::MIN));
+        assert_eq!(byte_value(&f(f32::INFINITY)), Some(i8::MAX));
+        assert_eq!(byte_value(&f(f32::NEG_INFINITY)), Some(i8::MIN));
+        assert_eq!(byte_value(&f(f32::NAN)), Some(0));
+        assert_eq!(byte_value(&d(f64::NAN)), Some(0));
+
+        assert_eq!(int_value(&d(1e20)), Some(i32::MAX));
+        assert_eq!(int_value(&d(-1e20)), Some(i32::MIN));
+        assert_eq!(int_value(&f(f32::NAN)), Some(0));
+        assert_eq!(long_value(&d(1e30)), Some(i64::MAX));
+        assert_eq!(long_value(&d(-1e30)), Some(i64::MIN));
+        assert_eq!(long_value(&f(f32::NAN)), Some(0));
+
+        // Integral tags still mask/narrow for ByteArray.
+        assert_eq!(byte_value(&Tag::Int(128)), Some(-128));
+        assert_eq!(byte_value(&Tag::Short(257)), Some(1));
+
+        // NbtPath array writes route through byte_value / int_value / long_value.
+        let mut root = tag("{b:[B;0B,0B],i:[I;0,0],l:[L;0L,0L]}");
+        assert_eq!(path("b[0]").set(&mut root, &f(-1.1)).unwrap(), 1);
+        assert_eq!(path("b[1]").set(&mut root, &d(200.5)).unwrap(), 1);
+        assert_eq!(path("i[0]").set(&mut root, &f(-1.1)).unwrap(), 1);
+        assert_eq!(path("i[1]").set(&mut root, &d(1e20)).unwrap(), 1);
+        assert_eq!(path("l[0]").set(&mut root, &f(-1.1)).unwrap(), 1);
+        assert_eq!(path("l[1]").set(&mut root, &f(1e30)).unwrap(), 1);
+        assert_eq!(
+            root.get("b"),
+            Some(&Tag::ByteArray(vec![(-2i8) as u8, 127u8]))
+        );
+        assert_eq!(root.get("i"), Some(&Tag::IntArray(vec![-2, i32::MAX])));
+        assert_eq!(root.get("l"), Some(&Tag::LongArray(vec![-2, i64::MAX])));
     }
 }

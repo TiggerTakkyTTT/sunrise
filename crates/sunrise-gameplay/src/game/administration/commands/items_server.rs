@@ -455,10 +455,10 @@ impl crate::game::ServerGame<'_> {
                     continue;
                 }
                 let slot = &candidate.slot;
-                // SlotSelector.NON_EMPTY_SLOTS
+                // ItemCommands.modifyItems: TrackingSlotSelector selects empty slots too (#8268).
                 let current = scope
                     .run_parked(|g, lp| {
-                        if !g.select_slot(lp, candidate, &mut selected, true) {
+                        if !g.select_slot(lp, candidate, &mut selected, false) {
                             return None;
                         }
                         g.slot_get(lp, slot)
