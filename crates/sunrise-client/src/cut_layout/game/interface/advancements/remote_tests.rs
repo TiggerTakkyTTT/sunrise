@@ -264,7 +264,7 @@ fn remote_tab_updates_restore_pan_and_clear_hover_on_progress_only() {
                         game.client.adv_ui.0.tab_state().unwrap().scroll,
                         Some((-177.0, -92.0))
                     );
-                    assert!(game.advancements_scroll(lp, 10.0, 5.0));
+                    assert!(game.advancements_scroll(lp, -10.0, 5.0));
                     assert_eq!(
                         game.client.adv_ui.0.tab_state().unwrap().scroll,
                         Some((-17.0, -12.0))
@@ -311,7 +311,7 @@ fn remote_tab_updates_restore_pan_and_clear_hover_on_progress_only() {
                     assert_eq!(tab.hovered, None);
                     assert_eq!(tab.fade.to_bits(), 0.0f32.to_bits());
                     assert_eq!(tab.scroll, Some((-17.0, -12.0)));
-                    assert!(game.advancements_scroll(lp, -1.0, 0.0));
+                    assert!(game.advancements_scroll(lp, 1.0, 0.0));
                     assert_eq!(
                         game.client.adv_ui.0.tab_state().unwrap().scroll,
                         Some((-33.0, -12.0))

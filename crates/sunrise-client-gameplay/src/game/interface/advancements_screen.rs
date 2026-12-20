@@ -145,6 +145,39 @@ pub struct TabState {
     pub fade: f32,
     pub hovered: Option<usize>,
 }
+impl TabState {
+    /// `AdvancementTab.scroll`: clamp inside the tab's bounds on axes that
+    /// exceed the 234×113 viewport.
+    fn scroll_by(&mut self, dx: f64, dy: f64) {
+        let TabBounds(min_x, min_y, max_x, max_y) = self.bounds;
+        let Some((sx, sy)) = self.scroll.as_mut() else {
+            return;
+        };
+        for (scroll, delta, lo, hi, inside) in [
+            (sx, dx, min_x, max_x, INSIDE_W),
+            (sy, dy, min_y, max_y, INSIDE_H),
+        ] {
+            if hi.wrapping_sub(lo) > inside {
+                let min = f64::from(hi.wrapping_sub(inside).wrapping_neg());
+                let next = *scroll + delta;
+                // Mth.clamp tests its lower bound first even when the
+                // wrapped lower bound is greater than the upper bound.
+                *scroll = if next < min {
+                    min
+                } else if next > 0.0 {
+                    0.0
+                } else {
+                    next
+                };
+            }
+        }
+    }
+}
+/// `AdvancementsScreen.mouseScrolled`: negate horizontal scroll and multiply
+/// both axes by `SCROLL_SPEED` (16.0).
+fn scroll_delta(x: f32, y: f32) -> (f64, f64) {
+    (-f64::from(x) * 16.0, f64::from(y) * 16.0)
+}
 #[derive(Default)]
 pub struct AdvUi {
     pub cache: Option<Cache>,
@@ -469,30 +502,8 @@ impl crate::game::ClientGame<'_> {
         }
     }
     fn adv_scroll_by(&mut self, dx: f64, dy: f64) {
-        let Some(state) = self.client.adv_ui.0.tab_state_mut() else {
-            return;
-        };
-        let TabBounds(min_x, min_y, max_x, max_y) = state.bounds;
-        let Some((sx, sy)) = state.scroll.as_mut() else {
-            return;
-        };
-        for (scroll, delta, lo, hi, inside) in [
-            (sx, dx, min_x, max_x, INSIDE_W),
-            (sy, dy, min_y, max_y, INSIDE_H),
-        ] {
-            if hi.wrapping_sub(lo) > inside {
-                let min = f64::from(hi.wrapping_sub(inside).wrapping_neg());
-                let next = *scroll + delta;
-                // Mth.clamp tests its lower bound first even when the
-                // wrapped lower bound is greater than the upper bound.
-                *scroll = if next < min {
-                    min
-                } else if next > 0.0 {
-                    0.0
-                } else {
-                    next
-                };
-            }
+        if let Some(state) = self.client.adv_ui.0.tab_state_mut() {
+            state.scroll_by(dx, dy);
         }
     }
     /// `AdvancementWidget`'s title lines, description lines and width.
@@ -1181,8 +1192,52 @@ impl crate::game::ClientGame<'_> {
         if self.adv_view(lp).tab.is_none() {
             return false;
         }
-        self.adv_scroll_by(f64::from(x) * 16.0, f64::from(y) * 16.0);
+        let (dx, dy) = scroll_delta(x, y);
+        self.adv_scroll_by(dx, dy);
         true
+    }
+}
+
+#[cfg(test)]
+mod scroll_tests {
+    use super::{TabBounds, TabState, scroll_delta};
+
+    fn scrollable_tab(scroll: (f64, f64)) -> TabState {
+        TabState {
+            bounds: TabBounds(0, 0, 588, 297),
+            scroll: Some(scroll),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn horizontal_scroll_negates_input_and_preserves_vertical_sign() {
+        let mut tab = scrollable_tab((-177.0, -92.0));
+        let (dx, dy) = scroll_delta(1.0, 2.0);
+        tab.scroll_by(dx, dy);
+        assert_eq!(tab.scroll, Some((-193.0, -60.0)));
+
+        let (dx, dy) = scroll_delta(-3.0, -1.0);
+        tab.scroll_by(dx, dy);
+        assert_eq!(tab.scroll, Some((-145.0, -76.0)));
+    }
+
+    #[test]
+    fn scroll_clamps_to_bounds_and_ignores_zero() {
+        // With bounds (0, 0, 588, 297) and viewport (234, 113), the valid
+        // range is x in [-354.0, 0.0], y in [-184.0, 0.0].
+        let mut tab = scrollable_tab((-177.0, -92.0));
+        let (dx, dy) = scroll_delta(0.0, 0.0);
+        tab.scroll_by(dx, dy);
+        assert_eq!(tab.scroll, Some((-177.0, -92.0)));
+
+        let (dx, dy) = scroll_delta(100.0, -100.0);
+        tab.scroll_by(dx, dy);
+        assert_eq!(tab.scroll, Some((-354.0, -184.0)));
+
+        let (dx, dy) = scroll_delta(-100.0, 100.0);
+        tab.scroll_by(dx, dy);
+        assert_eq!(tab.scroll, Some((0.0, 0.0)));
     }
 }
 
