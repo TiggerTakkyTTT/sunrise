@@ -3131,7 +3131,7 @@ mod tests {
         assert!(built[0].items.contains("minecraft:slime_block"));
         assert!(built[0].buoyant);
         assert_eq!(built[0].bounciness, 0.75);
-        assert_eq!(built[0].hit_sound, "entity.sulfur_cube.regular.hit");
+        assert_eq!(built[0].hit_sound, Some("entity.sulfur_cube.regular.hit"));
         let mut wire = Vec::new();
         staged.append_encoded("minecraft:sulfur_cube_archetype", &mut wire);
         assert_eq!(wire.len(), 1);

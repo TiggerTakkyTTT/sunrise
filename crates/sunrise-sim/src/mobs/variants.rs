@@ -476,7 +476,9 @@ impl WolfSoundSet {
         let mut wire = Compound::new();
         let mut read = |key: &str| -> Result<String, String> {
             let path = format!("{field}.{key}");
-            let raw = obj.get(key).ok_or_else(|| format!("{path} is required"))?;
+            let Some(raw) = obj.get(key) else {
+                return Ok(String::new());
+            };
             let (id, tag) = decode_sound(&path, raw)?;
             wire.insert(key.into(), tag);
             Ok(id)
@@ -500,6 +502,7 @@ impl WolfSoundSet {
                 Some(Tag::String(s)) => Some(s.to_string_lossy()),
                 _ => None,
             },
+            None => Some(String::new()),
             _ => None,
         };
         Some(Self {
@@ -675,7 +678,9 @@ impl CatSoundSet {
         let mut wire = Compound::new();
         let mut read = |key: &str| -> Result<String, String> {
             let path = format!("{field}.{key}");
-            let raw = obj.get(key).ok_or_else(|| format!("{path} is required"))?;
+            let Some(raw) = obj.get(key) else {
+                return Ok(String::new());
+            };
             let (id, tag) = decode_sound(&path, raw)?;
             wire.insert(key.into(), tag);
             Ok(id)
@@ -696,15 +701,15 @@ impl CatSoundSet {
 
     fn decode_nbt(tag: &Tag) -> Option<Self> {
         Some(Self {
-            ambient: read_nbt_sound(tag, "ambient_sound")?,
-            stray_ambient: read_nbt_sound(tag, "stray_ambient_sound")?,
-            hiss: read_nbt_sound(tag, "hiss_sound")?,
-            hurt: read_nbt_sound(tag, "hurt_sound")?,
-            death: read_nbt_sound(tag, "death_sound")?,
-            eat: read_nbt_sound(tag, "eat_sound")?,
-            beg_for_food: read_nbt_sound(tag, "beg_for_food_sound")?,
-            purr: read_nbt_sound(tag, "purr_sound")?,
-            purreow: read_nbt_sound(tag, "purreow_sound")?,
+            ambient: read_optional_nbt_sound(tag, "ambient_sound")?,
+            stray_ambient: read_optional_nbt_sound(tag, "stray_ambient_sound")?,
+            hiss: read_optional_nbt_sound(tag, "hiss_sound")?,
+            hurt: read_optional_nbt_sound(tag, "hurt_sound")?,
+            death: read_optional_nbt_sound(tag, "death_sound")?,
+            eat: read_optional_nbt_sound(tag, "eat_sound")?,
+            beg_for_food: read_optional_nbt_sound(tag, "beg_for_food_sound")?,
+            purr: read_optional_nbt_sound(tag, "purr_sound")?,
+            purreow: read_optional_nbt_sound(tag, "purreow_sound")?,
         })
     }
 
@@ -805,6 +810,14 @@ fn read_nbt_sound(tag: &Tag, key: &str) -> Option<String> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+fn read_optional_nbt_sound(tag: &Tag, key: &str) -> Option<String> {
+    if tag.get(key).is_some() {
+        read_nbt_sound(tag, key)
+    } else {
+        Some(String::new())
     }
 }
 
@@ -955,7 +968,9 @@ impl PigSoundSet {
         let mut wire = Compound::new();
         let mut read = |key: &str| -> Result<String, String> {
             let path = format!("{field}.{key}");
-            let raw = obj.get(key).ok_or_else(|| format!("{path} is required"))?;
+            let Some(raw) = obj.get(key) else {
+                return Ok(String::new());
+            };
             let (id, tag) = decode_sound(&path, raw)?;
             wire.insert(key.into(), tag);
             Ok(id)
@@ -972,11 +987,11 @@ impl PigSoundSet {
 
     fn decode_nbt(tag: &Tag) -> Option<Self> {
         Some(Self {
-            ambient: read_nbt_sound(tag, "ambient_sound")?,
-            hurt: read_nbt_sound(tag, "hurt_sound")?,
-            death: read_nbt_sound(tag, "death_sound")?,
-            step: read_nbt_sound(tag, "step_sound")?,
-            eat: read_nbt_sound(tag, "eat_sound")?,
+            ambient: read_optional_nbt_sound(tag, "ambient_sound")?,
+            hurt: read_optional_nbt_sound(tag, "hurt_sound")?,
+            death: read_optional_nbt_sound(tag, "death_sound")?,
+            step: read_optional_nbt_sound(tag, "step_sound")?,
+            eat: read_optional_nbt_sound(tag, "eat_sound")?,
         })
     }
 
@@ -1189,7 +1204,9 @@ impl CowSoundVariant {
         let obj = value.as_object().ok_or("not a map")?;
         let mut wire = Compound::new();
         let mut read = |key: &str| -> Result<String, String> {
-            let raw = obj.get(key).ok_or_else(|| format!("{key} is required"))?;
+            let Some(raw) = obj.get(key) else {
+                return Ok(String::new());
+            };
             let (id, tag) = decode_sound(key, raw)?;
             wire.insert(key.into(), tag);
             Ok(id)
@@ -1206,10 +1223,10 @@ impl CowSoundVariant {
     /// Decode a client's synced `CowSoundVariant.NETWORK_CODEC` NBT entry.
     pub fn decode_network_nbt(tag: &Tag) -> Option<Self> {
         Some(Self {
-            ambient: read_nbt_sound(tag, "ambient_sound")?,
-            hurt: read_nbt_sound(tag, "hurt_sound")?,
-            death: read_nbt_sound(tag, "death_sound")?,
-            step: read_nbt_sound(tag, "step_sound")?,
+            ambient: read_optional_nbt_sound(tag, "ambient_sound")?,
+            hurt: read_optional_nbt_sound(tag, "hurt_sound")?,
+            death: read_optional_nbt_sound(tag, "death_sound")?,
+            step: read_optional_nbt_sound(tag, "step_sound")?,
         })
     }
 
@@ -1368,7 +1385,9 @@ impl ChickenSoundSet {
         let mut wire = Compound::new();
         let mut read = |key: &str| -> Result<String, String> {
             let path = format!("{field}.{key}");
-            let raw = obj.get(key).ok_or_else(|| format!("{path} is required"))?;
+            let Some(raw) = obj.get(key) else {
+                return Ok(String::new());
+            };
             let (id, tag) = decode_sound(&path, raw)?;
             wire.insert(key.into(), tag);
             Ok(id)
@@ -1384,10 +1403,10 @@ impl ChickenSoundSet {
 
     fn decode_nbt(tag: &Tag) -> Option<Self> {
         Some(Self {
-            ambient: read_nbt_sound(tag, "ambient_sound")?,
-            hurt: read_nbt_sound(tag, "hurt_sound")?,
-            death: read_nbt_sound(tag, "death_sound")?,
-            step: read_nbt_sound(tag, "step_sound")?,
+            ambient: read_optional_nbt_sound(tag, "ambient_sound")?,
+            hurt: read_optional_nbt_sound(tag, "hurt_sound")?,
+            death: read_optional_nbt_sound(tag, "death_sound")?,
+            step: read_optional_nbt_sound(tag, "step_sound")?,
         })
     }
 
@@ -1851,6 +1870,10 @@ mod cat_variant_tests;
 #[cfg(test)]
 #[path = "farm_variant_tests.rs"]
 mod farm_variant_tests;
+
+#[cfg(test)]
+#[path = "variant_optional_sound_tests.rs"]
+mod variant_optional_sound_tests;
 
 #[cfg(test)]
 #[path = "frog_variant_tests.rs"]

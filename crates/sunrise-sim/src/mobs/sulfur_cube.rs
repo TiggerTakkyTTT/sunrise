@@ -74,8 +74,8 @@ pub struct Archetype {
     pub air_drag_modifier: f32,
     pub horizontal_power: f32,
     pub vertical_power: f32,
-    pub hit_sound: &'static str,
-    pub push_sound: &'static str,
+    pub hit_sound: Option<&'static str>,
+    pub push_sound: Option<&'static str>,
     pub push_cooldown: f32,
     pub push_threshold: f32,
 }
@@ -245,9 +245,11 @@ impl Decoded {
             power("vertical_power")? as f32,
         );
         let sounds = object(field("sound_settings")?, "sound_settings")?;
-        let sound = |name: &str| -> Result<&'static str, String> {
+        let sound = |name: &str| -> Result<Option<&'static str>, String> {
             let what = format!("sound_settings.{name}");
-            let value = sounds.get(name).ok_or(format!("{what} is required"))?;
+            let Some(value) = sounds.get(name) else {
+                return Ok(None);
+            };
             // `SoundEvent.CODEC`: an id of the registry, or an inline event.
             let id = match value {
                 Value::Object(inline) => inline.get("sound_id").and_then(Value::as_str),
@@ -261,7 +263,7 @@ impl Decoded {
             if !matches!(value, Value::Object(_)) && !sound_exists(&id) {
                 return Err(format!("{what}: unknown holder {id}"));
             }
-            Ok(intern(bare))
+            Ok(Some(intern(bare)))
         };
         let (hit_sound, push_sound) = (sound("hit_sound")?, sound("push_sound")?);
         let sound_number = |name: &str| {
@@ -972,7 +974,7 @@ mod burning_arrow_tests {
                 _ => None,
             })
             .collect();
-        let hit = archetype_of("minecraft:tnt").unwrap().hit_sound;
+        let hit = archetype_of("minecraft:tnt").unwrap().hit_sound.unwrap();
         assert_eq!(sounds, ["entity.tnt.primed", hit]);
     }
 
@@ -1472,7 +1474,7 @@ pub(super) fn knockback(
         None => (
             DEFAULT_KNOCKBACK,
             m.knockback_resistance(),
-            DEFAULT_HIT_SOUND,
+            Some(DEFAULT_HIT_SOUND),
         ),
     };
     let aim = m.attacker_aim.take();
@@ -1501,7 +1503,9 @@ pub(super) fn knockback(
     synced.request_sync(SyncBits::NEEDS);
     // `Entity.playSound(hitSound.value())`: at the cube's feet, nothing while silent.
     let mut events = std::mem::take(&mut m.outbox);
-    m.sound(base, synced.read(), hit_sound, &mut events);
+    if let Some(hit_sound) = hit_sound {
+        m.sound(base, synced.read(), hit_sound, &mut events);
+    }
     m.outbox = events;
 }
 /// `SulfurCube.tickFuse`: count down and discard at zero before the living
@@ -1657,10 +1661,14 @@ fn player_push(
         },
         dz / len * kb * speed,
     );
-    let (sound, cooldown, threshold) = a.map_or(DEFAULT_PUSH, |a| {
-        (a.push_sound, a.push_cooldown, a.push_threshold)
-    });
-    if push.length_squared() > f64::from(threshold * threshold) && m.extra.scratch[2] <= 0 {
+    let (sound, cooldown, threshold) = a.map_or(
+        (Some(DEFAULT_PUSH.0), DEFAULT_PUSH.1, DEFAULT_PUSH.2),
+        |a| (a.push_sound, a.push_cooldown, a.push_threshold),
+    );
+    if let Some(sound) = sound
+        && push.length_squared() > f64::from(threshold * threshold)
+        && m.extra.scratch[2] <= 0
+    {
         m.extra.scratch[2] = (cooldown * 20.0) as i32;
         let c = m.center(base);
         events.push(MobEvent::Sound(sound, [c.x, c.y, c.z], 1.0, 1.0));
@@ -2473,6 +2481,28 @@ mod contact_decode_tests {
             }),
             &|_| true,
         )
+    }
+
+    #[test]
+    fn sulfur_cube_sound_events_are_independently_optional() {
+        let decoded = Decoded::decode(
+            "test:silent",
+            &json!({
+                "items": ["minecraft:dirt"],
+                "attribute_modifiers": [],
+                "knockback_modifiers": {"horizontal_power": 0.33, "vertical_power": 0.06},
+                "sound_settings": {
+                    "push_sound_impulse_threshold": 0.2,
+                    "push_sound_cooldown": 0.5,
+                },
+            }),
+            &|_| true,
+        )
+        .unwrap();
+        assert_eq!(decoded.archetype.hit_sound, None);
+        assert_eq!(decoded.archetype.push_sound, None);
+        assert_eq!(decoded.archetype.push_threshold, 0.2);
+        assert_eq!(decoded.archetype.push_cooldown, 0.5);
     }
 
     #[test]
