@@ -54,6 +54,14 @@ fn a_mediums_lure_range_draws_once_and_never_overflows() {
     );
 }
 
+#[test]
+fn fish_trail_treats_waterlogged_blocks_as_water() {
+    use sunrise_items::blocks::Fluid;
+    assert!(super::water_block_has_water(Fluid::Water, false));
+    assert!(super::water_block_has_water(Fluid::None, true));
+    assert!(!super::water_block_has_water(Fluid::None, false));
+}
+
 /// Compare the production cast to a real FishingHook cast oracle.
 #[test]
 #[ignore = "requires prepared resources and the vanilla fishing reference"]

@@ -1100,7 +1100,8 @@ impl crate::game::ServerGame<'_> {
             (fish[1] - 1.0).floor() as i32,
             fish[2].floor() as i32,
         );
-        &*self.common.res.facts().get(state).name == "minecraft:water"
+        let facts = self.common.res.facts().get(state);
+        water_block_has_water(facts.fluid, facts.waterlogged)
     }
     /// Sets one of the hook's synced data and runs the `onSyncedDataUpdated` it latches on `h`, which the tick holds out of the bodies.
     fn write_hook_data(
@@ -1646,6 +1647,11 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
+}
+
+/// `FluidState.is(Fluids.WATER)`: waterlogged blocks also contain water.
+fn water_block_has_water(fluid: Fluid, waterlogged: bool) -> bool {
+    fluid == Fluid::Water || waterlogged
 }
 impl crate::game::ServerGame<'_> {
     /// Update a cast bobber's support in the level that owns the hook.
