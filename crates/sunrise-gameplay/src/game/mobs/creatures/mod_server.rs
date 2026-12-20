@@ -4717,7 +4717,7 @@ impl crate::game::ServerGame<'_> {
                 } else {
                     "item.flintandsteel.use"
                 };
-                eat = Some((Cow::Borrowed(event), 1.0, m.random.next_float() * 0.4 + 0.8));
+                sound = Some((event, 1.0, m.random.next_float() * 0.4 + 0.8));
                 if damageable {
                     self.damage_held_tool(lp);
                 } else {
@@ -4997,6 +4997,17 @@ impl crate::game::ServerGame<'_> {
                 let sound =
                     LevelSound::new(&name, feet, volume, pitch).in_source(SoundSource::Players);
                 self.play_bound_sound(sound, id, None);
+            }
+            // Creeper.mobInteract: play the igniter tool sound on Players
+            // (26.4 RC1), while creeper.primed stays on Hostile.
+            Some((s @ ("item.firecharge.use" | "item.flintandsteel.use"), volume, pitch)) => {
+                self.server_play_sound_on(
+                    sunrise_game_data::sound_source::PLAYERS,
+                    &full_id(s),
+                    feet,
+                    volume,
+                    pitch,
+                );
             }
             Some((s, volume, pitch)) => {
                 self.server_play_sound(&full_id(s), feet, volume, pitch);

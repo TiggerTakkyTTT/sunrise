@@ -105,6 +105,63 @@ pub(crate) mod tests {
             });
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn wandering_trader_opens_trade_with_villager_spawn_egg() {
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                let seed_offers = |lp: &mut ServerTurn, id: u32| {
+                    let key = entity_key(lp, id).unwrap();
+                    lp.common.lv.bodies.mobs.get_mut(key).unwrap().extra.trade =
+                        Some(Box::new(Trader {
+                            offers: vec![offer("minecraft:emerald", "minecraft:wheat")],
+                            ..Trader::default()
+                        }));
+                    key
+                };
+
+                // Wandering trader with villager spawn egg opens trading.
+                let _ = spawn(game, lp, 41, "minecraft:wandering_trader");
+                let trader = seed_offers(lp, 41);
+                lp.common.pl.station = None;
+                assert!(
+                    game.interact_trader(lp, trader, "minecraft:villager_spawn_egg")
+                        .unwrap()
+                );
+                assert!(lp.common.pl.station.is_some());
+
+                // Wandering trader with empty hand opens trading.
+                lp.common.pl.station = None;
+                lp.common
+                    .lv
+                    .bodies
+                    .mobs
+                    .get_mut(trader)
+                    .unwrap()
+                    .extra
+                    .flag2 = false;
+                assert!(game.interact_trader(lp, trader, "minecraft:air").unwrap());
+                assert!(lp.common.pl.station.is_some());
+
+                // Normal villager with villager spawn egg does NOT open trading here.
+                let _ = spawn(game, lp, 42, "minecraft:villager");
+                let villager = seed_offers(lp, 42);
+                lp.common.pl.station = None;
+                assert!(
+                    !game
+                        .interact_trader(lp, villager, "minecraft:villager_spawn_egg")
+                        .unwrap()
+                );
+                assert!(lp.common.pl.station.is_none());
+
+                // Normal villager with empty hand opens trading.
+                assert!(game.interact_trader(lp, villager, "minecraft:air").unwrap());
+                assert!(lp.common.pl.station.is_some());
+            });
+        });
+    }
     #[test]
     #[ignore = "daily"]
     fn merchant_handles_edit_offers_and_villager_data() {

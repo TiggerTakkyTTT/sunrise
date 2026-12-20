@@ -332,7 +332,7 @@ impl ServerGame<'_> {
         let species = m.species();
         if !matches!(species, Species::Villager | Species::WanderingTrader)
             || !read.synced.alive()
-            || item == "minecraft:villager_spawn_egg"
+            || (species == Species::Villager && item == "minecraft:villager_spawn_egg")
             || lp.common.pl.station.is_some()
             || m.extra.flag2
             || (species == Species::Villager && villager::sleeping(m))

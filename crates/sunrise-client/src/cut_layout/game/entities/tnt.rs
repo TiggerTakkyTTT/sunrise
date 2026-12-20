@@ -1134,6 +1134,85 @@ pub(crate) mod tests {
             );
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn igniting_a_creeper_plays_tool_sounds_on_players_and_primed_on_hostile() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.server.audio_capture_active = true;
+                for (item, expected_event) in [
+                    (
+                        "minecraft:flint_and_steel",
+                        "minecraft:item.flintandsteel.use",
+                    ),
+                    ("minecraft:fire_charge", "minecraft:item.firecharge.use"),
+                ] {
+                    let id = game
+                        .spawn_mob(
+                            lp,
+                            "minecraft:creeper",
+                            [8.5, 64.0, 8.5],
+                            true,
+                            sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
+                        )
+                        .unwrap();
+                    let key = entity_key(lp, id).unwrap();
+                    lp.common.pl.selected = 0;
+                    lp.common.pl.inventory[0] = Some(sunrise_items::items::ItemStack::new(item, 1));
+                    game.server.pending_sounds.clear();
+                    assert!(
+                        game.interact_mob(
+                            lp,
+                            Some(sunrise_gameplay_common::game::InteractTarget {
+                                id: id as i32,
+                                location: [8.5, 64.0, 8.5],
+                            }),
+                        )
+                        .unwrap(),
+                        "{item} should ignite the creeper"
+                    );
+                    let tool_sound = game
+                        .server
+                        .pending_sounds
+                        .iter()
+                        .find(|s| s.event == expected_event)
+                        .unwrap_or_else(|| panic!("missing {expected_event} for {item}"));
+                    assert_eq!(
+                        tool_sound.source,
+                        mod_api::SoundSource::Players.index(),
+                        "{expected_event} must use SoundSource::Players"
+                    );
+
+                    // Creeper's own primed sound remains on Hostile.
+                    let mob = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                    let base = lp.common.lv.store.base(key).unwrap();
+                    let mut synced = sunrise_sim::mobs::MobSyncedWork::lend(
+                        base,
+                        lp.common.lv.store.cold(key).unwrap(),
+                        lp.common.lv.store.body(key).unwrap(),
+                    )
+                    .unwrap();
+                    let mut events = Vec::new();
+                    sunrise_sim::mobs::hostile::creeper_tick(mob, base, &mut synced, &mut events);
+                    game.server.pending_sounds.clear();
+                    game.handle_mob_events(lp, events).unwrap();
+                    let primed_sound = game
+                        .server
+                        .pending_sounds
+                        .iter()
+                        .find(|s| s.event == "minecraft:entity.creeper.primed")
+                        .expect("ignited creeper tick should play entity.creeper.primed");
+                    assert_eq!(
+                        primed_sound.source,
+                        mod_api::SoundSource::Hostile.index(),
+                        "entity.creeper.primed must stay on SoundSource::Hostile"
+                    );
+                    game.remove_mob_now(lp, id, false);
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]
