@@ -1,0 +1,12 @@
+sunrise-world level::tests::ice_melt_in_nether_emits_block_destroy_without_water lib daily resources
+sunrise-world level::tests::water_bucket_in_nether_respects_build_height lib daily resources
+sunrise-gameplay game::server_side::decorated_pot_server::tests::use_decorated_pot_emits_wobble_only_on_successful_insertion lib daily game-boot
+sunrise-gameplay game::server_side::frames::tests::border_adjacent_item_frame_placement_checks_world_border lib daily game-boot
+sunrise-gameplay game::server_side::boat_passengers::tests::entity_drops_gates_destroyed_container_vehicle_contents lib daily game-boot
+sunrise-client cut_layout::game::server_side::dispenser::tests::chest_dispenser_plays_mount_chest_equip_sound_only_when_equipping lib daily resources
+sunrise-client cut_layout::game::server_side::dispenser::tests::brush_dispenser_skips_dying_armadillo lib daily resources
+sunrise-client cut_layout::game::server_side::dispenser::tests::honey_bottle_dispenser_uses_blocks_sound_category_for_hive_and_nest lib daily resources
+sunrise-client cut_layout::game::minecarts::minecart_tnt_tests::tnt_cart_survives_a_two_block_fall_and_explodes_at_three_blocks lib daily resources
+sunrise-client cut_layout::game::server_side::native_merchant_refs::tests::wandering_trader_opens_trade_with_villager_spawn_egg lib daily resources
+sunrise-client cut_layout::game::server_side::tnt::tests::igniting_a_creeper_plays_tool_sounds_on_players_and_primed_on_hostile lib daily resources
+sunrise-client cut_layout::game::server_side::xp_orb_targeting::tests::orb_releases_target_on_disconnect_and_switches_or_falls lib daily resources
