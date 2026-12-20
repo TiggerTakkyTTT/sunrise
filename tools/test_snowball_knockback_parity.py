@@ -369,6 +369,36 @@ def main():
     check_side('sunrise', sunrise, failures)
     check_side('vanilla', vanilla, failures)
 
+    # Direct Sunrise vs Vanilla 26.4 RC1 side-by-side comparison.
+    exact_keys = (
+        'both_clients_alive',
+        'inventory_synced',
+        'reconnect_alive',
+        'snowball_survival_hp',
+        'untagged_snowball_hp',
+        'untagged_snowball_x',
+        'egg_survival_hp',
+        'egg_survival_x',
+        'pvp_off_hp',
+        'pvp_off_x',
+        'pvp_on_hp',
+        'shield_front_hp',
+        'shield_front_x',
+        'shield_front_damage',
+        'shield_behind_hp',
+        'snowball_creative_hp',
+        'snowball_creative_x',
+        'snowball_blaze_hp',
+    )
+    for k in exact_keys:
+        if sunrise.get(k) != vanilla.get(k):
+            failures.append(f'direct parity mismatch on {k}: sunrise={sunrise.get(k)} vanilla={vanilla.get(k)}')
+    # Knockback resting displacement matches within 1 tick settling window (t=15: 10484 vs t=16+: 10488, diff <= 5).
+    for k in ('snowball_survival_x', 'pvp_on_x', 'shield_behind_x'):
+        sv, vv = sunrise.get(k), vanilla.get(k)
+        if sv is None or vv is None or abs(sv - vv) > 8:
+            failures.append(f'direct knockback parity mismatch on {k}: sunrise={sv} vanilla={vv}')
+
     report = {
         'minecraft': lock['minecraft']['version'],
         'passed': not failures,

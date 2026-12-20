@@ -559,7 +559,7 @@ mod tests {
         assert!(drew_rect(&batch, missing, Some([0.0, 0.0, 17.0, 17.0])));
     }
 
-    /// The settings screens name only sprites the game's own 26.3 resources have.
+    /// The settings screens name only sprites the game's own vanilla resources have.
     #[test]
     #[ignore = "daily"]
     fn the_settings_screens_name_only_sprites_the_game_has() {

@@ -52,6 +52,7 @@ import net.minecraft.network.protocol.game.GameProtocols;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ServerboundAttackPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
+import net.minecraft.network.protocol.game.ClientboundAddEntityMotionPacket;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.world.InteractionHand;
@@ -64,9 +65,10 @@ import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.network.protocol.handshake.ClientIntent;
 import net.minecraft.network.protocol.handshake.ClientIntentionPacket;
 import net.minecraft.network.protocol.handshake.HandshakeProtocols;
-import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
+import net.minecraft.network.protocol.login.ClientboundSetupCompressionPacket;
+import net.minecraft.network.protocol.login.ConnectionOptionsPacket;
 import net.minecraft.network.protocol.login.LoginProtocols;
 import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.network.protocol.login.ServerboundLoginAcknowledgedPacket;
@@ -318,12 +320,16 @@ public final class KnockbackClient {
             outbound = LoginProtocols.SERVERBOUND;
             inbound = LoginProtocols.CLIENTBOUND;
             send(new ServerboundHelloPacket(name, UUIDUtil.createOfflinePlayerUUID(name)));
+            int stagedThreshold = -1;
             while (true) {
                 Packet<?> p = read().packet;
-                if (p instanceof ClientboundLoginCompressionPacket c) {
-                    threshold = c.getCompressionThreshold();
-                } else if (p instanceof ClientboundLoginFinishedPacket) {
+                if (p instanceof ClientboundSetupCompressionPacket c) {
+                    stagedThreshold = c.compressionThreshold();
+                } else if (p instanceof ClientboundLoginFinishedPacket f) {
                     send(ServerboundLoginAcknowledgedPacket.INSTANCE);
+                    if (ConnectionOptionsPacket.isCompression(f.options()) && stagedThreshold >= 0) {
+                        threshold = stagedThreshold;
+                    }
                     break;
                 } else if (p instanceof ClientboundLoginDisconnectPacket d) {
                     throw new IllegalStateException("login refused: " + d.reason().getString());
@@ -396,9 +402,12 @@ public final class KnockbackClient {
                                 replyLock.notifyAll();
                             }
                         }
-                    } else if (p instanceof ClientboundExplodePacket e) {
-                        record(e.playerKnockback().map(v -> String.format(java.util.Locale.ROOT, "explode push %.5f %.5f %.5f",
-                            v.x, v.y, v.z)).orElse("explode push none"));
+                    } else if (p instanceof ClientboundAddEntityMotionPacket a) {
+                        Vec3 v = a.impulse();
+                        record(String.format(java.util.Locale.ROOT, "add_motion %s %.5f %.5f %.5f",
+                            seen.getOrDefault(a.id(), "id" + a.id()), v.x, v.y, v.z));
+                    } else if (p instanceof ClientboundExplodePacket) {
+                        record("explode");
                     } else if (p instanceof net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket d && d.id() == id) {
                         for (var value : d.packedItems()) {
                             if (value.id() == 0) {
@@ -443,7 +452,10 @@ public final class KnockbackClient {
                     }
                 }
             } catch (Exception e) {
-                if (!socket.isClosed()) record("error play " + e);
+                if (!socket.isClosed()) {
+                    String cause = e.getCause() != null ? " <- " + e.getCause() : "";
+                    record("error play " + e + cause);
+                }
             }
         }
 

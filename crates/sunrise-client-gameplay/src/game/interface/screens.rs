@@ -1353,14 +1353,9 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn pause_and_tutorial_sprites_exist_in_26_4_gui_atlas() {
-        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-                    "../../.local/sunrise-client/{}",
-                    sunrise_core::version::VERSION_ID
-                ))
-            });
+        let root = crate::prepared_test_root::prepared_root(&[&[
+            "assets/minecraft/textures/gui/sprites",
+        ]]);
         let source = sunrise_assets::resource_source::ResourceSource::directory(root);
         let atlas = sunrise_client::hud::HudAtlas::build(&source).unwrap();
 

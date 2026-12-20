@@ -435,6 +435,8 @@ paths = [
   "crates/sunrise-client-render/*", "crates/sunrise-render-shaderpack/*", "crates/sunrise-assets/*", "crates/sunrise-optifine/*", "crates/sunrise-connected/*", "crates/sunrise-polytone/*",
   "crates/sunrise-shader*", "crates/sunrise-hdr/*", "crates/sunrise-client-gameplay/src/game/world/packs/*",
   "crates/sunrise-client-gameplay/src/game/entities/pickups.rs", "crates/sunrise-client-gameplay/src/game/interface/item_draw.rs",
+  "crates/sunrise-client-gameplay/src/game/interface/screens.rs", "crates/sunrise-client-gameplay/src/game/interface/screen_build.rs",
+  "crates/sunrise-client-gameplay/src/game/interface/tutorial.rs", "tools/audit_gui_sprites.py",
   "crates/sunrise-client-gameplay/src/game/modding/native_block_model_properties.rs",
 ]
 cargo = [
