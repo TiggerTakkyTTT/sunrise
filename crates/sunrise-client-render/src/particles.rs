@@ -32,7 +32,7 @@ pub use sunrise_level::potent_sulfur_level::SulfurLevel;
 use sunrise_world::block_collision::BlockCollisionRegistry;
 
 pub use sunrise_game_data::particle_type::ParticleType;
-use sunrise_game_data::sound_source::AMBIENT;
+use sunrise_game_data::sound_source::{AMBIENT, BLOCKS};
 pub use sunrise_items::firework::{DYE_FIREWORK_COLORS, FireworkExplosion, FireworkShape};
 mod collide;
 mod explosions;
@@ -145,9 +145,12 @@ enum Behaviour {
         done: bool,
     },
     BubblePop,
-    BubbleColumnUp,
+    BubbleColumnUp {
+        pop_chance: f32,
+    },
     CurrentDown {
         angle: f32,
+        radius: f32,
     },
     SuspendedTown,
     Portal {
@@ -2168,17 +2171,18 @@ impl ParticleEngine {
                         )
                     }
                     _ => {
-                        // WhiteAshParticle.Provider draws the motion.
+                        // WhiteAshParticle.Provider draws the motion with
+                        // randomDirection(random) = 2.0F * random.nextFloat() - 1.0F (MC-196142).
                         let pr = &mut self.random;
-                        let xa =
-                            f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1;
+                        let random_dir =
+                            |pr: &mut LegacyRandom| f64::from(2.0f32 * pr.next_float() - 1.0f32);
+                        let xa = random_dir(pr) * -1.9 * random_dir(pr) * 0.1;
                         let ya = f64::from(pr.next_float())
                             * -0.5
                             * f64::from(pr.next_float())
                             * 0.1
                             * 5.0;
-                        let za =
-                            f64::from(pr.next_float()) * -1.9 * f64::from(pr.next_float()) * 0.1;
+                        let za = random_dir(pr) * -1.9 * random_dir(pr) * 0.1;
                         ([0.1, -0.1, 0.1], 1.0, 0.0, 20, 0.0125, false, [xa, ya, za])
                     }
                 };
@@ -2582,7 +2586,8 @@ impl ParticleEngine {
                     q.gravity = -0.125;
                     q.friction = 0.85;
                     q.lifetime = (40.0 / (f64::from(r.next_float()) * 0.8 + 0.2)) as i32;
-                    q.behaviour = Behaviour::BubbleColumnUp;
+                    // BubbleColumnUpParticleOptions.HALF_POP (0.5F).
+                    q.behaviour = Behaviour::BubbleColumnUp { pop_chance: 0.5 };
                 }
                 q
             }
@@ -2624,7 +2629,11 @@ impl ParticleEngine {
                 q.set_size(0.02, 0.02);
                 q.size *= r.next_float() * 0.6 + 0.2;
                 q.gravity = 0.002;
-                q.behaviour = Behaviour::CurrentDown { angle: 0.0 };
+                // WaterCurrentDownParticleOptions.DEFAULT (0.5F).
+                q.behaviour = Behaviour::CurrentDown {
+                    angle: 0.0,
+                    radius: 0.5,
+                };
                 q
             }
             T::Underwater | T::CrimsonSpore | T::WarpedSpore | T::SporeBlossomAir => {
@@ -4110,11 +4119,27 @@ impl ParticleEngine {
                     done,
                 };
             }
-            Behaviour::BubbleColumnUp => {
+            Behaviour::BubbleColumnUp { pop_chance } => {
                 p.base_tick(level);
                 if !p.removed && level.fluid(ParticleLevel::block_at(p.position)).0 != Fluid::Water
                 {
                     p.removed = true;
+                    if self.level_random.borrow_mut().next_float() < pop_chance {
+                        self.add_always_visible_with_level(
+                            level,
+                            &ParticleOptions::simple(ParticleType::BubblePop),
+                            p.position,
+                            [0.0; 3],
+                        );
+                        self.sounds.push((
+                            "minecraft:block.bubble_column.bubble_pop",
+                            p.position,
+                            1.0,
+                            1.0,
+                            false,
+                            Some(BLOCKS),
+                        ));
+                    }
                 }
             }
             Behaviour::BubblePop => {
@@ -4129,7 +4154,7 @@ impl ParticleEngine {
                 p.move_by(level, p.velocity);
                 self.sprite_from_age(p);
             }
-            Behaviour::CurrentDown { angle } => {
+            Behaviour::CurrentDown { angle, radius } => {
                 p.previous = p.position;
                 let age = p.age;
                 p.age += 1;
@@ -4137,8 +4162,8 @@ impl ParticleEngine {
                     p.removed = true;
                     return;
                 }
-                p.velocity[0] += f64::from(0.6 * angle.cos());
-                p.velocity[2] += f64::from(0.6 * angle.sin());
+                p.velocity[0] += f64::from(radius * angle.cos());
+                p.velocity[2] += f64::from(radius * angle.sin());
                 p.velocity[0] *= 0.07;
                 p.velocity[2] *= 0.07;
                 p.move_by(level, p.velocity);
@@ -4148,6 +4173,7 @@ impl ParticleEngine {
                 }
                 p.behaviour = Behaviour::CurrentDown {
                     angle: angle + 0.08,
+                    radius,
                 };
             }
             Behaviour::SuspendedTown => {
@@ -6883,5 +6909,125 @@ mod tests {
         assert_eq!(engine.level_random.get_mut().state(), state);
         engine.add_admitted_with_level(None, &portal, [0.0; 3], [0.0; 3], true);
         assert_eq!(engine.pending.len(), 1);
+    }
+
+    #[test]
+    fn white_ash_directions_are_randomized_across_signs() {
+        let mut engine = ParticleEngine::new(
+            &ResourceSource::indexed(Default::default()),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        engine.seed_randoms(42, 7, 0);
+        let opts = ParticleOptions::simple(ParticleType::WhiteAsh);
+        let mut saw_pos_x = false;
+        let mut saw_neg_x = false;
+        let mut saw_pos_z = false;
+        let mut saw_neg_z = false;
+        for _ in 0..64 {
+            let p = engine
+                .make(&opts, [0.0; 3], [0.0; 3], 1)
+                .expect("white ash particle is made");
+            saw_pos_x |= p.velocity[0] > 0.0;
+            saw_neg_x |= p.velocity[0] < 0.0;
+            saw_pos_z |= p.velocity[2] > 0.0;
+            saw_neg_z |= p.velocity[2] < 0.0;
+        }
+        assert!(
+            saw_pos_x && saw_neg_x && saw_pos_z && saw_neg_z,
+            "white ash must drift in both signs on X and Z (MC-196142)"
+        );
+    }
+
+    fn with_real_particle_level(test: impl FnOnce(&ParticleLevel<'_>)) {
+        let root = std::path::PathBuf::from(
+            std::env::var_os("SUNRISE_TEST_RESOURCES").expect("SUNRISE_TEST_RESOURCES"),
+        );
+        let assets = crate::assets::Assets::load(&root).unwrap();
+        let facts = BlockFacts::load(&root, assets.registry).unwrap();
+        let collision = crate::collisions::load(&root, assets.registry).unwrap();
+        let world = World::new(facts.air, 0);
+        test(&ParticleLevel {
+            world: &world,
+            facts: &facts,
+            collision: &collision,
+            player: None,
+            cached_chunk: std::cell::Cell::new(None),
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn bubble_column_up_pops_with_sound_when_leaving_water() {
+        with_real_particle_level(|level| {
+            let mut engine = ParticleEngine::new(
+                &ResourceSource::indexed(Default::default()),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            engine.camera = [0.5, 0.5, 0.5];
+            engine.requested = Some(Vec::new());
+            // Find a level_random seed whose next_float() < 0.5 and one >= 0.5.
+            let mut pop_seed = None;
+            let mut quiet_seed = None;
+            for i in 1..10_000_i64 {
+                let seed = i * 1_000_003;
+                let r = LegacyRandom::new(seed).next_float();
+                if r < 0.5 && pop_seed.is_none() {
+                    pop_seed = Some(seed);
+                } else if r >= 0.5 && quiet_seed.is_none() {
+                    quiet_seed = Some(seed);
+                }
+                if pop_seed.is_some() && quiet_seed.is_some() {
+                    break;
+                }
+            }
+            let opts = ParticleOptions::simple(ParticleType::BubbleColumnUp);
+
+            // Popping case: emits BubblePop and block.bubble_column.bubble_pop.
+            engine.seed_randoms(1, pop_seed.unwrap(), 0);
+            let mut p = engine.make(&opts, [0.5, 1.5, 0.5], [0.0; 3], 1).unwrap();
+            engine.tick_particle(&mut p, level);
+            assert!(p.removed);
+            assert_eq!(engine.requested.as_ref().unwrap().len(), 1);
+            assert_eq!(
+                engine.requested.as_ref().unwrap()[0].0.ty,
+                ParticleType::BubblePop
+            );
+            assert_eq!(engine.sounds.len(), 1);
+            assert_eq!(
+                engine.sounds[0].0,
+                "minecraft:block.bubble_column.bubble_pop"
+            );
+            assert_eq!(engine.sounds[0].5, Some(BLOCKS));
+
+            // Non-popping case: removes particle without pop particle or sound.
+            engine.requested.as_mut().unwrap().clear();
+            engine.sounds.clear();
+            engine.seed_randoms(1, quiet_seed.unwrap(), 0);
+            let mut p = engine.make(&opts, [0.5, 1.5, 0.5], [0.0; 3], 1).unwrap();
+            engine.tick_particle(&mut p, level);
+            assert!(p.removed);
+            assert!(engine.requested.as_ref().unwrap().is_empty());
+            assert!(engine.sounds.is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn current_down_uses_half_block_radius() {
+        with_real_particle_level(|level| {
+            let mut engine = ParticleEngine::new(
+                &ResourceSource::indexed(Default::default()),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            let opts = ParticleOptions::simple(ParticleType::CurrentDown);
+            let mut p = engine.make(&opts, [0.5, 1.5, 0.5], [0.0; 3], 1).unwrap();
+            engine.tick_particle(&mut p, level);
+            // Tick 1: angle = 0 -> xd = (0 + 0.5 * cos(0)) * 0.07 = 0.035 (was 0.042 for 0.6).
+            assert!((p.velocity[0] - f64::from(0.5f32) * 0.07).abs() < 1e-6);
+            assert!(p.velocity[2].abs() < 1e-6);
+        });
     }
 }

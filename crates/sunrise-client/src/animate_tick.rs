@@ -2186,15 +2186,16 @@ fn dripstone_drip(
     };
     let above = ctx.facts.get(ctx.state([root[0], root[1] + 1, root[2]]));
     // Mud above the root counts as a water source unless water evaporates here.
-    let fluid = if &*above.name == "minecraft:mud" && !ctx.ultrawarm {
-        Fluid::Water
+    // Otherwise `FluidInfo.canFillCauldron()` is `fluidState.isSource()`: flowing
+    // fluids still drip their own particle type, but only under the 2% roll.
+    let (fluid, can_fill_cauldron) = if &*above.name == "minecraft:mud" && !ctx.ultrawarm {
+        (Fluid::Water, true)
     } else {
-        above.fluid
+        let is_source =
+            above.fluid != Fluid::None && above.fluid_level == 8 && !above.fluid_falling;
+        (above.fluid, is_source)
     };
-    // canFillCauldron is `fluid == Fluids.LAVA || fluid == Fluids.WATER`: the
-    // fluid above the root by its type, not by whether it is still a source, so
-    // a flowing fluid drips under the same 2% roll a source does.
-    if roll >= 0.02 && fluid == Fluid::None {
+    if roll >= 0.02 && !can_fill_cauldron {
         return;
     }
     // getDripParticle: no fluid drips what the dimension's default says.
@@ -2631,7 +2632,7 @@ mod tests {
     /// faces. Sunrise compared the whole state, axis included.
     #[test]
     fn nether_portal_curtain_follows_a_neighbour_of_the_other_axis() {
-        use crate::{assets::Assets, chunk::Chunk};
+        use crate::chunk::Chunk;
         use std::{
             collections::{HashMap, HashSet},
             sync::Arc,
@@ -2647,7 +2648,7 @@ mod tests {
         if !root.join("block-behaviours.json").exists() {
             return;
         }
-        let assets = Assets::load(&root).unwrap();
+        let assets = crate::assets::Assets::load(&root).unwrap();
         let registry = assets.registry;
         let facts = BlockFacts::load(&root, registry).unwrap();
         let biomes = Biomes::load(&crate::resource_source::ResourceRoot::directory(
@@ -2777,6 +2778,127 @@ mod tests {
         let c = redstone_color(15);
         assert!((c[0] - 1.0).abs() < 1e-6);
         assert!((c[1] - (51.0 / 255.0)).abs() < 0.01);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn dripstone_under_flowing_lava_uses_two_percent_roll() {
+        use std::collections::{HashMap, HashSet};
+        use sunrise_world::chunk::BlockState as StateSpec;
+        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/sunrise-client")
+                    .join(sunrise_core::VANILLA_VERSION)
+            });
+        if !root.join("block-behaviours.json").exists() {
+            return;
+        }
+        let assets = crate::assets::Assets::load(&root).unwrap();
+        let registry = assets.registry;
+        let facts = BlockFacts::load(&root, registry).unwrap();
+        let biomes = Biomes::load(&crate::resource_source::ResourceRoot::directory(
+            root.clone(),
+        ))
+        .unwrap();
+        let collision = crate::collisions::load(&root, registry).unwrap();
+        let tables = AnimateTables::load(&root, registry).unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let tip = registry
+            .resolve(&StateSpec {
+                name: "minecraft:pointed_dripstone".to_owned(),
+                properties: [
+                    ("vertical_direction".to_owned(), "down".to_owned()),
+                    ("thickness".to_owned(), "tip".to_owned()),
+                ]
+                .into_iter()
+                .collect(),
+            })
+            .unwrap();
+        let lava_source = registry
+            .resolve(&StateSpec {
+                name: "minecraft:lava".to_owned(),
+                properties: [("level".to_owned(), "0".to_owned())].into_iter().collect(),
+            })
+            .unwrap();
+        let lava_flowing = registry
+            .resolve(&StateSpec {
+                name: "minecraft:lava".to_owned(),
+                properties: [("level".to_owned(), "2".to_owned())].into_iter().collect(),
+            })
+            .unwrap();
+        let run = |above: BlockStateId, seed: i64| {
+            let mut world = World::new(facts.air, 0);
+            world
+                .chunks
+                .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
+            world.set(0, 64, 0, tip).unwrap();
+            world.set(0, 65, 0, stone).unwrap();
+            world.set(0, 66, 0, above).unwrap();
+            let raining_at = |_: [i32; 3]| false;
+            let height = |_: [i32; 3]| 0;
+            let no_offset = |_: BlockStateId, _: i32, _: i32| -> Option<[f64; 3]> { None };
+            let no_gateway = |_: BlockStateId, _: [i32; 3]| 0;
+            let ctx = AnimateContext {
+                world: &world,
+                facts: &facts,
+                collision: &collision,
+                biomes: &biomes,
+                registry,
+                raining_at: &raining_at,
+                height_no_leaves: &height,
+                firefly_bush_sounds: false,
+                creaking_active: false,
+                sky_darken: 0,
+                marker: None,
+                ambient_particles: None,
+                model_offset: &no_offset,
+                gateway_particles: &no_gateway,
+                thundering: false,
+                game_time: 0,
+                ultrawarm: false,
+                enchant_power: &EnchantPower::default(),
+                block_parts: None,
+            };
+            let mut engine = ParticleEngine::new(
+                &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            engine.seed_randoms(seed, 9, 0);
+            engine.created_requests = Some(Vec::new());
+            engine.camera = [0.5, 65.0, 0.5];
+            dripstone_drip(&tables, &mut engine, &ctx, tip, [0, 64, 0]);
+            engine.created_requests.take().unwrap()
+        };
+        let mut saw_low_roll_drip = false;
+        let mut saw_mid_roll_difference = false;
+        for i in 1..10_000_i64 {
+            let seed = i * 1_000_003;
+            let roll = LegacyRandom::new(seed).next_float();
+            if roll < 0.02 {
+                let flowing = run(lava_flowing, seed);
+                assert_eq!(flowing.len(), 1);
+                assert_eq!(flowing[0].0.ty, T::DrippingDripstoneLava);
+                saw_low_roll_drip = true;
+            } else if roll <= 0.12 {
+                let source = run(lava_source, seed);
+                let flowing = run(lava_flowing, seed);
+                assert_eq!(source.len(), 1);
+                assert_eq!(source[0].0.ty, T::DrippingDripstoneLava);
+                assert!(
+                    flowing.is_empty(),
+                    "flowing lava must not drip on roll {roll} in [0.02, 0.12]"
+                );
+                saw_mid_roll_difference = true;
+            }
+            if saw_low_roll_drip && saw_mid_roll_difference {
+                break;
+            }
+        }
+        assert!(saw_low_roll_drip);
+        assert!(saw_mid_roll_difference);
     }
 }
 

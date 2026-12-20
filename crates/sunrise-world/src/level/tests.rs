@@ -5940,6 +5940,106 @@ fn fire_break_on_support_loss_and_water_spread_emits_2001() {
 
 #[test]
 #[ignore = "daily"]
+fn flowing_lava_destroying_block_emits_fizz_particles_and_drops() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::default();
+    let lava = f.registry.default_state("minecraft:lava").unwrap();
+    let torch = f.registry.default_state("minecraft:torch").unwrap();
+    let pos = BlockPos::new(6, 65, 6);
+    level.set_raw(pos, torch);
+    b.sim(&mut level, &mut ticks).spread_to(
+        crate::fluid::FluidKind::Lava,
+        pos,
+        torch,
+        Direction::North,
+        b.fluid(lava),
+        false,
+    );
+    let fizz_idx = level
+        .events
+        .iter()
+        .position(|e| matches!(e, LevelEvent::LevelEvent { id: 1501, pos: at, .. } if *at == pos));
+    let particles_idx = level.events.iter().position(|e| {
+        matches!(
+            e,
+            LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
+                if *at == pos && *data == torch.0 as i32
+        )
+    });
+    let drop_idx = level.events.iter().position(|e| {
+        matches!(
+            e,
+            LevelEvent::DropResources { pos: at, state }
+                if *at == pos && *state == torch
+        )
+    });
+    let destroy_game_event = level.events.iter().position(|e| {
+        matches!(
+            e,
+            LevelEvent::GameEvent { pos: at, event, .. }
+                if *at == pos && *event == "minecraft:block_destroy"
+        )
+    });
+    assert!(fizz_idx.is_some(), "lava spread must emit fizz (1501)");
+    assert!(
+        particles_idx.is_some(),
+        "lava spread must emit break particles (2001)"
+    );
+    assert!(
+        drop_idx.is_some(),
+        "lava spread must drop resources per 26.4 FlowingFluid.spreadTo"
+    );
+    assert!(
+        destroy_game_event.is_some(),
+        "lava spread must emit block_destroy game event"
+    );
+    assert!(fizz_idx.unwrap() < particles_idx.unwrap());
+    assert!(particles_idx.unwrap() < drop_idx.unwrap());
+    assert!(drop_idx.unwrap() < destroy_game_event.unwrap());
+}
+
+#[test]
+#[ignore = "daily"]
+fn straw_bed_destroyed_by_water_emits_2014_without_2001() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let Some(straw_bed) = f.registry.default_state("minecraft:straw_bed") else {
+        return;
+    };
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::default();
+    let water = f.registry.default_state("minecraft:water").unwrap();
+    let pos = BlockPos::new(6, 65, 6);
+    level.set_raw(pos, straw_bed);
+    b.sim(&mut level, &mut ticks).spread_to(
+        crate::fluid::FluidKind::Water,
+        pos,
+        straw_bed,
+        Direction::North,
+        b.fluid(water),
+        false,
+    );
+    assert!(
+        level.events.iter().any(|e| matches!(
+            e,
+            LevelEvent::LevelEvent { id: 2014, pos: at, data, source: None }
+                if *at == pos && *data == straw_bed.0 as i32
+        )),
+        "straw bed destroyed by fluid must emit 2014 per 26.4 StrawBedBlock.spawnDestroyParticles"
+    );
+    assert!(
+        !level
+            .events
+            .iter()
+            .any(|e| matches!(e, LevelEvent::LevelEvent { id: 2001, pos: at, .. } if *at == pos)),
+        "straw bed destroyed by fluid must not emit 2001"
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn ice_melt_in_nether_emits_block_destroy_without_water() {
     struct EvaporatingLevel<'a> {
         inner: &'a mut TestLevel,
