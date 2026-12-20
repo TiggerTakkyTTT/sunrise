@@ -1,0 +1,5 @@
+sunrise-client cut_layout::game::server_side::dispenser::tests::armor_stand_dispenser_plays_place_sound lib daily resources
+sunrise-client cut_layout::game::server_side::dispenser::tests::glass_bottle_dispenser_plays_fill_sound_without_click_and_not_on_failure lib daily resources
+sunrise-client cut_layout::game::core_tests::pet_order_tests::collar_dye_plays_dye_use_sound_only_on_recolor lib daily resources
+sunrise-client cut_layout::game::server_side::entity_die_tests::painting_survives_outside_shrunken_border_until_support_breaks lib daily resources
+sunrise-client cut_layout::game::server_side::tnt::ignition_sound_tests::tnt_ignition_plays_tool_sounds_with_tnt_explodes_on_and_off lib daily resources
