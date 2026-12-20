@@ -6,7 +6,7 @@ class DecorationRegionCorpusTests(unittest.TestCase):
     def test_real_features_mixed_biomes_live_heights_and_partial_writes(self):
         fixtures = list(region.corpus({}))
         self.assertEqual(fixtures, list(region.corpus({})))
-        self.assertEqual(len(fixtures), 240)
+        self.assertEqual(len(fixtures), 242)
         self.assertEqual({f['stage'] for f in fixtures}, {'empty', 'biomes', 'terrain'})
         self.assertEqual({f['write_fail'] for f in fixtures}, {-1, 7})
         self.assertTrue(any(f['palettes'] == [[0]] * 9 for f in fixtures))

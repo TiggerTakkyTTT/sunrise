@@ -41,11 +41,32 @@ def corpus(facts):
                             f=decoration.fixture(biomes,seed,present=[0,1,2,3] if mixed else [0])
                             f.update(features=features,placements=[placement]*len(features),min=-64,height=64,stage=stage,write_fail=fail,reject=reject)
                             yield f
+    # The decoration region has a 3x3 write zone around chunk (0, 0).
+    # Move a normal in-square placement to chunk x=1. Its 16x16 layer geometry
+    # crosses into chunk x=2, where Vanilla's WorldGenRegion.ensureCanWrite
+    # must reject writes while retaining the in-zone edge writes.
+    boundary=decoration.fixture([[[0],[1,2],[3,4,5]],[[0],[2],[3,5]],[[1],[2],[4,5]]],0,present=[0])
+    boundary.update(
+        features=features,
+        placements=[[{'type':'in_square'},{'type':'offset','x':16,'y':0,'z':0},{'type':'biome'}]]*len(features),
+        min=-64,height=64,stage='terrain',write_fail=-1,reject=0,
+    )
+    yield boundary
+    # Two valid offsets move every selected position into chunk x=2, outside
+    # the write zone. Vanilla still runs the feature, but refuses every write.
+    outside=decoration.fixture([[[0],[1,2],[3,4,5]],[[0],[2],[3,5]],[[1],[2],[4,5]]],0,present=[0])
+    outside.update(
+        features=features,
+        placements=[[{'type':'in_square'},{'type':'offset','x':16,'y':0,'z':0},{'type':'offset','x':16,'y':0,'z':0},{'type':'biome'}]]*len(features),
+        min=-64,height=64,stage='terrain',write_fail=-1,reject=0,
+    )
+    yield outside
 
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prepare",action="store_true")
+    parser.add_argument("--focused-write-zone",action="store_true",help="compare the two issue #8144 boundary fixtures only")
     args=parser.parse_args()
     build=lab.LOCAL/"rust-decoration-region-parity";build.mkdir(parents=True,exist_ok=True)
     report_path=build/"report.json";report_path.unlink(missing_ok=True)
@@ -70,8 +91,10 @@ def main():
     for side in jars:java(side,"export",build/f"facts-{side}.json")
     facts=json.loads((build/"facts-server.json").read_text())
     if facts!=json.loads((build/"facts-client.json").read_text()):raise ValueError("client/server state facts differ")
-    if len(facts["states"])!=35723:raise ValueError("incomplete pinned state table")
-    fixtures=list(corpus(facts));inputs=build/"inputs.txt"
+    if len(facts["states"])!=37840:raise ValueError("incomplete pinned 26.4 RC1 state table")
+    fixtures=list(corpus(facts))
+    if args.focused_write_zone:fixtures=fixtures[-2:]
+    inputs=build/"inputs.txt"
     inputs.write_text("".join(json.dumps(value,separators=(",",":"))+"\n" for value in fixtures),encoding="utf-8")
     (build/"tags.json").write_text(json.dumps(tags,separators=(",",":")),encoding="utf-8")
     fixture_paths=[inputs,build/"tags.json",build/"facts-client.json",build/"facts-server.json"]
