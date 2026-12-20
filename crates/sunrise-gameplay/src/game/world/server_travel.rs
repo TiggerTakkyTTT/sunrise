@@ -1698,11 +1698,15 @@ impl crate::game::ServerGame<'_> {
             } else if trip.end {
                 let entering = trip.entering;
                 let guest_arrival = self.as_player(lp, trip.conn, |g, lp| {
-                    g.end_arrival(lp, entering, trip.target, &mut trip.finder)
+                    let spectator = g.common.spectator(&lp.common);
+                    g.end_arrival(lp, entering, trip.target, spectator, &mut trip.finder)
                 });
                 let arrival = match guest_arrival {
                     Some(arrival) => arrival,
-                    None => self.end_arrival(lp, entering, trip.target, &mut trip.finder),
+                    None => {
+                        let spectator = self.common.spectator(&lp.common);
+                        self.end_arrival(lp, entering, trip.target, spectator, &mut trip.finder)
+                    }
                 };
                 let slot = arrival_actor.map_or(i, |actor| actor.resume_slot(lp, self, i));
                 match arrival {

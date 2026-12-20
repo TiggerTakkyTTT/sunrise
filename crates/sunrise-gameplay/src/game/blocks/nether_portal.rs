@@ -1076,7 +1076,8 @@ impl crate::game::ServerGame<'_> {
         let centre = Vec3::new(f64::from(p.x) + 0.5, f64::from(p.y), f64::from(p.z) + 0.5);
         if !plan.from_end {
             // In the End the arrival only builds the platform: no spawn search.
-            if let Err(e) = self.end_arrival(lp, true, centre, &mut None) {
+            // Non-player entities are never spectators (`Entity.isSpectator()`).
+            if let Err(e) = self.end_arrival(lp, true, centre, false, &mut None) {
                 log::error!("End platform: {e}");
             }
             return centre;

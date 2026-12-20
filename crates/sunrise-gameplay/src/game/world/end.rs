@@ -369,7 +369,8 @@ impl crate::game::ServerGame<'_> {
 
     /// Where an End portal's traveller lands once `target` has loaded, and
     /// the yaw and pitch it faces there (None keeps its own): entering, the
-    /// platform below the End's spawn point, facing west; leaving, the bed or
+    /// platform below the End's spawn point (unless `spectator`, per
+    /// `EndPortalBlock.getPortalDestination`), facing west; leaving, the bed or
     /// anchor facing it, else the world spawn's column in its level, facing
     /// the world spawn's angle (`TeleportTransition.createDefault`).
     /// None while a candidate of the world spawn's search loads (`finder`
@@ -379,36 +380,39 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         entering: bool,
         target: Vec3,
+        spectator: bool,
         finder: &mut Option<PlayerSpawnFinder>,
     ) -> Result<Option<(Vec3, [Option<f32>; 2])>> {
         if entering {
-            // EndPlatformFeature.createEndPlatform below the spawn point.
-            let origin = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
-            for dz in -2..=2 {
-                for dx in -2..=2 {
-                    for dy in -1..3 {
-                        let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-                        let name = if dy == -1 {
-                            "minecraft:obsidian"
-                        } else {
-                            "minecraft:air"
-                        };
-                        if &*self.block_name(lp, p) != name {
-                            // Portal arrivals rebuild the platform with drops enabled.
-                            self.with_level(lp, |b, level, ticks| {
-                                b.destroy_block(
-                                    level,
-                                    ticks,
-                                    BlockPos::new(p[0], p[1], p[2]),
-                                    true,
-                                );
-                            });
-                            self.set_state_named(lp, p, name, &[])?;
+            if !spectator {
+                // EndPlatformFeature.createEndPlatform below the spawn point.
+                let origin = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
+                for dz in -2..=2 {
+                    for dx in -2..=2 {
+                        for dy in -1..3 {
+                            let p = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
+                            let name = if dy == -1 {
+                                "minecraft:obsidian"
+                            } else {
+                                "minecraft:air"
+                            };
+                            if &*self.block_name(lp, p) != name {
+                                // Portal arrivals rebuild the platform with drops enabled.
+                                self.with_level(lp, |b, level, ticks| {
+                                    b.destroy_block(
+                                        level,
+                                        ticks,
+                                        BlockPos::new(p[0], p[1], p[2]),
+                                        true,
+                                    );
+                                });
+                                self.set_state_named(lp, p, name, &[])?;
+                            }
                         }
                     }
                 }
+                self.native_portal_create(lp, "minecraft:the_end", origin);
             }
-            self.native_portal_create(lp, "minecraft:the_end", origin);
             // Direction.WEST.toYRot(); the pitch is relative (Relative.X_ROT).
             return Ok(Some((target, [Some(90.0), None])));
         }
@@ -1431,12 +1435,73 @@ pub(in crate::game) mod tests {
                 game.level.world_spawn = None;
                 game.level.world_spawn_angle = [45.0, -10.0];
                 let target = Vec3::new(9.5, 70.0, -3.5);
-                let exit = game.end_arrival(lp, false, target, &mut None).unwrap();
+                let exit = game
+                    .end_arrival(lp, false, target, false, &mut None)
+                    .unwrap();
                 assert_eq!(exit, Some((target, [Some(45.0), Some(-10.0)])));
                 assert_eq!(&*game.block_name(lp, platform), "minecraft:air");
-                let entry = game.end_arrival(lp, true, target, &mut None).unwrap();
+                let entry = game
+                    .end_arrival(lp, true, target, false, &mut None)
+                    .unwrap();
                 assert_eq!(entry, Some((target, [Some(90.0), None])));
                 assert_eq!(&*game.block_name(lp, platform), "minecraft:obsidian");
+            });
+        });
+    }
+
+    /// `EndPortalBlock.getPortalDestination` (MC-311818): entering the End as a
+    /// spectator keeps the destination and west facing, but does not rebuild the
+    /// obsidian platform, clear blocks above it, or spawn drops; a non-spectator
+    /// entry repairs the platform and clears blocks above it with drops enabled.
+    #[test]
+    #[ignore = "daily"]
+    fn spectator_entering_the_end_preserves_platform_and_blocks() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use std::sync::Arc;
+        use sunrise_command::args::GameMode;
+
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.set_root_dim(lp, Dim::End).unwrap();
+                let platform = [END_SPAWN[0], END_SPAWN[1] - 2, END_SPAWN[2]];
+                let above = [END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]];
+                let chunk = (platform[0] >> 4, platform[2] >> 4);
+                lp.common.lv.world.chunks.insert(
+                    chunk,
+                    Arc::new(sunrise_level::chunk::Chunk::empty(chunk.0, chunk.1)),
+                );
+                game.set_state_named(lp, platform, "minecraft:stone", &[])
+                    .unwrap();
+                game.set_state_named(lp, above, "minecraft:stone", &[])
+                    .unwrap();
+                let target = Vec3::new(
+                    f64::from(END_SPAWN[0]) + 0.5,
+                    f64::from(END_SPAWN[1] - 1),
+                    f64::from(END_SPAWN[2]) + 0.5,
+                );
+                let live_before = lp.common.lv.store.iter_live_bases().count();
+
+                lp.common.pl.mode = GameMode::Spectator;
+                let spectator = game.common.spectator(&lp.common);
+                assert!(spectator);
+                let spectator_entry = game
+                    .end_arrival(lp, true, target, spectator, &mut None)
+                    .unwrap();
+                assert_eq!(spectator_entry, Some((target, [Some(90.0), None])));
+                assert_eq!(&*game.block_name(lp, platform), "minecraft:stone");
+                assert_eq!(&*game.block_name(lp, above), "minecraft:stone");
+                assert_eq!(lp.common.lv.store.iter_live_bases().count(), live_before);
+
+                lp.common.pl.mode = GameMode::Survival;
+                let spectator = game.common.spectator(&lp.common);
+                assert!(!spectator);
+                let survival_entry = game
+                    .end_arrival(lp, true, target, spectator, &mut None)
+                    .unwrap();
+                assert_eq!(survival_entry, Some((target, [Some(90.0), None])));
+                assert_eq!(&*game.block_name(lp, platform), "minecraft:obsidian");
+                assert_eq!(&*game.block_name(lp, above), "minecraft:air");
+                assert!(lp.common.lv.store.iter_live_bases().count() > live_before);
             });
         });
     }
