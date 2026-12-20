@@ -388,6 +388,18 @@ fn mob_from_nbt_at(
         if flag(tag, "Saddle") && m.saddle_item().is_none() {
             m.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
         }
+        // ItemBasedSteering.load (26.4).
+        if let Some(data) = tag.get("item_based_steering") {
+            let boosting = flag(data, "boosting");
+            m.extra.counter = data.get("boost_time").and_then(int_value).unwrap_or(0);
+            m.extra.counter2 = if boosting {
+                data.get("boost_time_total")
+                    .and_then(int_value)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+        }
     }
     if crate::mobs::equine::is_equine(m.species()) {
         m.extra.tame = flag(tag, "Tame");
@@ -832,9 +844,7 @@ fn mob_from_nbt_at(
     // tag: minecraft:zombies
     if matches!(
         m.species(),
-        crate::mobs::Species::Zombie
-            | crate::mobs::Species::Husk
-            | crate::mobs::Species::Drowned
+        crate::mobs::Species::Zombie | crate::mobs::Species::Husk | crate::mobs::Species::Drowned
     ) {
         m.extra.freezing_time = number(tag.get("FreezingTime")).unwrap_or(0) as i32;
         let time = number(tag.get("FrostbiteConversionTime")).unwrap_or(-1) as i32;

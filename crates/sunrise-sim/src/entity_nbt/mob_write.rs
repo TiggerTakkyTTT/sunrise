@@ -890,6 +890,18 @@ pub fn write_mob(
         }
         _ => {}
     }
+    if matches!(species, S::Pig | S::Strider) {
+        // ItemBasedSteering.save (26.4).
+        let boosting = m.extra.counter2 > 0;
+        map.insert(
+            "item_based_steering".into(),
+            Tag::compound([
+                ("boosting", Tag::Byte(i8::from(boosting))),
+                ("boost_time", Tag::Int(m.extra.counter)),
+                ("boost_time_total", Tag::Int(m.extra.counter2)),
+            ]),
+        );
+    }
     match id {
         // Fox.addAdditionalSaveData.
         "minecraft:fox" => {

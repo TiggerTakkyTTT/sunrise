@@ -1292,6 +1292,9 @@ fn read_villager(m: &mut Mob, tag: &Tag) {
 mod tnt_power_tests;
 
 #[cfg(test)]
+mod item_based_steering_nbt_tests;
+
+#[cfg(test)]
 mod spell_ticks_nbt_tests;
 
 #[cfg(test)]
