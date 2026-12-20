@@ -2345,7 +2345,7 @@ impl crate::game::ServerGame<'_> {
         }
         let centre = pos.map(|v| f64::from(v) + 0.5);
         self.server_play_sound("minecraft:entity.generic.splash", centre, 1.0, 1.0);
-        self.fill_held(lp, ItemStack::new("minecraft:glass_bottle", 1));
+        self.filled_result(lp, ItemStack::new("minecraft:glass_bottle", 1));
         // PotionItem.useOn: five ServerLevel.sendParticles(SPLASH). The level
         // random places each one (count 1, no spread, speed 1).
         for _ in 0..5 {
@@ -2860,3 +2860,5 @@ use sunrise_gameplay_common::game::native_hooks::ModGameExt1 as _;
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
+
+use sunrise_gameplay_common::game::powder_snow::FilledResultGameExt as _;

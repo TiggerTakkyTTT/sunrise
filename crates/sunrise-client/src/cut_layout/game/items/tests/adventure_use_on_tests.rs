@@ -473,4 +473,187 @@ fn an_adventure_use_on_is_not_predicted_on_the_client() {
     });
 }
 
+fn count_item(lp: &sunrise_gameplay::game::server_side::ServerTurn, id: &str) -> u32 {
+    lp.common
+        .pl
+        .inventory
+        .iter()
+        .flatten()
+        .filter(|s| &*s.item == id)
+        .map(|s| s.count)
+        .sum()
+}
+
+fn dropped(lp: &sunrise_gameplay::game::server_side::ServerTurn) -> Vec<(String, u32)> {
+    lp.common
+        .lv
+        .bodies
+        .items
+        .iter()
+        .map(|(_, item)| (item.stack.item.to_string(), item.stack.count))
+        .collect()
+}
+
+/// Converting dirt to mud with a single water bottle replaces it with one glass bottle.
+#[test]
+fn water_bottle_single_converts_dirt_to_mud_and_returns_one_glass_bottle() {
+    let mut resources = None;
+    let Some(mut fixture) = game(&mut resources) else {
+        return;
+    };
+    let game = fixture.game_mut();
+    game.with_turn(|game, lp| {
+        game.set_mode(lp, GameMode::Survival);
+        lp.common.pl.inventory.iter_mut().for_each(|s| *s = None);
+        let dirt = [10, 4, 3];
+        place(game, &mut lp.common, dirt, "minecraft:dirt", &[]);
+        let mud = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:mud")
+            .unwrap();
+        click(
+            game,
+            lp,
+            dirt,
+            ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water"),
+        );
+        assert_eq!(state(&*game, lp, dirt), mud);
+        assert_eq!(held(&*game, lp), Some(("minecraft:glass_bottle".into(), 1)));
+        assert_eq!(count_item(lp, "minecraft:glass_bottle"), 1);
+        assert!(dropped(lp).is_empty());
+    });
+}
+
+/// Converting dirt to mud from a stacked water bottle consumes one filled bottle
+/// and returns one empty glass bottle into the inventory.
+#[test]
+fn water_bottle_stack_converts_dirt_to_mud_and_returns_one_glass_bottle() {
+    let mut resources = None;
+    let Some(mut fixture) = game(&mut resources) else {
+        return;
+    };
+    let game = fixture.game_mut();
+    game.with_turn(|game, lp| {
+        game.set_mode(lp, GameMode::Survival);
+        let mud = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:mud")
+            .unwrap();
+        for (i, count) in [2u32, 16, 64].into_iter().enumerate() {
+            lp.common.pl.inventory.iter_mut().for_each(|s| *s = None);
+            let dirt = [10 + i as i32, 4, 3];
+            place(game, &mut lp.common, dirt, "minecraft:dirt", &[]);
+            click(
+                game,
+                lp,
+                dirt,
+                ItemStack::new("minecraft:potion", count).with_potion("minecraft:water"),
+            );
+            assert_eq!(state(&*game, lp, dirt), mud, "count={count}");
+            assert_eq!(
+                held(&*game, lp),
+                Some(("minecraft:potion".into(), count - 1)),
+                "count={count}"
+            );
+            assert_eq!(count_item(lp, "minecraft:glass_bottle"), 1, "count={count}");
+            assert!(dropped(lp).is_empty(), "count={count}");
+        }
+    });
+}
+
+/// When the inventory is full, converting dirt to mud from a stacked water bottle
+/// consumes one filled bottle and drops one empty glass bottle.
+#[test]
+fn water_bottle_stack_with_full_inventory_drops_one_glass_bottle() {
+    let mut resources = None;
+    let Some(mut fixture) = game(&mut resources) else {
+        return;
+    };
+    let game = fixture.game_mut();
+    game.with_turn(|game, lp| {
+        game.set_mode(lp, GameMode::Survival);
+        lp.common
+            .pl
+            .player
+            .set_live(sunrise_sim::motion::PlayerMotion::new(
+                game.motion,
+                sunrise_core::geometry::Vec3::new(0.5, 4.0, 0.5),
+            ));
+        lp.common
+            .pl
+            .inventory
+            .iter_mut()
+            .for_each(|s| *s = Some(ItemStack::new("minecraft:stone", 64)));
+        lp.common.pl.offhand = None;
+        let dirt = [10, 4, 3];
+        place(game, &mut lp.common, dirt, "minecraft:dirt", &[]);
+        let mud = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:mud")
+            .unwrap();
+        click(
+            game,
+            lp,
+            dirt,
+            ItemStack::new("minecraft:potion", 16).with_potion("minecraft:water"),
+        );
+        assert_eq!(state(&*game, lp, dirt), mud);
+        assert_eq!(held(&*game, lp), Some(("minecraft:potion".into(), 15)));
+        assert_eq!(count_item(lp, "minecraft:glass_bottle"), 0);
+        assert_eq!(dropped(lp), vec![("minecraft:glass_bottle".into(), 1)]);
+        // Restore the console slot before `with_turn` returns.
+        let _ = lp.common.pl.player.take_live();
+    });
+}
+
+/// In creative mode, converting dirt to mud keeps the held water bottle stack and
+/// adds a glass bottle only if the inventory does not already contain one.
+#[test]
+fn water_bottle_in_creative_keeps_stack_and_adds_at_most_one_glass_bottle() {
+    let mut resources = None;
+    let Some(mut fixture) = game(&mut resources) else {
+        return;
+    };
+    let game = fixture.game_mut();
+    game.with_turn(|game, lp| {
+        game.set_mode(lp, GameMode::Creative);
+        lp.common.pl.inventory.iter_mut().for_each(|s| *s = None);
+        let mud = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:mud")
+            .unwrap();
+        let dirt1 = [10, 4, 3];
+        let dirt2 = [11, 4, 3];
+        place(game, &mut lp.common, dirt1, "minecraft:dirt", &[]);
+        place(game, &mut lp.common, dirt2, "minecraft:dirt", &[]);
+        click(
+            game,
+            lp,
+            dirt1,
+            ItemStack::new("minecraft:potion", 2).with_potion("minecraft:water"),
+        );
+        assert_eq!(state(&*game, lp, dirt1), mud);
+        assert_eq!(held(&*game, lp), Some(("minecraft:potion".into(), 2)));
+        assert_eq!(count_item(lp, "minecraft:glass_bottle"), 1);
+        click(
+            game,
+            lp,
+            dirt2,
+            ItemStack::new("minecraft:potion", 2).with_potion("minecraft:water"),
+        );
+        assert_eq!(state(&*game, lp, dirt2), mud);
+        assert_eq!(held(&*game, lp), Some(("minecraft:potion".into(), 2)));
+        assert_eq!(count_item(lp, "minecraft:glass_bottle"), 1);
+        assert!(dropped(lp).is_empty());
+    });
+}
+
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
