@@ -222,7 +222,6 @@ mod tests {
                 "minecraft:water".to_owned(),
                 vec![
                     "minecraft:water".to_owned(),
-                    "minecraft:flowing_water".to_owned(),
                     "test:creosote_7383".to_owned(),
                 ],
             ),

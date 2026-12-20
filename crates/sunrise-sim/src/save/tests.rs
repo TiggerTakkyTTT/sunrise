@@ -2688,7 +2688,7 @@ fn a_mods_fluid_ticks_are_saved_by_name() {
         [
             "savetest:flowing_oil",
             "savetest:oil",
-            "minecraft:flowing_water",
+            "minecraft:water",
             "minecraft:lava"
         ]
     );

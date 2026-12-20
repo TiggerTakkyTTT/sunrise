@@ -1889,11 +1889,12 @@ pub mod tests {
             )],
         );
         assert_eq!(name(&m), ("desert", "librarian", 123456));
-        // A zombie villager's data comes after Zombie's three entries.
+        // A zombie villager's data comes after Zombie's four entries (16..=19)
+        // and ZombieVillager's DATA_CONVERTING_ID (20).
         let mut z = mob("minecraft:zombie_villager").unwrap();
         apply(
             &mut z,
-            &[(20, s::VILLAGER_DATA, Value::Ids(vec![desert, farmer, 3]))],
+            &[(21, s::VILLAGER_DATA, Value::Ids(vec![desert, farmer, 3]))],
         );
         assert_eq!(name(&z), ("desert", "farmer", 3));
     }

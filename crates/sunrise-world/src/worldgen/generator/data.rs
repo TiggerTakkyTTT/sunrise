@@ -442,7 +442,7 @@ pub(in crate::worldgen) fn load_fluid_tags_with(
 ) -> Result<BTreeMap<String, Vec<String>>, GeneratorError> {
     let name = "fluid_tags";
     let raw = read_registry_bundle(dir, overrides, name)?.unwrap_or_default();
-    let built = bind_tags(
+    let mut built = bind_tags(
         TagDefinitions::with_conventions("fluid")?,
         &raw,
         overrides,
@@ -450,6 +450,14 @@ pub(in crate::worldgen) fn load_fluid_tags_with(
         known,
         |message| Err(resource(message)),
     )?;
+    // Built-in convention tags (such as `neoforge:converts_zombies_to_drowned` ->
+    // `#minecraft:water`) may reference vanilla tags absent from an empty or partial fluid-tag
+    // bundle; omit them silently while keeping strict checking for prepared and pack entries.
+    built.missing.retain(|_, entries| {
+        entries
+            .iter()
+            .any(|entry| entry.source != "sunrise:convention")
+    });
     // Preserve the prepared-only fluid bundle's strict resolution policy.
     if overrides.tags(name).next().is_none() && !built.missing.is_empty() {
         return Err(resource(format!(

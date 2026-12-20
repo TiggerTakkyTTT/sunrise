@@ -633,6 +633,20 @@ fn properties(parser: &str, p: &Value, builtin: &Builtin) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    fn builtin_with_argument_types() -> Builtin {
+        let mut builtin = Builtin::default();
+        builtin.registries.insert(
+            "minecraft:command_argument_type".into(),
+            sunrise_protocol::registry::Ids::from_names(
+                sunrise_protocol::packets::play::ARGUMENT_TYPES
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            ),
+        );
+        builtin
+    }
+
     #[test]
     fn command_filter_removes_branches_and_remaps_the_ordered_wire_graph() {
         let node = |name: &str, children: Vec<i32>, redirect: Option<i32>| CommandNode {
@@ -691,7 +705,7 @@ mod tests {
         let tree = CommandTree {
             root: crate::pregen::command_tree(),
         };
-        let builtin = Builtin::default();
+        let builtin = builtin_with_argument_types();
         assert_eq!(tree.packet(0, false, &builtin).nodes.len(), 1);
         let packet = tree.packet(2, false, &builtin);
         let root = packet.nodes.iter().find(|n| n.name == "pregen").unwrap();
@@ -808,7 +822,7 @@ mod tests {
         )
         .unwrap();
         let tree = CommandTree { root: report };
-        let builtin = Builtin::default();
+        let builtin = builtin_with_argument_types();
         let packet = tree.packet_with(4, true, &builtin, &mods);
         let roots: Vec<_> = packet.nodes[0]
             .children
@@ -862,7 +876,7 @@ mod tests {
         )
         .unwrap();
         let tree = CommandTree { root: report };
-        let builtin = Builtin::default();
+        let builtin = builtin_with_argument_types();
         let guest = tree.packet(0, false, &builtin);
         let names: Vec<_> = guest.nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["", "me", "tell", "action"]);
@@ -916,16 +930,7 @@ mod tests {
 
     #[test]
     fn a_mods_custom_argument_is_a_word_that_asks_the_server() {
-        let mut builtin = Builtin::default();
-        builtin.registries.insert(
-            "minecraft:command_argument_type".into(),
-            sunrise_protocol::registry::Ids::from_names(
-                sunrise_protocol::packets::play::ARGUMENT_TYPES
-                    .iter()
-                    .map(|name| (*name).to_owned())
-                    .collect(),
-            ),
-        );
+        let builtin = builtin_with_argument_types();
         let mods = serde_json::json!({"type": "root", "children": {
             "machine": {"type": "literal", "children": {
                 "use": {"type": "literal", "children": {
@@ -974,16 +979,7 @@ mod tests {
 
     #[test]
     fn native_argument_alternatives_survive_packet_reconstruction() {
-        let mut builtin = Builtin::default();
-        builtin.registries.insert(
-            "minecraft:command_argument_type".into(),
-            sunrise_protocol::registry::Ids::from_names(
-                sunrise_protocol::packets::play::ARGUMENT_TYPES
-                    .iter()
-                    .map(|name| (*name).to_owned())
-                    .collect(),
-            ),
-        );
+        let builtin = builtin_with_argument_types();
         let mods = serde_json::json!({"type": "root", "children": {
             "foo": {"type": "literal", "children": {
                 "a": {"type": "argument", "parser": "brigadier:integer", "executable": true, "execution_level": 4,
@@ -1032,7 +1028,8 @@ mod tests {
         )
         .unwrap();
         let tree = CommandTree { root: report };
-        let packet = tree.packet_with(0, true, &Builtin::default(), &mods);
+        let builtin = builtin_with_argument_types();
+        let packet = tree.packet_with(0, true, &builtin, &mods);
         let names: Vec<_> = packet.nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["", "me", "beacon", "action", "height"]);
         let beacon = &packet.nodes[2];
@@ -1042,7 +1039,7 @@ mod tests {
         assert_eq!(height.1, vec![3, 0, 0, 0, 1, 0, 0, 0, 64]);
         // No mods: vanilla's tree as it is.
         assert_eq!(
-            tree.packet_with(0, true, &Builtin::default(), &Value::Null)
+            tree.packet_with(0, true, &builtin, &Value::Null)
                 .nodes
                 .len(),
             3

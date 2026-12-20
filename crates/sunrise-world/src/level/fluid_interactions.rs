@@ -89,7 +89,9 @@ impl FluidInteraction {
     fn applies(&self, cell: Cell, below: BlockId) -> bool {
         let neighbour = match &self.neighbour {
             Neighbour::Fluid(fluid) => fluid.same_family(cell.fluid),
-            Neighbour::FluidTag(fluids) => fluids.contains(&cell.fluid),
+            Neighbour::FluidTag(fluids) => fluids
+                .iter()
+                .any(|f| f.registry_index() == cell.fluid.registry_index()),
             Neighbour::Blocks(blocks) => blocks.matches(cell.block),
         };
         neighbour && self.below.as_ref().is_none_or(|b| b.matches(below))
@@ -128,14 +130,14 @@ pub fn first_match(
         })
 }
 
-/// Both forms of a fluid, source and flowing; none for the empty fluid.
+/// The registry forms of a fluid that a declared interaction attaches to; none for the empty
+/// fluid. In 26.4 vanilla water and lava each occupy one registry entry across source and
+/// flowing states, while mod fluids still register separate source and flowing entries.
 fn forms(kind: FluidKind) -> Vec<FluidKind> {
     match kind {
         FluidKind::Empty => Vec::new(),
-        FluidKind::Water | FluidKind::FlowingWater => {
-            vec![FluidKind::Water, FluidKind::FlowingWater]
-        }
-        FluidKind::Lava | FluidKind::FlowingLava => vec![FluidKind::Lava, FluidKind::FlowingLava],
+        FluidKind::Water | FluidKind::FlowingWater => vec![FluidKind::Water],
+        FluidKind::Lava | FluidKind::FlowingLava => vec![FluidKind::Lava],
         FluidKind::Mod(fluid) | FluidKind::ModFlowing(fluid) => {
             vec![FluidKind::Mod(fluid), FluidKind::ModFlowing(fluid)]
         }
@@ -149,7 +151,7 @@ type Entries = Arc<[Entry]>;
 /// they were declared in.
 #[derive(Clone, Debug, Default)]
 pub struct FluidInteractions {
-    vanilla: [Entries; 5],
+    vanilla: [Entries; 3],
     mods: Vec<[Entries; 2]>,
 }
 impl FluidInteractions {
@@ -160,7 +162,7 @@ impl FluidInteractions {
         builtin: impl IntoIterator<Item = (FluidKind, FluidInteraction)>,
         declared: impl IntoIterator<Item = (FluidKind, Entry)>,
     ) -> Self {
-        let mut vanilla: [Vec<Entry>; 5] = Default::default();
+        let mut vanilla: [Vec<Entry>; 3] = Default::default();
         let mut mods: Vec<[Vec<Entry>; 2]> = Vec::new();
         let mut push = |kind: FluidKind, interaction: Entry| match kind.mod_fluid() {
             Some(fluid) => {
@@ -272,16 +274,10 @@ impl Behaviours {
     /// The fluids of the `minecraft:water` and `minecraft:lava` fluid tags the prepared data
     /// gives.
     pub fn tag_fluids(&self, mask: u8) -> Vec<FluidKind> {
-        [
-            FluidKind::Empty,
-            FluidKind::FlowingWater,
-            FluidKind::Water,
-            FluidKind::FlowingLava,
-            FluidKind::Lava,
-        ]
-        .into_iter()
-        .filter(|kind| kind.mask() & mask != 0)
-        .collect()
+        FluidKind::ALL
+            .into_iter()
+            .filter(|kind| kind.mask() & mask != 0)
+            .collect()
     }
     /// The table of the prepared data alone, which a world without data packs or mods keeps.
     pub(super) fn install_vanilla_fluid_interactions(&self) {
@@ -541,27 +537,45 @@ mod tests {
             source: Some(OBSIDIAN),
             flowing: Some(OBSIDIAN),
         };
-        let flowing = around(&[(1, cell(FluidKind::FlowingWater, AIR))]);
-        let source = around(&[(1, cell(FluidKind::Water, AIR))]);
-        let source_tag = [rule(Neighbour::FluidTag([FluidKind::Water].into()))];
-        assert_eq!(made(&source_tag, source, AIR, true), Some(OBSIDIAN.0));
-        assert_eq!(made(&source_tag, flowing, AIR, true), None);
-        let fluid = [rule(Neighbour::Fluid(FluidKind::Water))];
-        assert_eq!(made(&fluid, source, AIR, true), Some(OBSIDIAN.0));
-        assert_eq!(made(&fluid, flowing, AIR, true), Some(OBSIDIAN.0));
+        // Vanilla water is one collapsed 26.4 fluid, so a tag listing it matches both states.
+        let flowing_water = around(&[(1, cell(FluidKind::FlowingWater, AIR))]);
+        let source_water = around(&[(1, cell(FluidKind::Water, AIR))]);
+        let water_tag = [rule(Neighbour::FluidTag([FluidKind::Water].into()))];
+        assert_eq!(made(&water_tag, source_water, AIR, true), Some(OBSIDIAN.0));
+        assert_eq!(made(&water_tag, flowing_water, AIR, true), Some(OBSIDIAN.0));
+        // Mod fluids keep separate source and flowing registry entries: a tag matches only
+        // the listed form, while `Neighbour::Fluid` matches both.
+        let mod_fluid = crate::fluid::ModFluid::for_test(0);
+        let mod_source = around(&[(1, cell(FluidKind::Mod(mod_fluid), AIR))]);
+        let mod_flowing = around(&[(1, cell(FluidKind::ModFlowing(mod_fluid), AIR))]);
+        let source_tag = [rule(Neighbour::FluidTag(
+            [FluidKind::Mod(mod_fluid)].into(),
+        ))];
+        assert_eq!(made(&source_tag, mod_source, AIR, true), Some(OBSIDIAN.0));
+        assert_eq!(made(&source_tag, mod_flowing, AIR, true), None);
+        let fluid = [rule(Neighbour::Fluid(FluidKind::Mod(mod_fluid)))];
+        assert_eq!(made(&fluid, mod_source, AIR, true), Some(OBSIDIAN.0));
+        assert_eq!(made(&fluid, mod_flowing, AIR, true), Some(OBSIDIAN.0));
     }
 
     #[test]
     fn a_declared_entry_applies_to_both_forms_and_a_builtin_to_the_fluid_it_names() {
+        let mod_fluid = crate::fluid::ModFluid::for_test(0);
         let table = FluidInteractions::new(
-            // Vanilla's rules for flowing lava alone, as a lava tag holding only it would give.
-            vanilla().into_iter().map(|it| (FluidKind::FlowingLava, it)),
+            // Built-in rules apply to the exact registry fluid named: vanilla lava is one
+            // collapsed 26.4 fluid, while a mod fluid's source and flowing forms are distinct.
+            vanilla().into_iter().map(|it| (FluidKind::Lava, it)).chain(
+                vanilla()
+                    .into_iter()
+                    .map(|it| (FluidKind::ModFlowing(mod_fluid), it)),
+            ),
             [
                 (FluidKind::Lava, Entry::Table(stone_entry())),
                 (FluidKind::Water, Entry::Table(stone_entry())),
+                (FluidKind::Mod(mod_fluid), Entry::Table(stone_entry())),
             ],
         );
-        assert!(table.of(FluidKind::Lava).is_some_and(|l| l.len() == 1));
+        assert!(table.of(FluidKind::Lava).is_some_and(|l| l.len() == 3));
         assert!(
             table
                 .of(FluidKind::FlowingLava)
@@ -572,6 +586,16 @@ mod tests {
             table
                 .of(FluidKind::FlowingWater)
                 .is_some_and(|l| l.len() == 1)
+        );
+        assert!(
+            table
+                .of(FluidKind::Mod(mod_fluid))
+                .is_some_and(|l| l.len() == 1)
+        );
+        assert!(
+            table
+                .of(FluidKind::ModFlowing(mod_fluid))
+                .is_some_and(|l| l.len() == 3)
         );
         assert!(table.of(FluidKind::Empty).is_none());
         // A built-in comes before a declared entry of the same fluid.
@@ -600,15 +624,22 @@ mod tests {
         for other in [FluidKind::Water, FluidKind::FlowingWater, FluidKind::Empty] {
             assert!(!slot.may_have(other));
         }
+        let mod_fluid = crate::fluid::ModFluid::for_test(0);
         slot.install(FluidInteractions::new(
-            [(FluidKind::Water, stone_entry())],
+            [
+                (FluidKind::Water, stone_entry()),
+                (FluidKind::Mod(mod_fluid), stone_entry()),
+            ],
             [],
         ));
         assert!(slot.may_have(FluidKind::Water));
-        assert!(
-            !slot.may_have(FluidKind::FlowingWater),
-            "exactly the fluid named"
-        );
+        assert!(slot.may_have(FluidKind::FlowingWater));
+        assert!(!slot.may_have(FluidKind::Lava));
         assert!(!slot.may_have(FluidKind::FlowingLava));
+        assert!(slot.of(FluidKind::Mod(mod_fluid)).is_some());
+        assert!(
+            slot.of(FluidKind::ModFlowing(mod_fluid)).is_none(),
+            "exactly the mod fluid form named"
+        );
     }
 }

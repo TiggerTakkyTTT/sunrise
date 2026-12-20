@@ -435,7 +435,7 @@ mod tests {
             non_empty: 4096,
             fluids: 0,
             states: Paletted::from_values(&[state; 4096], Wiring::Blocks, 16),
-            biomes: Paletted::from_values(&[1; 64], Wiring::Biomes, 2),
+            biomes: Paletted::from_values(&[1; 4096], Wiring::Biomes, 2),
         };
         let none = LightData {
             sky_mask: Vec::new(),
@@ -557,15 +557,28 @@ mod tests {
         let format = ChunkFormat::new(&nether, vec![0, 7, 9], 2);
         let mut chunk = Chunk::empty(2, -3);
         chunk.set(3, 70, 4, 5);
-        // Wire biome 1 everywhere, with 2 in the lowest and the highest cells.
+        // Wire biome 1 everywhere, with 2 in the lowest and the highest quart cells
+        // (26.4 sends 16x16x16 biomes per section).
         let containers: Vec<Paletted> = (0..nether.sections())
             .map(|i| {
-                let mut cells = [1; 64];
+                let mut cells = [1; 4096];
                 if i == 0 {
-                    cells[0] = 2;
+                    for y in 0..4 {
+                        for z in 0..4 {
+                            for x in 0..4 {
+                                cells[(y << 8) | (z << 4) | x] = 2;
+                            }
+                        }
+                    }
                 }
                 if i == nether.sections() - 1 {
-                    cells[63] = 2;
+                    for y in 12..16 {
+                        for z in 12..16 {
+                            for x in 12..16 {
+                                cells[(y << 8) | (z << 4) | x] = 2;
+                            }
+                        }
+                    }
                 }
                 Paletted::from_values(&cells, Wiring::Biomes, 2)
             })

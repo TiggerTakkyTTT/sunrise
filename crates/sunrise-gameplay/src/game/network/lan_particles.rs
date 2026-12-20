@@ -982,7 +982,11 @@ pub mod tests {
             (packet.center, packet.radius, packet.block_count),
             ([1.0, 64.0, 2.0], 5.0, 7)
         );
-        assert_eq!((packet.particle.id, packet.particle.data), (0, None));
+        let particle = packet
+            .particle
+            .as_ref()
+            .expect("explosion should include particle");
+        assert_eq!((particle.id, &particle.data), (0, &None));
         let [b] = packet.block_particles.as_slice() else {
             panic!("one block particle: {:?}", packet.block_particles);
         };
@@ -990,10 +994,10 @@ pub mod tests {
             (b.particle.id, b.scaling, b.speed, b.weight),
             (1, 0.25, 2.0, 3)
         );
-        assert_eq!(
-            packet.sound,
-            (-1, Some(("test:fuel_tank_burst".to_owned(), None)))
-        );
+        // In 26.4, `sound: None` replaces 26.3's `play_sound: false`: the blast's
+        // sound is sent separately via `server_play_sound`, so the packet carries
+        // no sound to avoid double-playing on clients.
+        assert_eq!(packet.sound, None);
     }
 
     /// The one `ClientboundLevelParticlesPacket` a guest receives.
