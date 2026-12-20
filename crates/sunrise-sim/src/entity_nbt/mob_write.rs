@@ -1336,7 +1336,7 @@ pub fn write_mob(
         }
         "minecraft:skeleton" => {
             map.insert("StrayConversionTime".into(), Tag::Int(conversion_time(m)));
-            let time = if m.in_powder_snow {
+            let time = if m.in_powder_snow && !m.wears_freeze_immune_armor(items) {
                 m.extra.counter
             } else {
                 -1

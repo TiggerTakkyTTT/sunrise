@@ -899,11 +899,17 @@ fn in_powder_snow(m: &Mob, base: &EntityBase, w: &super::MobWorld) -> bool {
 }
 /// `Skeleton.freezingTracker` (`ConversionTracker.tick`): 140 ticks in
 /// powder snow start a conversion into a stray that takes 300 more; leaving
-/// the snow stops it. `counter` is the affliction time (-1 outside the snow)
+/// the snow or wearing armor in `#freeze_immune_wearables` stops it.
+/// `counter` is the affliction time (-1 outside the snow or while protected)
 /// and `counter2` the conversion time plus one while converting, so that
 /// reaching 0 is vanilla's `conversionTime < 0`.
 fn skeleton_freezing(m: &mut Mob, cx: &mut Cx) {
-    if !in_powder_snow(m, cx.base, cx.w) {
+    let frozen = in_powder_snow(m, cx.base, cx.w)
+        && !cx
+            .w
+            .items
+            .is_some_and(|items| m.wears_freeze_immune_armor(items));
+    if !frozen {
         m.extra.counter = -1;
         m.extra.counter2 = 0;
     } else if m.extra.counter2 > 0 {
@@ -2268,6 +2274,221 @@ mod conversion_tests {
                 );
             },
         );
+        assert!(ran, "vanilla data is missing");
+    }
+
+    fn place_powder_snow(
+        world: &mut crate::world::World,
+        registry: &sunrise_world::registry::BlockRegistry,
+    ) {
+        world
+            .chunks
+            .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+        let powder_snow = registry.default_state("minecraft:powder_snow").unwrap();
+        world.set(0, 64, 0, powder_snow).unwrap();
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn skeleton_leather_armor_blocks_stray_conversion_and_removing_last_piece_restarts() {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        for (slot, armor) in [
+            (sunrise_items::equipment::HEAD, "minecraft:leather_helmet"),
+            (
+                sunrise_items::equipment::CHEST,
+                "minecraft:leather_chestplate",
+            ),
+            (sunrise_items::equipment::LEGS, "minecraft:leather_leggings"),
+            (sunrise_items::equipment::FEET, "minecraft:leather_boots"),
+        ] {
+            let ran =
+                with_resource_test_world(&root, &[], true, true, place_powder_snow, |w, types| {
+                    let mut m = crate::mobs::TestMob::new(
+                        1,
+                        Arc::new(types.types["minecraft:skeleton"].clone()),
+                        Vec3::new(0.5, 64.0, 0.5),
+                        30.0,
+                    );
+                    m.mob.in_powder_snow = true;
+                    m.extra.counter = 140;
+                    m.extra.counter2 = 1;
+                    m.extra.set_slot_stack(slot, Some(ItemStack::new(armor, 1)));
+                    let mut test_level = crate::health::TestLevel::new(0);
+                    let mut events = Vec::new();
+                    let mut cx = Cx {
+                        base: &mut m.base,
+                        synced: &mut m.synced,
+                        w,
+                        level: &mut test_level.level(),
+                        events: &mut events,
+                    };
+                    custom_server_ai_step(&mut m.mob, &mut cx);
+                    assert!(
+                        !cx.base.is_removed() && cx.synced.pending_removal().is_none(),
+                        "{armor} on skeleton prevents stray conversion"
+                    );
+                    assert!(
+                        cx.events
+                            .iter()
+                            .all(|event| !matches!(event, MobEvent::Convert { .. }))
+                    );
+                    assert_eq!(m.mob.extra.counter, -1);
+                    assert_eq!(m.mob.extra.counter2, 0);
+                });
+            assert!(ran, "vanilla data is missing");
+        }
+
+        // Mixed armor (one leather piece with iron pieces) still blocks
+        // conversion; removing that last leather piece restarts the tracker
+        // from -1 (141 ticks to start converting, then 300 more, converting
+        // on the 301st countdown tick).
+        let ran =
+            with_resource_test_world(&root, &[], true, true, place_powder_snow, |w, types| {
+                let mut m = crate::mobs::TestMob::new(
+                    1,
+                    Arc::new(types.types["minecraft:skeleton"].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    30.0,
+                );
+                m.mob.in_powder_snow = true;
+                m.extra.counter = 140;
+                m.extra.counter2 = 1;
+                m.extra.set_slot_stack(
+                    sunrise_items::equipment::HEAD,
+                    Some(ItemStack::new("minecraft:iron_helmet", 1)),
+                );
+                m.extra.set_slot_stack(
+                    sunrise_items::equipment::CHEST,
+                    Some(ItemStack::new("minecraft:iron_chestplate", 1)),
+                );
+                m.extra.set_slot_stack(
+                    sunrise_items::equipment::LEGS,
+                    Some(ItemStack::new("minecraft:iron_leggings", 1)),
+                );
+                m.extra.set_slot_stack(
+                    sunrise_items::equipment::FEET,
+                    Some(ItemStack::new("minecraft:leather_boots", 1)),
+                );
+                let mut test_level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    base: &mut m.base,
+                    synced: &mut m.synced,
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert!(
+                    !cx.base.is_removed() && cx.synced.pending_removal().is_none(),
+                    "mixed armor with leather blocks conversion"
+                );
+                assert_eq!(m.mob.extra.counter, -1);
+                assert_eq!(m.mob.extra.counter2, 0);
+
+                // Remove the last leather piece; iron armor alone does not protect.
+                m.mob
+                    .extra
+                    .set_slot_stack(sunrise_items::equipment::FEET, None);
+                for tick in 0..=139 {
+                    cx.events.clear();
+                    custom_server_ai_step(&mut m.mob, &mut cx);
+                    assert_eq!(m.mob.extra.counter, tick);
+                    assert_eq!(m.mob.extra.counter2, 0);
+                }
+                cx.events.clear();
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert_eq!(m.mob.extra.counter, 140);
+                assert_eq!(m.mob.extra.counter2, 301);
+
+                for remaining in (2..=301).rev() {
+                    assert_eq!(m.mob.extra.counter2, remaining);
+                    cx.events.clear();
+                    custom_server_ai_step(&mut m.mob, &mut cx);
+                    assert!(
+                        cx.events.is_empty(),
+                        "countdown remaining {remaining} should not convert yet"
+                    );
+                }
+                assert_eq!(m.mob.extra.counter2, 1);
+                cx.events.clear();
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert_eq!(m.mob.extra.counter2, 0);
+                assert!(cx.events.iter().any(|event| matches!(
+                    event,
+                    MobEvent::Convert {
+                        kind: "minecraft:stray",
+                        before_travel: true,
+                        ..
+                    }
+                )));
+                assert!(cx.events.iter().any(|event| matches!(
+                    event,
+                    MobEvent::Sound("entity.skeleton.converted_to_stray", _, 2.0, _)
+                )));
+            });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn skeleton_unprotected_converts_to_stray_with_vanilla_timing() {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let ran =
+            with_resource_test_world(&root, &[], true, true, place_powder_snow, |w, types| {
+                let mut m = crate::mobs::TestMob::new(
+                    1,
+                    Arc::new(types.types["minecraft:skeleton"].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    0.0,
+                );
+                m.mob.in_powder_snow = true;
+                let mut test_level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    base: &mut m.base,
+                    synced: &mut m.synced,
+                    w,
+                    level: &mut test_level.level(),
+                    events: &mut events,
+                };
+                for tick in 1..=139 {
+                    cx.events.clear();
+                    custom_server_ai_step(&mut m.mob, &mut cx);
+                    assert_eq!(m.mob.extra.counter, tick);
+                    assert_eq!(m.mob.extra.counter2, 0);
+                }
+                cx.events.clear();
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert_eq!(m.mob.extra.counter, 140);
+                assert_eq!(m.mob.extra.counter2, 301);
+
+                for remaining in (2..=301).rev() {
+                    assert_eq!(m.mob.extra.counter2, remaining);
+                    cx.events.clear();
+                    custom_server_ai_step(&mut m.mob, &mut cx);
+                    assert!(
+                        cx.events.is_empty(),
+                        "countdown remaining {remaining} should not convert yet"
+                    );
+                }
+                assert_eq!(m.mob.extra.counter2, 1);
+                cx.events.clear();
+                custom_server_ai_step(&mut m.mob, &mut cx);
+                assert_eq!(m.mob.extra.counter2, 0);
+                assert!(cx.events.iter().any(|event| matches!(
+                    event,
+                    MobEvent::Convert {
+                        kind: "minecraft:stray",
+                        before_travel: true,
+                        ..
+                    }
+                )));
+                assert!(cx.events.iter().any(|event| matches!(
+                    event,
+                    MobEvent::Sound("entity.skeleton.converted_to_stray", _, 2.0, _)
+                )));
+            });
         assert!(ran, "vanilla data is missing");
     }
 }
