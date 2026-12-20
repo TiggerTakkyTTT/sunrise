@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A decoding TCP proxy for the Minecraft 26.3 protocol (offline mode, no
+"""A decoding TCP proxy for the Minecraft 26.4 protocol (offline mode, no
 encryption): clients connect to LISTEN, it forwards to TARGET and records
 every packet in both directions as JSON lines (time, direction, state, id,
 name, size and the payload), following the connection state through the
@@ -172,7 +172,7 @@ class Session:
                 s["serverbound"] = s["clientbound"] = "play"
             elif s["serverbound"] == "play" and name == "configuration_acknowledged":
                 s["serverbound"] = s["clientbound"] = "configuration"
-        elif s["clientbound"] == "login" and name == "login_compression":
+        elif s["clientbound"] == "login" and name == "setup_compression":
             self.pending_threshold = read_varint(payload, 0)[0]
 
 
@@ -358,7 +358,7 @@ class SealedDecoder:
             state, name = s.state[direction], s.name(direction, packet_id)
             payload = body[pos:]
             s.transition(direction, name, payload)
-            if direction == "clientbound" and state == "login" and name == "login_compression":
+            if direction == "clientbound" and state == "login" and name == "setup_compression":
                 s.threshold = s.pending_threshold
             self.writer.write(s.id, elapsed, direction, state, packet_id, name, payload)
         finally:

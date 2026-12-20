@@ -11,12 +11,19 @@ from unittest import mock
 
 from tools import net_capture
 
-BLOCK_EVENT = (7, "block_event", "0000000000000000010203")
-BLOCK_UPDATE = (8, "block_update", "000000000000000004")
-DELIMITER = (0, "bundle_delimiter", "")
-RELATIVE_MOVE = (54, "move_entity_pos", "0702000000000001")
-FIRST_SCORE = (112, "set_score", "02236301740a0000")
-SECOND_SCORE = (112, "set_score", "02236301740b0000")
+PLAY_CB_IDS = {name: idx for idx, name in enumerate(net_capture.load_names()[("play", "clientbound")])}
+
+
+def play_cb(name, data):
+    return (PLAY_CB_IDS[name], name, data)
+
+
+BLOCK_EVENT = play_cb("block_event", "0000000000000000010203")
+BLOCK_UPDATE = play_cb("block_update", "000000000000000004")
+DELIMITER = play_cb("bundle_delimiter", "")
+RELATIVE_MOVE = play_cb("move_entity_pos", "0702000000000001")
+FIRST_SCORE = play_cb("set_score", "02236301740a0000")
+SECOND_SCORE = play_cb("set_score", "02236301740b0000")
 PACKETS = [BLOCK_EVENT, BLOCK_UPDATE, DELIMITER, RELATIVE_MOVE, DELIMITER, FIRST_SCORE, SECOND_SCORE]
 
 
@@ -56,26 +63,26 @@ class NetCaptureOrderTests(unittest.TestCase):
     def test_swapped_pair(self):
         code, output = self.diff([BLOCK_UPDATE, BLOCK_EVENT, *PACKETS[2:]])
         self.assertEqual(code, 1)
-        self.assertIn("packet 1 play/block_event (id=7)", output)
-        self.assertIn("packet 1 play/block_update (id=8)", output)
+        self.assertIn(f"packet 1 play/block_event (id={BLOCK_EVENT[0]})", output)
+        self.assertIn(f"packet 1 play/block_update (id={BLOCK_UPDATE[0]})", output)
 
     def test_relative_move_crosses_bundle_boundary(self):
         code, output = self.diff([*PACKETS[:3], DELIMITER, RELATIVE_MOVE, *PACKETS[5:]])
         self.assertEqual(code, 1)
-        self.assertIn("packet 4 play/move_entity_pos (id=54) bundle=member", output)
-        self.assertIn("packet 4 play/bundle_delimiter (id=0) bundle=close", output)
+        self.assertIn(f"packet 4 play/move_entity_pos (id={RELATIVE_MOVE[0]}) bundle=member", output)
+        self.assertIn(f"packet 4 play/bundle_delimiter (id={DELIMITER[0]}) bundle=close", output)
 
     def test_dropped_packet(self):
         code, output = self.diff(PACKETS[:-1])
         self.assertEqual(code, 1)
-        self.assertIn("A packet 7 play/set_score (id=112)", output)
+        self.assertIn(f"A packet 7 play/set_score (id={SECOND_SCORE[0]})", output)
         self.assertIn("B <end>", output)
 
     def test_duplicated_packet(self):
         code, output = self.diff([PACKETS[0], *PACKETS])
         self.assertEqual(code, 1)
-        self.assertIn("A packet 2 play/block_update (id=8)", output)
-        self.assertIn("B packet 2 play/block_event (id=7)", output)
+        self.assertIn(f"A packet 2 play/block_update (id={BLOCK_UPDATE[0]})", output)
+        self.assertIn(f"B packet 2 play/block_event (id={BLOCK_EVENT[0]})", output)
 
     def test_extra_packet_in_empty_window(self):
         code, output = self.diff([*PACKETS[:-1], BLOCK_EVENT, SECOND_SCORE],
@@ -92,7 +99,7 @@ class NetCaptureOrderTests(unittest.TestCase):
 
     def test_byte_difference_for_same_packet_id(self):
         prefix = "00" * 30
-        a, b = (24, "custom_payload", prefix + "01"), (24, "custom_payload", prefix + "02")
+        a, b = play_cb("custom_payload", prefix + "01"), play_cb("custom_payload", prefix + "02")
         write_capture(self.reference, clientbound([a]))
         code, output = self.diff([b])
         self.assertEqual(code, 1)
@@ -183,7 +190,7 @@ class NetCaptureOrderTests(unittest.TestCase):
 
     def test_separate_windows_can_use_different_in_band_boundaries(self):
         write_capture(self.reference, clientbound([FIRST_SCORE, BLOCK_EVENT, SECOND_SCORE]))
-        third_score = (112, "set_score", "02236301740c0000")
+        third_score = play_cb("set_score", "02236301740c0000")
         code, output = self.diff(
             [FIRST_SCORE, SECOND_SCORE, BLOCK_EVENT, third_score],
             "--between", f"set_score:{FIRST_SCORE[2]}", f"set_score:{SECOND_SCORE[2]}",
@@ -224,19 +231,19 @@ class NetCaptureOrderTests(unittest.TestCase):
 
     def test_disconnect_inside_bundle_is_accepted(self):
         # crates/sunrise-client/src/net/play_bundle.rs:63,167 accepts a bundled disconnect.
-        packets = [DELIMITER, (32, "disconnect", "080004646f6e65"), DELIMITER]
+        packets = [DELIMITER, play_cb("disconnect", "080004646f6e65"), DELIMITER]
         write_capture(self.reference, clientbound(packets))
         self.assertEqual(self.diff(packets)[0], 0)
 
     def test_start_configuration_inside_bundle_is_invalid(self):
-        code, output = self.diff([DELIMITER, (120, "start_configuration", ""), DELIMITER])
+        code, output = self.diff([DELIMITER, play_cb("start_configuration", ""), DELIMITER])
         self.assertEqual(code, 2)
         self.assertIn("bundle contains a protocol state change", output)
 
     def test_explicit_ignores_count_each_removed_packet_on_both_sides(self):
-        keep_a = (45, "keep_alive", "0000000000000001")
-        keep_b = (45, "keep_alive", "0000000000000002")
-        batch = (12, "chunk_batch_start", "")
+        keep_a = play_cb("keep_alive", "0000000000000001")
+        keep_b = play_cb("keep_alive", "0000000000000002")
+        batch = play_cb("chunk_batch_start", "")
         a = [keep_a, batch, FIRST_SCORE, keep_a, BLOCK_EVENT, SECOND_SCORE]
         b = [FIRST_SCORE, keep_b, BLOCK_EVENT, batch, keep_b, SECOND_SCORE]
         write_capture(self.reference, clientbound(a))
@@ -258,7 +265,7 @@ class NetCaptureOrderTests(unittest.TestCase):
 
     @staticmethod
     def spawn(encoded_id, uuid):
-        return (1, "add_entity", encoded_id + uuid * 16 + "01" + "00" * 29)
+        return play_cb("add_entity", encoded_id + uuid * 16 + "01" + "00" * 29)
 
     @staticmethod
     def named_connection(name, packets, conn):
@@ -285,7 +292,7 @@ class NetCaptureOrderTests(unittest.TestCase):
 
     def test_window_distinguishes_retargeted_move_between_existing_entities(self):
         a = [self.spawn("07", "aa"), self.spawn("08", "bb"), FIRST_SCORE, RELATIVE_MOVE, SECOND_SCORE]
-        b = [*a[:3], (54, "move_entity_pos", "0802000000000001"), SECOND_SCORE]
+        b = [*a[:3], play_cb("move_entity_pos", "0802000000000001"), SECOND_SCORE]
         write_capture(self.reference, clientbound(a))
         code, output = self.diff(b, "--between", f"set_score:{FIRST_SCORE[2]}",
                                  f"set_score:{SECOND_SCORE[2]}")
@@ -293,7 +300,7 @@ class NetCaptureOrderTests(unittest.TestCase):
         self.assertIn("payload byte offset: 0", output)
 
     def test_swapped_spawn_ids_change_the_target_of_the_same_raw_sound(self):
-        sound = (118, "sound_entity", "0100073f8000003f8000000000000000000000")
+        sound = play_cb("sound_entity", "0100073f8000003f8000000000000000000000")
         a = [self.spawn("07", "aa"), self.spawn("08", "bb"), sound]
         b = [self.spawn("08", "aa"), self.spawn("07", "bb"), sound]
         write_capture(self.reference, clientbound(a))
@@ -302,7 +309,7 @@ class NetCaptureOrderTests(unittest.TestCase):
         self.assertIn("play/add_entity", output)
 
     def test_unequal_ignore_counts_cannot_cancel_across_connections(self):
-        keep = (45, "keep_alive", "0000000000000001")
+        keep = play_cb("keep_alive", "0000000000000001")
         write_capture(self.reference, clientbound([BLOCK_EVENT, keep]), clientbound([BLOCK_EVENT], conn=2))
         write_capture(self.candidate, clientbound([BLOCK_EVENT]), clientbound([BLOCK_EVENT, keep], conn=2))
         code, output = self.diff(None, "--ignore", "keep_alive")
@@ -325,7 +332,7 @@ class NetCaptureOrderTests(unittest.TestCase):
     def add_entity(*, entity_id="ac02", uuid="aa", kind="8101", position="00" * 24,
                    velocity="00", angles="102030", data="ac02"):
         # Layout from crates/sunrise-protocol/src/packets/play.rs:89, buf.rs:816 and ids.rs:139.
-        return (1, "add_entity", entity_id + uuid * 16 + kind + position + velocity + angles + data)
+        return play_cb("add_entity", entity_id + uuid * 16 + kind + position + velocity + angles + data)
 
     def test_uuid_mask_leaves_variable_width_id_and_every_other_byte_exact(self):
         write_capture(self.reference, clientbound([self.add_entity()]))
@@ -361,7 +368,7 @@ class NetCaptureOrderTests(unittest.TestCase):
         self.assertIn("unknown mask", output)
         for broken in ("ac02aa", self.add_entity(velocity="04", angles="", data="")[2], self.add_entity()[2] + "00"):
             with self.subTest(broken=broken):
-                code, output = self.diff([(1, "add_entity", broken)], "--mask", "add_entity.uuid")
+                code, output = self.diff([play_cb("add_entity", broken)], "--mask", "add_entity.uuid")
                 self.assertEqual(code, 2)
                 self.assertIn("invalid add_entity layout", output)
 
@@ -449,8 +456,8 @@ class NetCaptureOrderTests(unittest.TestCase):
 
     def test_rotation_and_motion_masks_preserve_entity_ids_and_other_spawn_fields(self):
         # Layouts from crates/sunrise-protocol/src/packets/play.rs:89,553 and generated ids.rs.
-        a = [self.add_entity(), (103, "set_entity_motion", "ac02" + "00")]
-        b = [self.add_entity(angles="040506"), (103, "set_entity_motion", "ac02" + "0401020304058001")]
+        a = [self.add_entity(), play_cb("set_entity_motion", "ac02" + "00")]
+        b = [self.add_entity(angles="040506"), play_cb("set_entity_motion", "ac02" + "0401020304058001")]
         write_capture(self.reference, clientbound(a))
         self.assertEqual(self.diff(b, "--mask", "add_entity.rotation")[0], 1)
         self.assertEqual(self.diff(b, "--mask", "set_entity_motion.velocity")[0], 1)
@@ -460,7 +467,7 @@ class NetCaptureOrderTests(unittest.TestCase):
         self.assertIn("Masked add_entity.rotation: A=1, B=1", output)
         self.assertIn("Masked set_entity_motion.velocity: A=1, B=1", output)
         for changed in ("0700", "ac02040102030405"):
-            code, output = self.diff([b[0], (103, "set_entity_motion", changed)], *masks)
+            code, output = self.diff([b[0], play_cb("set_entity_motion", changed)], *masks)
             if changed == "0700":
                 self.assertEqual(code, 1, output)
             else:
@@ -477,21 +484,21 @@ class NetCaptureOrderTests(unittest.TestCase):
     def test_set_time_game_time_mask_preserves_clock_entries(self):
         # SetTime and ClockState codecs are in crates/sunrise-protocol/src/packets/play.rs:617–626.
         clocks = "0180017f3f0000003f800000"
-        a = (115, "set_time", "0000000000000001" + clocks)
-        b = (115, "set_time", "0000000000000002" + clocks)
+        a = play_cb("set_time", "0000000000000001" + clocks)
+        b = play_cb("set_time", "0000000000000002" + clocks)
         write_capture(self.reference, clientbound([a]))
         self.assertEqual(self.diff([b])[0], 1)
         code, output = self.diff([b], "--mask", "set_time.game_time")
         self.assertEqual(code, 0, output)
         self.assertIn("Masked set_time.game_time: A=1, B=1", output)
         self.assertEqual(self.diff([b], "--mask", "set_time.clock_values")[0], 1)
-        changed_clock = (115, "set_time", "0000000000000002" + clocks.replace("017f", "017e"))
+        changed_clock = play_cb("set_time", "0000000000000002" + clocks.replace("017f", "017e"))
         self.assertEqual(self.diff([changed_clock], "--mask", "set_time.game_time")[0], 1)
 
     def test_set_time_clock_values_mask_preserves_keys_rates_count_and_game_time(self):
         game_time = "0000000000000001"
-        a = (115, "set_time", game_time + "0280017f3f0000003f8000000280010000000040000000")
-        b = (115, "set_time", game_time + "02800180013e8000003f80000002" + "ff" * 9 + "010000000040000000")
+        a = play_cb("set_time", game_time + "0280017f3f0000003f8000000280010000000040000000")
+        b = play_cb("set_time", game_time + "02800180013e8000003f80000002" + "ff" * 9 + "010000000040000000")
         write_capture(self.reference, clientbound([a]))
         self.assertEqual(self.diff([b])[0], 1)
         code, output = self.diff([b], "--mask", "set_time.clock_values")
@@ -500,21 +507,21 @@ class NetCaptureOrderTests(unittest.TestCase):
         for old, new in ((game_time, "0000000000000002"), ("0280018001", "0281018001"),
                          ("3f80000002", "0000000002")):
             with self.subTest(old=old):
-                changed = (115, "set_time", b[2].replace(old, new, 1))
+                changed = play_cb("set_time", b[2].replace(old, new, 1))
                 self.assertEqual(self.diff([changed], "--mask", "set_time.clock_values")[0], 1)
-        self.assertEqual(self.diff([(115, "set_time", game_time + "00")], "--mask", "set_time.clock_values")[0], 1)
-        self.assertEqual(self.diff([(115, "set_time", "0000000000000002" + b[2][16:])],
+        self.assertEqual(self.diff([play_cb("set_time", game_time + "00")], "--mask", "set_time.clock_values")[0], 1)
+        self.assertEqual(self.diff([play_cb("set_time", "0000000000000002" + b[2][16:])],
                                    "--mask", "set_time.game_time,set_time.clock_values")[0], 0)
 
     def test_set_time_masks_refuse_malformed_clock_layout(self):
         game_time = "0000000000000001"
-        write_capture(self.reference, clientbound([(115, "set_time", game_time + "00")]))
+        write_capture(self.reference, clientbound([play_cb("set_time", game_time + "00")]))
         invalid = (game_time, game_time + "0000", game_time + "ffffffff0f", game_time + "010180",
                    game_time + "0101" + "80" * 10 + "000000000000000000")
         for mask in ("set_time.game_time", "set_time.clock_values"):
             for data in invalid:
                 with self.subTest(mask=mask, data=data):
-                    code, output = self.diff([(115, "set_time", data)], "--mask", mask)
+                    code, output = self.diff([play_cb("set_time", data)], "--mask", mask)
                     self.assertEqual(code, 2)
                     self.assertIn("invalid set_time layout", output)
 

@@ -171,7 +171,7 @@ def plan(scenario, port, oak_sign_state=None, sign_block_entity=None):
             ('play', 'open_sign_editor', position(*SIGN) + b'\x01'),
         ])]
     return [
-        (('login', 'login_compression'), [('login', 'custom_query', varint(7) + string('probe:query') + b'abc')]),
+        (('login', 'setup_compression'), [('login', 'custom_query', varint(7) + string('probe:query') + b'abc')]),
         (('configuration', 'select_known_packs'), [
             ('configuration', 'ping', struct.pack('>i', 0x1234)),
             ('configuration', 'store_cookie', string('probe:cookie') + varint(5) + b'hello'),

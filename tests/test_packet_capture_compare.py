@@ -16,6 +16,13 @@ if str(ROOT) not in sys.path:
 
 from tools import packet_capture_compare as cmp_tool  # noqa: E402
 
+PLAY_CB_IDS = {name: idx for idx, name in enumerate(cmp_tool.load_play_clientbound_names())}
+LOGIN_ID = PLAY_CB_IDS["login"]
+LEVEL_CHUNK_ID = PLAY_CB_IDS["level_chunk_with_light"]
+BLOCK_UPDATE_ID = PLAY_CB_IDS["block_update"]
+SET_TIME_ID = PLAY_CB_IDS["set_time"]
+KEEP_ALIVE_ID = PLAY_CB_IDS["keep_alive"]
+
 
 def digest_for(raw: bytes) -> str:
     """Deterministic 32-hex-char test digest derived from raw packet bytes."""
@@ -79,11 +86,11 @@ class PacketCaptureCompareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             alice_rows = [
-                (0, 1, 50, 83, digest_for(b"\x32hello")),
-                (1, 2, 46, 4096, digest_for(b"\x2echunk")),
+                (0, 1, LOGIN_ID, 83, digest_for(b"\x32hello")),
+                (1, 2, LEVEL_CHUNK_ID, 4096, digest_for(b"\x2echunk")),
             ]
             bob_rows = [
-                (0, 1, 50, 83, digest_for(b"\x32bob")),
+                (0, 1, LOGIN_ID, 83, digest_for(b"\x32bob")),
             ]
             # Different run IDs and connection IDs; matching uses (player, ordinal).
             write_run(a, [(1, 1, "Alice", alice_rows), (2, 1, "Bob", bob_rows)], run_id="100-1")
@@ -108,8 +115,8 @@ class PacketCaptureCompareTests(unittest.TestCase):
     def test_reconnects_match_by_ordinal_and_detect_omitted_reconnect(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             a, b, c = Path(tmp) / "a", Path(tmp) / "b", Path(tmp) / "c"
-            s1 = [(0, 1, 50, 10, digest_for(b"s1"))]
-            s2 = [(0, 20, 50, 12, digest_for(b"s2"))]
+            s1 = [(0, 1, LOGIN_ID, 10, digest_for(b"s1"))]
+            s2 = [(0, 20, LOGIN_ID, 12, digest_for(b"s2"))]
             write_run(a, [(1, 1, "Alice", s1), (4, 2, "Alice", s2)], run_id="1-1")
             write_run(b, [(2, 1, "Alice", s1), (7, 2, "Alice", s2)], run_id="2-1")
             write_run(c, [(2, 1, "Alice", s1)], run_id="3-1")
@@ -144,9 +151,9 @@ class PacketCaptureCompareTests(unittest.TestCase):
                         1,
                         "Alice",
                         [
-                            (0, 10, 50, 80, digest_for(b"login")),
-                            (1, 11, 8, len(payload_a), hash_a),
-                            (2, 12, 46, 512, digest_for(b"c1")),
+                            (0, 10, LOGIN_ID, 80, digest_for(b"login")),
+                            (1, 11, BLOCK_UPDATE_ID, len(payload_a), hash_a),
+                            (2, 12, LEVEL_CHUNK_ID, 512, digest_for(b"c1")),
                         ],
                     )
                 ],
@@ -159,9 +166,9 @@ class PacketCaptureCompareTests(unittest.TestCase):
                         1,
                         "Alice",
                         [
-                            (0, 10, 50, 80, digest_for(b"login")),
-                            (1, 11, 8, len(payload_b), hash_b),
-                            (2, 12, 46, 999, digest_for(b"c2")),
+                            (0, 10, LOGIN_ID, 80, digest_for(b"login")),
+                            (1, 11, BLOCK_UPDATE_ID, len(payload_b), hash_b),
+                            (2, 12, LEVEL_CHUNK_ID, 999, digest_for(b"c2")),
                         ],
                     )
                 ],
@@ -175,7 +182,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             self.assertIn("Alice: DIFFERS", text)
             self.assertIn("seq=1", text)
             self.assertIn("tick=11", text)
-            self.assertIn("id=8 (block_update)", text)
+            self.assertIn(f"id={BLOCK_UPDATE_ID} (block_update)", text)
             self.assertIn(f"len={len(payload_a)} vs {len(payload_b)}", text)
             self.assertIn(f"hash={hash_a} vs {hash_b}", text)
             self.assertNotIn("seq=2", text)
@@ -185,8 +192,8 @@ class PacketCaptureCompareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             ha, hb = digest_for(b"blk"), digest_for(b"time")
-            write_run(a, [(1, 1, "Alice", [(0, 5, 8, 10, ha), (1, 5, 115, 24, hb)])])
-            write_run(b, [(1, 1, "Alice", [(0, 5, 115, 24, hb), (1, 5, 8, 10, ha)])])
+            write_run(a, [(1, 1, "Alice", [(0, 5, BLOCK_UPDATE_ID, 10, ha), (1, 5, SET_TIME_ID, 24, hb)])])
+            write_run(b, [(1, 1, "Alice", [(0, 5, SET_TIME_ID, 24, hb), (1, 5, BLOCK_UPDATE_ID, 10, ha)])])
 
             out = io.StringIO()
             with redirect_stdout(out):
@@ -195,7 +202,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             text = out.getvalue()
             self.assertIn("seq=0", text)
             self.assertIn("tick=5", text)
-            self.assertIn("8 (block_update) vs 115 (set_time)", text)
+            self.assertIn(f"{BLOCK_UPDATE_ID} (block_update) vs {SET_TIME_ID} (set_time)", text)
             self.assertIn("len=10 vs 24", text)
             self.assertIn(f"hash={ha} vs {hb}", text)
 
@@ -203,9 +210,9 @@ class PacketCaptureCompareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             h = digest_for(b"p")
-            write_run(a, [(1, 1, "Alice", [(0, 1, 50, 10, h)]), (2, 1, "Bob", [(0, 1, 50, 10, h)])])
+            write_run(a, [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)]), (2, 1, "Bob", [(0, 1, LOGIN_ID, 10, h)])])
             write_run(
-                b, [(1, 1, "Alice", [(0, 1, 50, 10, h)]), (3, 1, "Carol", [(0, 1, 50, 10, h)])]
+                b, [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)]), (3, 1, "Carol", [(0, 1, LOGIN_ID, 10, h)])]
             )
 
             out = io.StringIO()
@@ -221,8 +228,8 @@ class PacketCaptureCompareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             h1, h2 = digest_for(b"1"), digest_for(b"2")
-            write_run(a, [(1, 1, "Alice", [(0, 1, 50, 10, h1)])])
-            write_run(b, [(1, 1, "Alice", [(0, 1, 50, 10, h1), (1, 2, 8, 14, h2)])])
+            write_run(a, [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h1)])])
+            write_run(b, [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h1), (1, 2, BLOCK_UPDATE_ID, 14, h2)])])
 
             out = io.StringIO()
             with redirect_stdout(out):
@@ -232,7 +239,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             self.assertIn("count=1 vs 2", text)
             self.assertIn("seq=1", text)
             self.assertIn("tick=2", text)
-            self.assertIn("8 (block_update)", text)
+            self.assertIn(f"{BLOCK_UPDATE_ID} (block_update)", text)
 
     def test_ignored_id_off_by_default_labels_filtered_pass_and_catches_following_mutation(
         self,
@@ -251,9 +258,9 @@ class PacketCaptureCompareTests(unittest.TestCase):
                         1,
                         "Alice",
                         [
-                            (0, 1, 50, 80, h_login),
-                            (1, 1, 45, 9, h_ka),
-                            (2, 2, 8, 12, h_blk),
+                            (0, 1, LOGIN_ID, 80, h_login),
+                            (1, 1, KEEP_ALIVE_ID, 9, h_ka),
+                            (2, 2, BLOCK_UPDATE_ID, 12, h_blk),
                         ],
                     )
                 ],
@@ -266,8 +273,8 @@ class PacketCaptureCompareTests(unittest.TestCase):
                         1,
                         "Alice",
                         [
-                            (0, 1, 50, 80, h_login),
-                            (1, 2, 8, 12, h_blk),
+                            (0, 1, LOGIN_ID, 80, h_login),
+                            (1, 2, BLOCK_UPDATE_ID, 12, h_blk),
                         ],
                     )
                 ],
@@ -280,8 +287,8 @@ class PacketCaptureCompareTests(unittest.TestCase):
                         1,
                         "Alice",
                         [
-                            (0, 1, 50, 80, h_login),
-                            (1, 2, 8, 12, h_blk_mut),
+                            (0, 1, LOGIN_ID, 80, h_login),
+                            (1, 2, BLOCK_UPDATE_ID, 12, h_blk_mut),
                         ],
                     )
                 ],
@@ -292,7 +299,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             with redirect_stdout(out_default):
                 rc_default = cmp_tool.main([str(a), str(b)])
             self.assertEqual(rc_default, 1)
-            self.assertIn("45 (keep_alive)", out_default.getvalue())
+            self.assertIn(f"{KEEP_ALIVE_ID} (keep_alive)", out_default.getvalue())
 
             # With --ignore keep_alive: retained pass is clearly labelled as filtered.
             out_named = io.StringIO()
@@ -307,7 +314,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             # Numeric packet id works too.
             out_num = io.StringIO()
             with redirect_stdout(out_num):
-                rc_num = cmp_tool.main([str(a), str(b), "--ignore", "45"])
+                rc_num = cmp_tool.main([str(a), str(b), "--ignore", str(KEEP_ALIVE_ID)])
             self.assertEqual(rc_num, 0)
 
             # Mutation immediately after ignored row fails and reports both raw sequence numbers.
@@ -316,15 +323,15 @@ class PacketCaptureCompareTests(unittest.TestCase):
                 rc_mut = cmp_tool.main([str(a), str(c), "--ignore", "keep_alive"])
             self.assertEqual(rc_mut, 1)
             self.assertIn("seq=2 vs 1", out_mut.getvalue())
-            self.assertIn("id=8 (block_update)", out_mut.getvalue())
+            self.assertIn(f"id={BLOCK_UPDATE_ID} (block_update)", out_mut.getvalue())
             self.assertIn(f"hash={h_blk} vs {h_blk_mut}", out_mut.getvalue())
 
     def test_tick_difference_fails(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             h = digest_for(b"blk")
-            write_run(a, [(1, 1, "Alice", [(0, 4, 8, 12, h)])])
-            write_run(b, [(1, 1, "Alice", [(0, 5, 8, 12, h)])])
+            write_run(a, [(1, 1, "Alice", [(0, 4, BLOCK_UPDATE_ID, 12, h)])])
+            write_run(b, [(1, 1, "Alice", [(0, 5, BLOCK_UPDATE_ID, 12, h)])])
 
             out = io.StringIO()
             with redirect_stdout(out):
@@ -338,7 +345,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             (
                 "matched_prefix_without_footer",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "footer_override": {(1, 1): None},
                 },
             ),
@@ -352,42 +359,42 @@ class PacketCaptureCompareTests(unittest.TestCase):
             (
                 "incomplete_footer_marker",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "footer_override": {(1, 1): "# end\t1\tincomplete\tunflushed_tail"},
                 },
             ),
             (
                 "footer_count_mismatch",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "footer_override": {(1, 1): "# end\t2\tok"},
                 },
             ),
             (
                 "missing_manifest",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "write_manifest": False,
                 },
             ),
             (
                 "missing_manifest_end_marker",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "manifest_end": None,
                 },
             ),
             (
                 "manifest_end_count_mismatch",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "manifest_end": "# end\t2\tok",
                 },
             ),
             (
                 "claim_run_id_mismatch",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "claim_id": "999-9",
                 },
             ),
@@ -402,57 +409,57 @@ class PacketCaptureCompareTests(unittest.TestCase):
             (
                 "missing_trailing_newline",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "trailing_newline": False,
                 },
             ),
             (
                 "partial_digest",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, "deadbeef")])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, "deadbeef")])],
                 },
             ),
             (
                 "noncontiguous_sequence",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h), (2, 1, 8, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h), (2, 1, BLOCK_UPDATE_ID, 10, h)])],
                 },
             ),
             (
                 "reused_conn_id_under_different_players",
                 {
                     "sessions": [
-                        (1, 1, "Alice", [(0, 1, 50, 10, h)]),
-                        (1, 1, "Bob", [(0, 1, 50, 10, h)]),
+                        (1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)]),
+                        (1, 1, "Bob", [(0, 1, LOGIN_ID, 10, h)]),
                     ],
                 },
             ),
             (
                 "missing_initial_ordinal",
                 {
-                    "sessions": [(1, 2, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 2, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                 },
             ),
             (
                 "missing_intermediate_ordinal",
                 {
                     "sessions": [
-                        (1, 1, "Alice", [(0, 1, 50, 10, h)]),
-                        (2, 3, "Alice", [(0, 1, 50, 10, h)]),
+                        (1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)]),
+                        (2, 3, "Alice", [(0, 1, LOGIN_ID, 10, h)]),
                     ],
                 },
             ),
             (
                 "filename_without_pkt_suffix",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                     "filename_override": {(1, 1): "Alice-1.txt"},
                 },
             ),
             (
                 "conn_exceeds_u32",
                 {
-                    "sessions": [(1 << 32, 1, "Alice", [(0, 1, 50, 10, h)])],
+                    "sessions": [(1 << 32, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])],
                 },
             ),
             (
@@ -464,7 +471,7 @@ class PacketCaptureCompareTests(unittest.TestCase):
             (
                 "tick_exceeds_i64",
                 {
-                    "sessions": [(1, 1, "Alice", [(0, 1 << 63, 50, 10, h)])],
+                    "sessions": [(1, 1, "Alice", [(0, 1 << 63, LOGIN_ID, 10, h)])],
                 },
             ),
         ]
@@ -485,8 +492,8 @@ class PacketCaptureCompareTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             a, b = Path(tmp) / "a", Path(tmp) / "b"
             h = digest_for(b"ok")
-            write_run(a, [(1, 1, "Alice", [(0, 1, 50, 10, h)])])
-            write_run(b, [(1, 1, "Alice", [(0, 1, 50, 10, h)])])
+            write_run(a, [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])])
+            write_run(b, [(1, 1, "Alice", [(0, 1, LOGIN_ID, 10, h)])])
             pkt = a / "Alice-1.pkt"
             pkt.chmod(0)
             try:

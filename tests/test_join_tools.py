@@ -20,7 +20,7 @@ from tools import join_announce, join_probe, net_capture, server_pack_e2e
 
 NAMES = {
     ('handshake', 'serverbound'): ['intention'],
-    ('login', 'clientbound'): ['login_disconnect', 'hello', 'login_finished', 'login_compression', 'custom_query'],
+    ('login', 'clientbound'): ['login_disconnect', 'key', 'login_finished', 'setup_compression', 'custom_query'],
     ('login', 'serverbound'): ['hello', 'key', 'custom_query_answer', 'login_acknowledged'],
     ('configuration', 'clientbound'): ['custom_payload', 'disconnect', 'finish_configuration', 'keep_alive',
                                        'ping', 'store_cookie', 'cookie_request', 'select_known_packs', 'transfer'],
@@ -77,14 +77,14 @@ class NetCaptureProbeHookTests(unittest.TestCase):
                     srv.listen(2)
                     srv.settimeout(5)
                     upstream_ready.set()
-                    # Connection 1: normal handshake -> login_compression -> client answers injected custom_query
+                    # Connection 1: normal handshake -> setup_compression -> client answers injected custom_query
                     # (swallowed) -> client sends login_acknowledged (forwarded).
                     conn, _ = srv.accept()
                     with conn:
                         conn.settimeout(5)
                         reader = FrameReader(conn)
                         upstream_received.append(('c1_handshake', reader.recv(-1)))
-                        # Send login_compression (id 3, threshold=16).
+                        # Send setup_compression (id 3, threshold=16).
                         conn.sendall(join_probe.frame(-1, join_probe.varint(3) + join_probe.varint(16)))
                         # Expect ONLY login_acknowledged (id 3) compressed; custom_query_answer (id 2) must be swallowed.
                         upstream_received.append(('c1_after', reader.recv(16)))
@@ -104,13 +104,13 @@ class NetCaptureProbeHookTests(unittest.TestCase):
             upstream_ready.wait(5)
 
             listen_port = free_local_port()
-            steps = [(('login', 'login_compression'),
+            steps = [(('login', 'setup_compression'),
                       [('login', 'custom_query', join_probe.varint(7) + join_probe.string('probe:q') + b'hi')])]
             swallow_hook, after_forward = join_probe.make_hooks(steps, NAMES, pause=0)
             stop = net_capture.start_background(listen_port, f'127.0.0.1:{upstream_port}', capture, full=True,
                                                 swallow=swallow_hook, after_forward=after_forward, names=NAMES)
             try:
-                # Connection 1: handshake (intent=2 login) -> recv login_compression -> recv injected custom_query
+                # Connection 1: handshake (intent=2 login) -> recv setup_compression -> recv injected custom_query
                 # framed under the new threshold 16 -> send custom_query_answer (swallowed) -> send login_acknowledged.
                 with socket.create_connection(('127.0.0.1', listen_port), timeout=5) as cli:
                     cli.settimeout(5)
@@ -249,14 +249,14 @@ class NetCaptureProbeHookTests(unittest.TestCase):
                             (upstream, to_client, 3, b''),
                             (client, to_upstream, 3, b''),
                             (upstream, to_client, 0, b''),
-                            (upstream, to_client, 54, bytes.fromhex('0702000000000001')),
+                            (upstream, to_client, 55, bytes.fromhex('0702000000000001')),
                             (upstream, to_client, 0, b''),
-                            (upstream, to_client, 120, b''),
+                            (upstream, to_client, 121, b''),
                             (client, to_upstream, 16, b''),
                             (upstream, to_client, 6, b''),
                             (upstream, to_client, 3, b''),
                             (client, to_upstream, 3, b''),
-                            (upstream, to_client, 45, bytes.fromhex('0102030405060708')),
+                            (upstream, to_client, 46, bytes.fromhex('0102030405060708')),
                         ]
                         for sender, receiver, packet_id, payload in flow:
                             sender.sendall(join_probe.frame(8, bytes([packet_id]) + payload))
@@ -270,7 +270,7 @@ class NetCaptureProbeHookTests(unittest.TestCase):
             entries = net_capture.load(capture)
             self.assertEqual(entries[-1], {'event': 'capture_end', 'connections': 1, 'incomplete': {}})
             self.assertEqual([(e['state'], e['name'], e['data']) for e in entries if e.get('dir') == 's2c'], [
-                ('login', 'login_compression', '08'),
+                ('login', 'setup_compression', '08'),
                 ('login', 'custom_query', '0603703a7170726f6265'),
                 ('configuration', 'finish_configuration', ''),
                 ('play', 'bundle_delimiter', ''),
@@ -638,7 +638,7 @@ class NetCaptureProbeHookTests(unittest.TestCase):
         self.assertEqual(recorder.finish(), {})
         rows = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual([(r['name'], r['data']) for r in rows],
-                         [('login_compression', '08'), ('login_acknowledged', '')])
+                         [('setup_compression', '08'), ('login_acknowledged', '')])
         self.assertEqual(recorder.retained, 0)
 
     def test_sealed_rejects_zero_length_outer_frame_and_six_byte_varint(self):
@@ -708,7 +708,7 @@ class NetCaptureProbeHookTests(unittest.TestCase):
         ])
 
     def test_injected_row_precedes_immediate_reply_and_failed_send_writes_nothing(self):
-        steps = [(('login', 'login_compression'),
+        steps = [(('login', 'setup_compression'),
                   [('login', 'custom_query', join_probe.varint(7) + join_probe.string('probe:q') + b'hi')])]
         _, after_forward = join_probe.make_hooks(steps, NAMES, pause=0)
         out = io.StringIO()
@@ -735,7 +735,7 @@ class NetCaptureProbeHookTests(unittest.TestCase):
                 reply_thread.start()
                 reply_started.wait(5)
 
-        after_forward(session, 'clientbound', 'login', 'login_compression', ImmediateReplyDst())
+        after_forward(session, 'clientbound', 'login', 'setup_compression', ImmediateReplyDst())
         self.assertIsNotNone(reply_thread)
         reply_thread.join(5)
         self.assertTrue(reply_done.is_set())
@@ -763,7 +763,7 @@ class NetCaptureProbeHookTests(unittest.TestCase):
                 raise BrokenPipeError('peer closed')
 
         with self.assertRaises(BrokenPipeError):
-            failing_after_forward(fail_session, 'clientbound', 'login', 'login_compression', FailingDst())
+            failing_after_forward(fail_session, 'clientbound', 'login', 'setup_compression', FailingDst())
         self.assertEqual(fail_out.getvalue(), '')
 
 

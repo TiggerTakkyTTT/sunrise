@@ -22,18 +22,18 @@ U64_MAX = (1 << 64) - 1
 
 # Clientbound play packets whose wire payloads can carry wall-clock values.
 WALL_CLOCK_PACKETS: tuple[tuple[str, int, str], ...] = (
-    ("debug_sample", 30, "server tick timing samples (dedicated_server_tick_time)"),
-    ("keep_alive", 45, "elapsed milliseconds since join sent by the network thread"),
-    ("pong_response", 63, "echoes the client PingRequest wall-clock timestamp"),
-    ("player_chat", 66, "epoch-millisecond chat message timestamp (also carries message/sender)"),
+    ("debug_sample", 31, "server tick timing samples (dedicated_server_tick_time)"),
+    ("keep_alive", 46, "elapsed milliseconds since join sent by the network thread"),
+    ("pong_response", 64, "echoes the client PingRequest wall-clock timestamp"),
+    ("player_chat", 67, "epoch-millisecond chat message timestamp (also carries message/sender)"),
     (
         "player_info_update",
-        71,
+        72,
         "smoothed keep-alive RTT in UPDATE_LATENCY (also carries roster/gamemode/session)",
     ),
     (
         "update_advancements",
-        133,
+        134,
         "epoch-millisecond criterion grant timestamps (also carries criteria/completion)",
     ),
 )
