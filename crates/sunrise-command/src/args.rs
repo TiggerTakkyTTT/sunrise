@@ -1575,7 +1575,7 @@ impl ArgType {
             // DimensionArgument: checked when the command runs.
             ArgType::Dimension => Arg::Resource(read_id(reader)?),
             ArgType::Time { min } => {
-                let v = reader.read_float()?;
+                let v = reader.read_double()?;
                 let unit = reader.read_unquoted_string();
                 let Some(m) = time_unit(unit) else {
                     return Err(CommandError::tr_at(
@@ -1584,15 +1584,23 @@ impl ArgType {
                         reader,
                     ));
                 };
-                let ticks = sunrise_core::jmath::round_f32(v * m as f32);
-                if ticks < *min {
+                let ticks = sunrise_core::jmath::round(v * m as f64);
+                if ticks < i64::from(*min) {
                     return Err(CommandError::tr_at(
                         "argument.time.tick_count_too_low",
                         &[min, &ticks],
                         reader,
                     ));
                 }
-                Arg::Int(ticks)
+                let max = i32::MAX;
+                if ticks > i64::from(max) {
+                    return Err(CommandError::tr_at(
+                        "argument.time.tick_count_too_high",
+                        &[&max, &ticks],
+                        reader,
+                    ));
+                }
+                Arg::Int(ticks as i32)
             }
             ArgType::GameMode => {
                 let name = reader.read_unquoted_string();

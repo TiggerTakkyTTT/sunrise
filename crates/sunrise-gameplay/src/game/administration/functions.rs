@@ -3027,6 +3027,92 @@ mod tests {
         assert_eq!(read("worldgen/biome/p.json").unwrap(), b"{\"b\":2}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn schedule_negative_delay_preserves_existing_queue_in_append_and_replace() {
+        use crate::game::native_entity_refs::tests::with_game;
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.build_registries();
+                let id = "test:sched_keep";
+                game.level_data.game_time = 100;
+                game.server.fns.0.loaded = true;
+                game.server.fns.0.store.functions.insert(
+                    id.into(),
+                    Function {
+                        id: id.into(),
+                        lines: Vec::new(),
+                        parameters: Vec::new(),
+                    },
+                );
+
+                let dispatcher = sunrise_command::vanilla::dispatcher();
+                let mut registries = game.common.ui.registries.clone();
+                registries.permission = 4;
+                // Schedule the existing function at a positive delay (10t).
+                let parsed = dispatcher.parse("schedule function test:sched_keep 10t", &registries);
+                let (pos_ctx, pos_id) = parsed.executable().unwrap();
+                game.cmd_schedule(lp, pos_id, pos_ctx).unwrap();
+                let expected = game.server.fns.0.schedule.clone();
+                assert_eq!(expected.len(), 1);
+                assert_eq!(expected[0].id, id);
+                assert_eq!(expected[0].time, 110);
+
+                // Parser rejects negative delays in both append and replace modes
+                // without disturbing the existing queue entry.
+                for mode in ["append", "replace"] {
+                    let cmd = format!("schedule function {id} -5t {mode}");
+                    let err = dispatcher
+                        .parse(&cmd, &registries)
+                        .executable()
+                        .unwrap_err();
+                    assert_eq!(
+                        err.message,
+                        Text::tr("argument.time.tick_count_too_low", &[&0, &-5]),
+                        "{cmd}"
+                    );
+                    assert_eq!(game.server.fns.0.schedule, expected, "{cmd}");
+                }
+
+                // Direct cmd_schedule guard (bypassing the parser) also rejects
+                // negative delays in both append and replace modes without
+                // mutating the existing queue entry.
+                for mode in ["append", "replace"] {
+                    let ctx = Context {
+                        root: 0,
+                        nodes: Vec::new(),
+                        args: vec![
+                            sunrise_command::ParsedArg {
+                                name: "function".to_owned(),
+                                value: Arg::Resource(id.to_owned()),
+                                range: (0, 0),
+                            },
+                            sunrise_command::ParsedArg {
+                                name: "time".to_owned(),
+                                value: Arg::Int(-5),
+                                range: (0, 0),
+                            },
+                        ],
+                        command: Some("schedule.function"),
+                        executor: None,
+                        range: (0, 0),
+                        child: None,
+                        literals: vec![mode.to_owned()],
+                    };
+                    let e = game
+                        .cmd_schedule(lp, "schedule.function", &ctx)
+                        .unwrap_err();
+                    assert_eq!(
+                        e.message,
+                        Text::tr("argument.time.tick_count_too_low", &[&0, &-5]),
+                        "{mode}"
+                    );
+                    assert_eq!(game.server.fns.0.schedule, expected, "{mode}");
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]

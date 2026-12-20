@@ -1568,6 +1568,98 @@ fn time_argument_rounds_like_math_round_float() {
 }
 
 #[test]
+fn time_argument_matches_26_4_double_rounding_and_bounds() {
+    let reg = reg();
+    let dispatcher = vanilla::dispatcher();
+    let parse_ticks = |input: &str| {
+        let parsed = dispatcher.parse(input, &reg);
+        let (ctx, _) = parsed.executable().unwrap();
+        match ctx.args.iter().find(|a| a.name == "time").unwrap().value {
+            Arg::Int(t) => t,
+            ref other => panic!("{input}: {other:?}"),
+        }
+    };
+    let parse_err = |input: &str| {
+        dispatcher
+            .parse(input, &reg)
+            .executable()
+            .unwrap_err()
+            .message
+    };
+
+    // f64 precision vs f32: 0.49999999999999994 rounds to 0.5 in f32 (1), stays < 0.5 in f64 (0).
+    assert_eq!(parse_ticks("time set 0.49999999999999994t"), 0);
+    assert_eq!(parse_ticks("time set 0.5t"), 1);
+    // Negative ties round toward +infinity (-0.5 -> 0, just below -0.5 -> -1).
+    assert_eq!(parse_ticks("time add -0.5t"), 0);
+    assert_eq!(parse_ticks("time add -0.5000000000000001t"), -1);
+    assert_eq!(parse_ticks("time add -2.5t"), -2);
+
+    // Large values where f32 loses precision (2^24 + 1 becomes 2^24 in f32) stay exact in f64.
+    assert_eq!(parse_ticks("time set 16777217t"), 16_777_217);
+    assert_eq!(parse_ticks("time set 16777217.5t"), 16_777_218);
+
+    // d / s / t fractional boundaries.
+    assert_eq!(parse_ticks("time set 0.025s"), 1);
+    assert_eq!(parse_ticks("time add -0.025s"), 0);
+    assert_eq!(parse_ticks("time set 0.024s"), 0);
+    assert_eq!(parse_ticks("time add -0.026s"), -1);
+    assert_eq!(parse_ticks("time set 0.5d"), 12_000);
+    assert_eq!(parse_ticks("time set 0.00002d"), 0);
+    assert_eq!(parse_ticks("time set 0.000021d"), 1);
+    assert_eq!(parse_ticks("time add -0.000021d"), -1);
+
+    // i32::MAX / i32::MIN boundaries and long overflow saturation (TimeArgument.java).
+    assert_eq!(parse_ticks("time set 2147483647t"), i32::MAX);
+    assert_eq!(parse_ticks("time set 2147483647.4t"), i32::MAX);
+    assert_eq!(
+        parse_err("time add 2147483648t"),
+        Text::tr(
+            "argument.time.tick_count_too_high",
+            &[&i32::MAX, &2_147_483_648_i64]
+        )
+    );
+    assert_eq!(
+        parse_err("time add 2147483647.5t"),
+        Text::tr(
+            "argument.time.tick_count_too_high",
+            &[&i32::MAX, &2_147_483_648_i64]
+        )
+    );
+    assert_eq!(
+        parse_err("time add 90000d"),
+        Text::tr(
+            "argument.time.tick_count_too_high",
+            &[&i32::MAX, &2_160_000_000_i64]
+        )
+    );
+    assert_eq!(
+        parse_err("time add 1000000000000000000000000000000t"),
+        Text::tr("argument.time.tick_count_too_high", &[&i32::MAX, &i64::MAX])
+    );
+    assert_eq!(parse_ticks("time add -2147483648t"), i32::MIN);
+    assert_eq!(parse_ticks("time add -2147483648.5t"), i32::MIN);
+    assert_eq!(
+        parse_err("time add -2147483649t"),
+        Text::tr(
+            "argument.time.tick_count_too_low",
+            &[&i32::MIN, &-2_147_483_649_i64]
+        )
+    );
+    assert_eq!(
+        parse_err("time add -2147483648.6t"),
+        Text::tr(
+            "argument.time.tick_count_too_low",
+            &[&i32::MIN, &-2_147_483_649_i64]
+        )
+    );
+    assert_eq!(
+        parse_err("time add -1000000000000000000000000000000t"),
+        Text::tr("argument.time.tick_count_too_low", &[&i32::MIN, &i64::MIN])
+    );
+}
+
+#[test]
 fn schedule_time_argument_rejects_negative_and_parses_zero_and_positive_units() {
     let reg = reg();
     let dispatcher = vanilla::dispatcher();
