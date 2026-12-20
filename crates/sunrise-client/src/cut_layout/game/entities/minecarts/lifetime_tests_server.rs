@@ -363,4 +363,57 @@ fn terminal_vehicle_damage_and_native_removal_retire_residency() {
     }
 }
 
+#[test]
+#[ignore = "daily"]
+fn minecart_fall_resets_distance_and_detonates_only_tnt_above_threshold() {
+    for improved in [false, true] {
+        for (kind, initial_fall, expect_removed) in [
+            (CartKind::Rideable, 2.5, false),
+            (CartKind::Rideable, 10.0, false),
+            (CartKind::Tnt, 2.5, false),
+            (CartKind::Tnt, 10.0, true),
+        ] {
+            super::super::native_entity_refs::tests::with_resident_game(|game| {
+                game.with_turn(|game, lp| {
+                    lp.lv.chunk_ticking.tickets.update(None);
+                    if improved {
+                        let mut features = game.level.enabled_features.to_vec();
+                        features.push("minecraft:minecart_improvements".into());
+                        game.level.enabled_features = features.into();
+                        game.ui.rules = sunrise_game_data::gamerules::GameRules::with_features(
+                            &game.level.enabled_features,
+                        );
+                    }
+                    let stone = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:stone")
+                        .unwrap();
+                    lp.common.lv.world.chunks.insert(
+                        (0, 0),
+                        std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                    );
+                    lp.common.lv.world.set(0, 63, 0, stone).unwrap();
+                    let start = Vec3::new(0.5, 64.25, 0.5);
+                    let mut minecart = Minecart::new(kind, start);
+                    minecart.no_gravity = true;
+                    minecart.fall_distance = initial_fall;
+                    admit_cart(game, lp, 71, minecart, Vec3::new(0.0, -1.0, 0.0));
+                    tick_all_carts(game, lp);
+                    if expect_removed {
+                        assert_eq!(lp.common.lv.bodies.carts.iter().len(), 0);
+                        assert_vehicle_residency_retired(lp, 71);
+                    } else {
+                        assert_eq!(lp.common.lv.bodies.carts.iter().len(), 1);
+                        let landed = cart(lp, 71);
+                        assert_eq!(landed.damage.to_bits(), 0.0_f32.to_bits());
+                        assert_eq!(landed.fall_distance.to_bits(), 0.0_f64.to_bits());
+                    }
+                });
+            });
+        }
+    }
+}
+
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
