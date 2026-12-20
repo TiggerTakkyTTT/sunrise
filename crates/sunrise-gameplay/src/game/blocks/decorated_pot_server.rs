@@ -306,3 +306,74 @@ impl ServerGame<'_> {
 }
 
 use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::game_tests::tests::server_game;
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+    use sunrise_world::level::UseBranch;
+
+    #[test]
+    #[ignore = "daily"]
+    fn use_decorated_pot_emits_wobble_only_on_successful_insertion() {
+        let mut resources = None;
+        let mut fixture = server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            game.build_registries();
+            game.set_allow_commands(true);
+            let pos = [8, 200, 8];
+            assert!(game.run_command(lp, "setblock 8 200 8 minecraft:decorated_pot"));
+            let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
+            game.server.audio_capture_active = true;
+
+            let saved_item = |lp: &crate::game::server_side::ServerTurn| {
+                spill::saved_entity(&lp.common.lv.world, pos)
+                    .and_then(|tag| tag.get("item").and_then(save::item_from_nbt))
+            };
+
+            // 1. Compatible insertion into empty pot updates inventory and emits positive wobble.
+            lp.lv.lan_queues.block_events.clear();
+            let stone = ItemStack::new("minecraft:stone", 1);
+            assert_eq!(
+                game.use_decorated_pot(lp, pos, state, Some(&stone), UseBranch::ItemOn),
+                Some(mod_api::InteractionResult::Success)
+            );
+            let stored = saved_item(lp).expect("inserted item saved in pot");
+            assert_eq!(&*stored.item, "minecraft:stone");
+            assert_eq!(stored.count, 1);
+            assert_eq!(
+                lp.lv.lan_queues.block_events,
+                vec![(pos, 1, WOBBLE_POSITIVE, state.0)]
+            );
+
+            // 2. Incompatible stack fails with TryWithEmptyHand, no wobble, and unchanged item.
+            lp.lv.lan_queues.block_events.clear();
+            let dirt = ItemStack::new("minecraft:dirt", 1);
+            assert_eq!(
+                game.use_decorated_pot(lp, pos, state, Some(&dirt), UseBranch::ItemOn),
+                Some(mod_api::InteractionResult::TryWithEmptyHand)
+            );
+            let stored = saved_item(lp).expect("pot keeps original item");
+            assert_eq!(&*stored.item, "minecraft:stone");
+            assert_eq!(stored.count, 1);
+            assert!(lp.lv.lan_queues.block_events.is_empty());
+
+            // 3. Full pot fails with TryWithEmptyHand, no wobble, and unchanged count.
+            assert!(game.run_command(
+                lp,
+                "data merge block 8 200 8 {item:{id:\"minecraft:stone\",count:64}}"
+            ));
+            lp.lv.lan_queues.block_events.clear();
+            assert_eq!(
+                game.use_decorated_pot(lp, pos, state, Some(&stone), UseBranch::ItemOn),
+                Some(mod_api::InteractionResult::TryWithEmptyHand)
+            );
+            let stored = saved_item(lp).expect("full pot keeps stack");
+            assert_eq!(&*stored.item, "minecraft:stone");
+            assert_eq!(stored.count, 64);
+            assert!(lp.lv.lan_queues.block_events.is_empty());
+        });
+    }
+}

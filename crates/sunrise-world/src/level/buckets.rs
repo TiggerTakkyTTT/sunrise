@@ -356,7 +356,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         };
         let water = matches!(fluid, FluidKind::Water | FluidKind::FlowingWater);
         if water && self.level.dimension_type().water_evaporates {
-            // WATER_EVAPORATES: the water hisses away.
+            // WATER_EVAPORATES: the water hisses away, only inside valid build bounds (#8242).
+            if !self.is_in_valid_bounds(pos) {
+                return Pour::Failed;
+            }
             let pitch = 2.6 + (self.random().next_float() - self.random().next_float()) * 0.8;
             return planned(FluidChange::Hiss { pitch });
         }

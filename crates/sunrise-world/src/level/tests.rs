@@ -5937,6 +5937,187 @@ fn fire_break_on_support_loss_and_water_spread_emits_2001() {
         "water spreading onto fire must emit 2001"
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn ice_melt_in_nether_emits_block_destroy_without_water() {
+    struct EvaporatingLevel<'a> {
+        inner: &'a mut TestLevel,
+        dim: crate::level::DimensionFacts,
+    }
+    impl crate::level::BlockEntityNeighbors for EvaporatingLevel<'_> {}
+    impl LevelAccess for EvaporatingLevel<'_> {
+        fn block_state(&self, pos: BlockPos) -> BlockStateId {
+            self.inner.block_state(pos)
+        }
+        fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+            self.inner.set_raw(pos, state)
+        }
+        fn is_loaded(&self, _pos: BlockPos) -> bool {
+            true
+        }
+        fn random(&mut self) -> &mut LevelRandom {
+            self.inner.random()
+        }
+        fn game_time(&self) -> i64 {
+            self.inner.game_time()
+        }
+        fn dimension_type(&self) -> &crate::level::DimensionFacts {
+            &self.dim
+        }
+        fn emit(&mut self, event: LevelEvent) {
+            self.inner.emit(event);
+        }
+    }
+
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    let ice = f.registry.default_state("minecraft:ice").unwrap();
+    let pos = BlockPos::new(4, 64, 4);
+    level.events.clear();
+    level.set_raw(pos, ice);
+    let mut dim = level.dimension_type().clone();
+    dim.water_evaporates = true;
+    let mut evap = EvaporatingLevel {
+        inner: &mut level,
+        dim,
+    };
+
+    b.sim(&mut evap, &mut ticks).ice_melt(pos, ice);
+
+    assert_eq!(evap.block_state(pos), b.air());
+    assert!(
+        level.events.iter().any(|e| matches!(
+            e,
+            LevelEvent::GameEvent {
+                pos: at,
+                event: "minecraft:block_destroy",
+                state: Some(s),
+            } if *at == pos && *s == ice
+        )),
+        "expected minecraft:block_destroy in {:?}",
+        level.events
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn water_bucket_in_nether_respects_build_height() {
+    struct NetherLevel<'a> {
+        inner: &'a mut TestLevel,
+        dim: crate::level::DimensionFacts,
+        min_y: i32,
+        max_y: i32,
+    }
+    impl crate::level::BlockEntityNeighbors for NetherLevel<'_> {}
+    impl LevelAccess for NetherLevel<'_> {
+        fn block_state(&self, pos: BlockPos) -> BlockStateId {
+            self.inner.block_state(pos)
+        }
+        fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+            self.inner.set_raw(pos, state)
+        }
+        fn is_loaded(&self, _pos: BlockPos) -> bool {
+            true
+        }
+        fn min_y(&self) -> i32 {
+            self.min_y
+        }
+        fn max_y(&self) -> i32 {
+            self.max_y
+        }
+        fn random(&mut self) -> &mut LevelRandom {
+            self.inner.random()
+        }
+        fn game_time(&self) -> i64 {
+            self.inner.game_time()
+        }
+        fn dimension_type(&self) -> &crate::level::DimensionFacts {
+            &self.dim
+        }
+        fn emit(&mut self, event: LevelEvent) {
+            self.inner.emit(event);
+        }
+    }
+
+    let f = fixture();
+    let b = &f.behaviours;
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    let mut dim = level.dimension_type().clone();
+    dim.water_evaporates = true;
+    let mut nether = NetherLevel {
+        inner: &mut level,
+        dim,
+        min_y: 0,
+        max_y: 256,
+    };
+    let water = BucketContent::Fluid(crate::fluid::FluidKind::Water);
+
+    // Above max build height: rejected without hiss or consuming the bucket.
+    nether.inner.events.clear();
+    let above = BlockPos::new(2, 256, 2);
+    assert_eq!(
+        b.bucket_empty(
+            &mut nether,
+            &mut ticks,
+            above,
+            None,
+            water,
+            "minecraft:item.bucket.empty",
+            false,
+            false,
+        ),
+        None
+    );
+    assert!(nether.inner.events.is_empty());
+
+    // Below min build height: rejected without hiss or consuming the bucket.
+    nether.inner.events.clear();
+    let below = BlockPos::new(2, -1, 2);
+    assert_eq!(
+        b.bucket_empty(
+            &mut nether,
+            &mut ticks,
+            below,
+            None,
+            water,
+            "minecraft:item.bucket.empty",
+            false,
+            false,
+        ),
+        None
+    );
+    assert!(nether.inner.events.is_empty());
+
+    // Inside build height: evaporates with the extinguish hiss and leaves air.
+    nether.inner.events.clear();
+    let inside = BlockPos::new(2, 64, 2);
+    assert_eq!(
+        b.bucket_empty(
+            &mut nether,
+            &mut ticks,
+            inside,
+            None,
+            water,
+            "minecraft:item.bucket.empty",
+            false,
+            false,
+        ),
+        Some(inside)
+    );
+    assert_eq!(nether.block_state(inside), b.air());
+    assert!(nether.inner.events.iter().any(|e| matches!(
+        e,
+        LevelEvent::Sound {
+            pos,
+            sound,
+            ..
+        } if *pos == inside && &**sound == "minecraft:block.fire.extinguish"
+    )));
+}
 #[cfg(test)]
 mod sticky {
     include!("tests/sticky.rs");
