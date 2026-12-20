@@ -128,4 +128,91 @@ mod tests {
             });
         });
     }
+
+    /// Experience orbs release their target when that player disconnects:
+    /// switching to another eligible player within range, or clearing
+    /// `following` so the orb stops homing when none remains.
+    #[test]
+    #[ignore = "daily"]
+    fn orb_releases_target_on_disconnect_and_switches_or_falls() {
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                open_to_lan(game, lp);
+                let server = &mut game.server;
+                for (conn, x) in [(1, 1.0), (2, 4.0)] {
+                    let mut g = guest(conn);
+                    g.loaded = true;
+                    g.player = sunrise_sim::lan::PlayerSlab::allocate(
+                        &mut server.players,
+                        sunrise_sim::lan::ActorIdentity {
+                            conn: g.conn,
+                            uuid: g.uuid,
+                            entity_id: g.entity_id,
+                            fake: g.is_fake(),
+                            name: g.name.as_str().into(),
+                        },
+                    )
+                    .unwrap();
+                    server
+                        .players
+                        .get_mut(g.player)
+                        .unwrap()
+                        .body_parts()
+                        .seed([x, 64.0, 0.0]);
+                    let guests = &mut server.lan.as_mut().unwrap().hub.guests;
+                    guests.push(g, &mut server.players);
+                }
+                let orb_key = admit_orb(game, lp, 910, [0.0, 64.0, 0.0]);
+                let (g1_id, g2_id, half) = {
+                    let guests = &game.server.lan.as_ref().unwrap().hub.guests;
+                    let first = &guests[0];
+                    let record = game.server.players.get(first.player).unwrap();
+                    (
+                        first.entity_id as u32,
+                        guests[1].entity_id as u32,
+                        first.eye_height(record.body_view(), record.mode_view()) / 2.0,
+                    )
+                };
+                let eye = |x: f64| [x, 64.0 + half, 0.0];
+
+                // Step 1: orb acquires the nearer guest (guest 1).
+                let followed = game.orb_followed(lp);
+                assert_eq!(game.orb_target(lp, orb_key, &followed), Some(eye(1.0)));
+                assert_eq!(
+                    lp.common.lv.bodies.orbs.get(orb_key).unwrap().following,
+                    Some(g1_id)
+                );
+
+                // Step 2: guest 1 disconnects; orb releases it and switches to guest 2.
+                game.server
+                    .lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .guests
+                    .update(0, |g| g.disconnect_pending = true);
+                let followed = game.orb_followed(lp);
+                assert_eq!(game.orb_target(lp, orb_key, &followed), Some(eye(4.0)));
+                assert_eq!(
+                    lp.common.lv.bodies.orbs.get(orb_key).unwrap().following,
+                    Some(g2_id)
+                );
+
+                // Step 3: guest 2 disconnects; orb clears its target and stops homing.
+                game.server
+                    .lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .guests
+                    .update(1, |g| g.disconnect_pending = true);
+                let followed = game.orb_followed(lp);
+                assert_eq!(game.orb_target(lp, orb_key, &followed), None);
+                assert_eq!(
+                    lp.common.lv.bodies.orbs.get(orb_key).unwrap().following,
+                    None
+                );
+            });
+        });
+    }
 }

@@ -1115,6 +1115,7 @@ impl crate::game::ServerGame<'_> {
                         g.placed
                             && g.participates_in_player_simulation()
                             && g.loaded
+                            && !g.disconnect_pending
                             && !g.body.death.dead
                             && g.body.body.health() > 0.0
                     })

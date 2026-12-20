@@ -722,7 +722,13 @@ impl crate::game::ServerGame<'_> {
             };
             Some((at, items))
         });
-        if let Some((at, items)) = slots {
+        if let Some((at, items)) = slots
+            && self
+                .common
+                .ui
+                .rules
+                .bool_at(sunrise_game_data::gamerules::vanilla::ENTITY_DROPS)
+        {
             self.drop_vehicle_contents(lp, at, &items);
         }
         if matches!(target, Target::Boat(_))
@@ -847,6 +853,89 @@ mod tests {
                 assert_eq!(bits & RuntimeBits::DESTROYING, 0);
                 assert_ne!(bits & RuntimeBits::REMOVAL_PENDING, 0);
                 assert!(crate::game::ordered_tick::entity_removed(lp, key));
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn entity_drops_gates_destroyed_container_vehicle_contents() {
+        use sunrise_game_data::gamerules::Value;
+        use sunrise_gameplay_common::game::boats_common::{Boat, boat_keys};
+        use sunrise_gameplay_common::game::minecarts::{CartKind, Minecart, cart_key};
+        use sunrise_items::items::ItemStack;
+        use sunrise_sim::store::{base::DEFAULT_MAX_AIR, cold::ColdBase};
+        crate::game::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                let mut next_id = 50_000_u32;
+                let at = Vec3::new(0.5, 64.0, 0.5);
+                for drops in [false, true] {
+                    game.common
+                        .ui
+                        .rules
+                        .set("entity_drops", Value::Bool(drops));
+
+                    for kind in [CartKind::Chest, CartKind::Hopper] {
+                        let id = next_id;
+                        next_id += 1;
+                        let base = EntityBase::new(
+                            mod_api::EntityId::new(id).unwrap(),
+                            cart_key(kind),
+                            [0x56, 0x45, 0x48, id as i32],
+                            at,
+                            DEFAULT_MAX_AIR,
+                        );
+                        let mut cart = Minecart::new(kind, at);
+                        cart.items[0] = Some(ItemStack::new("minecraft:diamond", 1));
+                        game.admit_new_cart(lp, base, ColdBase::new(), cart);
+                        let before = lp.common.lv.bodies.items.len();
+                        assert!(game.kill_vehicle_object(lp, Target::Cart(id)));
+                        let after = lp.common.lv.bodies.items.len();
+                        if drops {
+                            assert!(
+                                after > before,
+                                "{kind:?} should spill contents when entity_drops is true"
+                            );
+                        } else {
+                            assert_eq!(
+                                after, before,
+                                "{kind:?} must not spill contents when entity_drops is false"
+                            );
+                        }
+                    }
+
+                    for wood in ["oak", "bamboo"] {
+                        let id = next_id;
+                        next_id += 1;
+                        let keys = boat_keys(wood).unwrap();
+                        let base = EntityBase::new(
+                            mod_api::EntityId::new(id).unwrap(),
+                            keys[1],
+                            [0x56, 0x45, 0x48, id as i32],
+                            at,
+                            DEFAULT_MAX_AIR,
+                        );
+                        let mut boat = Boat::new(wood.into(), at, 0.0);
+                        boat.chest = true;
+                        boat.items = vec![None; 27];
+                        boat.items[0] = Some(ItemStack::new("minecraft:diamond", 1));
+                        game.admit_new_boat(lp, base, ColdBase::new(), boat);
+                        let before = lp.common.lv.bodies.items.len();
+                        assert!(game.kill_vehicle_object(lp, Target::Boat(id)));
+                        let after = lp.common.lv.bodies.items.len();
+                        if drops {
+                            assert!(
+                                after > before,
+                                "{wood} chest boat/raft should spill contents when entity_drops is true"
+                            );
+                        } else {
+                            assert_eq!(
+                                after, before,
+                                "{wood} chest boat/raft must not spill contents when entity_drops is false"
+                            );
+                        }
+                    }
+                }
             });
         });
     }

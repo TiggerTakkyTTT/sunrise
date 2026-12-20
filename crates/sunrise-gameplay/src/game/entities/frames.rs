@@ -201,6 +201,23 @@ impl crate::game::ServerGame<'_> {
                 .iter()
                 .any(|(_, o)| o.step() == s && overlaps(o.bounds()))
     }
+    /// `HangingEntity.canBePlaced`: no world border collision on the pop box and [`Self::frame_survives`].
+    pub(in crate::game) fn frame_can_be_placed(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        f: &ItemFrame,
+        own: Option<EntityKey>,
+    ) -> bool {
+        let (lo, hi) = f.bounds();
+        let bounds = Aabb::new(
+            Vec3::new(lo[0], lo[1], lo[2]),
+            Vec3::new(hi[0], hi[1], hi[2]),
+        );
+        sunrise_gameplay_common::game::entity_common::no_border_collision(
+            lp.common.lv.border.geometry(),
+            bounds,
+        ) && self.frame_survives(lp, f, own)
+    }
     /// Asks the mods whether the acting guest may place a hanging entity
     /// of type `kind` at `pos` (`native_hanging_place`): true when one
     /// cancelled it. A game's own player is not asked.
@@ -297,8 +314,8 @@ impl crate::game::ServerGame<'_> {
             loaded.glow = glow;
             frame = loaded;
         }
-        // HangingEntity.survives false: CONSUME, which ItemStack.useOn still counts as a use.
-        if !self.frame_survives(lp, &frame, None) {
+        // HangingEntity.canBePlaced false: CONSUME, which ItemStack.useOn still counts as a use.
+        if !self.frame_can_be_placed(lp, &frame, None) {
             self.award_stat(lp, "used", &stack.item, 1);
             return true;
         }
@@ -972,5 +989,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn border_adjacent_item_frame_placement_checks_world_border() {
+        use super::Hit;
+        crate::game::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                // World border covers x in [-10.0, 10.0], z in [-10.0, 10.0].
+                lp.common.lv.border.set_center([0.0, 0.0]).unwrap();
+                lp.common.lv.border.set_size(20.0).unwrap();
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                let air = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap();
+                for (row, stack_id) in [
+                    (64, "minecraft:item_frame"),
+                    (66, "minecraft:glow_item_frame"),
+                ] {
+                    for pos in [[9, row, 0], [10, row, 0]] {
+                        lp.common
+                            .lv
+                            .world
+                            .set(pos[0], pos[1], pos[2], stone)
+                            .unwrap();
+                    }
+                    let stack = ItemStack::new(stack_id, 1);
+                    let before = lp.common.lv.bodies.item_frames.len();
+                    // Valid interior support block [9, row, 0], east face places outside border at [10, row, 0].
+                    // Ensure target space at [10, row, 0] is air for this check.
+                    lp.common.lv.world.set(10, row, 0, air).unwrap();
+                    let outside_hit = Hit {
+                        pos: [9, row, 0],
+                        face: [1, 0, 0],
+                        point: [10.0, f64::from(row) + 0.5, 0.5],
+                        inside: false,
+                    };
+                    assert!(game.place_item_frame(lp, &outside_hit, &stack));
+                    assert_eq!(
+                        lp.common.lv.bodies.item_frames.len(),
+                        before,
+                        "{stack_id} must not be placed outside the world border"
+                    );
+                    // Exterior support block [10, row, 0], west face places inside border at [9, row, 0].
+                    lp.common.lv.world.set(10, row, 0, stone).unwrap();
+                    lp.common.lv.world.set(9, row, 0, air).unwrap();
+                    let inside_hit = Hit {
+                        pos: [10, row, 0],
+                        face: [-1, 0, 0],
+                        point: [10.0, f64::from(row) + 0.5, 0.5],
+                        inside: false,
+                    };
+                    assert!(game.place_item_frame(lp, &inside_hit, &stack));
+                    assert_eq!(
+                        lp.common.lv.bodies.item_frames.len(),
+                        before + 1,
+                        "{stack_id} must be placeable inside the world border"
+                    );
+                }
+            });
+        });
     }
 }
