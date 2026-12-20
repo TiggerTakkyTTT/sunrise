@@ -1060,7 +1060,14 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     ) -> BlockStateId {
         let b = self.b;
         let table = &b.table;
-        let cover = self.shape_info_at(top, top_pos).wall_cover;
+        let cover = if b.in_set(top, &b.tags.wall_side_shape_override) {
+            // `WallBlock.updateShape` uses `topNeighbour.getShape(level, topPos)` for
+            // `BlockTags.WALL_SIDE_SHAPE_OVERRIDE` (only `minecraft:honey_block`, whose
+            // outline shape is `Shapes.block()`, covering post + all four sides).
+            0b11111
+        } else {
+            self.shape_info_at(top, top_pos).wall_cover
+        };
         let mut result = state;
         let directions = [
             Direction::North,

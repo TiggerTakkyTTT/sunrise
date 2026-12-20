@@ -134,3 +134,127 @@ fn the_target_answers_a_connection_before_the_connectors_last_word() {
     level.connectors.insert(fence, false);
     assert_eq!(place(&mut level, fence, lantern, 10), "false");
 }
+
+#[test]
+#[ignore = "daily"]
+fn walls_connect_tall_beneath_honey_blocks_and_update_on_change() {
+    let f = fixture();
+    let b = &f.behaviours;
+    let [wall, stone, honey, slime, chest, air] = [
+        "cobblestone_wall",
+        "stone",
+        "honey_block",
+        "slime_block",
+        "chest",
+        "air",
+    ]
+    .map(|name| state(f, name));
+
+    let mut level = TestLevel::new(b);
+    let mut ticks = Ticks::new(0);
+    let prop_at = |level: &TestLevel, pos: BlockPos, key: &str| {
+        f.registry.state(level.block_state(pos)).unwrap().properties[key].clone()
+    };
+
+    // Build a straight east-west wall line: place wall first, then stone anchors on west and east
+    // so `set_block` runs `WallBlock.updateShape` (side update) on the wall.
+    let center = BlockPos::new(0, 1, 0);
+    let above_center = BlockPos::new(0, 2, 0);
+    b.set_block(&mut level, &mut ticks, center, wall, flags::UPDATE_ALL);
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        BlockPos::new(-1, 1, 0),
+        stone,
+        flags::UPDATE_ALL,
+    );
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        BlockPos::new(1, 1, 0),
+        stone,
+        flags::UPDATE_ALL,
+    );
+
+    // Without overhead block: low sides, no raised post on a straight E-W wall.
+    assert_eq!(prop_at(&level, center, "west"), "low");
+    assert_eq!(prop_at(&level, center, "east"), "low");
+    assert_eq!(prop_at(&level, center, "up"), "false");
+
+    // Honey block placed above: tall sides, post lowered (WALL_SIDE_SHAPE_OVERRIDE).
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        above_center,
+        honey,
+        flags::UPDATE_ALL,
+    );
+    assert_eq!(prop_at(&level, center, "west"), "tall");
+    assert_eq!(prop_at(&level, center, "east"), "tall");
+    assert_eq!(prop_at(&level, center, "up"), "false");
+
+    // Honey block removed: reverts to low sides, no raised post on a straight E-W wall.
+    b.set_block(&mut level, &mut ticks, above_center, air, flags::UPDATE_ALL);
+    assert_eq!(prop_at(&level, center, "west"), "low");
+    assert_eq!(prop_at(&level, center, "east"), "low");
+    assert_eq!(prop_at(&level, center, "up"), "false");
+
+    // Slime block (full collision shape): tall sides, post lowered.
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        above_center,
+        slime,
+        flags::UPDATE_ALL,
+    );
+    assert_eq!(prop_at(&level, center, "west"), "tall");
+    assert_eq!(prop_at(&level, center, "east"), "tall");
+    assert_eq!(prop_at(&level, center, "up"), "false");
+
+    // Non-full overhead block without override (chest): low sides, raised post.
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        above_center,
+        chest,
+        flags::UPDATE_ALL,
+    );
+    assert_eq!(prop_at(&level, center, "west"), "low");
+    assert_eq!(prop_at(&level, center, "east"), "low");
+    assert_eq!(prop_at(&level, center, "up"), "true");
+
+    // Side updates beneath an existing honey block also yield tall sides and no post.
+    let under_honey = BlockPos::new(0, 1, 4);
+    let honey_above = BlockPos::new(0, 2, 4);
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        honey_above,
+        honey,
+        flags::UPDATE_ALL,
+    );
+    b.set_block(&mut level, &mut ticks, under_honey, wall, flags::UPDATE_ALL);
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        BlockPos::new(-1, 1, 4),
+        stone,
+        flags::UPDATE_ALL,
+    );
+    b.set_block(
+        &mut level,
+        &mut ticks,
+        BlockPos::new(1, 1, 4),
+        stone,
+        flags::UPDATE_ALL,
+    );
+    assert_eq!(prop_at(&level, under_honey, "west"), "tall");
+    assert_eq!(prop_at(&level, under_honey, "east"), "tall");
+    assert_eq!(prop_at(&level, under_honey, "up"), "false");
+
+    // Replacing honey above with air lowers the sides back to low (no post on straight E-W wall).
+    b.set_block(&mut level, &mut ticks, honey_above, air, flags::UPDATE_ALL);
+    assert_eq!(prop_at(&level, under_honey, "west"), "low");
+    assert_eq!(prop_at(&level, under_honey, "east"), "low");
+    assert_eq!(prop_at(&level, under_honey, "up"), "false");
+}
