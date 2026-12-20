@@ -4526,6 +4526,7 @@ impl crate::game::ServerGame<'_> {
                     m.extra.color = c;
                 }
                 consume = true;
+                sound = Some(("item.dye.use", 1.0, 1.0));
             }
             // Wolf.mobInteract: the owner puts wolf armor on a tamed adult.
             Species::Wolf
@@ -4570,7 +4571,6 @@ impl crate::game::ServerGame<'_> {
             Species::Wolf
                 if m.extra.tame
                     && m.extra.owner == Some(acting)
-                    && !wolf_collar_dye
                     && !(is_food && takes_food(m, synced.read())) =>
             {
                 m.extra.sitting = !m.extra.sitting;
@@ -4611,6 +4611,7 @@ impl crate::game::ServerGame<'_> {
                 }
                 m.persistent = true;
                 consume = true;
+                sound = Some(("item.dye.use", 1.0, 1.0));
             }
             Species::Cat
                 if m.extra.tame

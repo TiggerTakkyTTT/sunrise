@@ -52,18 +52,18 @@ fn pet_client_outcome(
                 if effective_dye.is_some_and(|c| c != m.extra.color) {
                     return Some(true);
                 }
-                return parent_food;
-            }
-            if owned && item == "minecraft:wolf_armor" && m.extra.body_id().is_none() && !baby {
-                return Some(true);
-            }
-            if owned
-                && m.extra.sitting_pose
-                && m.extra.body_id().is_some()
-                && m.extra.body_damage() > 0
-                && item == "minecraft:armadillo_scute"
-            {
-                return Some(true);
+            } else {
+                if owned && item == "minecraft:wolf_armor" && m.extra.body_id().is_none() && !baby {
+                    return Some(true);
+                }
+                if owned
+                    && m.extra.sitting_pose
+                    && m.extra.body_id().is_some()
+                    && m.extra.body_damage() > 0
+                    && item == "minecraft:armadillo_scute"
+                {
+                    return Some(true);
+                }
             }
             parent_food.or_else(|| owned.then_some(true))
         }
@@ -723,8 +723,8 @@ mod tests {
                 true,
                 Some(11)
             ),
-            None,
-            "same-color main-hand dye passes so off-hand can run"
+            Some(true),
+            "same-color main-hand dye toggles sitting and swings on owned wolf"
         );
         assert_eq!(
             pet_client_outcome(
@@ -735,8 +735,8 @@ mod tests {
                 true,
                 None
             ),
-            None,
-            "tagged dye with !minecraft:dye passes on wolf"
+            Some(true),
+            "tagged dye with !minecraft:dye skips armor equip and toggles sitting on owned wolf"
         );
         assert_eq!(
             pet_client_outcome(

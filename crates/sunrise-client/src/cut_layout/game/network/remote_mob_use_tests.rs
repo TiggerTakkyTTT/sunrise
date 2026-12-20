@@ -99,20 +99,20 @@ fn remote_wolf_and_cat_collar_prediction_passes_to_offhand() {
                 let key = g.admit_object_replica(lp, 8, wolf.kind.type_key, at, [0.0, 0.0], bounds);
                 lp.common.lv.bodies.mobs.insert(key, wolf);
 
-                // Same-color main-hand dye passes so the client tries the green dye in off-hand.
+                // Same-color main-hand dye on an owned wolf falls through to sit toggle and swings.
                 lp.common.pl.inventory[lp.common.pl.selected] =
                     Some(ItemStack::new("minecraft:blue_dye", 1));
                 lp.common.pl.offhand = Some(ItemStack::new("minecraft:green_dye", 1));
-                assert!(!g.remote_mob_takes(lp, key, Hand::Main));
+                assert!(g.remote_mob_takes(lp, key, Hand::Main));
                 assert!(g.remote_mob_takes(lp, key, Hand::Off));
 
-                // Tagged dye with !minecraft:dye also passes on wolf.
+                // Tagged dye with !minecraft:dye also falls through to sit toggle on owned wolf.
                 let mut stripped = ItemStack::new("minecraft:red_dye", 1);
                 stripped
                     .data_mut()
                     .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
                 lp.common.pl.inventory[lp.common.pl.selected] = Some(stripped);
-                assert!(!g.remote_mob_takes(lp, key, Hand::Main));
+                assert!(g.remote_mob_takes(lp, key, Hand::Main));
 
                 // Non-owner holding differing dye passes.
                 lp.common.lv.bodies.mobs.get_mut(key).unwrap().extra.owner = Some([0, 0, 0, 99]);

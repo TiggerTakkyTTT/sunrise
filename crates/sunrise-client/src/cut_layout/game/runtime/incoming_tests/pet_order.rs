@@ -33,7 +33,15 @@ fn use_on(
         id: id as i32,
         location: [0.0, 0.5, 0.0],
     });
+    lp.common
+        .pl
+        .player
+        .set_live(sunrise_sim::motion::PlayerMotion::new(
+            game.motion,
+            sunrise_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+        ));
     game.interact_mob(lp, target).unwrap();
+    let _ = lp.common.pl.player.take_live();
     let mob = lp
         .common
         .lv
@@ -73,17 +81,81 @@ fn the_collars_own_dye_leaves_a_wolf_as_it_was() {
             "red",
             "a tamed wolf's collar starts red"
         );
-        // The colour it already has: nothing happens, and the dye stays.
-        assert_eq!(use_on_wolf(game, lp, "minecraft:red_dye"), (false, red, 1));
-        // Another colour dyes the collar and is used up; the wolf keeps standing.
+        // The colour it already has: toggles sitting and leaves the dye (#8195).
+        assert_eq!(use_on_wolf(game, lp, "minecraft:red_dye"), (true, red, 1));
+        // Another colour dyes the collar and is used up; the wolf keeps sitting.
         let (sitting, color, left) = use_on_wolf(game, lp, "minecraft:blue_dye");
-        assert!(!sitting);
+        assert!(sitting);
         assert_eq!(sunrise_level::dyes::DYE_NAMES[usize::from(color)], "blue");
         assert_eq!(left, 0);
-        // Any other item still makes the owner's wolf sit.
-        assert!(use_on_wolf(game, lp, "minecraft:stick").0);
-        // And the collar's own dye leaves a sitting wolf sitting.
-        assert!(use_on_wolf(game, lp, "minecraft:blue_dye").0);
+        // Any other item still makes the owner's wolf stand.
+        assert!(!use_on_wolf(game, lp, "minecraft:stick").0);
+        // And the collar's own dye makes a standing wolf sit without consuming it.
+        assert_eq!(
+            use_on_wolf(game, lp, "minecraft:blue_dye"),
+            (true, color, 1)
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn collar_dye_plays_dye_use_sound_only_on_recolor() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.server.audio_capture_active = true;
+    game.with_turn(|game, lp| {
+        for (id, label) in [(WOLF, "wolf"), (CAT, "cat")] {
+            let key = entity_key(lp, id).unwrap();
+            let pos =
+                sunrise_sim::mobs::mob_read(&lp.common.lv.bodies.mobs, &lp.common.lv.store, key)
+                    .unwrap()
+                    .base
+                    .position();
+            let feet = [pos.x, pos.y, pos.z];
+
+            // Same-color dye emits no recolor sound and consumes nothing.
+            game.server.bound_sounds.clear();
+            let (sitting, color, left) =
+                use_on(game, lp, id, ItemStack::new("minecraft:red_dye", 1));
+            assert!(sitting, "same-color dye toggles sitting on {label}");
+            assert_eq!(color, 14);
+            assert_eq!(left, 1);
+            assert!(
+                game.server.bound_sounds.is_empty(),
+                "same-color dye must not play dye.use on {label}"
+            );
+
+            // Different-color dye by owner plays item.dye.use at the pet's feet.
+            game.server.bound_sounds.clear();
+            let (_, color, left) = use_on(game, lp, id, ItemStack::new("minecraft:blue_dye", 1));
+            assert_eq!(color, 11);
+            assert_eq!(left, 0);
+            assert_eq!(
+                game.server.bound_sounds.len(),
+                1,
+                "recoloring {label} must emit one bound sound"
+            );
+            let sound = &game.server.bound_sounds[0];
+            assert_eq!(sound.name, "minecraft:item.dye.use");
+            assert_eq!(sound.source, mod_api::SoundSource::Players);
+            assert_eq!(sound.volume, 1.0);
+            assert_eq!(sound.pitch, 1.0);
+            assert_eq!(sound.emitter, id);
+            assert_eq!(sound.at, feet);
+            assert!(sound.except.is_none());
+
+            // Non-owner holding a different-color dye emits no recolor sound and leaves collar alone.
+            lp.common.lv.bodies.mobs.get_mut(key).unwrap().extra.owner = Some([0, 0, 0, 99]);
+            game.server.bound_sounds.clear();
+            let (_, color, left) = use_on(game, lp, id, ItemStack::new("minecraft:green_dye", 1));
+            assert_eq!(color, 11);
+            assert_eq!(left, 1);
+            assert!(
+                game.server.bound_sounds.is_empty(),
+                "non-owner dye must not play dye.use on {label}"
+            );
+        }
     });
 }
 
@@ -107,12 +179,12 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
         assert_eq!(sunrise_level::dyes::DYE_NAMES[usize::from(color)], "blue");
         assert_eq!(left, 1);
 
-        // A removed `minecraft:dye` leaves the wolf untouched and lets the cat fall through to sit.
+        // A removed `minecraft:dye` skips wolf armor/cat healing and falls through to sit.
         let mut removed = ItemStack::new("minecraft:red_dye", 2);
         removed
             .data_mut()
             .set_other("!minecraft:dye", Some(Tag::Compound(Default::default())));
-        assert_eq!(use_on(game, lp, WOLF, removed.clone()), (false, 11, 2));
+        assert_eq!(use_on(game, lp, WOLF, removed.clone()), (true, 11, 2));
         assert_eq!(use_on(game, lp, CAT, removed), (true, 11, 2));
 
         // A content item added to the collar-dye tag with `minecraft:dye` colours the collar.
@@ -129,10 +201,10 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
         tagged
             .data_mut()
             .set_other("minecraft:dye", Some(Tag::String("green".into())));
-        assert_eq!(use_on(game, lp, WOLF, tagged.clone()), (false, 13, 1));
+        assert_eq!(use_on(game, lp, WOLF, tagged.clone()), (true, 13, 1));
         assert_eq!(use_on(game, lp, CAT, tagged.clone()), (true, 13, 1));
 
-        // Re-applying the current collar colour consumes nothing; wolf passes and cat toggles sit.
+        // Re-applying the current collar colour consumes nothing and toggles sit on both.
         assert_eq!(use_on(game, lp, WOLF, tagged.clone()), (false, 13, 2));
         assert_eq!(use_on(game, lp, CAT, tagged), (false, 13, 2));
 
@@ -159,8 +231,8 @@ fn the_collars_read_the_stacks_dye_component_through_the_tag() {
         game.server_items = Some(Arc::new(items));
         assert_eq!(
             use_on(game, lp, WOLF, ItemStack::new("minecraft:wolf_armor", 1)),
-            (true, 13, 1),
-            "a wolf collar-dye tag item without dye skips armor equip and sit toggle"
+            (false, 13, 1),
+            "a wolf collar-dye tag item without dye skips armor equip and toggles sit"
         );
         assert!(
             lp.common

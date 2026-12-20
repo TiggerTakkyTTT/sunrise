@@ -9,7 +9,6 @@ use sunrise_gameplay_common::game::Options;
 use sunrise_gameplay_common::game::resource_load::Progress;
 use sunrise_level::chunk::Chunk;
 use sunrise_sim::mobs::{Mob, MobSyncedWork};
-use sunrise_sim::motion::PlayerMotion;
 use sunrise_sim::store::{
     base::{DEFAULT_MAX_AIR, EntityBase},
     cold::ColdBase,
@@ -49,6 +48,8 @@ pub(crate) fn game<'a>(
     .unwrap();
     game.with_turn(|game, lp| {
         game.build_registries();
+        game.install_root_registry_snapshots();
+        game.common.adv.remote_tree = Some(Default::default());
         game.set_allow_commands(true);
         lp.common
             .lv
@@ -61,10 +62,6 @@ pub(crate) fn game<'a>(
             .add_empty_chunk(ChunkPos::new(0, 0))
             .unwrap();
         assert!(game.run_command(lp, "fill 0 63 0 15 63 15 stone"));
-        lp.common
-            .pl
-            .player
-            .set_live(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)));
         lp.common.pl.selected = 0;
         game.set_mode_id(lp, 0);
         let kind = game.res.mob_types().get("minecraft:wolf").unwrap().clone();
