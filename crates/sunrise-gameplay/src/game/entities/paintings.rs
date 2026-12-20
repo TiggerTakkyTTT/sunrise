@@ -70,7 +70,10 @@ impl crate::game::ServerGame<'_> {
                 continue;
             };
             (candidate.width, candidate.height) = (v.width, v.height);
-            if self.common.painting_survives(&lp.common, &candidate, None) {
+            if self
+                .common
+                .painting_can_be_placed(&lp.common, &candidate, None)
+            {
                 fitting.push(v);
             }
         }
@@ -93,7 +96,10 @@ impl crate::game::ServerGame<'_> {
         if let Some(v) = world_paintings!(self).of_stack(stack).cloned() {
             (candidate.variant, candidate.width, candidate.height) =
                 (Some(v.id), v.width, v.height);
-            if !self.common.painting_survives(&lp.common, &candidate, None) {
+            if !self
+                .common
+                .painting_can_be_placed(&lp.common, &candidate, None)
+            {
                 self.award_stat(lp, "used", &stack.item, 1);
                 return true;
             }
@@ -115,7 +121,10 @@ impl crate::game::ServerGame<'_> {
         {
             (candidate.variant, candidate.width, candidate.height) =
                 (Some(v.id), v.width, v.height);
-            if !self.common.painting_survives(&lp.common, &candidate, None) {
+            if !self
+                .common
+                .painting_can_be_placed(&lp.common, &candidate, None)
+            {
                 self.award_stat(lp, "used", &stack.item, 1);
                 return true;
             }

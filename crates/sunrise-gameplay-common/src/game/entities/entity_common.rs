@@ -14,6 +14,21 @@ use sunrise_sim::{
     store::key::EntityKey,
 };
 
+/// `CollisionGetter.noBorderCollision(double x, double z, AABB box)`.
+pub fn no_border_collision(
+    border: &sunrise_core::geometry::border::BorderGeometry,
+    bounds: Aabb,
+) -> bool {
+    let center = bounds.center();
+    if !border.is_inside_close_to_border(center.x, center.z, bounds) {
+        return true;
+    }
+    border
+        .collision_shape()
+        .ok()
+        .is_none_or(|shape| !shape.intersects_aabb(bounds).unwrap_or(false))
+}
+
 /// Whether an item entity can take fire damage (`!fireResistant` in vanilla's
 /// `ItemEntity.fireImmune`).
 pub fn item_can_burn<'r>(game: &impl crate::game::SideGame<'r>, item: &ItemEntity) -> bool {
@@ -204,6 +219,22 @@ impl crate::game::CommonGame<'_> {
                 .any(|(_, o)| o.step() == p.step() && overlaps(o.bounds()))
     }
 
+    /// `HangingEntity.canBePlaced`: no world border collision on the pop box and [`Self::painting_survives`].
+    pub fn painting_can_be_placed(
+        &self,
+        lp: &crate::game::CommonTurn,
+        p: &Painting,
+        except: Option<EntityKey>,
+    ) -> bool {
+        let (lo, hi) = p.bounds();
+        let bounds = Aabb::new(
+            Vec3::new(lo[0], lo[1], lo[2]),
+            Vec3::new(hi[0], hi[1], hi[2]),
+        );
+        no_border_collision(lp.lv.border.geometry(), bounds)
+            && self.painting_survives(lp, p, except)
+    }
+
     /// `LivingEntity.dismountVehicle` from a removed vehicle whose position was at `vehicle_y`.
     pub fn dismount_removed_vehicle(&mut self, lp: &mut crate::game::CommonTurn, vehicle_y: f64) {
         let Some(p) = lp.pl.player.as_ref() else {
@@ -331,7 +362,7 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
                 continue;
             };
             (candidate.width, candidate.height) = (v.width, v.height);
-            if self.painting_survives(&lp.common, &candidate, None) {
+            if self.painting_can_be_placed(&lp.common, &candidate, None) {
                 any = true;
                 break;
             }
@@ -341,7 +372,7 @@ pub trait EntityCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         }
         if let Some(v) = paintings.of_stack(stack) {
             (candidate.width, candidate.height) = (v.width, v.height);
-            return self.painting_survives(&lp.common, &candidate, None);
+            return self.painting_can_be_placed(&lp.common, &candidate, None);
         }
         true
     }
@@ -610,3 +641,20 @@ use crate::game::GameGameExt1 as _;
 use crate::game::native_hooks::item_after_vertical_collision::GameHooks as _;
 
 use crate::game::native_components::NativeComponentsGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::no_border_collision;
+    use sunrise_core::geometry::{Aabb, Vec3, border::BorderGeometry};
+
+    #[test]
+    fn no_border_collision_rejects_crossing_border_and_keeps_inside_clear() {
+        let border = BorderGeometry::new([0.0, 0.0], 10.0, 100).unwrap();
+        let inside = Aabb::new(Vec3::new(0.0, 64.0, 0.0), Vec3::new(1.0, 65.0, 0.0625));
+        let crossing = Aabb::new(Vec3::new(4.5, 64.0, 0.0), Vec3::new(5.5, 65.0, 0.0625));
+        let just_outside = Aabb::new(Vec3::new(5.1, 64.0, 0.0), Vec3::new(5.9, 65.0, 0.0625));
+        assert!(no_border_collision(&border, inside));
+        assert!(!no_border_collision(&border, crossing));
+        assert!(!no_border_collision(&border, just_outside));
+    }
+}

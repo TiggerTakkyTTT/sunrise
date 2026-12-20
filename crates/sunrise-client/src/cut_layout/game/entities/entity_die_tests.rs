@@ -632,3 +632,44 @@ fn a_data_packs_placeable_painting_variant_is_placed() {
 }
 
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+
+#[test]
+#[ignore = "daily"]
+fn painting_survives_outside_shrunken_border_until_support_breaks() {
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            game.run_command(lp, "gamerule entity_drops true");
+            game.run_command(lp, "setblock 4 200 3 stone strict");
+            let painting = game
+                .summon_with_nbt(
+                    lp,
+                    "minecraft:painting",
+                    [4.5, 200.5, 4.5],
+                    "{variant:\"minecraft:kebab\",facing:0b}",
+                )
+                .unwrap()
+                .expect("the painting joins");
+            assert_eq!(lp.common.lv.bodies.paintings.iter().len(), 1);
+            // Shrink and move the border so the painting sits outside it.
+            lp.common.lv.border.set_center([0.0, 0.0]).unwrap();
+            lp.common.lv.border.set_size(2.0).unwrap();
+            assert!(!lp.common.lv.border.contains(4.5, 4.5));
+            for _ in 0..101 {
+                tick_painting_keys(game, lp);
+            }
+            assert_eq!(
+                lp.common.lv.bodies.paintings.iter().len(),
+                1,
+                "existing painting stays attached outside the world border"
+            );
+            assert!(game.target_position(lp, painting).is_some());
+            // Removing the supporting block still breaks the painting.
+            game.run_command(lp, "setblock 4 200 3 air strict");
+            for _ in 0..101 {
+                tick_painting_keys(game, lp);
+            }
+            assert_eq!(game.target_position(lp, painting), None, "discarded");
+            assert_eq!(lp.common.lv.bodies.paintings.iter().len(), 0);
+        });
+    });
+}

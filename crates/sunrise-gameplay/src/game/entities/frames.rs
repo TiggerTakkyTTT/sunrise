@@ -50,6 +50,18 @@ pub(in crate::game) fn hanging_drop_position(center: [f64; 3], step: [i32; 3]) -
         center[2] + f64::from(step[2] as f32 * 0.15_f32),
     ]
 }
+/// `ItemFrame.dropItem`: ceiling-mounted (`Direction.DOWN`) frames drop the frame
+/// and its removable contents 0.25 blocks below the entity Y.
+pub(in crate::game) fn frame_drop_y_offset(facing: u8) -> f32 {
+    if facing == 0 { -0.25_f32 } else { 0.0_f32 }
+}
+/// `ItemFrame.dropItem`'s spawn position for `f` (`hanging_drop_position` plus
+/// [`frame_drop_y_offset`]).
+pub(in crate::game) fn frame_drop_position(f: &ItemFrame) -> [f64; 3] {
+    let mut at = hanging_drop_position(center(f), f.step());
+    at[1] += f64::from(frame_drop_y_offset(f.facing));
+    at
+}
 /// The wire id and body of the item frame `key`.
 fn frame_row(
     lp: &crate::game::server_side::ServerTurn,
@@ -736,7 +748,7 @@ impl crate::game::ServerGame<'_> {
             return;
         }
         let c = center(f);
-        let at = hanging_drop_position(c, f.step());
+        let at = frame_drop_position(f);
         let mut drops = Vec::new();
         if with_frame {
             // `ItemFrame.getFrameItemStackWithData` (glow frames share it).
@@ -924,3 +936,41 @@ use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
 use sunrise_gameplay_common::game::native_hooks::ModGameExt1 as _;
 
 use sunrise_gameplay_common::game::pick_ray::PickRayGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::{center, frame_drop_position, frame_drop_y_offset, hanging_drop_position};
+    use sunrise_items::items::ItemStack;
+    use sunrise_sim::entities::ItemFrame;
+
+    #[test]
+    fn ceiling_item_frames_drop_frame_and_contents_quarter_block_lower() {
+        for glow in [false, true] {
+            for item in [None, Some(ItemStack::new("minecraft:diamond", 1))] {
+                for facing in 0_u8..=5 {
+                    let f = ItemFrame {
+                        attachment_lifetime: Default::default(),
+                        pos: [4, 200, 4],
+                        facing,
+                        glow,
+                        item: item.clone(),
+                        rotation: 0,
+                        drop_chance: 1.0,
+                        fixed: false,
+                        invisible: false,
+                        check_interval: 0,
+                        ticks: 0,
+                        custom_name: None,
+                    };
+                    let base = hanging_drop_position(center(&f), f.step());
+                    let expected_offset = if facing == 0 { -0.25_f32 } else { 0.0_f32 };
+                    assert_eq!(frame_drop_y_offset(facing), expected_offset);
+                    assert_eq!(
+                        frame_drop_position(&f),
+                        [base[0], base[1] + f64::from(expected_offset), base[2]]
+                    );
+                }
+            }
+        }
+    }
+}
