@@ -295,6 +295,12 @@ impl<R: RandomSource, F: FnMut(ItemSplash)> sunrise_world::water_splash::WaterSp
     fn water_surface_y(&self) -> Option<f64> {
         Some(self.water_surface_y)
     }
+    fn fallback_water_surface_y(
+        &mut self,
+        _: sunrise_core::position::BlockPos,
+    ) -> Result<f64, Self::Error> {
+        Ok(self.water_surface_y)
+    }
     fn width(&self) -> f32 {
         self.width
     }

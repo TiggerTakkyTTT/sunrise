@@ -765,6 +765,11 @@ impl WaterSplashWorld for MotionWorld<'_, '_, '_> {
             .interaction
             .fluid_surface_y(&FluidTags, WATER)
     }
+    fn fallback_water_surface_y(&mut self, position: BlockPos) -> Result<f64> {
+        let state = self.fluid_state(position)?;
+        let height = self.fluid_height(state, position)?;
+        Ok(f64::from(position.y) + f64::from(height))
+    }
     fn width(&self) -> f32 {
         self.player.dimensions.width
     }

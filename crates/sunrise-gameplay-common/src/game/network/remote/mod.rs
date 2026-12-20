@@ -658,13 +658,20 @@ pub fn client_fluid_step(
     }
     use sunrise_sim::store::base::BaseFlags as F;
     let (fluids, mut flags) = (fluids?, base.flags);
+    let fallback_water_surface_y = fluids.water_fallback_surface_y;
     // Entity.baseTick saves the preceding eye sample before the new fluid update.
     m.was_eye_in_water = m.fluids.eye_in_water;
     m.fluids = sunrise_sim::mobs::MobFluids::store(fluids, &mut flags);
     let entered = flags.contains(F::IN_WATER) && !base.flags.contains(F::IN_WATER);
     // Entity.doWaterSplashEffect on the client copy: particles only, the server broadcasts the sound.
     if entered && !m.first_tick && Some(base.id.wire()) != own {
-        sunrise_sim::mobs::living::client_water_splash(m, base, synced, fx);
+        sunrise_sim::mobs::living::client_water_splash(
+            m,
+            base,
+            synced,
+            fallback_water_surface_y,
+            fx,
+        );
     }
     m.first_tick = false;
     Some((flags.contains(F::IN_WATER), flags.contains(F::IN_LAVA)))

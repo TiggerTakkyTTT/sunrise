@@ -299,9 +299,9 @@ impl EntityFluidInteraction {
         self.trackers
             .as_slice()
             .iter()
-            .filter(|t| tags.fluid_in_tag(t.fluid, tag))
+            .filter(|t| tags.fluid_in_tag(t.fluid, tag) && t.position.is_some())
             .max_by_key(|t| t.surface_order)
-            .and_then(|t| t.position.map(|_| t.surface_y))
+            .map(|t| t.surface_y)
     }
     pub fn is_eye_in_fluid<W: FluidMembership>(&self, tags: &W, tag: FluidTagId) -> bool {
         self.trackers
@@ -482,7 +482,9 @@ impl EntityFluidInteraction {
 mod tests {
     use super::*;
 
-    struct WaterCells;
+    struct WaterCells {
+        flowing: bool,
+    }
     impl FluidMembership for WaterCells {
         fn fluid_in_tag(&self, fluid: FluidKind, _: FluidTagId) -> bool {
             matches!(fluid, FluidKind::Water | FluidKind::FlowingWater)
@@ -522,7 +524,7 @@ mod tests {
         fn fluid_state(&mut self, p: BlockPos) -> Result<FluidState, Self::Error> {
             Ok(if p.x == 0 && p.y == 0 {
                 FluidState::new(FluidKind::Water, 8, false)
-            } else if p.x == 1 && p.y == 0 {
+            } else if self.flowing && p.x == 1 && p.y == 0 {
                 FluidState::new(FluidKind::FlowingWater, 1, false)
             } else {
                 FluidState::EMPTY
@@ -556,19 +558,42 @@ mod tests {
     #[test]
     fn flowing_water_surface_tracks_last_cell_separately_from_max_immersion() {
         let mut interaction = EntityFluidInteraction::default();
-        interaction.update(&mut WaterCells, true, 100).unwrap();
+        let mut world = WaterCells { flowing: true };
+        interaction.update(&mut world, true, 100).unwrap();
         let tag = FluidTagId(1);
         assert_eq!(
-            interaction.fluid_height(&WaterCells, tag),
+            interaction.fluid_height(&world, tag),
             f64::from(8.0_f32 / 9.0_f32)
         );
         assert_eq!(
-            interaction.fluid_surface_y(&WaterCells, tag),
+            interaction.fluid_surface_y(&world, tag),
             Some(f64::from(1.0_f32 / 9.0_f32))
         );
         assert_eq!(
-            interaction.trackers()[2].position,
+            interaction
+                .trackers()
+                .iter()
+                .find(|tracker| tracker.fluid == FluidKind::FlowingWater)
+                .and_then(|tracker| tracker.position),
             Some(BlockPos::new(1, 0, 0))
+        );
+    }
+    #[test]
+    fn water_surface_ignores_unvisited_stale_fluid_tracker() {
+        let mut interaction = EntityFluidInteraction::default();
+        let mut world = WaterCells { flowing: true };
+        interaction.update(&mut world, true, 100).unwrap();
+
+        world.flowing = false;
+        interaction.update(&mut world, true, 100).unwrap();
+
+        assert_eq!(
+            interaction.fluid_height(&world, FluidTagId(1)),
+            f64::from(8.0_f32 / 9.0_f32)
+        );
+        assert_eq!(
+            interaction.fluid_surface_y(&world, FluidTagId(1)),
+            Some(f64::from(8.0_f32 / 9.0_f32))
         );
     }
     impl CurrentTarget for Body {

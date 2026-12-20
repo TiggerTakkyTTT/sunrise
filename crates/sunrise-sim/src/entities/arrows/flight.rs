@@ -412,6 +412,11 @@ impl Ticker<'_, '_, '_, '_> {
     fn water_surface_y(&self) -> Option<f64> {
         self.st.fluids.fluid_surface_y(&crate::motion::FluidTags, crate::motion::WATER)
     }
+    fn fallback_water_surface_y(&mut self, position: BlockPos) -> Result<f64, Error> {
+        let state = self.scene.fluids.fluid(self.scene.block(position));
+        let height = state.height_at(self, [position.x, position.y, position.z])?;
+        Ok(f64::from(position.y) + f64::from(height))
+    }
     fn block_position(&self) -> BlockPos {
         BlockPos::containing(*self.body.pos)
     }
@@ -1317,6 +1322,9 @@ impl WaterSplashWorld for Ticker<'_, '_, '_, '_> {
     }
     fn water_surface_y(&self) -> Option<f64> {
         Ticker::water_surface_y(self)
+    }
+    fn fallback_water_surface_y(&mut self, position: BlockPos) -> Result<f64, Error> {
+        Ticker::fallback_water_surface_y(self, position)
     }
     fn width(&self) -> f32 {
         WIDTH

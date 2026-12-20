@@ -1,6 +1,6 @@
 //! Water-entry sound, particles and game event, with native random draw order.
 use std::fmt;
-use sunrise_core::geometry::Vec3;
+use sunrise_core::{geometry::Vec3, position::BlockPos};
 #[derive(Clone, Copy, Debug)]
 pub enum SplashParticle {
     Bubble,
@@ -26,6 +26,9 @@ pub trait WaterSplashWorld {
     /// Surface of the last water cell visited by the entity fluid interaction,
     /// as `Entity.doWaterSplashEffect` reads from `getFluidPos(WATER)`.
     fn water_surface_y(&self) -> Option<f64>;
+    /// `Entity.doWaterSplashEffect` fallback: the fluid height at the entity's
+    /// block position when the interaction has no tracked water position.
+    fn fallback_water_surface_y(&mut self, position: BlockPos) -> Result<f64, Self::Error>;
     fn width(&self) -> f32;
     fn particle(
         &mut self,
@@ -38,14 +41,12 @@ pub trait WaterSplashWorld {
 #[derive(Debug)]
 pub enum SplashError<E> {
     World(E),
-    MissingWaterSurface,
     BudgetExceeded,
 }
 impl<E: fmt::Display> fmt::Display for SplashError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::World(e) => e.fmt(f),
-            Self::MissingWaterSurface => f.write_str("water entry has no tracked water surface"),
             Self::BudgetExceeded => f.write_str("water splash particle budget exceeded"),
         }
     }
@@ -87,9 +88,15 @@ pub fn water_splash<W: WaterSplashWorld>(
     // `Entity.doWaterSplashEffect` reads dimensions once before either particle loop.
     let width = world.width();
     let particle_limit = 1.0 + width * 20.0;
-    let surface = world
-        .water_surface_y()
-        .ok_or(SplashError::MissingWaterSurface)?;
+    let surface = match world.water_surface_y() {
+        Some(surface) => surface,
+        None => {
+            let position = BlockPos::containing(world.position());
+            world
+                .fallback_water_surface_y(position)
+                .map_err(SplashError::World)?
+        }
+    };
     let surface = f64::from(surface as f32);
     for kind in [SplashParticle::Bubble, SplashParticle::Splash] {
         let mut i = 0i32;
@@ -128,6 +135,8 @@ mod tests {
     struct SplashWorld {
         width: f32,
         shrink_width_on_first_particle: bool,
+        surface: Option<f64>,
+        fallback_surface: f64,
         particles: Vec<(SplashParticle, Vec3, Vec3)>,
     }
     impl WaterSplashWorld for SplashWorld {
@@ -157,7 +166,10 @@ mod tests {
             Vec3::new(0.5, 10.75, 0.5)
         }
         fn water_surface_y(&self) -> Option<f64> {
-            Some(4.0 + 2.0 / 9.0)
+            self.surface
+        }
+        fn fallback_water_surface_y(&mut self, _: BlockPos) -> Result<f64, Self::Error> {
+            Ok(self.fallback_surface)
         }
         fn width(&self) -> f32 {
             self.width
@@ -184,6 +196,8 @@ mod tests {
         let mut world = SplashWorld {
             width: 0.25,
             shrink_width_on_first_particle: false,
+            surface: Some(4.0 + 2.0 / 9.0),
+            fallback_surface: 0.0,
             particles: Vec::new(),
         };
         water_splash(&mut world, 100).unwrap();
@@ -198,9 +212,31 @@ mod tests {
         let mut world = SplashWorld {
             width: 0.25,
             shrink_width_on_first_particle: true,
+            surface: Some(4.0 + 2.0 / 9.0),
+            fallback_surface: 0.0,
             particles: Vec::new(),
         };
         water_splash(&mut world, 100).unwrap();
         assert_eq!(world.particles.len(), 12);
+    }
+
+    #[test]
+    fn missing_tracked_surface_uses_vanilla_block_position_fallback() {
+        let fallback_surface = f64::from(80.0_f32 + 8.0_f32 / 9.0_f32);
+        let mut world = SplashWorld {
+            width: 0.25,
+            shrink_width_on_first_particle: false,
+            surface: None,
+            fallback_surface,
+            particles: Vec::new(),
+        };
+        water_splash(&mut world, 100).unwrap();
+        assert_eq!(world.particles.len(), 12);
+        assert!(
+            world
+                .particles
+                .iter()
+                .all(|(_, position, _)| position.y.to_bits() == fallback_surface.to_bits())
+        );
     }
 }

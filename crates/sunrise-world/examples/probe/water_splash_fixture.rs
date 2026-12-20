@@ -110,6 +110,10 @@ impl<R: RandomSource> WaterSplashWorld for World<'_, R> {
     fn water_surface_y(&self) -> Option<f64> {
         Some(number(&self.f["water_surface_y"]))
     }
+    fn fallback_water_surface_y(&mut self, _: sunrise_core::position::BlockPos) -> io::Result<f64> {
+        self.query("fallback water surface".into())?;
+        Ok(self.position.y.floor())
+    }
     fn width(&self) -> f32 {
         self.width
     }

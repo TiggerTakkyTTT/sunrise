@@ -87,6 +87,8 @@ pub struct Fluids {
     pub eye_in_lava: bool,
     /// Surface from the last water cell visited by `EntityFluidInteraction.update`.
     pub water_surface_y: Option<f64>,
+    /// `Entity.doWaterSplashEffect` block-position fallback when water was entered without a tracked cell.
+    pub water_fallback_surface_y: Option<f64>,
 }
 /// `FluidFlowWorld` over the mob's scene: the neighbours a flow vector reads.
 struct FlowScene<'a, 'w>(&'a MobWorld<'w>);
@@ -1400,12 +1402,20 @@ impl Mob {
             if !was_touching_water && !self.first_tick {
                 // The splash is the mob's own: Sunrise's mobs carry no
                 // controlling passenger here.
+                let fallback_water_surface_y = if self.fluids.water_surface_y.is_some() {
+                    0.0
+                } else {
+                    let position = BlockPos::containing(base.position());
+                    let (_, height) = w.fluid_height(position.x, position.y, position.z);
+                    f64::from(position.y) + height
+                };
                 let _ = sunrise_world::water_splash::water_splash(
                     &mut Splash {
                         mob: self,
                         base,
                         synced,
                         events,
+                        fallback_water_surface_y,
                     },
                     1_000_000,
                 );
@@ -2953,6 +2963,7 @@ struct Splash<'a> {
     base: &'a EntityBase,
     synced: MobSyncedRef<'a>,
     events: &'a mut Vec<MobEvent>,
+    fallback_water_surface_y: f64,
 }
 impl sunrise_world::water_splash::WaterSplashWorld for Splash<'_> {
     type Error = std::convert::Infallible;
@@ -3002,6 +3013,9 @@ impl sunrise_world::water_splash::WaterSplashWorld for Splash<'_> {
     }
     fn water_surface_y(&self) -> Option<f64> {
         self.mob.fluids.water_surface_y
+    }
+    fn fallback_water_surface_y(&mut self, _: BlockPos) -> Result<f64, Self::Error> {
+        Ok(self.fallback_water_surface_y)
     }
     fn width(&self) -> f32 {
         self.mob.width()
@@ -3070,8 +3084,12 @@ pub fn client_water_splash(
     mob: &mut Mob,
     base: &EntityBase,
     synced: MobSyncedRef<'_>,
+    fallback_water_surface_y: Option<f64>,
     out: &mut Vec<MobEvent>,
 ) {
+    let Some(fallback_water_surface_y) = fallback_water_surface_y else {
+        return;
+    };
     let mut events = Vec::new();
     let _ = sunrise_world::water_splash::water_splash(
         &mut Splash {
@@ -3079,6 +3097,7 @@ pub fn client_water_splash(
             base,
             synced,
             events: &mut events,
+            fallback_water_surface_y,
         },
         1_000_000,
     );

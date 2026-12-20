@@ -164,6 +164,17 @@ impl MobWorld<'_> {
                 *eyes = true;
             }
         }
+        if out.in_water && out.water_surface_y.is_none() {
+            // `Entity.doWaterSplashEffect`: if the last visited water cell is
+            // absent, use the fluid height at the entity's block position.
+            let (x, y, z) = (
+                ((lo.x + hi.x) / 2.0).floor() as i32,
+                bottom.floor() as i32,
+                ((lo.z + hi.z) / 2.0).floor() as i32,
+            );
+            let (_, height) = self.fluid_height_with(block_at, x, y, z);
+            out.water_fallback_surface_y = Some(f64::from(y) + height);
+        }
         out
     }
 }

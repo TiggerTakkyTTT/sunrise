@@ -24,6 +24,7 @@ fn with_mobs(test: impl FnOnce(&mut ClientGame<'_>, &mut ClientTurn)) {
 fn wet() -> Fluids {
     Fluids {
         in_water: true,
+        water_fallback_surface_y: Some(80.0),
         ..Fluids::default()
     }
 }
