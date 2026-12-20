@@ -689,9 +689,34 @@ impl ServerGame<'_> {
         });
         self.server_process_level_events(lp)?;
         self.swing_arm(lp);
+        let at = [
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y) + 0.5,
+            f64::from(pos.z) + 0.5,
+        ];
         if item == "minecraft:flint_and_steel" {
+            let pitch = sunrise_items::items::fire_starter_pitch(
+                false,
+                lp.common.lv.world.random.get_mut(),
+            );
+            self.server_play_sound_on(
+                mod_api::SoundSource::Players.index(),
+                sunrise_items::items::fire_starter_sound(false),
+                at,
+                1.0,
+                pitch,
+            );
             self.damage_held(lp, 1);
         } else {
+            let pitch =
+                sunrise_items::items::fire_starter_pitch(true, lp.common.lv.world.random.get_mut());
+            self.server_play_sound_on(
+                mod_api::SoundSource::Blocks.index(),
+                sunrise_items::items::fire_starter_sound(true),
+                at,
+                1.0,
+                pitch,
+            );
             self.consume_held(lp);
         }
         self.award_stat(lp, "used", item, 1);

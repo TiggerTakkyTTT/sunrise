@@ -1241,3 +1241,153 @@ pub(crate) mod entity_collision_tests {
         });
     }
 }
+
+#[cfg(test)]
+mod ignition_sound_tests {
+    use sunrise_gameplay_common::game::Hit;
+    use sunrise_items::items::ItemStack;
+
+    /// `TntBlock.useItemOn`: successful flint-and-steel and fire-charge
+    /// ignition play the item's use sound (Players / Blocks source, broadcast
+    /// to everyone) along with `entity.tnt.primed`. With `tnt_explodes` off,
+    /// `useItemOn` returns PASS so the item's own `useOn` places fire and
+    /// plays its use sound without priming TNT.
+    #[test]
+    #[ignore = "daily"]
+    fn tnt_ignition_plays_tool_sounds_with_tnt_explodes_on_and_off() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                let registry = &game.pack.assets.registry;
+                let tnt = registry.default_state("minecraft:tnt").unwrap();
+                let fire = registry.default_state("minecraft:fire").unwrap();
+                let air = game.res.facts().air;
+                let click = |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                             lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+                             pos: [i32; 3],
+                             item: &str| {
+                    let hit = Hit {
+                        pos,
+                        face: [0, 1, 0],
+                        point: [
+                            f64::from(pos[0]) + 0.5,
+                            f64::from(pos[1]) + 1.0,
+                            f64::from(pos[2]) + 0.5,
+                        ],
+                        inside: false,
+                    };
+                    lp.common.lv.world.chunks.insert(
+                        (pos[0] >> 4, pos[2] >> 4),
+                        std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(
+                            pos[0] >> 4,
+                            pos[2] >> 4,
+                        )),
+                    );
+                    lp.common.lv.world.set(pos[0], pos[1], pos[2], tnt).unwrap();
+                    lp.common
+                        .lv
+                        .world
+                        .set(pos[0], pos[1] + 1, pos[2], air)
+                        .unwrap();
+                    *game.held_mut(&mut lp.common) = Some(ItemStack::new(item, 1));
+                    game.server.forced_hit = Some(hit);
+                    game.server.audio_capture_active = true;
+                    game.server.pending_sounds.clear();
+                    let consumed = game
+                        .with_player_actor(lp, |g, lp| g.use_hand(lp, Some(&hit)))
+                        .unwrap();
+                    game.server.forced_hit = None;
+                    let sounds = std::mem::take(&mut game.server.pending_sounds);
+                    (consumed, sounds)
+                };
+
+                // tnt_explodes = true: flint and steel plays both TNT_PRIMED and FLINTANDSTEEL_USE.
+                assert!(game.ui.rules.set_string("tnt_explodes", "true"));
+                let pos = [2, 64, 2];
+                let (consumed, sounds) = click(game, lp, pos, "minecraft:flint_and_steel");
+                assert!(consumed);
+                assert_eq!(lp.common.lv.world.block(pos[0], pos[1], pos[2]), air);
+                assert!(
+                    sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:entity.tnt.primed")
+                );
+                let use_sound = sounds
+                    .iter()
+                    .find(|s| s.event == "minecraft:item.flintandsteel.use")
+                    .expect("flint and steel ignition should play item.flintandsteel.use");
+                assert_eq!(use_sound.source, mod_api::SoundSource::Players.index());
+                assert_eq!(use_sound.position, [2.5, 64.5, 2.5]);
+                assert_eq!(use_sound.volume, 1.0);
+                assert!(
+                    (0.8..=1.2).contains(&use_sound.pitch),
+                    "unexpected flint and steel pitch: {}",
+                    use_sound.pitch
+                );
+                assert_eq!(use_sound.except_entity, None);
+
+                // tnt_explodes = true: fire charge plays both TNT_PRIMED and FIRECHARGE_USE.
+                let pos = [4, 64, 2];
+                let (consumed, sounds) = click(game, lp, pos, "minecraft:fire_charge");
+                assert!(consumed);
+                assert_eq!(lp.common.lv.world.block(pos[0], pos[1], pos[2]), air);
+                assert!(
+                    sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:entity.tnt.primed")
+                );
+                let use_sound = sounds
+                    .iter()
+                    .find(|s| s.event == "minecraft:item.firecharge.use")
+                    .expect("fire charge ignition should play item.firecharge.use");
+                assert_eq!(use_sound.source, mod_api::SoundSource::Blocks.index());
+                assert_eq!(use_sound.position, [4.5, 64.5, 2.5]);
+                assert_eq!(use_sound.volume, 1.0);
+                assert!(
+                    (0.8..=1.2).contains(&use_sound.pitch),
+                    "unexpected fire charge pitch: {}",
+                    use_sound.pitch
+                );
+                assert_eq!(use_sound.except_entity, None);
+
+                // tnt_explodes = false: flint and steel passes through to Item.useOn,
+                // placing fire and playing item.flintandsteel.use without priming TNT.
+                assert!(game.ui.rules.set_string("tnt_explodes", "false"));
+                let pos = [6, 64, 2];
+                let (consumed, sounds) = click(game, lp, pos, "minecraft:flint_and_steel");
+                assert!(consumed);
+                assert_eq!(lp.common.lv.world.block(pos[0], pos[1], pos[2]), tnt);
+                assert_eq!(lp.common.lv.world.block(pos[0], pos[1] + 1, pos[2]), fire);
+                assert!(
+                    !sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:entity.tnt.primed")
+                );
+                assert!(
+                    sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:item.flintandsteel.use"),
+                    "pass-through flint and steel should play item.flintandsteel.use"
+                );
+
+                // tnt_explodes = false: fire charge passes through to Item.useOn,
+                // placing fire and playing item.firecharge.use without priming TNT.
+                let pos = [8, 64, 2];
+                let (consumed, sounds) = click(game, lp, pos, "minecraft:fire_charge");
+                assert!(consumed);
+                assert_eq!(lp.common.lv.world.block(pos[0], pos[1], pos[2]), tnt);
+                assert_eq!(lp.common.lv.world.block(pos[0], pos[1] + 1, pos[2]), fire);
+                assert!(
+                    !sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:entity.tnt.primed")
+                );
+                assert!(
+                    sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:item.firecharge.use"),
+                    "pass-through fire charge should play item.firecharge.use"
+                );
+            });
+        });
+    }
+}
