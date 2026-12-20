@@ -879,4 +879,73 @@ pub(crate) mod tests {
             });
         });
     }
+
+    /// A growing area-effect cloud follows the 26.4 water-contact path without
+    /// invoking the splash outputs that a water-entering entity produces.
+    #[test]
+    #[ignore = "daily"]
+    fn a_growing_cloud_over_water_emits_no_water_splash_effects() {
+        use crate::game::server_side::native_guest_turn_tests::{place_host, with_guests_at};
+        use sunrise_gameplay_common::game::GameGameExt1 as _;
+
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        with_guests_at(root, |game| {
+            game.with_turn(|game, lp| {
+                place_host(game, lp);
+                lp.common.load_ticking_neighbourhood(0, 0);
+                game.update_chunk_tickets(lp);
+
+                let water = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:water")
+                    .expect("vanilla water state");
+                lp.common.lv.world.set(0, 64, 0, water).unwrap();
+                let cloud = Breath {
+                    attachment_lifetime: Default::default(),
+                    at: [0.5, 64.0, 0.5],
+                    motion: [0.0; 3],
+                    fall_distance: 12.5,
+                    fire_ticks: 0,
+                    first_tick: false,
+                    radius: 0.4,
+                    age: 0,
+                    duration: 200,
+                    from_dragon: false,
+                    victims: Vec::new(),
+                    potion: Some(PotionCloud::new(
+                        PotionContents::default(),
+                        CloudSettings {
+                            wait_time: 0,
+                            reapplication_delay: 20,
+                            radius_on_use: 0.0,
+                            duration_on_use: 0,
+                            duration_scale: 1.0,
+                        },
+                        0.1,
+                    )),
+                };
+                let (_, key) = game
+                    .spawn_cloud_body(lp, cloud)
+                    .expect("the growing cloud spawns");
+
+                let level_events = lp.common.lv.level_events.len();
+                let sounds = game.server.pending_sounds.len();
+                let particles = game.server.pending_particles.len();
+                game.tick_cloud_body(lp, key).unwrap();
+
+                let cloud = lp.common.lv.bodies.clouds.get(key).unwrap();
+                assert_eq!(cloud.age, 1);
+                assert!((cloud.radius - 0.5).abs() < 1e-5, "radius={}", cloud.radius);
+                assert_eq!(
+                    cloud.fall_distance, 0.0,
+                    "the cloud actually contacted water"
+                );
+                assert_eq!(lp.common.lv.level_events.len(), level_events);
+                assert_eq!(game.server.pending_sounds.len(), sounds);
+                assert_eq!(game.server.pending_particles.len(), particles);
+            });
+        });
+    }
 }
