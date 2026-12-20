@@ -34,16 +34,14 @@ fn explosion_validates_impulse_and_result_without_suppressing_effects() {
                 center,
                 radius: 2.0,
                 block_count: 4,
-                knockback: None,
-                particle: particle("minecraft:explosion"),
+                particle: Some(particle("minecraft:explosion")),
                 block_particles: vec![play::ExplosionParticle {
                     particle: particle("minecraft:smoke"),
                     scaling: 1.0,
                     speed: 0.25,
                     weight: 1,
                 }],
-                sound: (0, Some(("minecraft:entity.generic.explode".into(), None))),
-                play_sound: true,
+                sound: Some((0, Some(("minecraft:entity.generic.explode".into(), None)))),
             };
             let start = [2.0_f64, -0.0, 1.5];
             let large = [f64::MAX, 1.0, -0.0];
@@ -58,21 +56,23 @@ fn explosion_validates_impulse_and_result_without_suppressing_effects() {
                 game.client.particles.0.clear();
                 game.client.audio.0.capture = Some(Vec::new());
                 let player = lp.common.pl.player.as_mut().unwrap();
+                let player_id = player.entity_id;
                 let [x, y, z] = initial;
                 player.velocity = Vec3::new(x, y, z);
                 player.sync.remove(SyncBits::NEEDS);
-                let packet = roundtrip(C::Explode(play::Explode {
-                    knockback: impulse,
-                    ..explosion.clone()
-                }));
-                let C::Explode(decoded) = &packet else {
-                    unreachable!()
-                };
-                assert_eq!(
-                    decoded.knockback.map(|v| v.map(f64::to_bits)),
-                    impulse.map(|v| v.map(f64::to_bits))
-                );
+                let packet = roundtrip(C::Explode(explosion.clone()));
                 game.handle_packet(lp, packet).unwrap();
+                if let Some(impulse) = impulse {
+                    let motion = roundtrip(C::AddEntityMotion(play::AddEntityMotion {
+                        id: player_id,
+                        impulse,
+                    }));
+                    let C::AddEntityMotion(decoded) = &motion else {
+                        unreachable!()
+                    };
+                    assert_eq!(decoded.impulse.map(f64::to_bits), impulse.map(f64::to_bits));
+                    game.handle_packet(lp, motion).unwrap();
+                }
                 let player = lp.common.pl.player.as_ref().unwrap();
                 let Vec3 { x, y, z } = player.velocity;
                 assert_eq!(

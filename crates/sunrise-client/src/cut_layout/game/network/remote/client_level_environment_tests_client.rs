@@ -81,7 +81,6 @@ fn client_clouds_fog_and_precipitation_follow_the_joined_level() {
                     {
                         let mut entered = spawn(index as i32, dimension);
                         entered.sea_level = sea_level;
-                        entered.seed = 42;
                         if index == 0 {
                             login(game, lp, entered);
                             game.handle_packet(

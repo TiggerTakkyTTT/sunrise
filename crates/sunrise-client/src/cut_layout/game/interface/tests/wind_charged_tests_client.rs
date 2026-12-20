@@ -33,7 +33,7 @@ fn gusts(rx: &std::sync::mpsc::Receiver<sunrise_sim::lan::Out>, particle_id: i32
             continue;
         };
         if let Ok(play::Clientbound::Explode(p)) = play::Clientbound::decode(id, r.rest())
-            && p.particle.id == particle_id
+            && p.particle.as_ref().is_some_and(|pt| pt.id == particle_id)
         {
             count += 1;
         }
