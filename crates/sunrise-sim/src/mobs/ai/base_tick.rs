@@ -63,7 +63,11 @@ pub(super) fn finish_air(
         AirDamage::Generic => {
             events.push(MobEvent::Drown {
                 mob: base.id.get(),
-                at: [base.position().x, base.position().y, base.position().z],
+                at: [
+                    base.position().x,
+                    base.position().y + m.eye_height(),
+                    base.position().z,
+                ],
                 bubbles: drowning.bubbles,
             });
             if let Some(amount) = drowning.damage {
@@ -617,6 +621,64 @@ mod freezing_effect_tests {
                     health_before,
                     "burning entities take no freeze damage"
                 );
+            },
+        );
+        assert!(ran, "vanilla data is missing");
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn mob_drown_event_emits_at_eye_height() {
+        let root = crate::prepared_test_root::prepared_root(&[]);
+        let ran = with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |w, types| {
+                for (id, species) in [(8201, "minecraft:pig"), (8202, "minecraft:zombie")] {
+                    let (mut m, mut base, mut synced) = mob(types, species, id);
+                    base = base.with_position(Vec3::new(1.5, 64.0, 2.5));
+                    synced.set_air(-20);
+                    let mut level = crate::health::TestLevel::new(0);
+                    let mut events = Vec::new();
+                    let breath = crate::breathing::Breath {
+                        can_breathe: false,
+                        consume: 1,
+                        refill: 4,
+                    };
+                    let step = crate::breathing::AirStep::generic(
+                        -19,
+                        crate::store::base::DEFAULT_MAX_AIR,
+                        breath,
+                    );
+                    finish_air(
+                        &mut m,
+                        &mut base,
+                        &mut synced,
+                        w,
+                        &mut level.level(),
+                        &mut events,
+                        step,
+                        AirDamage::Generic,
+                        breath,
+                    );
+                    let expected_y = base.position().y + m.eye_height();
+                    assert!(
+                        m.eye_height() > 0.0,
+                        "{species} must have a positive eye height"
+                    );
+                    let drown = events.iter().find_map(|e| match e {
+                        MobEvent::Drown { mob, at, bubbles } if *mob == id => Some((*at, *bubbles)),
+                        _ => None,
+                    });
+                    assert_eq!(
+                        drown,
+                        Some(([1.5, expected_y, 2.5], 8)),
+                        "{species} drowning bubbles must originate at y + eye_height"
+                    );
+                }
             },
         );
         assert!(ran, "vanilla data is missing");

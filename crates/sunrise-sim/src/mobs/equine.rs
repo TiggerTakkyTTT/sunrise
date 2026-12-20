@@ -1518,7 +1518,7 @@ mod tests {
         assert_eq!(base_value(&m, Attr::MovementSpeed), m.attrs.speed);
     }
 
-    fn equine(id: u32, species: Species, name: &str) -> (Mob, EntityBase) {
+    pub(super) fn equine(id: u32, species: Species, name: &str) -> (Mob, EntityBase) {
         let mut kind = kind();
         let k = Arc::make_mut(&mut kind);
         k.id = name.into();
@@ -1610,7 +1610,8 @@ mod tests {
         let sound = |m: &mut Mob, base: &EntityBase, ridden: bool| {
             crate::mobs::ai::swim_sound(m, base, ridden)
         };
-        let (mut m, mut base) = equine(1, Species::SkeletonHorse, "minecraft:skeleton_horse");
+        let (mut m, mut base) =
+            super::tests::equine(1, Species::SkeletonHorse, "minecraft:skeleton_horse");
         // In the water it swims; every other animal's default is the generic
         // splash (Entity.getSwimSound).
         base.flags.set(BaseFlags::ON_GROUND, false);
@@ -1914,6 +1915,64 @@ mod follow_mommy_tests {
             target_pos((true, true, false), &[("minecraft:horse", 1.5, true)]).unwrap(),
             None,
             "already at its side"
+        );
+    }
+
+    #[test]
+    fn gallop_sound_counter_resets_when_not_moving_forward() {
+        let context = crate::test_resources::server_loop_context();
+        let (mut m, mut base) =
+            super::tests::equine(1, Species::SkeletonHorse, "minecraft:skeleton_horse");
+        let synced = crate::mobs::MobSyncedWork::for_mob(&m, None);
+        base.flags.set(BaseFlags::ON_GROUND, true);
+
+        // Advance into gallop phase (steps 1..=6).
+        for _ in 0..6 {
+            let _ = crate::mobs::ai::swim_sound(&mut m, &base, true);
+        }
+        assert_eq!(m.ai.steps.gallop, 6);
+
+        // Pressing forward keeps the gallop cadence running.
+        m.rider = Some(Rider {
+            forward: 1.0,
+            steer: true,
+            ..Default::default()
+        });
+        ridden_step(&mut m, &mut base, synced.read(), context);
+        assert_eq!(m.ai.steps.gallop, 6);
+
+        // Releasing forward (0.0) or reversing (-1.0) resets the counter to 0.
+        m.rider = Some(Rider {
+            forward: 0.0,
+            steer: true,
+            ..Default::default()
+        });
+        ridden_step(&mut m, &mut base, synced.read(), context);
+        assert_eq!(m.ai.steps.gallop, 0);
+
+        m.ai.steps.gallop = 7;
+        m.rider = Some(Rider {
+            forward: -1.0,
+            steer: true,
+            ..Default::default()
+        });
+        ridden_step(&mut m, &mut base, synced.read(), context);
+        assert_eq!(m.ai.steps.gallop, 0);
+
+        // Restarting after reset begins the 5-step walk cadence again.
+        let restarted: Vec<&str> = (0..6)
+            .map(|_| crate::mobs::ai::swim_sound(&mut m, &base, true))
+            .collect();
+        assert_eq!(
+            restarted,
+            [
+                "entity.skeleton_horse.step_water",
+                "entity.skeleton_horse.step_water",
+                "entity.skeleton_horse.step_water",
+                "entity.skeleton_horse.step_water",
+                "entity.skeleton_horse.step_water",
+                "entity.skeleton_horse.gallop_water",
+            ]
         );
     }
 }

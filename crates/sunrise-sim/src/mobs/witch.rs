@@ -565,4 +565,91 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn ranged_attack_respects_radius_boundary_and_stop_when_in_range() {
+        let mut ran = false;
+        let _ = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for cx in -1..=2 {
+                    world.chunks.insert(
+                        (cx, 0),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(cx, 0)),
+                    );
+                    world.chunks.insert(
+                        (cx, -1),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(cx, -1)),
+                    );
+                }
+                for x in -2..=24 {
+                    for z in -2..=2 {
+                        world.set(x, 63, z, stone).unwrap();
+                    }
+                }
+            },
+            |w, _| {
+                ran = true;
+                static FIRED: std::sync::atomic::AtomicUsize =
+                    std::sync::atomic::AtomicUsize::new(0);
+                fn record_fire(_: &mut Mob, _: Who, _power: f32, _: &mut Cx) {
+                    FIRED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+                FIRED.store(0, std::sync::atomic::Ordering::SeqCst);
+
+                let run_case = |distance: f64, radius: f32, stop_when_in_range: bool| -> bool {
+                    let mut t = witch();
+                    t.base = t.base.with_position(Vec3::new(0.5, 64.0, 0.5));
+                    t.base
+                        .flags
+                        .set(crate::store::base::BaseFlags::ON_GROUND, true);
+                    t.ai.target = Some(Who::Player);
+                    let mut world = w.clone();
+                    world.player = Some(crate::mobs::world::test_player(Vec3::new(
+                        0.5 + distance,
+                        64.0,
+                        0.5,
+                    )));
+                    let mut goal = RangedAttack::new(1.0, 20, 20, radius, record_fire)
+                        .stop_when_in_range(stop_when_in_range);
+                    let mut fixture = crate::health::TestLevel::new(0);
+                    let mut events = Vec::new();
+                    for _ in 0..5 {
+                        let mut cx = Cx {
+                            base: &mut t.base,
+                            synced: &mut t.synced,
+                            w: &world,
+                            level: &mut fixture.level(),
+                            events: &mut events,
+                        };
+                        goal.tick(&mut t.mob, &mut cx);
+                    }
+                    t.mob.ai.nav.is_done()
+                };
+
+                // Inside and at the exact attack radius (10.0) stops navigation after 5 ticks with LOS.
+                assert!(run_case(9.99, 10.0, true), "inside radius stops nav");
+                assert!(run_case(10.0, 10.0, true), "at exact radius stops nav");
+                // Just outside the attack radius keeps moving toward the target.
+                assert!(
+                    !run_case(10.01, 10.0, true),
+                    "just outside radius continues moving"
+                );
+                // With stop_when_in_range(false), even inside the radius it keeps moving.
+                assert!(
+                    !run_case(5.0, 10.0, false),
+                    "stop_when_in_range=false keeps moving inside radius"
+                );
+                // Radius 20.0 (wither/llama) boundary.
+                assert!(run_case(20.0, 20.0, true), "at exact 20.0 radius stops nav");
+                assert!(
+                    !run_case(20.01, 20.0, true),
+                    "outside 20.0 radius continues moving"
+                );
+            },
+        );
+        assert!(ran, "vanilla data is missing");
+    }
 }

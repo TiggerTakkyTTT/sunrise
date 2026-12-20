@@ -593,6 +593,10 @@ impl crate::game::ServerGame<'_> {
             return Ok(());
         };
         let id = base.id.get();
+        let lava_seed = sunrise_sim::entities::ExperienceOrb::synchronized_seed(
+            base.uuid,
+            self.common.level_data.game_time,
+        );
         let mut state = BodyState::of(base);
         let reach = orb
             .bounds_at(state.pos)
@@ -665,6 +669,7 @@ impl crate::game::ServerGame<'_> {
                 fall_distance: &mut state.fall,
                 fire_ticks: &mut state.fire,
                 tick_count: &mut orb_ticks,
+                lava_seed,
             };
             let tick = orb.move_before_fall(
                 motion,
@@ -682,6 +687,11 @@ impl crate::game::ServerGame<'_> {
             tick
         };
         self.commit_body_state(lp, key, &state);
+        if server && tick.lava_bounced {
+            // ExperienceOrb.tick: lava bounce sets `this.needsSync = true`.
+            self.edit_server(lp)
+                .request_sync(key, sunrise_sim::store::entity_store::SyncBits::NEEDS);
+        }
         if server {
             self.orb_fall(lp, key, tick.step, tick.movement.effect);
         }
@@ -788,6 +798,7 @@ impl crate::game::ServerGame<'_> {
             fall_distance: &mut state.fall,
             fire_ticks: &mut state.fire,
             tick_count: &mut state.ticks,
+            lava_seed,
         };
         let mut bubble_tops = Vec::new();
         let stays = orb.finish_tick(

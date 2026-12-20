@@ -1713,6 +1713,10 @@ impl crate::game::ClientGame<'_> {
                 let mut fall = orb_base.fall_distance;
                 let mut fire = orb_base.fire_ticks;
                 let mut ticks = orb_base.tick_count;
+                let lava_seed = sunrise_sim::entities::ExperienceOrb::synchronized_seed(
+                    orb_base.uuid,
+                    self.common.level_data.game_time,
+                );
                 let Some(o) = lp.common.lv.bodies.orbs.get_mut(key) else {
                     continue;
                 };
@@ -1775,6 +1779,7 @@ impl crate::game::ClientGame<'_> {
                             fall_distance: &mut fall,
                             fire_ticks: &mut fire,
                             tick_count: &mut ticks,
+                            lava_seed,
                         },
                         world,
                         facts,

@@ -576,6 +576,7 @@ pub(crate) mod placed {
                     fall_distance,
                     fire_ticks,
                     tick_count: ticks,
+                    lava_seed: 0,
                 },
                 world,
                 facts,
@@ -1150,6 +1151,9 @@ pub struct OrbBase<'a> {
     pub fall_distance: &'a mut f64,
     pub fire_ticks: &'a mut i32,
     pub tick_count: &'a mut u32,
+    /// `Entity.setSynchronizedRandomSeed` input (`uuid.leastSignificantBits ^ gameTime`)
+    /// used by `ExperienceOrb.tick` when bouncing on lava.
+    pub lava_seed: i64,
 }
 /// An orb's `Entity.move` this tick, for the fall bookkeeping its caller
 /// finishes (the long-move cast, `checkFallDamage`'s HIT_GROUND).
@@ -1168,6 +1172,8 @@ pub struct OrbTickMove {
     pub burnt_out: bool,
     /// `double fallSpeed = getDeltaMovement().y` before the move.
     pub fall_speed: f64,
+    /// Whether `ExperienceOrb.tick` applied the lava bounce impulse (`needsSync = true`).
+    pub lava_bounced: bool,
 }
 
 /// Server-side effects of an orb's contact with lava and bubble columns after a move.
@@ -1414,6 +1420,23 @@ impl ExperienceOrb {
         (stays, tick.step)
     }
 
+    /// `Entity.setSynchronizedRandomSeed` for an experience orb: the UUID's least significant bits xor the game time.
+    pub fn synchronized_seed(uuid: [i32; 4], game_time: i64) -> i64 {
+        let least = (i64::from(uuid[2]) << 32) | i64::from(uuid[3] as u32);
+        least ^ game_time
+    }
+
+    /// `ExperienceOrb.tick` lava bounce velocity, drawn from a `RandomSource` seeded with [`Self::synchronized_seed`].
+    pub fn lava_bounce_velocity(seed: i64) -> Vec3 {
+        let mut random = sunrise_level::random_source::fresh_entity_random();
+        random.set_seed(seed);
+        Vec3::new(
+            f64::from((random.next_float() - random.next_float()) * 0.2),
+            f64::from(0.2f32),
+            f64::from((random.next_float() - random.next_float()) * 0.2),
+        )
+    }
+
     /// Move and read the legacy state before the level handles the impact. `refuses_burn`: `ExperienceOrb.hurtServer` refuses this tick's `onFire` damage (`isInvulnerableToBase`: an `Invulnerable` orb).
     #[allow(clippy::too_many_arguments)]
     pub fn move_before_fall(
@@ -1479,13 +1502,11 @@ impl ExperienceOrb {
         } else if !colliding {
             base.vel.y -= self.get_gravity();
         }
+        let mut lava_bounced = false;
         if facts.get(block).fluid == Fluid::Lava {
-            // ExperienceOrb.tick: lava throws the orb back out.
-            *base.vel = Vec3::new(
-                f64::from((next_float() - next_float()) * 0.2),
-                f64::from(0.2f32),
-                f64::from((next_float() - next_float()) * 0.2),
-            );
+            // ExperienceOrb.tick: lava throws the orb back out using the synchronized random.
+            *base.vel = Self::lava_bounce_velocity(base.lava_seed);
+            lava_bounced = true;
         }
         if let Some(p) = player {
             let delta = Vec3::new(p[0] - base.pos.x, p[1] - base.pos.y, p[2] - base.pos.z);
@@ -1568,6 +1589,7 @@ impl ExperienceOrb {
             },
             burnt_out,
             fall_speed,
+            lava_bounced,
         }
     }
 
@@ -5855,6 +5877,7 @@ mod orb_lava_tests {
                 fall_distance,
                 fire_ticks,
                 tick_count: ticks,
+                lava_seed: 0,
             };
             let tick = body.move_before_fall(
                 motion,
@@ -6179,6 +6202,116 @@ mod orb_lava_tests {
             assert_eq!(multi_sounds.len(), 2, "both contacts triggered burn sound");
             assert!((multi_sounds[0].1 - (2.0 + 0.2 * 0.4)).abs() < 1e-6);
             assert!((multi_sounds[1].1 - (2.0 + 0.8 * 0.4)).abs() < 1e-6);
+        });
+    }
+
+    #[test]
+    fn synchronized_lava_bounce_matches_seed_and_varies_with_uuid_or_time() {
+        let uuid_a = [1, 2, 3, 4];
+        let uuid_b = [1, 2, 3, 5];
+        let seed_a0 = ExperienceOrb::synchronized_seed(uuid_a, 100);
+        let seed_a0_again = ExperienceOrb::synchronized_seed(uuid_a, 100);
+        let seed_a1 = ExperienceOrb::synchronized_seed(uuid_a, 101);
+        let seed_b0 = ExperienceOrb::synchronized_seed(uuid_b, 100);
+
+        assert_eq!(seed_a0, seed_a0_again);
+        assert_ne!(seed_a0, seed_a1);
+        assert_ne!(seed_a0, seed_b0);
+
+        let v1 = ExperienceOrb::lava_bounce_velocity(seed_a0);
+        let v2 = ExperienceOrb::lava_bounce_velocity(seed_a0);
+        assert_eq!(
+            v1, v2,
+            "server and client compute identical bounce velocity"
+        );
+        assert_eq!(v1.y, f64::from(0.2f32), "upward bounce velocity is 0.2F");
+        assert_ne!(
+            v1,
+            ExperienceOrb::lava_bounce_velocity(seed_a1),
+            "different game times produce different bounce velocities"
+        );
+        assert_ne!(
+            v1,
+            ExperienceOrb::lava_bounce_velocity(seed_b0),
+            "different UUIDs produce different bounce velocities"
+        );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn lava_bounce_marks_tick_move_for_sync_without_drawing_entity_random() {
+        with_fixture(|world, facts, collision, fluids, assets| {
+            let lava = assets.registry.default_state("minecraft:lava").unwrap();
+            world.set(22, 4, 20, lava).unwrap();
+            let seed = ExperienceOrb::synchronized_seed([0, 0, 0x1234, 0x5678], 42);
+            let expected_vel = ExperienceOrb::lava_bounce_velocity(seed);
+
+            let mut orb = sample_orb(Vec3::new(22.5, 4.1, 20.5), 5);
+            let mut draws = 0_usize;
+            let motion = crate::motion::BodyMotion {
+                world,
+                collision,
+                facts,
+                blocks: None,
+                context: crate::test_resources::server_loop_context(),
+                side: Some(crate::motion::dry_side()),
+            };
+            let mut base = OrbBase {
+                id: orb.id,
+                pos: &mut orb.pos,
+                vel: &mut orb.vel,
+                fall_distance: &mut orb.fall_distance,
+                fire_ticks: &mut orb.fire_ticks,
+                tick_count: &mut orb.ticks,
+                lava_seed: seed,
+            };
+            let tick = orb.body.move_before_fall(
+                motion,
+                &mut base,
+                None,
+                true,
+                false,
+                &mut || {
+                    draws += 1;
+                    0.99
+                },
+                None,
+                fluids,
+                &[],
+            );
+            assert!(tick.lava_bounced, "lava contact sets needsSync flag");
+            assert_eq!(
+                draws, 0,
+                "lava bounce must not consume the orb's private random"
+            );
+            assert_eq!(
+                orb.vel, expected_vel,
+                "bounce velocity matches synchronized random seed"
+            );
+
+            // Air cell does not trigger lava bounce.
+            let mut air_orb = sample_orb(Vec3::new(25.5, 6.0, 20.5), 5);
+            let mut air_base = OrbBase {
+                id: air_orb.id,
+                pos: &mut air_orb.pos,
+                vel: &mut air_orb.vel,
+                fall_distance: &mut air_orb.fall_distance,
+                fire_ticks: &mut air_orb.fire_ticks,
+                tick_count: &mut air_orb.ticks,
+                lava_seed: seed,
+            };
+            let air_tick = air_orb.body.move_before_fall(
+                motion,
+                &mut air_base,
+                None,
+                true,
+                false,
+                &mut || 0.0,
+                None,
+                fluids,
+                &[],
+            );
+            assert!(!air_tick.lava_bounced, "air cell does not set lava_bounced");
         });
     }
 }

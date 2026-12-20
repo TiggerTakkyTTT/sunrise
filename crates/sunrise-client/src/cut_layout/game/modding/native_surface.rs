@@ -123,6 +123,7 @@ mod tests {
                 fall_distance: &mut orb_fall,
                 fire_ticks: &mut orb_fire,
                 tick_count: &mut orb_ticks,
+                lava_seed: 0,
             },
             &lp.common.lv.world,
             game.res.facts(),

@@ -912,6 +912,76 @@ mod tests {
         };
         assert_eq!(resolve(&constants), (1600, 0.5));
     }
+
+    #[test]
+    fn recipe_experience_ignores_missing_and_non_cooking_recipes() {
+        let root = std::env::temp_dir().join(format!(
+            "sunrise-furnace-stale-recipe-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        fs::write(
+            root.join("data/minecraft/recipe/test_ingot.json"),
+            br#"{"type":"minecraft:smelting","ingredient":"test:ore","result":{"id":"test:ingot"},"experience":0.7,"cookingtime":200}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("data/minecraft/recipe/test_planks.json"),
+            br#"{"type":"minecraft:crafting_shapeless","ingredients":["test:ore"],"result":{"id":"test:ingot","count":4}}"#,
+        )
+        .unwrap();
+        let stackable = json!({"minecraft:max_stack_size": 64});
+        let table = json!({
+            "test:ore": stackable,
+            "test:ingot": stackable,
+        });
+        fs::write(root.join("items.json"), table.to_string()).unwrap();
+        let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+        let items = Items::catalog(&root, &PackOverlay::NONE, &defaults).unwrap();
+        let recipes = Recipes::load(
+            &root,
+            &items,
+            &PackOverlay::NONE,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(recipes.crafting.iter().any(|(id, _)| id == "test_planks"));
+        let mut recipes_used = HashMap::new();
+        recipes_used.insert("minecraft:test_ingot".into(), 2);
+        recipes_used.insert("minecraft:test_planks".into(), 5);
+        recipes_used.insert("minecraft:removed_recipe".into(), 3);
+        let furnace = Furnace {
+            kind: FurnaceKind::Furnace,
+            items: [None, None, None],
+            lit_remaining: 0,
+            lit_total: 0,
+            cooking_timer: 0,
+            cooking_total: 0,
+            speed: 1.0,
+            recipes_used,
+        };
+        let mut used = furnace.recipe_experience(&recipes);
+        used.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(used, vec![(2, 0.7), (3, 0.0), (5, 0.0)]);
+        // Non-cooking and missing entries draw no RNG and produce 0 XP.
+        let mut rng_ref = LegacyRandom::new(42);
+        let before = sunrise_core::random::RandomSource::next_long(&mut rng_ref);
+        let mut rng = LegacyRandom::new(42);
+        assert_eq!(
+            sunrise_level::containers::create_experience(5, 0.0, &mut rng),
+            0
+        );
+        assert_eq!(
+            sunrise_level::containers::create_experience(3, 0.0, &mut rng),
+            0
+        );
+        assert_eq!(
+            sunrise_core::random::RandomSource::next_long(&mut rng),
+            before
+        );
+    }
 }
 
 #[cfg(test)]

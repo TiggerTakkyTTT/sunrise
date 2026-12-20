@@ -3,8 +3,8 @@ use sunrise_core::random::RandomSource;
 use sunrise_level::particle_options::{ParticleOptions, ParticleType};
 
 impl ClientGame<'_> {
-    /// `LivingEntity.makeDrownParticles`: `count` bubbles around the entity
-    /// (vanilla's eight), moving with it.
+    /// `LivingEntity.makeDrownParticles`: `count` bubbles around the entity's
+    /// eyes (`getY() + getEyeHeight()`, vanilla's eight), moving with it.
     pub(in crate::game::client_side) fn drown_particles(
         &mut self,
         at: [f64; 3],
@@ -44,17 +44,27 @@ impl ClientGame<'_> {
         let body = if own {
             lp.common.pl.player.as_ref().map(|p| {
                 let (at, v) = (p.position, p.velocity);
-                ([at.x, at.y, at.z], [v.x, v.y, v.z])
+                (
+                    [at.x, at.y + f64::from(p.dimensions.eye_height), at.z],
+                    [v.x, v.y, v.z],
+                )
             })
         } else {
             self.client
                 .replicas
                 .key_by_wire_i32(id)
                 .filter(|&k| lp.common.lv.bodies.mobs.contains(k))
-                .and_then(|k| self.client.replica_store.view().base(k))
-                .map(|base| {
+                .and_then(|k| {
+                    let base = self.client.replica_store.view().base(k)?;
+                    let eye = lp
+                        .common
+                        .lv
+                        .bodies
+                        .mobs
+                        .get(k)
+                        .map_or(0.0, |m| m.eye_height());
                     let (at, v) = (base.position(), base.velocity);
-                    ([at.x, at.y, at.z], [v.x, v.y, v.z])
+                    Some(([at.x, at.y + eye, at.z], [v.x, v.y, v.z]))
                 })
         };
         if let Some((at, v)) = body {
