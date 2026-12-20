@@ -517,19 +517,10 @@ impl BlockStateProvider {
                 properties,
             } => {
                 let state = source.get_state(world, random, position)?;
-                if properties
-                    .has_integer(state, property)
-                    .ok_or(StateProviderError::InvalidState)?
-                {
-                    let value = values.sample(random)?;
-                    Some(
-                        properties
-                            .set_integer(state, property, value)
-                            .ok_or(StateProviderError::InvalidPropertyValue)?,
-                    )
-                } else {
-                    Some(state)
-                }
+                Some(
+                    randomized_int_state(state, property, values, properties, random)?
+                        .ok_or(StateProviderError::InvalidPropertyValue)?,
+                )
             }
         })
     }
@@ -544,6 +535,27 @@ impl BlockStateProvider {
             None => world.block(position).map_err(StateProviderError::World),
         }
     }
+}
+
+/// `RandomizedIntStateProvider.getState`: keep the source unchanged if the
+/// target property cannot represent the entire provider range. Vanilla checks
+/// the range before sampling, so a rejected range must not consume randomness.
+fn randomized_int_state(
+    state: BlockStateId,
+    property: &str,
+    values: &super::value_provider::IntProvider,
+    properties: &StateProperties,
+    random: &mut impl RandomSource,
+) -> Result<Option<BlockStateId>, InvalidBound> {
+    let [min, max] = values.bounds();
+    if !properties
+        .has_integer_range(state, property, min, max)
+        .unwrap_or(false)
+    {
+        return Ok(Some(state));
+    }
+    let value = values.sample(random)?;
+    Ok(properties.set_integer(state, property, value))
 }
 
 /// Bind the pinned registry's full-axis/full-facing/horizontal-facing property
@@ -649,6 +661,9 @@ mod tests {
         for facing in ["down", "north", "south", "west", "east"] {
             states.push(state("minecraft:hopper", &[("facing", facing)]));
         }
+        for age in ["0", "1", "2"] {
+            states.push(state("minecraft:age_test", &[("age", age)]));
+        }
         BlockRegistry::from_nbt(&Tag::compound([
             ("DataVersion", Tag::Int(crate::DATA_VERSION)),
             ("states", Tag::List(states)),
@@ -661,6 +676,7 @@ mod tests {
                     ("minecraft:furnace", Tag::Int(5)),
                     ("minecraft:observer", Tag::Int(9)),
                     ("minecraft:hopper", Tag::Int(21)),
+                    ("minecraft:age_test", Tag::Int(27)),
                 ]),
             ),
         ]))
@@ -709,5 +725,99 @@ mod tests {
             "observer powered=false facing=down"
         );
         assert_eq!(ids(22), [22; 6], "hopper facing=north");
+    }
+
+    #[test]
+    fn randomized_integer_state_checks_the_full_range_before_sampling() {
+        use super::super::value_provider::IntProvider;
+        use sunrise_core::random::{LegacyRandom, RandomSource};
+
+        let registry = registry();
+        let state = registry.default_state("minecraft:age_test").unwrap();
+        let properties = StateProperties::build(
+            &registry,
+            &BTreeSet::from([("minecraft:age_test".into(), "age".into())]),
+        )
+        .unwrap();
+
+        let mut valid_random = LegacyRandom::new(42);
+        let valid = randomized_int_state(
+            state,
+            "age",
+            &IntProvider::Uniform { min: 0, max: 2 },
+            &properties,
+            &mut valid_random,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(properties.value(valid, "age"), Some("2"));
+        assert_eq!(valid_random.next_int_bound(1000).unwrap(), 763);
+
+        let mut invalid_random = LegacyRandom::new(42);
+        let invalid = randomized_int_state(
+            state,
+            "age",
+            &IntProvider::Uniform { min: 0, max: 3 },
+            &properties,
+            &mut invalid_random,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(invalid, state, "out-of-range provider leaves source intact");
+        assert_eq!(
+            invalid_random.next_int_bound(1000).unwrap(),
+            130,
+            "Vanilla rejects the range before drawing"
+        );
+
+        let mut invalid_low_random = LegacyRandom::new(42);
+        let invalid_low = randomized_int_state(
+            state,
+            "age",
+            &IntProvider::Uniform { min: -1, max: 2 },
+            &properties,
+            &mut invalid_low_random,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            invalid_low, state,
+            "out-of-range lower bound leaves source intact"
+        );
+        assert_eq!(
+            invalid_low_random.next_int_bound(1000).unwrap(),
+            130,
+            "invalid lower bounds also preserve the provider's random stream"
+        );
+
+        let empty_tags = BTreeMap::new();
+        let bindings = StateProviderBindings::new(
+            &registry,
+            BTreeSet::from([("minecraft:age_test".into(), "age".into())]),
+            &empty_tags,
+        )
+        .unwrap();
+        let make_provider = |values: &str| {
+            format!(
+                r#"{{"type":"randomized_int","source":{{"id":"minecraft:age_test"}},"property":"age","values":{values}}}"#
+            )
+        };
+
+        assert!(
+            BlockStateProvider::from_json(
+                &make_provider(r#"{"type":"uniform","min_inclusive":2,"max_inclusive":1}"#),
+                &bindings,
+            )
+            .is_err(),
+            "malformed IntProvider bounds are rejected while loading"
+        );
+        assert!(
+            BlockStateProvider::from_json(
+                &make_provider(r#"{"type":"uniform","min_inclusive":0,"max_inclusive":3}"#),
+                &bindings,
+            )
+            .is_ok(),
+            "property-specific bounds are deferred until a source state is known"
+        );
     }
 }

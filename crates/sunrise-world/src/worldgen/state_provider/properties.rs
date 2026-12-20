@@ -156,14 +156,24 @@ impl StateProperties {
         }
         block.states.get(target.local).copied()
     }
-    pub fn has_integer(&self, state: BlockStateId, name: &str) -> Option<bool> {
-        let address = self.addresses.get(state.0 as usize)?;
-        Some(
-            self.blocks[address.block]
-                .properties
-                .iter()
-                .any(|p| p.name == name && p.numeric.is_some()),
-        )
+    /// Whether an integer property's possible values contain every integer in
+    /// the provider's inclusive bounds, as `RandomizedIntStateProvider` checks
+    /// before drawing from its provider.
+    pub fn has_integer_range(
+        &self,
+        state: BlockStateId,
+        name: &str,
+        min: i32,
+        max: i32,
+    ) -> Option<bool> {
+        let Some((_, property)) = self.property(state, name) else {
+            return Some(false);
+        };
+        let Some(values) = property.numeric.as_ref() else {
+            return Some(false);
+        };
+        let width = i64::from(max) - i64::from(min) + 1;
+        Some(max >= min && values.range(min..=max).count() as i64 == width)
     }
     pub fn set_integer(&self, state: BlockStateId, name: &str, value: i32) -> Option<BlockStateId> {
         let address = self.addresses.get(state.0 as usize)?;

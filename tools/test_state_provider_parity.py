@@ -351,11 +351,11 @@ def main():
         survival_rules=survival.bind_definitions(survival_classes,json.loads((build/'survival-placement-classes.json').read_text()),json.loads((build/'survival-support-tags.json').read_text()))
         (build/'survival-rules.json').write_text(json.dumps(survival_rules,separators=(',',':')))
         support_states=json.loads((build/'support-cached-states.json').read_text())
-        if len(support_states)!=35524:raise ValueError('incomplete support state cache')
+        if len(support_states)!=37601:raise ValueError('incomplete pinned 26.4 support state cache')
         for side in jars:java(side,'export',build/f'facts-{side}.json')
         facts=json.loads((build/'facts-server.json').read_text())
         if facts!=json.loads((build/'facts-client.json').read_text()):raise ValueError('client/server registry metadata differs')
-        if len(facts['states'])!=35723:raise ValueError('incomplete pinned state registry')
+        if len(facts['states'])!=37840:raise ValueError('incomplete pinned 26.4 state registry')
         def resources(jar):
             with zipfile.ZipFile(jar) as archive:
                 return {name:json.loads(archive.read(name)) for name in sorted(archive.namelist()) if name.startswith('data/minecraft/worldgen/block_state_provider/') and name.endswith('.json')}
