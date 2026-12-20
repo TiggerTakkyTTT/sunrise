@@ -8,5 +8,5 @@ sunrise-client cut_layout::game::server_side::dispenser::tests::brush_dispenser_
 sunrise-client cut_layout::game::server_side::dispenser::tests::honey_bottle_dispenser_uses_blocks_sound_category_for_hive_and_nest lib daily resources
 sunrise-client cut_layout::game::minecarts::minecart_tnt_tests::tnt_cart_survives_a_two_block_fall_and_explodes_at_three_blocks lib daily resources
 sunrise-client cut_layout::game::server_side::native_merchant_refs::tests::wandering_trader_opens_trade_with_villager_spawn_egg lib daily resources
-sunrise-client cut_layout::game::server_side::tnt::tests::igniting_a_creeper_plays_tool_sounds_on_players_and_primed_on_hostile lib daily resources
+sunrise-client cut_layout::game::server_side::tnt::tests::igniting_a_creeper_plays_tool_and_primed_sounds_on_hostile lib daily resources
 sunrise-client cut_layout::game::server_side::xp_orb_targeting::tests::orb_releases_target_on_disconnect_and_switches_or_falls lib daily resources

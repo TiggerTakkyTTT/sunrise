@@ -1137,7 +1137,7 @@ pub(crate) mod tests {
 
     #[test]
     #[ignore = "daily"]
-    fn igniting_a_creeper_plays_tool_sounds_on_players_and_primed_on_hostile() {
+    fn igniting_a_creeper_plays_tool_and_primed_sounds_on_hostile() {
         super::super::native_entity_refs::tests::with_game(|game| {
             game.with_turn(|game, lp| {
                 game.server.audio_capture_active = true;
@@ -1180,8 +1180,8 @@ pub(crate) mod tests {
                         .unwrap_or_else(|| panic!("missing {expected_event} for {item}"));
                     assert_eq!(
                         tool_sound.source,
-                        mod_api::SoundSource::Players.index(),
-                        "{expected_event} must use SoundSource::Players"
+                        mod_api::SoundSource::Hostile.index(),
+                        "{expected_event} must use SoundSource::Hostile (Creeper.mobInteract, MC-243106)"
                     );
 
                     // Creeper's own primed sound remains on Hostile.

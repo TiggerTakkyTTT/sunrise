@@ -4998,11 +4998,11 @@ impl crate::game::ServerGame<'_> {
                     LevelSound::new(&name, feet, volume, pitch).in_source(SoundSource::Players);
                 self.play_bound_sound(sound, id, None);
             }
-            // Creeper.mobInteract: play the igniter tool sound on Players
-            // (26.4 RC1), while creeper.primed stays on Hostile.
+            // Creeper.mobInteract (MC-243106, 26.4): uses this.getSoundSource(),
+            // which is Hostile for both the igniter tool sound and creeper.primed.
             Some((s @ ("item.firecharge.use" | "item.flintandsteel.use"), volume, pitch)) => {
                 self.server_play_sound_on(
-                    sunrise_game_data::sound_source::PLAYERS,
+                    SoundSource::Hostile.index(),
                     &full_id(s),
                     feet,
                     volume,
