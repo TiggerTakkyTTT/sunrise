@@ -38,6 +38,20 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         target: Option<InteractTarget>,
     ) -> Result<bool> {
+        // Player.interactOn: an item on cooldown cannot be used to interact with an entity (PASS).
+        if let Some(stack) = self.common.held(&lp.common)
+            && let Some(info) = self.common.res.items().get(&stack.item)
+            && lp
+                .common
+                .pl
+                .cooldowns
+                .is_on_cooldown(&sunrise_items::cooldowns::group(
+                    stack,
+                    info.use_cooldown.as_ref(),
+                ))
+        {
+            return Ok(false);
+        }
         // Native mods, where Player.interactOn starts: before the entity's
         // own interact and the item's interactLivingEntity. The entity is the
         // one the packet named, or the one the crosshair picked.

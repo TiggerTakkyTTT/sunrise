@@ -686,6 +686,16 @@ impl crate::game::ServerGame<'_> {
             } else {
                 // BlockItem.place's FAIL.
                 self.server.use_failed = true;
+                // PlaceOnFluidBlockItem.use: when placement above a fluid fails
+                // above the world's max Y, send the build limit message.
+                if water_placement {
+                    let max_y = lp.common.lv.world.shape.max_y() - 1;
+                    if hit.pos[1] > max_y
+                        && let Some(conn) = self.server.players.actor_conn()
+                    {
+                        self.build_limit_message(conn, true, max_y);
+                    }
+                }
             }
             return Ok(true);
         };

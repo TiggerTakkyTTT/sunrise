@@ -936,6 +936,7 @@ impl crate::game::ServerGame<'_> {
                 (
                     lp.common.pl.swings_started != swings && g.server.predicted_swings == predicted,
                     result.map(|used| used.is_some()),
+                    g.server.use_failed,
                     attempt,
                     fell_through,
                 )
@@ -944,7 +945,8 @@ impl crate::game::ServerGame<'_> {
                 Some(actor) => actor.with_guest(lp, self, gi, conn, action),
                 None => self.as_player_at(lp, gi, conn, action),
             };
-            let (swung, result, attempt, fell_through) = used.map_err(|_| ActionRefused::Stale)?;
+            let (swung, result, use_failed, attempt, fell_through) =
+                used.map_err(|_| ActionRefused::Stale)?;
             block_fell_through = fell_through;
             self.lan_swing_back(conn, Some(swung));
             #[cfg(test)]
@@ -962,7 +964,7 @@ impl crate::game::ServerGame<'_> {
                     false
                 }
             };
-            if !consumed && attempt && refused.is_none() {
+            if (!consumed || use_failed) && attempt && refused.is_none() {
                 if face == [0, 1, 0] && hit.pos[1] >= max_y {
                     self.build_limit_message(conn, true, max_y);
                     self.build_limit_message(conn, true, max_y);

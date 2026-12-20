@@ -1865,7 +1865,8 @@ impl crate::game::ServerGame<'_> {
             .is_some_and(|radius| self.common.spawn_protects(radius, &g.dimension, pos))
     }
     /// `ServerGamePacketListenerImpl.wasBlockPlacementAttempt`: a block item,
-    /// or a bucket with something in it, that is not cooling down.
+    /// a bucket with something in it, flint and steel, or a fire charge, that
+    /// is not cooling down.
     pub(in crate::game::server_side) fn was_block_placement_attempt(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1877,7 +1878,7 @@ impl crate::game::ServerGame<'_> {
         let Some(info) = self.items().get(&stack.item).cloned() else {
             return false;
         };
-        (info.block.is_some() || sunrise_items::items::bucket_contents(&stack.item).is_some())
+        is_block_placement_attempt_item(&stack.item, info.block.is_some())
             && !lp
                 .common
                 .pl
@@ -1886,6 +1887,46 @@ impl crate::game::ServerGame<'_> {
                     &stack,
                     info.use_cooldown.as_ref(),
                 ))
+    }
+}
+
+/// Whether `item` counts as a block-placement attempt for build-limit
+/// messages (`ServerGamePacketListenerImpl.wasBlockPlacementAttempt`).
+pub(in crate::game::server_side) fn is_block_placement_attempt_item(
+    item: &str,
+    has_block: bool,
+) -> bool {
+    has_block
+        || sunrise_items::items::bucket_contents(item).is_some()
+        || matches!(item, "minecraft:flint_and_steel" | "minecraft:fire_charge")
+}
+
+#[cfg(test)]
+mod block_placement_attempt_tests {
+    use super::is_block_placement_attempt_item;
+
+    #[test]
+    fn matches_vanilla_placement_attempt_items() {
+        assert!(is_block_placement_attempt_item("minecraft:stone", true));
+        assert!(is_block_placement_attempt_item("minecraft:lily_pad", true));
+        assert!(is_block_placement_attempt_item(
+            "minecraft:water_bucket",
+            false
+        ));
+        assert!(is_block_placement_attempt_item(
+            "minecraft:flint_and_steel",
+            false
+        ));
+        assert!(is_block_placement_attempt_item(
+            "minecraft:fire_charge",
+            false
+        ));
+        assert!(!is_block_placement_attempt_item("minecraft:bucket", false));
+        assert!(!is_block_placement_attempt_item("minecraft:stick", false));
+        assert!(!is_block_placement_attempt_item(
+            "minecraft:ender_pearl",
+            false
+        ));
     }
 }
 
