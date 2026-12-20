@@ -1568,6 +1568,46 @@ fn time_argument_rounds_like_math_round_float() {
 }
 
 #[test]
+fn schedule_time_argument_rejects_negative_and_parses_zero_and_positive_units() {
+    let reg = reg();
+    let dispatcher = vanilla::dispatcher();
+
+    for (input, expected_ticks) in [
+        ("schedule function a:b -1", -1),
+        ("schedule function a:b -1t", -1),
+        ("schedule function a:b -5t append", -5),
+        ("schedule function a:b -2s replace", -40),
+        ("schedule function a:b -1d append", -24000),
+        ("schedule function a:b -1d replace", -24000),
+    ] {
+        let e = dispatcher.parse(input, &reg).executable().unwrap_err();
+        assert_eq!(
+            e.message,
+            Text::tr("argument.time.tick_count_too_low", &[&0, &expected_ticks]),
+            "{input}"
+        );
+    }
+
+    for (input, expected_ticks) in [
+        ("schedule function a:b 0", 0),
+        ("schedule function a:b 0t append", 0),
+        ("schedule function a:b 0s replace", 0),
+        ("schedule function a:b 0d", 0),
+        ("schedule function a:b 1t", 1),
+        ("schedule function a:b 5s append", 100),
+        ("schedule function a:b 1d replace", 24000),
+    ] {
+        let parsed = dispatcher.parse(input, &reg);
+        let (ctx, id) = parsed.executable().unwrap();
+        assert_eq!(id, "schedule.function", "{input}");
+        match ctx.args.iter().find(|a| a.name == "time").unwrap().value {
+            Arg::Int(t) => assert_eq!(t, expected_ticks, "{input}"),
+            ref other => panic!("{input}: {other:?}"),
+        }
+    }
+}
+
+#[test]
 fn a_dedicated_servers_owners_can_stop_and_save_it() {
     // StopCommand, SaveAllCommand, SaveOffCommand and SaveOnCommand:
     // Commands.hasPermission(LEVEL_OWNERS), an admin (3) gets none of them.

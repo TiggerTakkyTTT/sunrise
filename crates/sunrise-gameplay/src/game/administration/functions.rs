@@ -1269,6 +1269,9 @@ impl crate::game::ServerGame<'_> {
             Some(Arg::Int(t)) => *t,
             _ => 0,
         };
+        if time < 0 {
+            return Err(err("argument.time.tick_count_too_low", &[&0, &time]));
+        }
         if time == 0 {
             return Err(err("commands.schedule.same_tick", &[]));
         }
