@@ -18,7 +18,20 @@ Minecraft 26.4 is being delivered through one consolidated change tracked by [#8
 - [#8218 Ignore dragon when testing its own fireball for collision](https://github.com/sunrise-org/sunrise/issues/8218): implemented and manually verified. Mapped dragon-part synthetic targets (`SPECIAL..SPECIAL+8`) to the resident dragon's entity graph (`EnderDragonPart.getGraphRoot`), added dragon UUID resolution for fireball `Owner`, and aligned `DragonFireball.onHit` with 26.4 RC1 (`MC-227327`).
 - [#8243 Discard fireballs beyond vanilla vertical bounds](https://github.com/sunrise-org/sunrise/issues/8243): implemented and manually verified. Added server-side `AbstractHurtingProjectile.killIfTooHigh` / `killFromHeight` (`blockY > maxY + 30`) before movement for `DragonFireball`, `SmallFireball`, `LargeFireball`, `WitherSkull`, `WindCharge`, and `BreezeWindCharge` (`MC-297931`), including verified explosion, wind burst, and clean-discard effects.
 - [#8107 Snowball knockback on players](https://github.com/sunrise-org/sunrise/issues/8107): implemented and manually verified. Added `#minecraft:knocks_back_players_even_with_zero_damage` weapon-tag gating on `Player.hurtServer`, zero-damage shield blocking without durability wear (`LivingEntity.applyItemBlocking`), projectile velocity-based knockback direction, and host/guest multiplayer PvP routing & attribution.
-- The remaining 168 issues in #8276 remain pending.
+- The remaining 144 issues in #8276 are not started; see the inventory breakdown below.
+
+## Tracking issue inventory (#8276)
+
+Audited all 182 checklist issues in [#8276](https://github.com/sunrise-org/sunrise/issues/8276) against `26.4-support`:
+
+| Classification | Count | Issues |
+| --- | ---: | --- |
+| Implemented and verified | 15 | #8099, #8100, #8102, #8105, #8106, #8107, #8108, #8112, #8114, #8147 (`material_stage.rs`), #8160 (`density/upscale.rs`), #8193 (`geometry/trig.rs`), #8217, #8218, #8243 |
+| Implemented, verification pending | 6 | #8115 (audio playback), #8155 (collapsed 3-fluid registry & predicates), #8169 (`EntityPositionSync.head_yaw: f32`), #8183 (X25519 + `SetupCompression`; live sessionserver & graphical client pending), #8184 (`SerializableSuggestionTypes`), #8186 (`AddEntityMotion`) |
+| Partially implemented | 8 | #8096 (Ice Caves; 475 non-water diffs), #8097 (Ice Crystal references only), #8098 (Icicle collision shapes only), #8101 (Freezing effect; brewable variants pending), #8125 (Other Players sprites migrated; screen pending), #8173 (`minecraft:dispense_behavior` component ID only), #8178 (`TransferProperty` codec only), #8181 (`minecraft:mod_list` accepted; senders still emit `sunrise:mod_list`) |
+| Blocked by dependencies | 9 | #8126, #8127, #8128, #8138, #8139 (Other Players/Friends UI), #8135, #8136, #8137 (Realms Content V2), #8205 (Cold Sulfur Cube #8104) |
+| Not started | 144 | Remaining issues in #8276 |
+| **Total** | **182** | |
 
 The Sunrise version and launcher switching are outside this implementation.
 
@@ -86,7 +99,7 @@ Manual gameplay retesting passed for Ice Balls, Frostbite, freezing, Brittle Ice
 - Seed-0 water parity was checked only in the three existing Ice Caves witness chunks. The two manually created worlds' seed/coordinate metadata was not available for differential comparison.
 - Biome transition boundaries, surface-height boundaries, and Ice Caves feature continuity across chunk edges do not yet have dedicated differential fixtures.
 - Post-merge 5-crate workspace unit test sweep (`sunrise-protocol`, `sunrise-world`, `sunrise-sim`, `sunrise-gameplay`, `sunrise-client-gameplay`) passed `5,984` tests after resolving all 23 26.4 migration gaps; `10` remaining failures are reproduced upstream host-environment differences (2 non-UTF-8 filename tests, 7 host `libm` ULP math tests, 1 Cargo `cwd` test).
-- In the full Python test suite (`3,149` tests: `3,028` passed, `56` skipped), `58` remaining failures are outdated 26.3 packet-ID fixtures in `test_net_capture_order` / `test_packet_capture_compare` / `test_join_tools` and `5` are host temp-path symlink tests.
+- In the full Python test suite (`3,149` tests prior to the capture-fixture migration), the 58 outdated 26.3 packet-ID fixture failures in `test_net_capture_order`, `test_packet_capture_compare`, and `test_join_tools` have now been migrated to authoritative 26.4 packet IDs (`94/95` passing; the 1 remaining failure is `test_partial_client_fin_does_not_cut_off_a_pending_server_write (sealed=False)`, a host BSD `socketpair` `shutdown(SHUT_RDWR)` behavior returning `ENOTCONN` on a peer-`SHUT_WR`'d socket rather than a 26.4 regression). The other 5 host temp-path symlink tests remain unchanged.
 - `tools/ci/format_scan.py`, `tools/check_public_tree.py`, layers, hygiene, port map, export lists, gameplay layers, Java math, random sources, hardcoded data, Java strings, and silent fallbacks all passed. Pre-existing `iteration_order` and `vanilla_rule_owners` ratchet hits on earlier 26.4 files and full workspace Clippy lint remain to be cleaned up before marking the PR ready.
 - Recovery of the original save that showed the slot-20 panic remains unverified. The corrected field layout has a regression test, and a copied Zombie Villager save loaded without reproducing the panic.
 
