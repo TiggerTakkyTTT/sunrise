@@ -15,8 +15,37 @@ pub use sunrise_gameplay_common::game::commands_common::Slot;
 
 pub(in crate::game) struct SlotCandidate {
     pub(in crate::game) slot: Slot,
-    pub(in crate::game) filters: Vec<serde_json::Value>,
-    pub(in crate::game) limit: usize,
+    selectors: Vec<SlotSelectorStep>,
+}
+#[derive(Clone)]
+enum SlotSelectorStep {
+    Filter(serde_json::Value),
+    Limit {
+        encountered: std::rc::Rc<std::cell::Cell<usize>>,
+        limit: usize,
+    },
+}
+fn slot_selector_steps_allow(
+    selectors: &[SlotSelectorStep],
+    mut passes_filter: impl FnMut(&serde_json::Value) -> bool,
+) -> bool {
+    for step in selectors.iter().rev() {
+        match step {
+            SlotSelectorStep::Filter(filter) => {
+                if !passes_filter(filter) {
+                    return false;
+                }
+            }
+            SlotSelectorStep::Limit { encountered, limit } => {
+                let count = encountered.get();
+                if count >= *limit {
+                    return false;
+                }
+                encountered.set(count + 1);
+            }
+        }
+    }
+    true
 }
 /// Whose slots a command addresses.
 #[derive(Clone, Debug, PartialEq)]
@@ -322,7 +351,7 @@ impl crate::game::ServerGame<'_> {
         }
         if let Some(source) = self.resolved_slot_source(raw)? {
             let mut out = Vec::new();
-            self.slot_candidates(lp, owner, &source, &[], usize::MAX, &mut out);
+            self.slot_candidates(lp, owner, &source, &[], &mut out);
             Ok(out)
         } else {
             Ok(self
@@ -330,26 +359,24 @@ impl crate::game::ServerGame<'_> {
                 .into_iter()
                 .map(|slot| SlotCandidate {
                     slot,
-                    filters: Vec::new(),
-                    limit: usize::MAX,
+                    selectors: Vec::new(),
                 })
                 .collect())
         }
     }
     /// `CompositeSlotSource.provide` and `TransformedSlotSource.provide`:
     /// carry each leaf's filters and selection bound into live writes.
-    pub(in crate::game::server_side) fn slot_candidates(
+    fn slot_candidates(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         owner: &Owner,
         source: &serde_json::Value,
-        filters: &[serde_json::Value],
-        limit: usize,
+        selectors: &[SlotSelectorStep],
         out: &mut Vec<SlotCandidate>,
     ) {
         if let Some(terms) = source.as_array() {
             for term in terms {
-                self.slot_candidates(lp, owner, term, filters, limit, out);
+                self.slot_candidates(lp, owner, term, selectors, out);
             }
             return;
         }
@@ -361,7 +388,7 @@ impl crate::game::ServerGame<'_> {
             "group" => {
                 if let Some(terms) = source["terms"].as_array() {
                     for term in terms {
-                        self.slot_candidates(lp, owner, term, filters, limit, out);
+                        self.slot_candidates(lp, owner, term, selectors, out);
                     }
                 }
             }
@@ -374,8 +401,7 @@ impl crate::game::ServerGame<'_> {
                 {
                     out.push(SlotCandidate {
                         slot,
-                        filters: filters.to_vec(),
-                        limit,
+                        selectors: selectors.to_vec(),
                     });
                 }
             }
@@ -384,25 +410,24 @@ impl crate::game::ServerGame<'_> {
                     for parent in self.inline_slots(lp, owner, &source["slot_source"]) {
                         out.push(SlotCandidate {
                             slot: Slot::Contents(Box::new(parent), component),
-                            filters: filters.to_vec(),
-                            limit,
+                            selectors: selectors.to_vec(),
                         });
                     }
                 }
             }
             "filtered" => {
-                let mut filters = filters.to_vec();
-                filters.push(source["item_filter"].clone());
-                self.slot_candidates(lp, owner, &source["slot_source"], &filters, limit, out);
+                let mut selectors = selectors.to_vec();
+                selectors.push(SlotSelectorStep::Filter(source["item_filter"].clone()));
+                self.slot_candidates(lp, owner, &source["slot_source"], &selectors, out);
             }
-            "limit_slots" => self.slot_candidates(
-                lp,
-                owner,
-                &source["slot_source"],
-                filters,
-                limit.min(slot_sources::limit(source)),
-                out,
-            ),
+            "limit_slots" => {
+                let mut selectors = selectors.to_vec();
+                selectors.push(SlotSelectorStep::Limit {
+                    encountered: std::rc::Rc::new(std::cell::Cell::new(0)),
+                    limit: slot_sources::limit(source),
+                });
+                self.slot_candidates(lp, owner, &source["slot_source"], &selectors, out);
+            }
             _ => {}
         }
     }
@@ -415,13 +440,16 @@ impl crate::game::ServerGame<'_> {
         selected: &mut usize,
         nonempty: bool,
     ) -> bool {
-        if *selected >= candidate.limit
-            || (nonempty && self.slot_get(lp, &candidate.slot).is_none())
-            || !candidate
-                .filters
-                .iter()
-                .all(|f| self.slot_filter(lp, &candidate.slot, f))
-        {
+        if nonempty && self.slot_get(lp, &candidate.slot).is_none() {
+            return false;
+        }
+        // SlotCollection transforms compose in source order but wrap the selector
+        // as they descend. Walk the candidate's wrappers leaf-first: a limit
+        // outside a filter counts rejected slots, while a filter outside a limit
+        // does not. Each limit node shares its counter across its own group terms.
+        if !slot_selector_steps_allow(&candidate.selectors, |filter| {
+            self.slot_filter(lp, &candidate.slot, filter)
+        }) {
             return false;
         }
         *selected += 1;
@@ -997,6 +1025,50 @@ pub(in crate::game) mod item_entity_contents_tests;
 
 #[cfg(test)]
 mod equipment_slot_access_tests;
+
+#[cfg(test)]
+pub(in crate::game) mod slot_selector_composition_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn limit(limit: usize) -> SlotSelectorStep {
+        SlotSelectorStep::Limit {
+            encountered: std::rc::Rc::new(std::cell::Cell::new(0)),
+            limit,
+        }
+    }
+
+    #[test]
+    fn filter_and_limit_wrappers_keep_their_vanilla_order() {
+        let filter = json!({"items":"minecraft:stone"});
+
+        // source = filtered(limit(range)): the limit wraps the filter's selector,
+        // so a rejected first slot still consumes the one encountered slot.
+        let source_filter = vec![SlotSelectorStep::Filter(filter.clone()), limit(1)];
+        assert!(!slot_selector_steps_allow(&source_filter, |_| false));
+        assert!(!slot_selector_steps_allow(&source_filter, |_| true));
+
+        // source = limit(filtered(range)): the filter wraps the limit, so a
+        // rejected slot does not consume the limit.
+        let source_limit = vec![limit(1), SlotSelectorStep::Filter(filter)];
+        assert!(!slot_selector_steps_allow(&source_limit, |_| false));
+        assert!(slot_selector_steps_allow(&source_limit, |_| true));
+    }
+
+    #[test]
+    fn group_terms_share_only_the_limit_nodes_that_enclose_them() {
+        let outer = limit(1);
+        // Both group leaves inherit the same enclosing limit object.
+        let first = vec![outer.clone()];
+        let second = vec![outer];
+        assert!(slot_selector_steps_allow(&first, |_| true));
+        assert!(!slot_selector_steps_allow(&second, |_| true));
+
+        // A limit inside each group term has an independent encountered count.
+        assert!(slot_selector_steps_allow(&[limit(1)], |_| true));
+        assert!(slot_selector_steps_allow(&[limit(1)], |_| true));
+    }
+}
 
 use sunrise_gameplay_common::game::tables::GameItems as _;
 

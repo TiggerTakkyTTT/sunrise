@@ -197,18 +197,26 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             if found.is_empty() {
-                return Err(match &sources[..] {
-                    // ItemCommands.getContainer: a block entity that is no Container
-                    // (a sign, a lectern, a beacon) is no source either.
-                    [Owner::Block(p)] if self.block_container_size(lp, *p).is_none() => err(
+                // Vanilla only requires a non-empty source for `replace` and
+                // `fill`. `override` uses an empty provider to clear every
+                // selected destination when its source selector matches none.
+                if let [Owner::Block(p)] = &sources[..]
+                    && self.block_container_size(lp, *p).is_none()
+                {
+                    return Err(err(
                         "commands.item.source.not_a_container",
                         &[&p[0], &p[1], &p[2]],
-                    ),
-                    _ if source_slots.starts_with('{') || source_slots.starts_with('[') => {
-                        err("commands.item.source.no_such_slot.unnamed", &[])
-                    }
-                    _ => err("commands.item.source.no_such_slot", &[&source_slots]),
-                });
+                    ));
+                }
+                if mode != "override" {
+                    return Err(
+                        if source_slots.starts_with('{') || source_slots.starts_with('[') {
+                            err("commands.item.source.no_such_slot.unnamed", &[])
+                        } else {
+                            err("commands.item.source.no_such_slot", &[&source_slots])
+                        },
+                    );
+                }
             }
             // ItemCommands.applyModifier on each source stack.
             if ctx.get("modifier").is_some() {

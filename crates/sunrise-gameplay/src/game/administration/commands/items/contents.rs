@@ -1,5 +1,5 @@
 //! ContentsSlotSource's live component collections; mutable until written back.
-use super::{ItemStack, Slot, SlotCandidate};
+use super::{ItemStack, Slot, SlotCandidate, slot_selector_steps_allow};
 use sunrise_gameplay_common::game::commands_common::Component;
 
 pub(in crate::game) struct Provider<'a> {
@@ -43,15 +43,13 @@ impl crate::game::ServerGame<'_> {
         stack: Option<&ItemStack>,
         nonempty: bool,
     ) -> bool {
-        if *selected >= candidate.limit || (nonempty && stack.is_none()) {
+        if nonempty && stack.is_none() {
             return false;
         }
         let air = ItemStack::new("minecraft:air", 0);
-        if !candidate
-            .filters
-            .iter()
-            .all(|f| self.loot_item_filter(lp, f, stack.unwrap_or(&air)))
-        {
+        if !slot_selector_steps_allow(&candidate.selectors, |filter| {
+            self.loot_item_filter(lp, filter, stack.unwrap_or(&air))
+        }) {
             return false;
         }
         *selected += 1;
