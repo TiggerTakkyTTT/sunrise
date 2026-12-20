@@ -29,6 +29,41 @@ impl Tracker {
 pub(in crate::game) fn effect_name(id: &str) -> Text {
     Text::translate(&brewing::description_id(id), &[])
 }
+fn clear_failed_error(
+    targets: &[Target],
+    specific: bool,
+    target_name: impl FnOnce(Target) -> Text,
+) -> super::CommandError {
+    if !specific {
+        return err("commands.effect.clear.everything.failed", &[]);
+    }
+    match targets {
+        [one] => err(
+            "commands.effect.clear.specific.failed.single",
+            &[&target_name(*one).plain()],
+        ),
+        many => err(
+            "commands.effect.clear.specific.failed.multiple",
+            &[&many.len()],
+        ),
+    }
+}
+fn give_failed_error(
+    targets: &[Target],
+    effect_count: usize,
+    target_name: impl FnOnce(Target) -> Text,
+) -> super::CommandError {
+    match targets {
+        [one] => err(
+            "commands.effect.give.failed.single",
+            &[&effect_count, &target_name(*one).plain()],
+        ),
+        many => err(
+            "commands.effect.give.failed.multiple",
+            &[&effect_count, &many.len()],
+        ),
+    }
+}
 impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn effect_arg(
         ctx: &Context,
@@ -66,8 +101,9 @@ impl crate::game::ServerGame<'_> {
         } else {
             None
         };
+        let targets = self.living_targets(lp, ctx)?;
         let mut tracker = Tracker::default();
-        for t in self.living_targets(lp, ctx)? {
+        for &t in &targets {
             let changed = match (t, effect) {
                 (Target::Player | Target::Guest(_), None) => self
                     .for_player(lp, t, |g, lp| g.remove_player_effects(lp, None))
@@ -84,13 +120,16 @@ impl crate::game::ServerGame<'_> {
                         })
                     })
                     .unwrap_or(false),
-                _ => continue,
+                _ => false,
             };
             tracker.track(t, changed);
         }
         let message = match (tracker.changed.as_slice(), effect) {
-            ([], None) => return Err(err("commands.effect.clear.everything.failed", &[])),
-            ([], Some(_)) => return Err(err("commands.effect.clear.specific.failed", &[])),
+            ([], e) => {
+                return Err(clear_failed_error(&targets, e.is_some(), |t| {
+                    self.target_name(lp, t)
+                }));
+            }
             ([one], None) => Text::translate(
                 "commands.effect.clear.everything.success.single",
                 &[self.target_name(lp, *one)],
@@ -287,8 +326,9 @@ impl crate::game::ServerGame<'_> {
             };
             self.entity(lp, id)
         });
+        let targets = self.living_targets(lp, ctx)?;
         let mut tracker = Tracker::default();
-        for t in self.living_targets(lp, ctx)? {
+        for &t in &targets {
             let changed = match t {
                 Target::Player | Target::Guest(_) => {
                     // `new MobEffectInstance(effect, duration, amplifier, false, particles)`.
@@ -305,12 +345,14 @@ impl crate::game::ServerGame<'_> {
                         .with_flags(false, particles);
                     self.add_mob_effect(lp, id, instance, source)
                 }
-                _ => continue,
+                _ => false,
             };
             tracker.track(t, changed);
         }
         let message = match tracker.changed.as_slice() {
-            [] => return Err(err("commands.effect.give.failed", &[])),
+            [] => {
+                return Err(give_failed_error(&targets, 1, |t| self.target_name(lp, t)));
+            }
             [one] => Text::translate(
                 "commands.effect.give.success.single",
                 &[
@@ -336,3 +378,90 @@ impl crate::game::ServerGame<'_> {
 use sunrise_gameplay_common::game::tables::GameItems as _;
 
 use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::{clear_failed_error, give_failed_error};
+    use crate::game::server_side::commands::Target;
+    use sunrise_game_data::text::Text;
+
+    fn name(t: Target) -> Text {
+        match t {
+            Target::Player => Text::literal("Alex"),
+            Target::Mob(id) => Text::literal(format!("Zombie {id}")),
+            other => Text::literal(format!("Entity {other:?}")),
+        }
+    }
+
+    #[test]
+    fn effect_failure_errors_match_vanilla_26_4_keys_and_args() {
+        let single_living = [Target::Player];
+        let single_non_living = [Target::Other(9)];
+        let multiple_mixed = [Target::Player, Target::Other(9)];
+
+        let give_single = give_failed_error(&single_living, 1, name);
+        assert_eq!(give_single.key, "commands.effect.give.failed.single");
+        assert_eq!(
+            give_single.message.component()["with"],
+            serde_json::json!([1, {"text": "Alex"}])
+        );
+
+        let give_non_living = give_failed_error(&single_non_living, 1, name);
+        assert_eq!(give_non_living.key, "commands.effect.give.failed.single");
+        assert_eq!(
+            give_non_living.message.component()["with"],
+            serde_json::json!([1, {"text": "Entity Other(9)"}])
+        );
+
+        let give_multiple = give_failed_error(&multiple_mixed, 1, name);
+        assert_eq!(give_multiple.key, "commands.effect.give.failed.multiple");
+        assert_eq!(
+            give_multiple.message.component()["with"],
+            serde_json::json!([1, 2])
+        );
+
+        let clear_all_single = clear_failed_error(&single_living, false, name);
+        assert_eq!(
+            clear_all_single.key,
+            "commands.effect.clear.everything.failed"
+        );
+        assert!(clear_all_single.message.component().get("with").is_none());
+
+        let clear_all_multiple = clear_failed_error(&multiple_mixed, false, name);
+        assert_eq!(
+            clear_all_multiple.key,
+            "commands.effect.clear.everything.failed"
+        );
+        assert!(clear_all_multiple.message.component().get("with").is_none());
+
+        let clear_specific_single = clear_failed_error(&single_living, true, name);
+        assert_eq!(
+            clear_specific_single.key,
+            "commands.effect.clear.specific.failed.single"
+        );
+        assert_eq!(
+            clear_specific_single.message.component()["with"],
+            serde_json::json!([{"text": "Alex"}])
+        );
+
+        let clear_specific_non_living = clear_failed_error(&single_non_living, true, name);
+        assert_eq!(
+            clear_specific_non_living.key,
+            "commands.effect.clear.specific.failed.single"
+        );
+        assert_eq!(
+            clear_specific_non_living.message.component()["with"],
+            serde_json::json!([{"text": "Entity Other(9)"}])
+        );
+
+        let clear_specific_multiple = clear_failed_error(&multiple_mixed, true, name);
+        assert_eq!(
+            clear_specific_multiple.key,
+            "commands.effect.clear.specific.failed.multiple"
+        );
+        assert_eq!(
+            clear_specific_multiple.message.component()["with"],
+            serde_json::json!([2])
+        );
+    }
+}

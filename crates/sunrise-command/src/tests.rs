@@ -1742,6 +1742,65 @@ fn local_coordinate_missing_after_space_expects_a_coordinate() {
     assert_eq!(parse("^1 ~"), ("argument.pos.mixed".into(), 0));
 }
 
+#[test]
+fn disallowed_local_coordinates_report_mixed_error_while_valid_forms_parse() {
+    let reg = reg();
+    let err_of = |ty: ArgType, text: &str| {
+        let mut r = Reader::new(text);
+        let e = ty.parse(&mut r, &reg).map(|_| ()).unwrap_err();
+        (e.key, e.cursor)
+    };
+    let ok_of = |ty: ArgType, text: &str| {
+        let mut r = Reader::new(text);
+        ty.parse(&mut r, &reg)
+            .unwrap_or_else(|e| panic!("expected ok for {text:?}: {e:?}"))
+    };
+
+    // Disallowed local coordinates (caret) report `argument.pos.mixed` at the caret.
+    assert_eq!(
+        err_of(ArgType::Rotation, "^1 ^2"),
+        ("argument.pos.mixed".into(), 0)
+    );
+    assert_eq!(
+        err_of(ArgType::Vec2 { center: true }, "^1 ^2"),
+        ("argument.pos.mixed".into(), 0)
+    );
+    assert_eq!(
+        err_of(ArgType::ColumnPos, "^1 ^2"),
+        ("argument.pos.mixed".into(), 0)
+    );
+    assert_eq!(
+        err_of(ArgType::Vec3 { center: true }, "~ ^1 ~"),
+        ("argument.pos.mixed".into(), 2)
+    );
+    assert_eq!(
+        err_of(ArgType::BlockPos, "0 ^1 2"),
+        ("argument.pos.mixed".into(), 2)
+    );
+
+    // Valid absolute, relative, and local coordinates parse cleanly.
+    assert!(matches!(
+        ok_of(ArgType::Vec3 { center: true }, "0 64 0"),
+        Arg::Coords(Coordinates::World(_))
+    ));
+    assert!(matches!(
+        ok_of(ArgType::Vec3 { center: true }, "~ ~1 ~-2"),
+        Arg::Coords(Coordinates::World(_))
+    ));
+    assert!(matches!(
+        ok_of(ArgType::Vec3 { center: true }, "^1 ^2 ^3"),
+        Arg::Coords(Coordinates::Local([1.0, 2.0, 3.0]))
+    ));
+    assert!(matches!(
+        ok_of(ArgType::Rotation, "90 -45"),
+        Arg::Coords(Coordinates::World(_))
+    ));
+    assert!(matches!(
+        ok_of(ArgType::Rotation, "~10 ~-5"),
+        Arg::Coords(Coordinates::World(_))
+    ));
+}
+
 /// `execute … run` redirects back to the root, so a crafted deeply nested chain
 /// recurses `parse_nodes` once per level. It must be rejected by the depth guard,
 /// never overflow the parsing thread's stack (a stack overflow would abort this

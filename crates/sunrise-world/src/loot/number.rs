@@ -91,12 +91,15 @@ pub fn pow_exact(base: i32, exponent: i32) -> Result<i32, Arithmetic> {
     base.checked_pow(exponent).ok_or_else(overflow)
 }
 
-/// Java `int / int`: zero divides by an exception, `MIN / -1` wraps.
+/// `Math.divideExact(int, int)`.
 pub fn div(a: i32, b: i32) -> Result<i32, Arithmetic> {
     if b == 0 {
         return Err(by_zero());
     }
-    Ok(a.wrapping_div(b))
+    if a == i32::MIN && b == -1 {
+        return Err(overflow());
+    }
+    Ok(a / b)
 }
 
 /// Java `int % int`: zero divides by an exception, `MIN % -1` is 0.
@@ -128,7 +131,20 @@ pub fn floor_mod(a: i32, b: i32) -> Result<i32, Arithmetic> {
 
 #[cfg(test)]
 mod tests {
-    use super::int_value;
+    use super::{Arithmetic, div, int_value};
+
+    #[test]
+    fn div_rejects_zero_and_min_overflow_while_preserving_negative_division() {
+        assert_eq!(div(10, 0), Err(Arithmetic("/ by zero".to_owned())));
+        assert_eq!(div(i32::MIN, 0), Err(Arithmetic("/ by zero".to_owned())));
+        assert_eq!(div(-7, 2), Ok(-3));
+        assert_eq!(div(7, -2), Ok(-3));
+        assert_eq!(div(-7, -2), Ok(3));
+        assert_eq!(
+            div(i32::MIN, -1),
+            Err(Arithmetic("integer overflow".to_owned()))
+        );
+    }
 
     #[test]
     fn json_int_conversion_pins_controls_and_issue_2105_precision_gaps() {
