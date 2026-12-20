@@ -126,6 +126,36 @@ fn cancellation_never_allocates_or_notifies() {
     assert!(backend.stopped.is_empty() && engine.notifications.is_empty());
 }
 
+#[test]
+fn captions_work_without_an_output_device_and_after_reconnection() {
+    let (mut engine, mut backend) = setup();
+    engine.loaded = false;
+    engine.listening = false;
+    let (_, result) = engine.play_new(instance(), false, &mut backend);
+    assert_eq!(result, PlayResult::NotStarted);
+    assert!(engine.notifications.is_empty());
+
+    engine.listening = true;
+    let (without_device, result) = engine.play_new(instance(), true, &mut backend);
+    assert_eq!(result, PlayResult::NotStarted);
+    assert_eq!(engine.notifications.len(), 1);
+    assert_eq!(
+        engine.notifications[0].subtitle.as_deref(),
+        Some("test.beep")
+    );
+    assert!(engine.channel(without_device).is_none());
+
+    engine.notifications.clear();
+    engine.loaded = true;
+    let (_, result) = engine.play_new(instance(), true, &mut backend);
+    assert_eq!(result, PlayResult::Started);
+    assert_eq!(engine.notifications.len(), 1);
+    assert_eq!(
+        engine.notifications[0].subtitle.as_deref(),
+        Some("test.beep")
+    );
+}
+
 /// A replacement's infinite pitch or volume goes through the engine's own clamps, as any
 /// replacement instance does, at a start and at a refresh.
 #[test]

@@ -1559,7 +1559,7 @@ impl SoundEngine {
         (id, self.play(id, backend))
     }
     fn play_inner(&mut self, id: InstanceId, backend: &mut impl Backend) -> PlayResult {
-        if !self.instances.contains_key(&id) || !self.loaded {
+        if !self.instances.contains_key(&id) {
             return PlayResult::NotStarted;
         }
         // Decide, fire, apply: with a `play_sound` listener the engine cannot fire the hook (it
@@ -1592,6 +1592,12 @@ impl SoundEngine {
         let attenuation_distance = sound.attenuation_distance(instance_volume);
         if self.listening {
             self.notify(id, subtitle, attenuation_distance);
+        }
+        // Vanilla notifies subtitle listeners after resolving an event even when its audio library
+        // failed to load, then declines to start a channel. The registry is available here even
+        // without an output device; `loaded` only gates actual playback.
+        if !self.loaded {
+            return PlayResult::NotStarted;
         }
         let instance = &self.instances[&id];
         let source = instance.source;
