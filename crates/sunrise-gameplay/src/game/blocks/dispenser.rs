@@ -1492,7 +1492,8 @@ impl crate::game::ServerGame<'_> {
             let Some(synced) = mob_synced_ref(&lp.common.lv.store, key) else {
                 continue;
             };
-            if sunrise_sim::mobs::equine::is_chested(m.species())
+            let species = m.species();
+            if sunrise_sim::mobs::equine::is_chested(species)
                 && synced.alive()
                 && m.extra.tame
                 && synced
@@ -1505,6 +1506,20 @@ impl crate::game::ServerGame<'_> {
                         species.set_chested(true);
                     }
                 });
+                let sound = match species {
+                    Species::Mule => "minecraft:entity.mule.chest",
+                    Species::Llama | Species::TraderLlama => "minecraft:entity.llama.chest",
+                    _ => "minecraft:entity.donkey.chest",
+                };
+                let r = lp.common.lv.world.random.get_mut();
+                let pitch = (r.next_float() - r.next_float()) * 0.2 + 1.0;
+                self.server_play_sound_on(
+                    mod_api::SoundSource::Blocks.index(),
+                    sound,
+                    Self::center(front),
+                    1.0,
+                    pitch,
+                );
                 set_success("chest", true);
                 return (shrink(stack), CLICK);
             }
@@ -2484,7 +2499,8 @@ impl crate::game::ServerGame<'_> {
                         .bodies
                         .mobs
                         .get(key)
-                        .is_some_and(|m| m.species() == Species::Armadillo) =>
+                        .is_some_and(|m| m.species() == Species::Armadillo)
+                        && mob_synced_ref(&lp.common.lv.store, key).is_some_and(|s| s.alive()) =>
                 {
                     Some(key)
                 }

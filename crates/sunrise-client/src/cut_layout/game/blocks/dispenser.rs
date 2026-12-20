@@ -1471,6 +1471,322 @@ pub(crate) mod tests {
             });
         });
     }
+
+    /// Vanilla 26.4 RC1 `EquipChestBehavior.execute` (#8202): plays each
+    /// mount's chest equip sound (`DONKEY_CHEST`, `MULE_CHEST`, `LLAMA_CHEST`)
+    /// in `SoundSource.BLOCKS` at the target block center with volume `1.0`
+    /// and pitch in `0.8..=1.2`, and plays no chest equip sound when the
+    /// mount already has a chest or when no mount is in front.
+    #[test]
+    #[ignore = "daily"]
+    fn chest_dispenser_plays_mount_chest_equip_sound_only_when_equipping() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                let dispense =
+                    |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                     lp: &mut sunrise_gameplay::game::server_side::ServerTurn| {
+                        game.start_audio_capture();
+                        sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                        let out = game
+                            .dispense_item(
+                                lp,
+                                (5, 64, 5),
+                                Direction::East,
+                                ItemStack::new("minecraft:chest", 1),
+                            )
+                            .unwrap()
+                            .continue_value()
+                            .unwrap();
+                        let events =
+                            sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                        let sounds = std::mem::take(&mut game.server.pending_sounds);
+                        game.stop_audio_capture();
+                        (out, events, sounds)
+                    };
+                let is_chest_sound = |event: &str| {
+                    matches!(
+                        event,
+                        "minecraft:entity.donkey.chest"
+                            | "minecraft:entity.mule.chest"
+                            | "minecraft:entity.llama.chest"
+                    )
+                };
+
+                for (i, (mob_id, expected_sound)) in [
+                    ("minecraft:donkey", "minecraft:entity.donkey.chest"),
+                    ("minecraft:mule", "minecraft:entity.mule.chest"),
+                    ("minecraft:llama", "minecraft:entity.llama.chest"),
+                    ("minecraft:trader_llama", "minecraft:entity.llama.chest"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let id = 200 + i as u32;
+                    let kind = game.res.mob_types().get(mob_id).unwrap().clone();
+                    let mut mob = Mob::new(kind, 0.0);
+                    mob.extra.tame = true;
+                    let base = EntityBase::new(
+                        EntityId::new(id).unwrap(),
+                        mob.kind.type_key,
+                        [0, 0, 0, id as i32],
+                        Vec3::new(6.5, 64.0, 5.5),
+                        DEFAULT_MAX_AIR,
+                    );
+                    game.admit_new_mob(lp, base, ColdBase::new(), mob);
+                    let key = entity_key(lp, id).unwrap();
+
+                    let (left, events, sounds) = dispense(game, lp);
+                    assert_eq!(left, None, "{mob_id}");
+                    assert!(
+                        events.iter().any(|e| e == "L 1000 5,64,5 0"),
+                        "{mob_id}: {events:?}"
+                    );
+                    assert_eq!(
+                        sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key)
+                            .unwrap()
+                            .species()
+                            .and_then(|s| s.chested()),
+                        Some(true),
+                        "{mob_id} should have a chest equipped"
+                    );
+                    let chest_sounds: Vec<_> =
+                        sounds.iter().filter(|s| is_chest_sound(&s.event)).collect();
+                    let [sound] = chest_sounds.as_slice() else {
+                        panic!("{mob_id}: expected one chest equip sound, got {sounds:?}");
+                    };
+                    assert_eq!(sound.event, expected_sound, "{mob_id}");
+                    assert_eq!(
+                        sound.source,
+                        mod_api::SoundSource::Blocks.index(),
+                        "{mob_id}"
+                    );
+                    assert_eq!(sound.position, [6.5, 64.5, 5.5], "{mob_id}");
+                    assert_eq!(sound.volume, 1.0, "{mob_id}");
+                    assert!(
+                        (0.8..=1.2).contains(&sound.pitch),
+                        "{mob_id}: unexpected pitch {}",
+                        sound.pitch
+                    );
+
+                    // Already equipped -> no chest equip sound.
+                    let (left, _events, sounds) = dispense(game, lp);
+                    assert_eq!(left, None, "{mob_id} already equipped");
+                    assert!(
+                        !sounds.iter().any(|s| is_chest_sound(&s.event)),
+                        "{mob_id}: expected no chest sound when already equipped, got {sounds:?}"
+                    );
+
+                    game.remove_mob_now(lp, id, false);
+                }
+
+                // No target in front -> fallback drops chest with no chest equip sound.
+                let drops_before = lp.common.lv.bodies.items.len();
+                let (left, _events, sounds) = dispense(game, lp);
+                assert_eq!(left, None);
+                assert_eq!(lp.common.lv.bodies.items.len(), drops_before + 1);
+                assert!(
+                    !sounds.iter().any(|s| is_chest_sound(&s.event)),
+                    "expected no chest sound without target, got {sounds:?}"
+                );
+            });
+        });
+    }
+
+    /// Vanilla 26.4 RC1 `BrushArmadilloDispenseBehavior.execute` (#8234):
+    /// brushes living adult armadillos (`health > 0.0`), but skips dying
+    /// armadillos (`health <= 0.0`) with no durability loss, scute drop,
+    /// brush sound, or entity interact event.
+    #[test]
+    #[ignore = "daily"]
+    fn brush_dispenser_skips_dying_armadillo() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                let kind = game
+                    .res
+                    .mob_types()
+                    .get("minecraft:armadillo")
+                    .unwrap()
+                    .clone();
+                let spawn_armadillo = |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                                       lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+                                       id: u32,
+                                       health: f32| {
+                    let mob = Mob::new(kind.clone(), 0.0);
+                    let base = EntityBase::new(
+                        EntityId::new(id).unwrap(),
+                        mob.kind.type_key,
+                        [0, 0, 0, id as i32],
+                        Vec3::new(6.5, 64.0, 5.5),
+                        DEFAULT_MAX_AIR,
+                    );
+                    game.admit_new_mob(lp, base, ColdBase::new(), mob);
+                    let key = entity_key(lp, id).unwrap();
+                    game.with_mob_synced(lp, key, |w| w.set_health(health));
+                };
+                let brush =
+                    |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                     lp: &mut sunrise_gameplay::game::server_side::ServerTurn| {
+                        game.start_audio_capture();
+                        sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                        sunrise_gameplay_common::game::side_ops::events::TEST_POSTED_EVENTS
+                            .with(|events| *events.borrow_mut() = Some(Vec::new()));
+                        let out = game
+                            .dispense_item(
+                                lp,
+                                (5, 64, 5),
+                                Direction::East,
+                                ItemStack::new("minecraft:brush", 1),
+                            )
+                            .unwrap()
+                            .continue_value()
+                            .unwrap();
+                        let events =
+                            sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                        let sounds = std::mem::take(&mut game.server.pending_sounds);
+                        game.stop_audio_capture();
+                        let posted =
+                            sunrise_gameplay_common::game::side_ops::events::TEST_POSTED_EVENTS
+                                .with(|events| events.borrow_mut().take().unwrap_or_default());
+                        (out, events, sounds, posted)
+                    };
+
+                // Living armadillo -> loses 16 durability, drops scute, plays sound, posts event.
+                spawn_armadillo(game, lp, 300, 12.0);
+                let drops_before = lp.common.lv.bodies.items.len();
+                let (left, events, sounds, posted) = brush(game, lp);
+                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert_eq!(left.expect("brush remains").damage, 16);
+                assert!(
+                    lp.common.lv.bodies.items.len() > drops_before,
+                    "expected living armadillo to drop scute"
+                );
+                assert_eq!(
+                    sounds
+                        .iter()
+                        .filter(|s| s.event == "minecraft:entity.armadillo.brush")
+                        .count(),
+                    1,
+                    "{sounds:?}"
+                );
+                assert!(
+                    posted
+                        .iter()
+                        .any(|(name, _, _)| *name == "minecraft:entity_interact"),
+                    "{posted:?}"
+                );
+                game.remove_mob_now(lp, 300, false);
+
+                // Dying armadillo (health == 0.0) -> FAIL, no durability loss, no drop, no sound, no event.
+                spawn_armadillo(game, lp, 301, 0.0);
+                let drops_before = lp.common.lv.bodies.items.len();
+                let (left, events, sounds, posted) = brush(game, lp);
+                assert!(events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                assert_eq!(left.expect("brush remains").damage, 0);
+                assert_eq!(lp.common.lv.bodies.items.len(), drops_before);
+                assert!(
+                    !sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:entity.armadillo.brush"),
+                    "{sounds:?}"
+                );
+                assert!(
+                    !posted
+                        .iter()
+                        .any(|(name, _, _)| *name == "minecraft:entity_interact"),
+                    "{posted:?}"
+                );
+            });
+        });
+    }
+
+    /// Vanilla 26.4 RC1 `FillBottleDispenseBehavior.playSuccessSound` (#8273):
+    /// collecting honey from either a `beehive` or a `bee_nest` plays
+    /// `item.bottle.fill` once in `SoundSource.BLOCKS` at the dispenser face
+    /// with volume `1.0` and pitch `1.0`, and emits no default click (`1000`).
+    #[test]
+    #[ignore = "daily"]
+    fn honey_bottle_dispenser_uses_blocks_sound_category_for_hive_and_nest() {
+        use std::sync::Arc;
+        use sunrise_level::chunk::Chunk;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let registry = game.pack.assets.registry;
+
+                for block_id in ["minecraft:beehive", "minecraft:bee_nest"] {
+                    let base = registry.default_state(block_id).unwrap();
+                    let full = game
+                        .common
+                        .with_props(base, &[("honey_level", "5")])
+                        .unwrap();
+                    lp.common.lv.world.set(6, 64, 5, full).unwrap();
+
+                    game.start_audio_capture();
+                    sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                    let out = game
+                        .dispense_item(
+                            lp,
+                            (5, 64, 5),
+                            Direction::East,
+                            ItemStack::new("minecraft:glass_bottle", 1),
+                        )
+                        .unwrap()
+                        .continue_value()
+                        .unwrap();
+                    let events =
+                        sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                    let sounds = std::mem::take(&mut game.server.pending_sounds);
+                    game.stop_audio_capture();
+
+                    let filled = out.expect("expected honey bottle");
+                    assert_eq!(filled.item.as_ref(), "minecraft:honey_bottle", "{block_id}");
+                    let after = lp.common.lv.world.block(6, 64, 5);
+                    assert_eq!(
+                        game.common.prop(after, "honey_level"),
+                        Some("0".to_owned()),
+                        "{block_id}"
+                    );
+                    assert!(
+                        !events.iter().any(|e| e == "L 1000 5,64,5 0"),
+                        "{block_id}: {events:?}"
+                    );
+                    assert!(
+                        !events.iter().any(|e| e == "L 1001 5,64,5 0"),
+                        "{block_id}: {events:?}"
+                    );
+                    assert!(
+                        events.iter().any(|e| e.starts_with("L 2000 5,64,5 ")),
+                        "{block_id}: {events:?}"
+                    );
+                    let fill_sounds: Vec<_> = sounds
+                        .iter()
+                        .filter(|s| s.event == "minecraft:item.bottle.fill")
+                        .collect();
+                    let [sound] = fill_sounds.as_slice() else {
+                        panic!(
+                            "{block_id}: expected exactly one bottle fill sound, got {sounds:?}"
+                        );
+                    };
+                    assert_eq!(
+                        sound.source,
+                        mod_api::SoundSource::Blocks.index(),
+                        "{block_id}"
+                    );
+                    assert_eq!(sound.position, [6.0, 64.5, 5.5], "{block_id}");
+                    assert_eq!(sound.volume, 1.0, "{block_id}");
+                    assert_eq!(sound.pitch, 1.0, "{block_id}");
+                }
+            });
+        });
+    }
 }
 
 #[cfg(test)]
