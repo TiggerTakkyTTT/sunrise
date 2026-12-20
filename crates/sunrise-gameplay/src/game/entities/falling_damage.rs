@@ -203,7 +203,12 @@ impl crate::game::ServerGame<'_> {
         block: FallingBlock,
         pos: [i32; 3],
     ) -> Option<FallingBlock> {
-        let position = lp.common.lv.store.base(key).map(|base| base.position())?;
+        let (position, silent) = lp
+            .common
+            .lv
+            .store
+            .base(key)
+            .map(|base| (base.position(), base.synced().silent()))?;
         // A moving piston's cell skips the place, drop and discard branch before cancelDrop is read.
         let at = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
         if &*self.common.res.facts().get(at).name == "minecraft:moving_piston" {
@@ -219,7 +224,7 @@ impl crate::game::ServerGame<'_> {
             _ => None,
         };
         if block.damage.cancel_drop {
-            if let Some(id) = sound_event {
+            if let Some(id) = sound_event.filter(|_| !silent) {
                 lp.common.lv.level_events.push(LevelEvent::LevelEvent {
                     id,
                     pos: BlockPos::new(pos[0], pos[1], pos[2]),
@@ -237,7 +242,9 @@ impl crate::game::ServerGame<'_> {
                 // BrushableBlock.onBrokenAfterFall.
                 let at = BlockPos::new(pos[0], pos[1], pos[2]);
                 lp.common.lv.level_events.push(LevelEvent::LevelEvent {
-                    id: 2001,
+                    // `LevelEvent.playParticlesAndSoundDestroyBlock` uses the particle-only
+                    // event for a silent entity, preserving the debris without playing sound.
+                    id: if silent { 2014 } else { 2001 },
                     pos: at,
                     data: block.state.0 as i32,
                     source: None,
@@ -307,7 +314,7 @@ impl crate::game::ServerGame<'_> {
                 .rules
                 .bool_at(sunrise_game_data::gamerules::vanilla::ENTITY_DROPS)
         {
-            if let Some(id) = sound_event {
+            if let Some(id) = sound_event.filter(|_| !silent) {
                 lp.common.lv.level_events.push(LevelEvent::LevelEvent {
                     id,
                     pos: BlockPos::new(pos[0], pos[1], pos[2]),

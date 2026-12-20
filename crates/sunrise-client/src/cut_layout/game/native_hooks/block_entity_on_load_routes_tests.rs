@@ -576,6 +576,75 @@ mod tests {
     #[cfg(feature = "client")]
     #[test]
     #[ignore = "daily"]
+    fn silent_falling_suspicious_blocks_keep_debris_without_break_sound() {
+        const NAME: &str = "cut_layout::game::native_hooks::block_entity_on_load_routes_tests::tests::silent_falling_suspicious_blocks_keep_debris_without_break_sound";
+        if run_fresh_cases(NAME, "SUNRISE_ON_LOAD_FALLING", &["run"]) {
+            return;
+        }
+        with_fixture(false, |game, _, _| {
+            game.with_turn(|game, lp| {
+                let level = game.level(lp, "minecraft:overworld").unwrap();
+                let state = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:suspicious_sand")
+                    .unwrap();
+                for (index, silent, expected_event) in [(0, false, 2001), (1, true, 2014)] {
+                    let entity = game
+                        .level_spawn_falling_block(
+                            lp,
+                            level,
+                            state,
+                            [1.5 + f64::from(index) * 4.0, 66.0, 1.5],
+                            [0.0; 3],
+                            Falling::default(),
+                        )
+                        .unwrap()
+                        .expect("the falling block spawns");
+                    let key = lp
+                        .common
+                        .lv
+                        .bodies
+                        .falling
+                        .iter()
+                        .next()
+                        .map(|(key, _)| key)
+                        .unwrap();
+                    let id = lp.common.lv.store.base(key).unwrap().id.get();
+                    sunrise_gameplay::game::server_side::tnt::tests::set_silent(
+                        game, lp, id, silent,
+                    );
+
+                    let mut block = lp.common.lv.bodies.falling.get(key).unwrap().clone();
+                    block.damage.cancel_drop = true;
+                    lp.common.lv.level_events.clear();
+                    assert!(
+                        game.finish_falling_block(lp, key, block, [1, 64, 1])
+                            .is_none()
+                    );
+                    assert!(lp.common.lv.level_events.iter().any(|event| matches!(
+                        event,
+                        sunrise_world::level::LevelEvent::LevelEvent { id, .. }
+                            if *id == expected_event
+                    )));
+                    assert!(lp.common.lv.level_events.iter().any(|event| matches!(
+                        event,
+                        sunrise_world::level::LevelEvent::GameEvent {
+                            event: "minecraft:block_destroy",
+                            ..
+                        }
+                    )));
+
+                    assert!(game.entity_discard(lp, entity));
+                    game.native_removals_flush(lp);
+                }
+            });
+        });
+    }
+    #[cfg(feature = "client")]
+    #[test]
+    #[ignore = "daily"]
     fn block_entity_on_load_stale_queued_identity_is_skipped() {
         const NAME: &str = "cut_layout::game::native_hooks::block_entity_on_load_routes_tests::tests::block_entity_on_load_stale_queued_identity_is_skipped";
         if run_fresh_cases(NAME, "SUNRISE_ON_LOAD_STALE", &["run"]) {
