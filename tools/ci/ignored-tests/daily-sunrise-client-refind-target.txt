@@ -4,6 +4,7 @@ sunrise-client cut_layout::game::server_side::armor_stand_refind_tests::a_stand_
 sunrise-client cut_layout::game::boat_refind_tests::a_boat_the_listener_filled_skips_the_mob lib daily resources
 sunrise-client cut_layout::game::boat_refind_tests::a_boat_the_listener_removed_ends_the_contact_pass lib daily resources
 sunrise-client cut_layout::game::cushion_refind_tests::a_cushion_the_listener_removed_does_not_seat_the_player lib daily resources
+sunrise-client cut_layout::game::cushion_refind_tests::mounting_a_cushion_with_a_pearl_does_not_start_its_cooldown lib daily resources
 sunrise-client cut_layout::game::hanging_refind_tests::a_frame_the_listener_filled_does_not_break_by_a_kill lib daily resources
 sunrise-client cut_layout::game::hanging_refind_tests::a_frame_the_listener_filled_survives_the_loss_of_its_support lib daily resources
 sunrise-client cut_layout::game::hanging_refind_tests::a_frame_the_listener_removed_does_not_break lib daily resources
