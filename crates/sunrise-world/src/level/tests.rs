@@ -3370,11 +3370,19 @@ fn player_breaks_fire_with_extinguish_not_generic_break_event() {
             Some(player)
         ));
         // 26.4 (MC-312766): fire/soul_fire emit 2001 from playerWillDestroy (no 1009).
-        assert!(w.level.events.iter().any(|event| matches!(
-            event,
-            LevelEvent::LevelEvent { id: 2001, pos: at, data, source }
-                if *at == pos && *data == state.0 as i32 && *source == Some(player)
-        )));
+        assert_eq!(
+            w.level
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    LevelEvent::LevelEvent { id: 2001, pos: at, data, source }
+                        if *at == pos && *data == state.0 as i32 && *source == Some(player)
+                ))
+                .count(),
+            1,
+            "breaking {name} must emit exactly one event 2001 at the broken block"
+        );
         assert!(
             !w.level
                 .events
@@ -5904,14 +5912,22 @@ fn fire_break_on_support_loss_and_water_spread_emits_2001() {
         level.set_raw(pos, fire);
         b.set_block(&mut level, &mut ticks, base, b.air(), flags::UPDATE_ALL);
         assert_eq!(level.block_state(pos), b.air());
-        assert!(
-            level.events.iter().any(|e| matches!(
-                e,
-                LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
-                    if *at == pos && *data == fire.0 as i32
-            )),
-            "support loss under {name} must emit 2001"
+        assert_eq!(
+            level
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
+                        if *at == pos && *data == fire.0 as i32
+                ))
+                .count(),
+            1,
+            "support loss under {name} must emit exactly one 2001 at the fire"
         );
+        assert!(!level.events.iter().any(
+            |event| matches!(event, LevelEvent::LevelEvent { id: 1009, pos: at, .. } if *at == pos)
+        ));
     }
 
     // Flowing water spreading onto fire emits 2001 and block_destroy.
@@ -5928,14 +5944,22 @@ fn fire_break_on_support_loss_and_water_spread_emits_2001() {
         b.fluid(water),
         false,
     );
-    assert!(
-        level.events.iter().any(|e| matches!(
-            e,
-            LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
-                if *at == pos && *data == fire.0 as i32
-        )),
-        "water spreading onto fire must emit 2001"
+    assert_eq!(
+        level
+            .events
+            .iter()
+            .filter(|event| matches!(
+                event,
+                LevelEvent::LevelEvent { id: 2001, pos: at, data, source: None }
+                    if *at == pos && *data == fire.0 as i32
+            ))
+            .count(),
+        1,
+        "water spreading onto fire must emit exactly one 2001 at the fire"
     );
+    assert!(!level.events.iter().any(
+        |event| matches!(event, LevelEvent::LevelEvent { id: 1009, pos: at, .. } if *at == pos)
+    ));
 }
 
 #[test]
