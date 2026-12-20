@@ -1729,6 +1729,8 @@ impl crate::game::ServerGame<'_> {
             } else {
                 success = false;
             }
+        } else {
+            success = false;
         }
         let event = if success { CLICK } else { FAIL };
         if success {

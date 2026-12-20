@@ -1123,6 +1123,120 @@ pub(crate) mod tests {
             });
         });
     }
+
+    /// Vanilla 26.4 `IgniteDispenseBehavior` (MC-312654): when nothing in front of
+    /// the dispenser can be ignited, the flint and steel is returned undamaged and
+    /// the dispenser emits the failure click (1001) instead of the success click (1000).
+    #[test]
+    #[ignore = "daily"]
+    fn flint_and_steel_dispenser_preserves_tool_and_fails_when_nothing_can_ignite() {
+        use std::sync::Arc;
+        use sunrise_level::chunk::Chunk;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let registry = game.pack.assets.registry;
+                let air = registry.default_state("minecraft:air").unwrap();
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let tnt = registry.default_state("minecraft:tnt").unwrap();
+                let with_prop = |block: &str, key: &str, val: &str| {
+                    let base = registry.default_state(block).unwrap();
+                    let mut state = registry.state(base).unwrap().clone();
+                    state.properties.insert(key.into(), val.into());
+                    registry.id(&state).unwrap()
+                };
+                let unlit_campfire = with_prop("minecraft:campfire", "lit", "false");
+                let unlit_candle = with_prop("minecraft:candle", "lit", "false");
+
+                let dispense =
+                    |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                     lp: &mut sunrise_gameplay::game::server_side::ServerTurn| {
+                        sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                        let out = game
+                            .dispense_item(
+                                lp,
+                                (5, 64, 5),
+                                Direction::East,
+                                ItemStack::new("minecraft:flint_and_steel", 1),
+                            )
+                            .unwrap()
+                            .continue_value()
+                            .unwrap()
+                            .unwrap();
+                        let events =
+                            sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                        (out, events)
+                    };
+
+                // Occupied invalid target: tool stays undamaged and emits FAIL (1001), not CLICK (1000).
+                lp.common.lv.world.set(6, 63, 5, stone).unwrap();
+                lp.common.lv.world.set(6, 64, 5, stone).unwrap();
+                let (out, events) = dispense(game, lp);
+                assert_eq!(out.damage, 0);
+                assert_eq!(lp.common.lv.world.block(6, 64, 5), stone);
+                assert!(events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                assert!(!events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+
+                // Valid fire placement: air above stone -> fire placed, damage == 1, CLICK (1000).
+                lp.common.lv.world.set(6, 64, 5, air).unwrap();
+                let (out, events) = dispense(game, lp);
+                assert_eq!(out.damage, 1);
+                assert_eq!(
+                    registry
+                        .state(lp.common.lv.world.block(6, 64, 5))
+                        .unwrap()
+                        .name
+                        .as_str(),
+                    "minecraft:fire"
+                );
+                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert!(!events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+
+                // Unlit campfire -> lit, damage == 1, CLICK (1000).
+                lp.common.lv.world.set(6, 64, 5, unlit_campfire).unwrap();
+                let (out, events) = dispense(game, lp);
+                assert_eq!(out.damage, 1);
+                assert_eq!(
+                    registry
+                        .state(lp.common.lv.world.block(6, 64, 5))
+                        .unwrap()
+                        .properties
+                        .get("lit")
+                        .map(String::as_str),
+                    Some("true")
+                );
+                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+
+                // Unlit candle -> lit, damage == 1, CLICK (1000).
+                lp.common.lv.world.set(6, 64, 5, unlit_candle).unwrap();
+                let (out, events) = dispense(game, lp);
+                assert_eq!(out.damage, 1);
+                assert_eq!(
+                    registry
+                        .state(lp.common.lv.world.block(6, 64, 5))
+                        .unwrap()
+                        .properties
+                        .get("lit")
+                        .map(String::as_str),
+                    Some("true")
+                );
+                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+
+                // TNT -> removed (primed), damage == 1, CLICK (1000).
+                lp.common.lv.world.set(6, 64, 5, tnt).unwrap();
+                let (out, events) = dispense(game, lp);
+                assert_eq!(out.damage, 1);
+                assert_eq!(lp.common.lv.world.block(6, 64, 5), air);
+                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+            });
+        });
+    }
 }
 
 #[cfg(test)]
