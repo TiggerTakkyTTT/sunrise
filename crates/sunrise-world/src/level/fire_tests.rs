@@ -286,3 +286,72 @@ fn lava_queries_exact_positions_and_faces_in_both_random_tick_branches() {
         ]
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn nether_wood_shelves_do_not_ignite_from_lava() {
+    let mut w = world();
+    let lava = w.id("lava", &[]);
+    let overworld_shelves = [
+        "acacia_shelf",
+        "bamboo_shelf",
+        "birch_shelf",
+        "cherry_shelf",
+        "dark_oak_shelf",
+        "jungle_shelf",
+        "mangrove_shelf",
+        "oak_shelf",
+        "pale_oak_shelf",
+        "poplar_shelf",
+        "spruce_shelf",
+    ];
+    let nether_shelves = ["crimson_shelf", "warped_shelf"];
+
+    for name in overworld_shelves {
+        let state = w.id(name, &[]);
+        assert!(
+            w.b().has_flag(state, data::state_flags::IGNITED_BY_LAVA),
+            "{name} should be ignited by lava"
+        );
+    }
+    for name in nether_shelves {
+        let state = w.id(name, &[]);
+        assert!(
+            !w.b().has_flag(state, data::state_flags::IGNITED_BY_LAVA),
+            "{name} should not be ignited by lava"
+        );
+    }
+
+    let lights = |w: &mut World, at: BlockPos, ring: &str| {
+        let ring = w.id(ring, &[]);
+        *w.level.random() = LevelRandom::for_level(LegacyRandom::new(0));
+        w.put(at, lava);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                if (x, z) != (0, 0) {
+                    w.put(at.offset(x, 0, z), ring);
+                }
+            }
+        }
+        for _ in 0..200 {
+            w.b().random_tick(&mut w.level, &mut w.ticks, at);
+        }
+        (-2..=2).any(|x| (-2..=2).any(|z| (1..=2).any(|y| is_fire(w, at.offset(x, y, z)))))
+    };
+
+    assert!(
+        lights(&mut w, BlockPos::new(0, 5, 0), "oak_shelf"),
+        "overworld oak shelf ignites next to lava"
+    );
+    assert!(
+        lights(&mut w, BlockPos::new(10, 5, 0), "spruce_shelf"),
+        "overworld spruce shelf ignites next to lava"
+    );
+    for (i, name) in nether_shelves.iter().enumerate() {
+        let x = 20 + (i as i32) * 10;
+        assert!(
+            !lights(&mut w, BlockPos::new(x, 5, 0), name),
+            "nether {name} must not ignite next to lava"
+        );
+    }
+}
