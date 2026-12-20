@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sunrise_world::worldgen::{
     biome::MultiNoiseBiomeSource,
     biome_source::{BiomeSourceCatalog, BiomeSourceDefinition},
-    climate::TargetPoint,
+    climate::{Parameter, ParameterPoint, TargetPoint},
 };
 
 fn entry(biome: &str, temperature: [f64; 2], offset: f64) -> serde_json::Value {
@@ -84,4 +84,74 @@ fn a_higher_offset_loses_to_an_overlapping_point() {
     assert_eq!(pick(&source, &mut search, 0.0), "test:warm");
     // Only the wide point covers -0.8.
     assert_eq!(pick(&source, &mut search, -0.8), "test:cold");
+}
+
+fn point(temperature: [i64; 2], humidity: [i64; 2], offset: i64) -> ParameterPoint {
+    ParameterPoint {
+        coordinates: [
+            Parameter::new(temperature[0], temperature[1]),
+            Parameter::new(humidity[0], humidity[1]),
+            Parameter::new(-20_000, 20_000),
+            Parameter::new(-20_000, 20_000),
+            Parameter::new(-20_000, 20_000),
+            Parameter::new(-20_000, 20_000),
+        ],
+        offset,
+    }
+}
+
+#[test]
+fn same_offset_different_biomes_reject_only_overlapping_climate_spaces() {
+    let all = [-20_000, 20_000];
+    let identical = MultiNoiseBiomeSource::new(vec![
+        (point(all, all, 0), "test:cold".into()),
+        (point(all, all, 0), "test:warm".into()),
+    ]);
+    assert!(matches!(
+        identical,
+        Err(
+            sunrise_world::worldgen::biome::BiomeError::OverlappingParameters {
+                first: 0,
+                second: 1
+            }
+        )
+    ));
+    assert!(matches!(
+        MultiNoiseBiomeSource::new(vec![
+            (point(all, all, 0), "test:cold".into()),
+            (point([-10, 10], all, 0), "test:warm".into()),
+        ]),
+        Err(sunrise_world::worldgen::biome::BiomeError::OverlappingParameters { .. })
+    ));
+
+    // A single dimension may keep climate spaces apart. Touching interval
+    // endpoints are disjoint in vanilla's parameter-list validation.
+    assert!(
+        MultiNoiseBiomeSource::new(vec![
+            (point([-20_000, 0], all, 0), "test:cold".into()),
+            (point([0, 20_000], all, 0), "test:warm".into()),
+        ])
+        .is_ok()
+    );
+    assert!(
+        MultiNoiseBiomeSource::new(vec![
+            (point([-20_000, -1], all, 0), "test:cold".into()),
+            (point([0, 20_000], all, 0), "test:warm".into()),
+        ])
+        .is_ok()
+    );
+    assert!(
+        MultiNoiseBiomeSource::new(vec![
+            (point(all, all, 0), "test:cold".into()),
+            (point(all, all, 1), "test:warm".into()),
+        ])
+        .is_ok()
+    );
+    assert!(
+        MultiNoiseBiomeSource::new(vec![
+            (point(all, all, 0), "test:cold".into()),
+            (point(all, all, 0), "test:cold".into()),
+        ])
+        .is_ok()
+    );
 }

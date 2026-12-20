@@ -385,6 +385,11 @@ pub struct BiomeId(pub u32);
 pub enum BiomeError {
     Decode(DecodeError),
     Index(IndexError),
+    /// Two different biome entries use the same offset and overlapping climate space.
+    OverlappingParameters {
+        first: usize,
+        second: usize,
+    },
     Sample(SampleError),
     OutsideVolume,
 }
@@ -393,6 +398,10 @@ impl std::fmt::Display for BiomeError {
         match self {
             Self::Decode(e) => e.fmt(f),
             Self::Index(e) => e.fmt(f),
+            Self::OverlappingParameters { first, second } => write!(
+                f,
+                "multi-noise biome entries {first} and {second} have overlapping parameters with the same offset and different biomes"
+            ),
             Self::Sample(e) => e.fmt(f),
             Self::OutsideVolume => f.write_str("biome query is outside the prepared quart volume"),
         }
@@ -421,10 +430,30 @@ pub struct MultiNoiseBiomeSource {
 }
 impl MultiNoiseBiomeSource {
     pub fn new(entries: Vec<(ParameterPoint, String)>) -> Result<Self, BiomeError> {
-        let entries = entries
-            .into_iter()
-            .map(|(point, name)| Ok((point, identifier(&name)?)))
-            .collect::<Result<_, DecodeError>>()?;
+        let mut parsed_entries = Vec::with_capacity(entries.len());
+        for (point, name) in entries {
+            parsed_entries.push((point, identifier(&name)?));
+        }
+        let entries = parsed_entries;
+        for first in 0..entries.len() {
+            for second in first + 1..entries.len() {
+                let ((first_point, first_biome), (second_point, second_biome)) =
+                    (&entries[first], &entries[second]);
+                if first_biome != second_biome
+                    && first_point.offset == second_point.offset
+                    && first_point
+                        .coordinates
+                        .iter()
+                        .zip(second_point.coordinates)
+                        .all(|(first, second)| {
+                            first == &second
+                                || first.min.max(second.min) < first.max.min(second.max)
+                        })
+                {
+                    return Err(BiomeError::OverlappingParameters { first, second });
+                }
+            }
+        }
         Ok(Self {
             parameters: ClimateIndex::new(entries)?,
         })
