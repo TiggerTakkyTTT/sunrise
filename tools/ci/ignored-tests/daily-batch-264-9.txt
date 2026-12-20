@@ -1,0 +1,8 @@
+sunrise-world level::tests::flowing_lava_destroying_block_emits_fizz_particles_and_drops lib daily resources
+sunrise-world level::tests::straw_bed_destroyed_by_water_emits_2014_without_2001 lib daily resources
+sunrise-client-lib animate_tick::tests::dripstone_under_flowing_lava_uses_two_percent_roll lib daily resources
+sunrise-sim entities::orb_lava_tests::lava_bounce_marks_tick_move_for_sync_without_drawing_entity_random lib daily resources
+sunrise-sim mobs::witch::tests::ranged_attack_respects_radius_boundary_and_stop_when_in_range lib daily resources
+sunrise-sim mobs::ai::base_tick::freezing_effect_tests::mob_drown_event_emits_at_eye_height lib daily resources
+sunrise-client-render particles::tests::bubble_column_up_pops_with_sound_when_leaving_water lib daily resources
+sunrise-client-render particles::tests::current_down_uses_half_block_radius lib daily resources
