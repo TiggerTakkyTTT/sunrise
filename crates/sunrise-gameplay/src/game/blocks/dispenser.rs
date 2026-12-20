@@ -341,6 +341,29 @@ impl crate::game::ServerGame<'_> {
         );
     }
 
+    /// `FillBottleDispenseBehavior.playSuccessSound` and its default smoke animation.
+    pub(in crate::game) fn commit_bottle_fill_dispense_feedback(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+    ) {
+        let center = Self::center(pos);
+        let direction = step(facing);
+        self.server_play_sound_on(
+            mod_api::SoundSource::Blocks.index(),
+            "minecraft:item.bottle.fill",
+            [
+                center[0] + f64::from(direction[0]) * 0.5,
+                center[1] + f64::from(direction[1]) * 0.5,
+                center[2] + f64::from(direction[2]) * 0.5,
+            ],
+            1.0,
+            1.0,
+        );
+        self.dispenser_event(lp, 2000, pos, data_value(facing));
+    }
+
     /// `DefaultDispenseItemBehavior.execute`: drop one item.
     pub(in crate::game) fn default_execute(
         &mut self,
@@ -712,6 +735,7 @@ impl crate::game::ServerGame<'_> {
         let shears = self.stack_shears(lp, &stack, ability::SHEARS_HARVEST);
         let mut projectile_sound = false;
         let mut ignite_sound = false;
+        let mut bottle_fill_sound = false;
         let (left, event) = match item.as_str() {
             _ if shears => self.dispense_shears(lp, pos, facing, stack)?,
 
@@ -759,7 +783,11 @@ impl crate::game::ServerGame<'_> {
                 self.dispense_wither_skull(lp, pos, facing, stack)?
             }
             "minecraft:carved_pumpkin" => self.dispense_carved_pumpkin(lp, pos, facing, stack)?,
-            "minecraft:glass_bottle" => self.dispense_glass_bottle(lp, pos, facing, stack)?,
+            "minecraft:glass_bottle" => {
+                let dispensed = self.dispense_glass_bottle(lp, pos, facing, stack)?;
+                bottle_fill_sound = dispensed.1 == CLICK;
+                dispensed
+            }
             "minecraft:glowstone" => self.dispense_glowstone(lp, pos, facing, stack)?,
             "minecraft:brush" => self.dispense_brush(lp, pos, facing, stack),
             "minecraft:honeycomb" => self.dispense_honeycomb(lp, pos, facing, stack)?,
@@ -793,6 +821,11 @@ impl crate::game::ServerGame<'_> {
             }
         } else if ignite_sound {
             sunrise_gameplay_common::game::transactions::After::IgniteDispenserFeedback {
+                pos,
+                facing,
+            }
+        } else if bottle_fill_sound {
+            sunrise_gameplay_common::game::transactions::After::BottleFillDispenserFeedback {
                 pos,
                 facing,
             }
@@ -1393,6 +1426,14 @@ impl crate::game::ServerGame<'_> {
         // EntityType.create rolls a yaw from the level random before the stack config turns it.
         let _ = lp.common.lv.world.random.get_mut().next_float();
         self.install_dispensed_stand_before_stack_config(lp, front, foot, facing, &stack);
+        // PlaceArmorStandDispenseBehavior.execute calls ArmorStandItem.playSound.
+        self.server_play_sound_on(
+            mod_api::SoundSource::Blocks.index(),
+            "minecraft:entity.armor_stand.place",
+            [foot.x, foot.y, foot.z],
+            0.75,
+            0.8,
+        );
         (shrink(stack), CLICK)
     }
 

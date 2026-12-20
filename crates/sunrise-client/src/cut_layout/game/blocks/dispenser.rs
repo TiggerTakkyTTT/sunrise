@@ -1264,6 +1264,213 @@ pub(crate) mod tests {
             });
         });
     }
+
+    /// Vanilla 26.4 RC1 `PlaceArmorStandDispenseBehavior.execute` calls
+    /// `ArmorStandItem.playSound`: `entity.armor_stand.place` (`SoundSource.BLOCKS`)
+    /// at the stand's feet with volume `0.75` and pitch `0.8`, while keeping the
+    /// default dispense success click (`1000`) and smoke (`2000`).
+    #[test]
+    #[ignore = "daily"]
+    fn armor_stand_dispenser_plays_place_sound() {
+        use std::sync::Arc;
+        use sunrise_level::chunk::Chunk;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let before = lp.common.lv.bodies.armor_stands.len();
+                game.start_audio_capture();
+                sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                let out = game
+                    .dispense_item(
+                        lp,
+                        (5, 64, 5),
+                        Direction::East,
+                        ItemStack::new("minecraft:armor_stand", 1),
+                    )
+                    .unwrap()
+                    .continue_value()
+                    .unwrap();
+                let events =
+                    sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                let sounds = std::mem::take(&mut game.server.pending_sounds);
+                assert!(out.is_none(), "expected single armor stand to be consumed");
+                assert_eq!(lp.common.lv.bodies.armor_stands.len(), before + 1);
+                assert!(events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert!(
+                    events.iter().any(|e| e.starts_with("L 2000 5,64,5 ")),
+                    "{events:?}"
+                );
+                let place_sounds: Vec<_> = sounds
+                    .iter()
+                    .filter(|s| s.event == "minecraft:entity.armor_stand.place")
+                    .collect();
+                let [sound] = place_sounds.as_slice() else {
+                    panic!("expected exactly one armor stand place sound, got {sounds:?}");
+                };
+                assert_eq!(sound.event, "minecraft:entity.armor_stand.place");
+                assert_eq!(sound.source, mod_api::SoundSource::Blocks.index());
+                assert_eq!(sound.position, [6.5, 64.0, 5.5]);
+                assert_eq!(sound.volume, 0.75);
+                assert_eq!(sound.pitch, 0.8);
+            });
+        });
+
+        struct CancelArmorStand;
+        #[mod_api::sunrise_part]
+        impl mod_api::BlockPart for CancelArmorStand {
+            fn dispense_method(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::DispenseMethodEvent<'_>,
+            ) -> Option<mod_api::Dispensed> {
+                Some((None, FAIL))
+            }
+        }
+        struct CancelArmorStandMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for CancelArmorStandMod {
+            fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+                let stone = r.block_key("minecraft:stone");
+                r.block_part(stone, CancelArmorStand);
+            }
+        }
+
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "cancel_armor_stand_probe",
+            Box::new(CancelArmorStandMod),
+        )]
+        .into();
+        sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_entity_refs::tests::with_game(|game| {
+                game.with_turn(|game, lp| {
+                    game.options.dedicated = Some(Vec::new());
+                    lp.common
+                        .lv
+                        .world
+                        .chunks
+                        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                    let stone = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:stone")
+                        .unwrap();
+                    lp.common.lv.world.set(6, 64, 5, stone).unwrap();
+                    let before = lp.common.lv.bodies.armor_stands.len();
+                    game.start_audio_capture();
+                    sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                    let _ = game
+                        .dispense_item(
+                            lp,
+                            (5, 64, 5),
+                            Direction::East,
+                            ItemStack::new("minecraft:armor_stand", 1),
+                        )
+                        .unwrap();
+                    let events =
+                        sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                    let sounds = std::mem::take(&mut game.server.pending_sounds);
+                    assert_eq!(lp.common.lv.bodies.armor_stands.len(), before);
+                    assert!(events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                    assert!(
+                        !sounds
+                            .iter()
+                            .any(|s| s.event == "minecraft:entity.armor_stand.place"),
+                        "expected no armor stand place sound on failure, got {sounds:?}"
+                    );
+                });
+            });
+        });
+    }
+
+    /// Vanilla 26.4 RC1 `FillBottleDispenseBehavior.playSuccessSound`: plays
+    /// `item.bottle.fill` (`SoundSource.BLOCKS`) at the dispenser face with
+    /// volume `1.0` and pitch `1.0` without emitting the default click (`1000`),
+    /// and emits no fill sound when there is no fluid to take.
+    #[test]
+    #[ignore = "daily"]
+    fn glass_bottle_dispenser_plays_fill_sound_without_click_and_not_on_failure() {
+        use std::sync::Arc;
+        use sunrise_level::chunk::Chunk;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let registry = game.pack.assets.registry;
+                let air = registry.default_state("minecraft:air").unwrap();
+                let water = registry.default_state("minecraft:water").unwrap();
+
+                let dispense =
+                    |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                     lp: &mut sunrise_gameplay::game::server_side::ServerTurn| {
+                        game.start_audio_capture();
+                        sunrise_gameplay::game::server_side::dispense_fixture::start_recording();
+                        let out = game
+                            .dispense_item(
+                                lp,
+                                (5, 64, 5),
+                                Direction::East,
+                                ItemStack::new("minecraft:glass_bottle", 1),
+                            )
+                            .unwrap()
+                            .continue_value()
+                            .unwrap();
+                        let events =
+                            sunrise_gameplay::game::server_side::dispense_fixture::stop_recording();
+                        let sounds = std::mem::take(&mut game.server.pending_sounds);
+                        (out, events, sounds)
+                    };
+
+                // Water source in front -> returns water potion, plays BOTTLE_FILL once, no 1000 click.
+                lp.common.lv.world.set(6, 64, 5, water).unwrap();
+                let (out, events, sounds) = dispense(game, lp);
+                let filled = out.expect("expected filled water potion");
+                assert_eq!(filled.item.as_ref(), "minecraft:potion");
+                assert_eq!(filled.potion().as_deref(), Some("minecraft:water"));
+                assert!(!events.iter().any(|e| e == "L 1000 5,64,5 0"), "{events:?}");
+                assert!(!events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                assert!(
+                    events.iter().any(|e| e.starts_with("L 2000 5,64,5 ")),
+                    "{events:?}"
+                );
+                let fill_sounds: Vec<_> = sounds
+                    .iter()
+                    .filter(|s| s.event == "minecraft:item.bottle.fill")
+                    .collect();
+                let [sound] = fill_sounds.as_slice() else {
+                    panic!("expected exactly one bottle fill sound, got {sounds:?}");
+                };
+                assert_eq!(sound.event, "minecraft:item.bottle.fill");
+                assert_eq!(sound.source, mod_api::SoundSource::Blocks.index());
+                assert_eq!(sound.position, [6.0, 64.5, 5.5]);
+                assert_eq!(sound.volume, 1.0);
+                assert_eq!(sound.pitch, 1.0);
+
+                // Air in front (no fluid, no full beehive) -> FAIL (1001), no BOTTLE_FILL sound.
+                lp.common.lv.world.set(6, 64, 5, air).unwrap();
+                let (_out, events, sounds) = dispense(game, lp);
+                assert!(events.iter().any(|e| e == "L 1001 5,64,5 0"), "{events:?}");
+                assert!(
+                    !sounds
+                        .iter()
+                        .any(|s| s.event == "minecraft:item.bottle.fill"),
+                    "expected no bottle fill sound on failure, got {sounds:?}"
+                );
+            });
+        });
+    }
 }
 
 #[cfg(test)]
