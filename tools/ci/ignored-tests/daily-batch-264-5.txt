@@ -1,0 +1,5 @@
+sunrise-sim mobs::undead::conversion_tests::skeleton_leather_armor_blocks_stray_conversion_and_removing_last_piece_restarts lib daily resources
+sunrise-sim mobs::undead::conversion_tests::skeleton_unprotected_converts_to_stray_with_vanilla_timing lib daily resources
+sunrise-gameplay game::server_side::lightning_server::strike_tests::lightning_keeps_waxed_copper_golems_waxed_and_deoxidizes_unwaxed lib daily resources
+sunrise-gameplay game::server_side::lightning_server::strike_tests::lightning_leaves_waxed_copper_blocks_unchanged lib daily resources
+sunrise-client cut_layout::game::server_side::dispenser::tests::flint_and_steel_dispenser_preserves_tool_and_fails_when_nothing_can_ignite lib daily resources
