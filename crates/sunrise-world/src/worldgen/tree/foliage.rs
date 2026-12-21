@@ -31,8 +31,28 @@ impl FoliageAttachment {
             size: [size; 2],
         }
     }
+    pub(crate) fn sized(pos: [i32; 3], radius_offset: i32, size: [i32; 2]) -> Self {
+        Self {
+            pos,
+            radius_offset,
+            height_offset: 0,
+            size,
+        }
+    }
     fn double_trunk(&self) -> bool {
         self.size == [2, 2]
+    }
+}
+
+#[cfg(test)]
+mod attachment_tests {
+    use super::FoliageAttachment;
+
+    #[test]
+    fn straight_trunk_attachment_retains_rectangular_width() {
+        let attachment = FoliageAttachment::sized([7, 20, 7], 0, [3, 3]);
+        assert_eq!(attachment.pos, [7, 20, 7]);
+        assert_eq!(attachment.size, [3, 3]);
     }
 }
 

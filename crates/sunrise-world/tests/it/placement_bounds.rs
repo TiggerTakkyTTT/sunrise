@@ -26,6 +26,43 @@ fn negative_cuboid_extent_skips_empty_loops_even_with_huge_other_extents() {
     );
     assert!(result.is_ok());
 }
+
+#[test]
+fn cuboid_size_providers_are_dimensions_including_single_and_even_sizes() {
+    use std::collections::BTreeSet;
+
+    let origin = [5, 10, -7];
+    for (xz_size, y_size) in [(1, 1), (2, 2), (3, 4)] {
+        let modifier = PlacementModifier::Cuboid {
+            xz_size: IntProvider::Constant(xz_size),
+            y_size: IntProvider::Constant(y_size),
+            include_edges: true,
+            include_interior: true,
+        };
+        let mut actual = BTreeSet::new();
+        modifier
+            .modify(
+                WorldGenerationContext::new(0, 16, 8),
+                &mut LegacyRandom::new(0),
+                origin,
+                |_, position| {
+                    actual.insert(position);
+                    Ok::<(), ()>(())
+                },
+            )
+            .unwrap();
+
+        let expected: BTreeSet<_> = (0..xz_size)
+            .flat_map(|x| {
+                (0..y_size).flat_map(move |y| {
+                    (0..xz_size).map(move |z| [origin[0] + x, origin[1] + y, origin[2] + z])
+                })
+            })
+            .collect();
+        assert_eq!(actual, expected, "dimensions {xz_size}×{y_size}×{xz_size}");
+    }
+}
+
 struct UnboundedColumn {
     reads: usize,
 }

@@ -4,6 +4,7 @@ use super::placement::{PlacementContext, PlacementQueryError};
 use super::{DecodeError, Object, density::identifier, integer, optional, required};
 use crate::{
     block_properties::{BlockProperty, BoundBlockProperty},
+    heightmap::HeightmapType,
     registry::BlockStateId,
 };
 use serde_json::value::RawValue;
@@ -89,6 +90,7 @@ pub enum BlockPredicate {
         min: VerticalAnchor,
         max: VerticalAnchor,
     },
+    BelowHeightmap(HeightmapType),
     Volume {
         min: [i32; 3],
         max: [i32; 3],
@@ -216,6 +218,14 @@ impl BlockPredicate {
                 min: VerticalAnchor::from_json(required(&object, "min_inclusive")?.get())?,
                 max: VerticalAnchor::from_json(required(&object, "max_inclusive")?.get())?,
             }),
+            "minecraft:below_heightmap" => {
+                let name: String = serde_json::from_str(required(&object, "heightmap")?.get())?;
+                let heightmap = HeightmapType::ALL
+                    .into_iter()
+                    .find(|kind| kind.name() == name)
+                    .ok_or(DecodeError::Field("predicate heightmap"))?;
+                Ok(Self::BelowHeightmap(heightmap))
+            }
             "minecraft:volume_match" => {
                 let min = offset(required(&object, "min")?)?;
                 let max = offset(required(&object, "max")?)?;
@@ -318,6 +328,9 @@ impl BlockPredicate {
                 let min = min.resolve(context);
                 let max = max.resolve(context);
                 Ok(position[1] >= min && position[1] <= max)
+            }
+            Self::BelowHeightmap(heightmap) => {
+                Ok(position[1] < world.height(*heightmap, position[0], position[2])?)
             }
             Self::Volume {
                 min,

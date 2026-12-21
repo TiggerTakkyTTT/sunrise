@@ -26,6 +26,30 @@ impl PlacementContext for UnboundedWorld {
         Ok(false)
     }
 }
+
+struct HeightmapWorld;
+impl PlacementContext for HeightmapWorld {
+    fn generation(&self) -> WorldGenerationContext {
+        WorldGenerationContext::new(-64, 320, 8)
+    }
+    fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+        Ok(-64)
+    }
+    fn max_y(&mut self) -> Result<i32, PlacementQueryError> {
+        Ok(320)
+    }
+    fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Result<i32, PlacementQueryError> {
+        assert_eq!((x, z), (7, -9));
+        Ok(match kind {
+            HeightmapType::WorldSurface => 20,
+            HeightmapType::OceanFloor => 10,
+            _ => 15,
+        })
+    }
+    fn outside_build_height(&mut self, y: i32) -> Result<bool, PlacementQueryError> {
+        Ok(!(-64..320).contains(&y))
+    }
+}
 #[test]
 fn directly_constructed_scans_share_predicate_work_budget() {
     let scan = PlacementModifier::EnvironmentScan {
@@ -89,4 +113,36 @@ fn oversized_volume_keeps_early_exit_and_bounds_total_work() {
         volume(BlockPredicate::True).test(&mut world, [0; 3]),
         Err(PlacementQueryError::WorkLimit)
     ));
+}
+
+#[test]
+fn below_heightmap_uses_selected_height_and_strictly_excludes_equal_y() {
+    let decode = |heightmap: &str| {
+        BlockPredicate::from_json(&format!(
+            r#"{{"type":"minecraft:below_heightmap","heightmap":"{heightmap}"}}"#
+        ))
+        .unwrap()
+    };
+    let mut world = HeightmapWorld;
+    assert!(
+        decode("WORLD_SURFACE")
+            .test(&mut world, [7, 19, -9])
+            .unwrap()
+    );
+    assert!(
+        !decode("WORLD_SURFACE")
+            .test(&mut world, [7, 20, -9])
+            .unwrap()
+    );
+    assert!(
+        !decode("WORLD_SURFACE")
+            .test(&mut world, [7, 21, -9])
+            .unwrap()
+    );
+    assert!(!decode("OCEAN_FLOOR").test(&mut world, [7, 10, -9]).unwrap());
+    assert!(decode("OCEAN_FLOOR").test(&mut world, [7, 9, -9]).unwrap());
+    assert!(
+        BlockPredicate::from_json(r#"{"type":"minecraft:below_heightmap","heightmap":"unknown"}"#)
+            .is_err()
+    );
 }

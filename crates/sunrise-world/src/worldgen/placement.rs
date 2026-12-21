@@ -248,7 +248,7 @@ impl PlacementModifier {
             "minecraft:fixed_placement" => {
                 let values: Vec<Box<RawValue>> =
                     serde_json::from_str(required(&object, "positions")?.get())?;
-                if values.len() > 8192 {
+                if values.is_empty() || values.len() > 8192 {
                     return Err(DecodeError::Field("fixed positions"));
                 }
                 let mut positions = Vec::with_capacity(values.len());
@@ -447,16 +447,16 @@ impl PlacementModifier {
                 if nx < 0 || ny < 0 || nz < 0 {
                     return Ok(());
                 }
-                for dx in 0..=nx {
-                    for dy in 0..=ny {
-                        for dz in 0..=nz {
+                for dx in 0..nx {
+                    for dy in 0..ny {
+                        for dz in 0..nz {
                             if *remaining == 0 {
                                 return Err(PlacementError::WorkLimit);
                             }
                             *remaining -= 1;
-                            let bx = dx == 0 || dx == nx;
-                            let by = dy == 0 || dy == ny;
-                            let bz = dz == 0 || dz == nz;
+                            let bx = dx == 0 || dx == nx - 1;
+                            let by = dy == 0 || dy == ny - 1;
+                            let bz = dz == 0 || dz == nz - 1;
                             if !include_edges && (u8::from(bx) + u8::from(by) + u8::from(bz)) >= 2 {
                                 continue;
                             }
@@ -547,5 +547,25 @@ impl PlacementModifier {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlacementModifier;
+
+    #[test]
+    fn fixed_placement_requires_at_least_one_position() {
+        assert!(
+            PlacementModifier::from_json(r#"{"type":"minecraft:fixed_placement","positions":[]}"#)
+                .is_err()
+        );
+
+        assert!(
+            PlacementModifier::from_json(
+                r#"{"type":"minecraft:fixed_placement","positions":[[1,2,3]]}"#
+            )
+            .is_ok()
+        );
     }
 }

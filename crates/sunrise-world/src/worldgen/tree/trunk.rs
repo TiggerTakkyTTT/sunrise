@@ -22,7 +22,9 @@ use sunrise_core::{geometry::Direction, random::RandomSource};
 
 #[derive(Clone, Debug)]
 enum Kind {
-    Straight,
+    Straight {
+        trunk_width: IntProvider,
+    },
     Forking,
     Giant,
     MegaJungle,
@@ -114,7 +116,12 @@ impl TrunkPlacer {
         let height_rand_a = int_range(required(&object, "height_rand_a")?, "height_rand_a", 0, 24)?;
         let height_rand_b = int_range(required(&object, "height_rand_b")?, "height_rand_b", 0, 24)?;
         let kind = match kind(&object)?.as_str() {
-            "minecraft:straight_trunk_placer" => Kind::Straight,
+            "minecraft:straight_trunk_placer" => Kind::Straight {
+                trunk_width: optional(&object, "trunk_width")
+                    .map(|raw| decoder.int_provider(raw, 1, i32::MAX))
+                    .transpose()?
+                    .unwrap_or(IntProvider::Constant(1)),
+            },
             "minecraft:forking_trunk_placer" => Kind::Forking,
             "minecraft:giant_trunk_placer" => Kind::Giant,
             "minecraft:mega_jungle_trunk_placer" => Kind::MegaJungle,
@@ -269,15 +276,25 @@ impl TrunkPlacer {
     ) -> TreeResult<Vec<FoliageAttachment>, W::Error> {
         let below = tb::offset(origin, 0, -1, 0);
         match &self.kind {
-            Kind::Straight => {
-                Self::place_below_trunk(run, tree, below)?;
-                for y in 0..tree_height {
-                    self.place_log(run, tree, tb::offset(origin, 0, y, 0), None)?;
+            Kind::Straight { trunk_width } => {
+                let width = trunk_width.sample(run.random)?;
+                let (north_west, south_east) = straight_width_bounds(width);
+                for dx in -north_west..=south_east {
+                    for dz in -north_west..=south_east {
+                        Self::place_below_trunk(run, tree, tb::offset(origin, dx, -1, dz))?;
+                    }
                 }
-                Ok(vec![FoliageAttachment::new(
-                    tb::offset(origin, 0, tree_height, 0),
+                for y in 0..tree_height {
+                    for dx in -north_west..=south_east {
+                        for dz in -north_west..=south_east {
+                            self.place_log(run, tree, tb::offset(origin, dx, y, dz), None)?;
+                        }
+                    }
+                }
+                Ok(vec![FoliageAttachment::sized(
+                    tb::offset(origin, -north_west, tree_height, -north_west),
                     0,
-                    false,
+                    [width, width],
                 )])
             }
             Kind::Forking => self.forking(run, tree, tree_height, origin),
@@ -839,6 +856,25 @@ impl TrunkPlacer {
             }
         }
         Ok(true)
+    }
+}
+
+/// Centered inclusive offsets for a positive vanilla straight trunk width.
+fn straight_width_bounds(width: i32) -> (i32, i32) {
+    ((width - 1) / 2, width / 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::straight_width_bounds;
+
+    #[test]
+    fn straight_trunk_width_is_centered_and_has_exact_dimension() {
+        for (width, expected) in [(1, (0, 0)), (2, (0, 1)), (3, (1, 1)), (4, (1, 2))] {
+            let (north_west, south_east) = straight_width_bounds(width);
+            assert_eq!((north_west, south_east), expected);
+            assert_eq!(north_west + south_east + 1, width);
+        }
     }
 }
 
