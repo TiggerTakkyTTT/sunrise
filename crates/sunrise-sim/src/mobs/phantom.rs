@@ -300,22 +300,24 @@ impl Goal for SweepAttack {
         m.extra.vector = [t.position.x, mid, t.position.z];
         let reach = m.bounds(cx.base).inflate(Vec3::new(0.2, 0.2, 0.2));
         if reach.intersects(t.bounds) {
-            super::ai::do_hurt_target(m, who, cx);
-            m.extra.flag = false;
-            // LevelEvent 1039: the client plays the bite at 0.3 volume, a
-            // 0.9-1.0 pitch, and a silent phantom never sends it.
-            if !cx.synced.silent() {
-                let at = cx.base.position();
-                cx.events.push(MobEvent::LevelEvent {
-                    id: 1039,
-                    pos: [
-                        at.x.floor() as i32,
-                        at.y.floor() as i32,
-                        at.z.floor() as i32,
-                    ],
-                    data: 0,
-                });
+            if m.sees(cx.base, cx.w, who) {
+                super::ai::do_hurt_target(m, who, cx);
+                // LevelEvent 1039: the client plays the bite at 0.3 volume, a
+                // 0.9-1.0 pitch, and a silent phantom never sends it.
+                if !cx.synced.silent() {
+                    let at = cx.base.position();
+                    cx.events.push(MobEvent::LevelEvent {
+                        id: 1039,
+                        pos: [
+                            at.x.floor() as i32,
+                            at.y.floor() as i32,
+                            at.z.floor() as i32,
+                        ],
+                        data: 0,
+                    });
+                }
             }
+            m.extra.flag = false;
         } else if m.ground.horizontal_collision || m.hurt_time > 0 {
             m.extra.flag = false;
         }
@@ -463,8 +465,7 @@ mod tests {
                 };
                 m.ai.seen_cache.clear();
                 assert!(target.can_use(m, &mut cx));
-                // Swooping (`PhantomAttackStrategyGoal` set the phase), the
-                // sweep bites on the box overlap alone.
+                // Swooping: the overlap and clear line of sight permit the bite.
                 m.ai.target = Some(Who::Player);
                 m.extra.flag = true;
                 let mut sweep = SweepAttack {
@@ -493,9 +494,8 @@ mod tests {
 
     /// A window-height (three-block) pane wall blocks the eye-ray, so
     /// `PhantomAttackPlayerTargetGoal` never takes the player pressed behind
-    /// it (`TargetingConditions` line of sight) — that gate is what protects
-    /// the player, in Sunrise as in vanilla 26.3; the bite's box check alone
-    /// would reach through the 0.125-thick pane.
+    /// it (`TargetingConditions` line of sight). The attack-time check also
+    /// protects against a stale target reaching contact through the pane.
     #[test]
     #[ignore = "daily"]
     fn a_phantom_cannot_target_a_player_behind_a_window_of_panes() {
@@ -527,6 +527,31 @@ mod tests {
                 m.ai.target = Some(Who::Player);
                 m.ai.seen_cache.clear();
                 assert!(!target.can_continue(m, &mut cx));
+                // Targeting can be bypassed by stale or externally restored
+                // target state. Vanilla rechecks line of sight at contact.
+                m.ai.target = Some(Who::Player);
+                m.extra.flag = true;
+                m.ai.seen_cache.clear();
+                let mut sweep = SweepAttack {
+                    scared: false,
+                    cat_search: 0,
+                };
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: &w,
+                    base: &mut *base,
+                    synced: &mut *synced,
+                    level,
+                    events: &mut events,
+                };
+                sweep.tick(m, &mut cx);
+                assert!(
+                    !events.iter().any(|e| matches!(
+                        e,
+                        MobEvent::AttackPlayer(..) | MobEvent::LevelEvent { id: 1039, .. }
+                    )),
+                    "a blocked line of sight must stop the bite and its sound: {events:?}"
+                );
             }),
             "vanilla data is missing"
         );
