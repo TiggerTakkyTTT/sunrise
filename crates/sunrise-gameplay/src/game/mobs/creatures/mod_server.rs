@@ -9833,10 +9833,10 @@ impl crate::game::ServerGame<'_> {
     /// (pointed dripstone, sulfur spikes): an impact projectile
     /// (`#impact_projectiles`) breaks the block when `Projectile.mayInteract`
     /// and `Projectile.mayBreak` allow it, which takes the
-    /// `projectiles_can_break_blocks` rule and a shooter that may break blocks
-    /// (`canBreakBlockInAdventureMode`: a resolved mob's arrow needs its
-    /// actual projectile predicate and mob_griefing). Other owner/kind paths
-    /// retain their existing policy. A pot is cracked first (flags 260).
+    /// `projectiles_can_break_blocks` rule and a shooter that may break blocks.
+    /// A matching projectile `can_break` predicate overrides owner permissions;
+    /// otherwise `ownerCanBreakBlock` uses player mode, mob griefing, or the
+    /// world's default mode. A pot is cracked first (flags 260).
     pub fn projectile_breaks_block(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -9858,38 +9858,44 @@ impl crate::game::ServerGame<'_> {
                 | ProjectileKind::WindCharge
                 | ProjectileKind::BreezeWindCharge
         );
+        let predicate_may_break = p
+            .arrow
+            .as_ref()
+            .and_then(|arrow| arrow.can_break.as_ref())
+            .is_some_and(|predicate| {
+                crate::game::game_mode::projectile_predicate_supported(predicate)
+                    && self.adventure_predicate_at(lp, predicate, pos)
+            });
 
         let shooter_may_break = match p.owner {
             Some(Who::Player) => lp.common.pl.mode != GameMode::Adventure,
-            Some(Who::Mob(_)) => {
-                matches!(
-                    p.kind,
-                    ProjectileKind::Arrow { .. } | ProjectileKind::SpectralArrow { .. }
-                ) && self
-                    .common
-                    .ui
-                    .rules
-                    .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
-                    && p.arrow
-                        .as_ref()
-                        .and_then(|a| a.can_break.as_ref())
-                        .is_some_and(|predicate| {
-                            crate::game::game_mode::projectile_predicate_supported(predicate)
-                                && self.adventure_predicate_at(lp, predicate, pos)
-                        })
-            }
+            Some(Who::Mob(_)) => self
+                .common
+                .ui
+                .rules
+                .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING),
             None => {
                 let at = crate::game::server_side::ServerAtRef { g: self, lp: &*lp };
-                !p.owner_ref.is_some_and(|owner| {
+                if p.owner_ref.is_some_and(|owner| {
                     sunrise_sim::entities::arrows::OwnerLookup::non_player_entity(
                         &at,
                         sunrise_sim::lan::playerdata::uuid_ints(owner.uuid()),
                     )
-                })
+                }) {
+                    self.common
+                        .ui
+                        .rules
+                        .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
+                } else {
+                    self.common.level.mode() != GameMode::Adventure.id()
+                }
             }
         };
+        let may_interact =
+            self.projectile_may_interact(lp, p, BlockPos::new(pos[0], pos[1], pos[2]));
         if !impact
-            || !shooter_may_break
+            || !may_interact
+            || !(predicate_may_break || shooter_may_break)
             || !self
                 .common
                 .ui

@@ -397,6 +397,7 @@ sunrise-client cut_layout::game::creatures::death_weapon::tests::death_weapon_c_
 sunrise-client cut_layout::game::creatures::death_weapon::tests::death_weapon_d_sharpness_v_sword_reads_live_axe lib daily child-process
 sunrise-client cut_layout::game::server_side::creatures_server::death_weapon::tests::death_weapon_e_fall_has_no_weapon lib daily child-process
 sunrise-client cut_layout::game::creatures::enchanted_block_loot_breaker_tests::the_entity_destroy_block_names_reaches_the_listener lib daily resources
+sunrise-client cut_layout::game::creatures::enchanted_block_loot_breaker_tests::mob_projectile_block_breaking_obeys_griefing_and_predicates lib daily resources
 sunrise-client cut_layout::game::creatures::enchanted_entity_loot_tests::a_death_with_no_attacker_is_asked_at_level_0 lib daily resources
 sunrise-client cut_layout::game::server_side::creatures_server::enchanted_entity_loot_tests::a_draw_made_during_loot_kill_stays_in_the_level_random lib daily resources
 sunrise-client cut_layout::game::server_side::creatures_server::enchanted_entity_loot_tests::a_kills_loot_uses_the_level_a_mod_answers lib daily resources

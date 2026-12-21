@@ -39,6 +39,246 @@ fn projectile(kind: ProjectileKind) -> Projectile {
     Projectile::new(kind, Vec3::ZERO, None)
 }
 
+#[test]
+#[ignore = "daily"]
+fn mob_projectile_block_breaking_obeys_griefing_and_predicates() {
+    use sunrise_command::args::GameMode;
+    use sunrise_game_data::gamerules::Value;
+    use sunrise_gameplay_common::game::creatures::Who;
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            lp.common
+                .lv
+                .world
+                .chunks
+                .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
+            game.common
+                .ui
+                .rules
+                .set("projectiles_can_break_blocks", Value::Bool(true));
+            game.common.ui.rules.set("mob_griefing", Value::Bool(true));
+            let mut shot = projectile(ProjectileKind::Snowball);
+            shot.owner = Some(Who::Mob(7));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 90, &shot, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+
+            game.common
+                .ui
+                .rules
+                .set("projectiles_can_break_blocks", Value::Bool(false));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 101, &shot, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:chorus_flower")
+                    .unwrap()
+            );
+            game.common
+                .ui
+                .rules
+                .set("projectiles_can_break_blocks", Value::Bool(true));
+
+            game.common.ui.rules.set("mob_griefing", Value::Bool(false));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 91, &shot, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:chorus_flower")
+                    .unwrap()
+            );
+
+            let mut arrow = projectile(ProjectileKind::Arrow {
+                base_damage: 2.0,
+                critical: false,
+                effect: None,
+            });
+            arrow.owner = Some(Who::Mob(7));
+            let mut arrow_state = sunrise_sim::entities::arrows::ArrowState::new();
+            arrow_state.can_break = Some(
+                sunrise_core::nbt::parse_snbt("{blocks:\"minecraft:chorus_flower\"}")
+                    .unwrap()
+                    .0,
+            );
+            arrow.arrow = Some(Box::new(arrow_state));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 92, &arrow, POS);
+            // The fixture's mob owner is not present in the level, so Vanilla
+            // resolves it as null: mayInteract allows the hit and can_break
+            // supplies the permission.
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+
+            game.common.ui.rules.set("mob_griefing", Value::Bool(true));
+            arrow.arrow.as_mut().unwrap().can_break = None;
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 102, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+            arrow.arrow.as_mut().unwrap().can_break = Some(
+                sunrise_core::nbt::parse_snbt("{blocks:\"minecraft:chorus_flower\"}")
+                    .unwrap()
+                    .0,
+            );
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 93, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+
+            arrow.arrow.as_mut().unwrap().can_break = Some(
+                sunrise_core::nbt::parse_snbt("{blocks:\"minecraft:decorated_pot\"}")
+                    .unwrap()
+                    .0,
+            );
+            game.common.ui.rules.set("mob_griefing", Value::Bool(true));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 94, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+
+            // An unmatched predicate falls back to the owner's ordinary permission.
+            game.common.ui.rules.set("mob_griefing", Value::Bool(false));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 95, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:chorus_flower")
+                    .unwrap()
+            );
+
+            game.common.ui.rules.set("mob_griefing", Value::Bool(true));
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 96, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+
+            arrow.owner = None;
+            arrow.arrow.as_mut().unwrap().can_break = None;
+            game.common.level.game_mode = GameMode::Survival.id();
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 94, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+
+            game.common.level.game_mode = GameMode::Adventure.id();
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 95, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:chorus_flower")
+                    .unwrap()
+            );
+
+            arrow.owner = Some(Who::Player);
+            lp.common.pl.mode = GameMode::Adventure;
+            arrow.arrow.as_mut().unwrap().can_break = None;
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 97, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:chorus_flower")
+                    .unwrap()
+            );
+
+            // Vanilla evaluates a matching explicit predicate before owner-mode rules.
+            arrow.arrow.as_mut().unwrap().can_break = Some(
+                sunrise_core::nbt::parse_snbt("{blocks:\"minecraft:chorus_flower\"}")
+                    .unwrap()
+                    .0,
+            );
+            place(game, lp, "minecraft:chorus_flower");
+            game.projectile_breaks_block(lp, 98, &arrow, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+            game.common.level.game_mode = GameMode::Survival.id();
+            let trident = sunrise_sim::thrown_trident::ThrownTrident::remote(Vec3::ZERO, 0.0, 0.0);
+            place(game, lp, "minecraft:icicle");
+            game.trident_breaks_block(lp, 99, &trident, 0.6, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:icicle")
+                    .unwrap()
+            );
+            game.trident_breaks_block(lp, 100, &trident, 0.600_001, POS);
+            assert_eq!(
+                lp.common.lv.world.block(POS[0], POS[1], POS[2]),
+                game.pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap()
+            );
+        });
+    });
+}
+
 /// `destroyBlock(pos, true, entity)` reaches the listener as `getEntity`:
 /// the projectile on a chorus flower or a decorated pot, the villager or
 /// ravager on a crop. A speleothem's `destroyBlock(pos, true)` names

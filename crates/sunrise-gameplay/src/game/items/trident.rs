@@ -33,6 +33,26 @@ use crate::game::server_side::creatures_server::borrowed_tick::{
 use sunrise_gameplay::trident::breeze_deflect;
 use sunrise_sim::thrown_trident::ThrownTrident;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TridentOwnerPermission {
+    Player(sunrise_command::args::GameMode),
+    Mob,
+    Absent,
+}
+
+fn trident_owner_may_break(
+    owner: TridentOwnerPermission,
+    default_mode: i32,
+    mob_griefing: bool,
+) -> bool {
+    use sunrise_command::args::GameMode;
+    match owner {
+        TridentOwnerPermission::Player(mode) => mode != GameMode::Adventure,
+        TridentOwnerPermission::Mob => mob_griefing,
+        TridentOwnerPermission::Absent => default_mode != GameMode::Adventure.id(),
+    }
+}
+
 /// What a thrown trident syncs, read off its domain state: Loyalty, foil, arrow flags, in-ground, ground, fire and no-gravity.
 #[derive(Clone, Copy)]
 pub(in crate::game) struct TridentSlots {
@@ -1398,7 +1418,7 @@ impl crate::game::ServerGame<'_> {
         true
     }
 
-    /// Breaks a chorus flower, decorated pot or speleothem struck by a thrown trident (`hit_speed` > 0.6 for speleothems, naming no breaker).
+    /// Breaks a chorus flower, decorated pot, or pointed-dripstone, sulfur-spike, or icicle speleothem struck by a thrown trident (`hit_speed` > 0.6 for speleothems, naming no breaker).
     pub fn trident_breaks_block(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1407,7 +1427,6 @@ impl crate::game::ServerGame<'_> {
         hit_speed: f64,
         pos: [i32; 3],
     ) {
-        use sunrise_command::args::GameMode;
         if !self
             .common
             .ui
@@ -1416,25 +1435,64 @@ impl crate::game::ServerGame<'_> {
         {
             return;
         }
-        let shooter_may_break = if t.guest.is_some() {
-            lp.common.pl.mode != GameMode::Adventure
+        let owner_target = t
+            .owner_ref
+            .and_then(|owner| self.target_by_uuid(lp, owner.uuid()));
+        let mob_owner = owner_target.and_then(Target::non_player_entity_id);
+        let player_owner =
+            t.guest.is_some() || matches!(owner_target, Some(Target::Player | Target::Guest(_)));
+        let mob_griefing = mob_owner.map_or_else(
+            || {
+                self.common
+                    .ui
+                    .rules
+                    .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
+            },
+            |id| self.can_entity_grief(lp, Some(id as u32)),
+        );
+        let owner = if player_owner {
+            TridentOwnerPermission::Player(lp.common.pl.mode)
+        } else if mob_owner.is_some() {
+            TridentOwnerPermission::Mob
         } else {
-            let at = crate::game::server_side::ServerAtRef { g: self, lp: &*lp };
-            !t.owner_ref.is_some_and(|owner| {
-                sunrise_sim::entities::arrows::OwnerLookup::non_player_entity(
-                    &at,
-                    sunrise_sim::lan::playerdata::uuid_ints(owner.uuid()),
-                )
-            })
+            TridentOwnerPermission::Absent
         };
-        if !shooter_may_break {
+        let shooter_may_break =
+            trident_owner_may_break(owner, self.common.level.mode(), mob_griefing);
+        let pos_block = BlockPos::new(pos[0], pos[1], pos[2]);
+        let may_interact = if mob_owner.is_some() {
+            self.can_entity_grief(lp, mob_owner.map(|id| id as u32))
+        } else if player_owner {
+            let guest = t.guest.or_else(|| match owner_target {
+                Some(Target::Guest(conn)) => Some(conn),
+                _ => None,
+            });
+            let protection = guest
+                .zip(self.server.lan.as_ref())
+                .and_then(|(conn, host)| {
+                    self.spawn_protection_for(host, host.hub.guest(conn)?.uuid)
+                });
+            lp.common.lv.border.geometry().is_within_bounds(
+                f64::from(pos_block.x),
+                f64::from(pos_block.z),
+                0.0,
+            ) && !protection
+                .is_some_and(|radius| self.spawn_protects(radius, lp.common.lv.dim().id(), pos))
+        } else {
+            true
+        };
+        if !may_interact || !shooter_may_break {
             return;
         }
         let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
-        let at = BlockPos::new(pos[0], pos[1], pos[2]);
+        let at = pos_block;
         let entity = match &*self.common.res.facts().get(state).name {
             "minecraft:chorus_flower" => Some(shot),
-            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" if hit_speed > 0.6 => None,
+            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" | "minecraft:icicle"
+                if hit_speed > 0.6 =>
+            {
+                None
+            }
             "minecraft:decorated_pot" => {
                 let registry = &self.common.pack.assets.registry;
                 let Some(mut pot) = registry.state(state).cloned() else {
@@ -1456,6 +1514,7 @@ impl crate::game::ServerGame<'_> {
 }
 
 use sunrise_gameplay_common::game::GameGameExt1 as _;
+use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 use sunrise_gameplay_common::game::transactions::TransactionsGameExt as _;
 use sunrise_gameplay_common::game::transactions::entities::EntityRemovalGameExt as _;
 
@@ -1470,6 +1529,42 @@ use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thrown_trident_block_break_permission_matches_projectile_owner_rules() {
+        use sunrise_command::args::GameMode;
+
+        assert!(trident_owner_may_break(
+            TridentOwnerPermission::Mob,
+            GameMode::Adventure.id(),
+            true
+        ));
+        assert!(!trident_owner_may_break(
+            TridentOwnerPermission::Mob,
+            GameMode::Survival.id(),
+            false
+        ));
+        assert!(!trident_owner_may_break(
+            TridentOwnerPermission::Player(GameMode::Adventure),
+            GameMode::Survival.id(),
+            true
+        ));
+        assert!(trident_owner_may_break(
+            TridentOwnerPermission::Player(GameMode::Survival),
+            GameMode::Adventure.id(),
+            false
+        ));
+        assert!(!trident_owner_may_break(
+            TridentOwnerPermission::Absent,
+            GameMode::Adventure.id(),
+            true
+        ));
+        assert!(trident_owner_may_break(
+            TridentOwnerPermission::Absent,
+            GameMode::Survival.id(),
+            false
+        ));
+    }
 
     fn slots(critical: bool, no_physics: bool) -> TridentSlots {
         TridentSlots {
