@@ -2669,6 +2669,17 @@ pub(in crate::game) fn mob_can_be_affected(
 ) -> bool {
     use sunrise_items::items::EntityTypeTags;
     let effect = effect.trim_start_matches("minecraft:");
+    let tag = match effect {
+        "freezing" => Some("minecraft:immune_to_freezing"),
+        "regeneration" => Some("minecraft:immune_to_regeneration"),
+        "poison" => Some("minecraft:immune_to_poison"),
+        "wither" => Some("minecraft:immune_to_wither"),
+        "weakness" => Some("minecraft:immune_to_weakness"),
+        _ => None,
+    };
+    if tag.is_some_and(|tag| tags.contains(tag, kind)) {
+        return false;
+    }
     let overridden = match kind.trim_start_matches("minecraft:") {
         "wither" | "wither_skeleton" => effect == "wither",
         "spider" | "cave_spider" | "nautilus" | "zombie_nautilus" => effect == "poison",
@@ -2862,3 +2873,63 @@ use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCo
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
 use sunrise_gameplay_common::game::powder_snow::FilledResultGameExt as _;
+
+#[cfg(test)]
+mod effect_immunity_tag_tests {
+    use super::mob_can_be_affected;
+    use std::{collections::HashMap, sync::Arc};
+    use sunrise_items::items::EntityTypeTags;
+
+    fn tags(memberships: &[(&str, &str)]) -> EntityTypeTags {
+        let mut ordered: HashMap<String, Vec<String>> = HashMap::new();
+        for &(tag, entity) in memberships {
+            ordered
+                .entry(tag.to_owned())
+                .or_default()
+                .push(entity.to_owned());
+        }
+        EntityTypeTags::from_ordered(ordered, Arc::from(["test:mob".to_owned()]))
+    }
+
+    #[test]
+    fn independent_effect_immunity_tags_only_block_their_effect() {
+        for (tag, effect) in [
+            ("minecraft:immune_to_freezing", "freezing"),
+            ("minecraft:immune_to_regeneration", "regeneration"),
+            ("minecraft:immune_to_poison", "poison"),
+            ("minecraft:immune_to_wither", "wither"),
+            ("minecraft:immune_to_weakness", "weakness"),
+        ] {
+            let tags = tags(&[(tag, "test:mob")]);
+            assert!(!mob_can_be_affected(
+                &tags,
+                "test:mob",
+                tags.slot("test:mob"),
+                effect
+            ));
+            assert!(mob_can_be_affected(
+                &tags,
+                "test:mob",
+                tags.slot("test:mob"),
+                "speed"
+            ));
+        }
+    }
+
+    #[test]
+    fn overlapping_effect_immunity_tags_are_independent() {
+        let tags = tags(&[
+            ("minecraft:immune_to_poison", "test:mob"),
+            ("minecraft:immune_to_regeneration", "test:mob"),
+        ]);
+        let slot = tags.slot("test:mob");
+        assert!(!mob_can_be_affected(&tags, "test:mob", slot, "poison"));
+        assert!(!mob_can_be_affected(
+            &tags,
+            "test:mob",
+            slot,
+            "regeneration"
+        ));
+        assert!(mob_can_be_affected(&tags, "test:mob", slot, "speed"));
+    }
+}
