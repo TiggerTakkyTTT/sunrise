@@ -21,7 +21,10 @@ impl ServerGame<'_> {
         let Some(synced) = sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key) else {
             return false;
         };
-        if !sheep_dye::interact(m, synced, &mut stack, false) {
+        let Some(items) = self.native_tag_items() else {
+            return false;
+        };
+        if !sheep_dye::interact(items, m, synced, &mut stack, false) {
             return false;
         }
         self.play_mob_bound_sound(lp, key, "minecraft:item.dye.use", 7, 1.0, 1.0, true);
@@ -37,3 +40,4 @@ impl ServerGame<'_> {
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
+use sunrise_gameplay_common::game::tables::WorldTablesExt as _;

@@ -1,6 +1,7 @@
 use super::level_sounds_common::LevelSound;
 use crate::game::ClientGame;
 use mod_api::SoundSource;
+use sunrise_gameplay_common::game::tables::WorldTablesExt as _;
 use sunrise_sim::first_person_sim::Hand;
 use sunrise_sim::mobs::sheep_dye;
 use sunrise_sim::store::key::EntityKey;
@@ -23,7 +24,10 @@ impl ClientGame<'_> {
         else {
             return false;
         };
-        sheep_dye::interact(&mut mob.clone(), synced, &mut stack, true)
+        let Some(items) = self.native_tag_items() else {
+            return false;
+        };
+        sheep_dye::interact(items, &mut mob.clone(), synced, &mut stack, true)
     }
 
     /// Client-side sheep dyeing prediction: plays local sound and leaves wool/dye to server sync.
@@ -43,7 +47,10 @@ impl ClientGame<'_> {
         else {
             return false;
         };
-        if !sheep_dye::interact(mob, synced, &mut stack, true) {
+        let Some(items) = self.native_tag_items() else {
+            return false;
+        };
+        if !sheep_dye::interact(items, mob, synced, &mut stack, true) {
             return false;
         }
         let Some(base) = self.client.replica_store.base(key) else {

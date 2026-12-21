@@ -6,6 +6,7 @@ use sunrise_client::{
     mobs::{Anim, Brain, Flags, Mob, MobSyncedWork, MobType, Species, sheep_dye},
 };
 use sunrise_core::nbt::Tag;
+use sunrise_items::items::Items;
 
 fn kind() -> Arc<MobType> {
     Arc::new(MobType {
@@ -53,6 +54,10 @@ fn kind() -> Arc<MobType> {
 }
 
 pub fn main() -> Result<()> {
+    let items = Items::for_tests(std::collections::HashMap::from([(
+        "minecraft:sheep_wool_dyes".to_owned(),
+        ["minecraft:red_dye".to_owned()].into_iter().collect(),
+    )]));
     let args: Vec<String> = crate::args().collect();
     let mut out = std::io::BufWriter::new(std::fs::File::create(&args[1])?);
     for initial in [0, 7, 14, 15] {
@@ -90,6 +95,7 @@ pub fn main() -> Result<()> {
                                 }
                                 for step in 0..2 {
                                     let result = sheep_dye::interact(
+                                        &items,
                                         &mut mob,
                                         synced.read(),
                                         &mut stack,
