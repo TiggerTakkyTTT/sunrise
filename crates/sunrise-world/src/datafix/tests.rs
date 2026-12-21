@@ -371,3 +371,32 @@ fn mid_uuid_fix_accepts_signed_group_on_wolf_owner_uuid() {
     update(Ty::Entity, &mut wolf, 2500, 2550);
     assert_eq!(wolf.get("Owner"), Some(&Tag::IntArray(vec![0, 0, 0, 1])));
 }
+
+#[test]
+fn cat_split_preserves_owned_ocelot_trust_and_old_cat_conversion() {
+    let mut owned = snbt(
+        r#"{id:"minecraft:ocelot",CatType:0,OwnerUUID:"123e4567-e89b-12d3-a456-426614174000"}"#,
+    );
+    update(Ty::Entity, &mut owned, 1903, 1905);
+    assert_eq!(
+        owned.get("id"),
+        Some(&Tag::String("minecraft:ocelot".into()))
+    );
+    assert_eq!(owned.get("Trusting"), Some(&Tag::Byte(1)));
+
+    let mut ownerless = snbt(r#"{id:"minecraft:ocelot",CatType:0}"#);
+    update(Ty::Entity, &mut ownerless, 1903, 1905);
+    assert_eq!(ownerless.get("Trusting"), None);
+
+    let mut old_cat = snbt(r#"{id:"minecraft:ocelot",CatType:2,OwnerUUID:"legacy-owner"}"#);
+    update(Ty::Entity, &mut old_cat, 1903, 1905);
+    assert_eq!(
+        old_cat.get("id"),
+        Some(&Tag::String("minecraft:cat".into()))
+    );
+    assert_eq!(old_cat.get("CatType"), Some(&Tag::Int(2)));
+    assert_eq!(
+        old_cat.get("OwnerUUID"),
+        Some(&Tag::String("legacy-owner".into()))
+    );
+}

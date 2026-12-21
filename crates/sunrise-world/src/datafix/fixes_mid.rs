@@ -1621,6 +1621,11 @@ fn cat_split(cx: &mut Cx) {
             let owner = super::dynamic::as_string(e.get("OwnerUUID"), "");
             set(e, "OwnerUUID", string(&owner));
             set(e, "id", string("minecraft:cat"));
+        } else if kind == 0
+            && (!super::dynamic::as_string(e.get("Owner"), "").is_empty()
+                || !super::dynamic::as_string(e.get("OwnerUUID"), "").is_empty())
+        {
+            set(e, "Trusting", Tag::Byte(1));
         }
     });
 }
