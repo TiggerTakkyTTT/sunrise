@@ -14,6 +14,9 @@ fn axis_directions(axis: &str) -> [Direction; 2] {
         _ => [Direction::Down, Direction::Up],
     }
 }
+fn neighbour_axis_matches(neighbour_axis: Option<&str>, heart_axis: &str) -> bool {
+    neighbour_axis.unwrap_or(heart_axis) == heart_axis
+}
 
 impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `EnvironmentAttributes.CREAKING_ACTIVE`: the overworld day timeline
@@ -29,7 +32,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         axis_directions(axis).into_iter().all(|d| {
             let neighbour = self.state(rel(pos, d));
             b.in_set(neighbour, &b.tags.pale_oak_logs)
-                && b.table.text(neighbour, b.props.axis) == axis
+                && neighbour_axis_matches(
+                    b.table
+                        .value(neighbour, b.props.axis)
+                        .map(|v| v.text.as_ref()),
+                    axis,
+                )
         })
     }
     /// `CreakingHeartBlock.updateState`: an uprooted heart with its logs wakes
@@ -58,6 +66,18 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     /// `CreakingHeartBlock.getStateForPlacement` after the axis is set.
     pub(crate) fn heart_placement(&self, state: BlockStateId, pos: BlockPos) -> BlockStateId {
         self.heart_update_state(state, pos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::neighbour_axis_matches;
+
+    #[test]
+    fn pale_oak_tag_members_without_axis_use_the_heart_axis() {
+        assert!(neighbour_axis_matches(None, "y"));
+        assert!(neighbour_axis_matches(Some("y"), "y"));
+        assert!(!neighbour_axis_matches(Some("x"), "y"));
     }
 }
 
