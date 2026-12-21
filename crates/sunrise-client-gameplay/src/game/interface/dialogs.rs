@@ -127,6 +127,48 @@ fn cycle(open: &mut Open, input: usize, delta: i32) {
     }
 }
 
+/// Vanilla's `Pattern.compile("\\S*\\w@\\w\\S*\\.\\S+").asPredicate()`;
+/// `asPredicate` uses a full-string match.
+fn looks_like_email(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.iter().enumerate().any(|(at, byte)| {
+        *byte == b'@'
+            && at > 0
+            && java_word_byte(bytes[at - 1])
+            && bytes.get(at + 1).is_some_and(|b| java_word_byte(*b))
+            && !bytes.iter().any(|b| java_space(*b))
+            && bytes[at + 2..].iter().any(|b| *b == b'.')
+            && bytes[at + 2..]
+                .iter()
+                .rev()
+                .take_while(|b| **b != b'.')
+                .any(|b| !java_space(*b))
+    })
+}
+fn java_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+fn java_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0b | b'\r' | 0x0c)
+}
+
+#[cfg(test)]
+mod pii_tests {
+    use super::looks_like_email;
+
+    #[test]
+    fn email_shaped_input_matches_the_vanilla_predicate() {
+        assert!(looks_like_email("name@example.com"));
+        assert!(looks_like_email("x_y@host.invalid"));
+        assert!(!looks_like_email("hello world"));
+        assert!(!looks_like_email("name@localhost"));
+        assert!(!looks_like_email(" name@example.com"));
+        assert!(!looks_like_email("é@example.com"));
+        assert!(!looks_like_email("name@éxample.com"));
+        assert!(looks_like_email("@x@y.z"));
+    }
+}
+
 #[cfg(feature = "client")]
 impl ClientGame<'_> {
     /// `DialogScreen.WarningScreen` uses the local-server disconnect label.
@@ -861,6 +903,11 @@ impl ClientGame<'_> {
                 }
                 Part::Field { input, rect } => {
                     let focused = open.focus == Some(input);
+                    let warning = open
+                        .fields
+                        .get(input)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|field| looks_like_email(&field.value()));
                     // The edit box is named after its input's label.
                     let label = match &open.dialog.inputs[input].control {
                         Control::Text { label, .. } if widgets::narrating() => label.plain(),
@@ -870,6 +917,11 @@ impl ClientGame<'_> {
                         Some(Some(Field::Line(edit))) => {
                             [edit.x, edit.y, edit.width, edit.height] = rect;
                             edit.focused = focused;
+                            edit.text_color = if warning {
+                                rgba(255, 0, 0, 255)
+                            } else {
+                                rgba(224, 224, 224, 255)
+                            };
                             if widgets::narrating() {
                                 edit.message = label;
                             }
@@ -880,6 +932,11 @@ impl ClientGame<'_> {
                         Some(Some(Field::Multi(edit))) => {
                             [edit.x, edit.y, edit.width, edit.height] = rect;
                             edit.set_focused(focused);
+                            edit.text_color = if warning {
+                                rgba(255, 0, 0, 255)
+                            } else {
+                                rgba(224, 224, 224, 255)
+                            };
                             widgets::with_native_action((3 << 32) | (input as u64), || {
                                 edit.draw(batch, atlas);
                             });
@@ -890,6 +947,13 @@ impl ClientGame<'_> {
                             });
                         }
                         _ => {}
+                    }
+                    let [x, y, w, h] = rect;
+                    if warning && in_area(cursor.1) && ui::hovered(cursor, x, y, w, h) {
+                        tooltip = Some(
+                            Text::translate("menu.custom_screen_info.input.tooltip", &[])
+                                .with_color(rgba(255, 0, 0, 255)),
+                        );
                     }
                 }
                 Part::Check { input, rect } => {

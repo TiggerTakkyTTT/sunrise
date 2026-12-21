@@ -503,7 +503,16 @@ pub fn load_resources_for_mods_with_limit(
         lang::set(if role.is_dedicated_server() {
             Language::load_default(&vanilla_root.to_path_buf())
         } else {
-            Language::load(&[&pack.source], &settings.language)
+            match sunrise_client::packs::prepared_language(&pack.source, &settings.language) {
+                (_, Ok(language)) => (*language).clone(),
+                (_, Err(error)) => {
+                    log::error!(
+                        "Could not load language {} from the prepared resource stack: {error:?}; using Vanilla defaults",
+                        settings.language
+                    );
+                    Language::load(&[&vanilla_root.to_path_buf()], &settings.language)
+                }
+            }
         });
     }
     progress.set(5);

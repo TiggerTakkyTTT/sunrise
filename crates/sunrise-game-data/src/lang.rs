@@ -1007,7 +1007,16 @@ impl Language {
             if strict {
                 return Ok(source.lang_file(path)?.map(|file| {
                     let mut entries = FxHashMap::default(); // LOOKUP
-                    file.merged_into(&mut entries);
+                    for (pack, layer) in file.layers() {
+                        let base = pack.as_ref() == "base" || pack.starts_with("base[");
+                        for (key, value) in layer {
+                            let protected = key.starts_with("menu.custom_options")
+                                || key.starts_with("menu.custom_screen_info");
+                            if !protected || base {
+                                entries.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
                     entries
                 }));
             }
@@ -2571,5 +2580,44 @@ mod shared_source_tests {
         ));
         let language = Language::try_load(&[&source(r#"{"k":"v"}"#)], "en_us").unwrap();
         assert_eq!(language.get("k"), Some("v"));
+    }
+
+    #[test]
+    fn client_language_keeps_base_protected_keys_but_accepts_other_pack_keys() {
+        struct Layered;
+        impl ResourceSource for Layered {
+            fn read(&self, _: &str) -> Option<Vec<u8>> {
+                None
+            }
+            fn namespaces(&self) -> Vec<String> {
+                vec!["minecraft".into()]
+            }
+            fn lang_file(&self, path: &str) -> Result<Option<Arc<LangLayers>>, LangStackError> {
+                if path != "assets/minecraft/lang/en_us.json" {
+                    return Ok(None);
+                }
+                let layers = merge_lang_file(
+                    path,
+                    [
+                        LayerRead::Bytes {
+                            pack: "base[0]".into(),
+                            bytes: br#"{"menu.custom_screen_info.title":"Safe","ordinary":"Base"}"#
+                                .to_vec(),
+                        },
+                        LayerRead::Bytes {
+                            pack: "third-party".into(),
+                            bytes:
+                                br#"{"menu.custom_screen_info.title":"Unsafe","ordinary":"Pack"}"#
+                                    .to_vec(),
+                        },
+                    ]
+                    .into_iter(),
+                )?;
+                Ok(Some(Arc::new(layers)))
+            }
+        }
+        let language = Language::try_load(&[&Layered], "en_us").unwrap();
+        assert_eq!(language.get("menu.custom_screen_info.title"), Some("Safe"));
+        assert_eq!(language.get("ordinary"), Some("Pack"));
     }
 }
