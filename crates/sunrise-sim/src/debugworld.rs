@@ -61,7 +61,7 @@ fn grid_state(count: u32, mut x: i32, mut z: i32) -> u32 {
     if x > 0 && z > 0 && x % 2 != 0 && z % 2 != 0 {
         x /= 2;
         z /= 2;
-        if x <= width && z <= height {
+        if x < width && z < height {
             let index = (x * width + z).unsigned_abs();
             if index < count {
                 return index;
@@ -135,6 +135,9 @@ mod tests {
         assert_eq!(grid_state(1000, 3, 5), 34);
         // x = 2 * 32 + 1 maps to x / 2 = 32: index 32 * 32 + z / 2, past the 1000 states.
         assert_eq!(grid_state(1000, 65, 1), 0);
+        // z = 2 * 32 + 1 is also outside the grid. Wrapping it to the next
+        // row would otherwise duplicate the block at (3, 1).
+        assert_eq!(grid_state(1000, 1, 65), 0);
         assert_eq!(grid_state(1000, 61, 3), 30 * 32 + 1);
     }
 
