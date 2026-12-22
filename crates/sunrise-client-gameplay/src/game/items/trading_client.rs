@@ -642,6 +642,7 @@ pub(in crate::game) const GREY: u32 = 0xFF40_4040;
 fn repeat_trade_keeps_last_selected_offer_across_scroll_and_needs_a_selection() {
     use crate::game::native_entity_refs::tests::with_client_game;
     use sunrise_sim::merchant::ItemCost;
+    use winit::event::MouseButton;
 
     with_client_game(|game| {
         game.with_here(|game, lp| {
@@ -659,6 +660,10 @@ fn repeat_trade_keeps_last_selected_offer_across_scroll_and_needs_a_selection() 
                 price_multiplier: 0.0,
                 xp: 0,
             };
+            let mouse = "key.mouse.4";
+            let keys = &mut game.client.settings.keys;
+            keys.set("key.repeatRecipeOrTrade", mouse);
+            keys.set("key.hotbar.1", mouse);
             for awards_xp in [true, false] {
                 let session = merchant::Session::new(vec![offer.clone(); 12], awards_xp);
                 game.open_remote_merchant(lp, session, None);
@@ -676,7 +681,10 @@ fn repeat_trade_keeps_last_selected_offer_across_scroll_and_needs_a_selection() 
                 screen.focused = Some(0);
                 screen.scroll = 1;
                 lp.common.pl.inventory[9] = Some(ItemStack::new("minecraft:emerald", 8));
-                assert!(game.repeat_trade(lp));
+                assert!(
+                    game.route_screen_button(lp, MouseButton::Back, 3, true, false)
+                        .unwrap()
+                );
                 let screen = lp
                     .common
                     .pl

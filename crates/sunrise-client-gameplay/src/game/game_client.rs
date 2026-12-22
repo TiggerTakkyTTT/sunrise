@@ -6091,6 +6091,28 @@ impl crate::game::ClientGame<'_> {
                 self.sign_edit_click(lp, size)
             });
         }
+        // Merchant and recipe screens consume a successful repeat before the
+        // base container sees any overlapping hotbar mouse binding.
+        if pressed
+            && !self.is_redirecting_engine_click()
+            && self.repeat_container_choice(lp, Err(button))
+        {
+            // Only buttons routed to the inventory release path need to
+            // swallow a release through the container's click state.
+            if matches!(button, MouseButton::Left | MouseButton::Right)
+                || (self.client.settings.keys.get("key.pickItem")
+                    == sunrise_client::keybinds::mouse_name(button)
+                    && self
+                        .client
+                        .settings
+                        .keys
+                        .container_mouse_key(button, lp.common.pl.creative)
+                        .is_none())
+            {
+                self.client.inv_clicks.skip_release();
+            }
+            return Ok(true);
+        }
         if !self.is_redirecting_engine_click()
             && matches!(self.client.screen, Screen::Inventory | Screen::Creative)
             && let Some(key) = self
@@ -6103,13 +6125,6 @@ impl crate::game::ClientGame<'_> {
                 self.inventory_hotkey(lp, key);
             }
             // Neither edge of a bound button is an ordinary slot click.
-            return Ok(true);
-        }
-        if pressed
-            && !self.is_redirecting_engine_click()
-            && self.repeat_container_choice(lp, Err(button))
-        {
-            self.client.inv_clicks.skip_release();
             return Ok(true);
         }
         // AbstractContainerScreen.mouseClicked (also Creative's fallback) handles
