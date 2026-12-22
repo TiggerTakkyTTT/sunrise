@@ -716,6 +716,16 @@ where
                 .as_ref()
         })
     }
+    /// `RandomState.getSampler(fn).sampleValue(SamplerContext.EMPTY_UNCACHED, x, y, z)`.
+    fn sample_named_density(&self, function: &str, pos: [i32; 3]) -> Option<f64> {
+        let sampler = self.named_densities.get(function).or_else(|| {
+            super::density::identifier(function)
+                .ok()
+                .and_then(|id| self.named_densities.get(&id))
+        })?;
+        let mut ctx = SamplerContext::default();
+        sampler.sample_value(&mut ctx, pos).ok().map(f64::from)
+    }
     fn generation(&self) -> WorldGenerationContext {
         // `new WorldGenerationContext(generator, level)`: the larger minimum Y and the smaller
         // height of the generator and the level (`FlatLevelSource`: 0 and 384).
@@ -1567,7 +1577,7 @@ pub(super) struct StructureQueries<'a, R: RandomSource> {
     worker: &'a mut WorkerState,
     valid: BTreeSet<BiomeId>, // LOOKUP
 }
-impl<R: RandomSource> super::structure::jigsaw::JigsawContext for StructureQueries<'_, R>
+impl<R: RandomSource + 'static> super::structure::jigsaw::JigsawContext for StructureQueries<'_, R>
 where
     R::Positional: Clone + Send + Sync,
 {
@@ -1625,12 +1635,7 @@ where
         })
     }
     fn sample_density(&mut self, function: &str, x: i32, y: i32, z: i32) -> Option<f64> {
-        let sampler = self.pipeline.named_densities.get(function)?;
-        let mut ctx = SamplerContext::default();
-        sampler
-            .sample_value(&mut ctx, [x, y, z])
-            .ok()
-            .map(f64::from)
+        self.pipeline.sample_named_density(function, [x, y, z])
     }
 }
 impl<R: RandomSource + 'static> super::structure::start::StartContext for StructureQueries<'_, R>
@@ -2117,6 +2122,8 @@ trait SeededPipeline: Send + Sync {
     fn set_old_world(&self, world: Arc<dyn super::blending::OldWorld>);
     /// `NoiseBasedChunkGenerator.addDebugScreenInfo`.
     fn debug_density_line(&self, feet: [i32; 3]) -> Option<String>;
+    /// `RandomState.getSampler(fn).sampleValue(SamplerContext.EMPTY_UNCACHED, x, y, z)`.
+    fn sample_density(&self, function: &str, pos: [i32; 3]) -> Option<f64>;
     fn find_closest_biome(
         &self,
         worker: &mut WorkerState,
@@ -2358,6 +2365,12 @@ where
         }
         line.pop();
         Some(line)
+    }
+    /// `RandomState.getSampler(fn).sampleValue(SamplerContext.EMPTY_UNCACHED, x, y, z)`:
+    /// samples a registered density function from this generator's compiled
+    /// density graph with an uncached context.
+    fn sample_density(&self, function: &str, pos: [i32; 3]) -> Option<f64> {
+        self.sample_named_density(function, pos)
     }
     fn find_closest_biome(
         &self,
@@ -3430,6 +3443,11 @@ impl OverworldGenerator {
     pub fn debug_density_line(&self, feet: [i32; 3]) -> Option<String> {
         self.pipeline.debug_density_line(feet)
     }
+    /// Sample a registered density function at `pos` with an uncached context
+    /// (`RandomState.getSampler(fn).sampleValue(SamplerContext.EMPTY_UNCACHED, ...)`).
+    pub fn sample_density(&self, function: &str, pos: [i32; 3]) -> Option<f64> {
+        self.pipeline.sample_density(function, pos)
+    }
     /// Create per-thread state. Workers are cheap; keep one per thread.
     pub fn worker(&self) -> GeneratorWorker {
         let data = self.pipeline.data();
@@ -3569,6 +3587,11 @@ impl GeneratorWorker {
     /// the noise settings' `debug_functions` at the feet (none without them).
     pub fn debug_density_line(&self, feet: [i32; 3]) -> Option<String> {
         self.pipeline.debug_density_line(feet)
+    }
+    /// Sample a registered density function at `pos` with an uncached context
+    /// (`RandomState.getSampler(fn).sampleValue(SamplerContext.EMPTY_UNCACHED, ...)`).
+    pub fn sample_density(&self, function: &str, pos: [i32; 3]) -> Option<f64> {
+        self.pipeline.sample_density(function, pos)
     }
     /// `BiomeSource.findClosestBiome3d`: the first sampled position whose
     /// noise biome passes `allowed`, spiralling out from the origin.
@@ -5969,5 +5992,225 @@ mod tests {
             carved_any,
             "expected carver to carve at least one stone cell"
         );
+    }
+
+    #[test]
+    fn generator_sample_density_resolves_canonical_and_unprefixed_names() {
+        use crate::worldgen::{biome_source::FixedBiomeSource, structure::jigsaw::JigsawContext};
+        use sunrise_core::density::{SampleError, SamplerContext, graph::DensityCompiler};
+        use sunrise_core::noise::Noise;
+
+        #[derive(Debug)]
+        struct PosSampler;
+        impl DensitySampler for PosSampler {
+            fn sample_value(
+                &self,
+                _context: &mut SamplerContext,
+                pos: [i32; 3],
+            ) -> Result<f32, SampleError> {
+                Ok((pos[0] + pos[1] * 2 + pos[2] * 3) as f32)
+            }
+        }
+        #[derive(Debug)]
+        struct ZeroNoise;
+        impl Noise for ZeroNoise {
+            fn range(&self) -> Result<[f32; 2], sunrise_core::noise::NanRange> {
+                Ok([0.0, 0.0])
+            }
+            fn get2(&self, _x: f64, _z: f64) -> f32 {
+                0.0
+            }
+            fn get3(&self, _x: f64, _y: f64, _z: f64) -> f32 {
+                0.0
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise_sample_density_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (registry, flags) = BlockRegistry::from_facts_json_bytes(
+            br#"{"states":[
+                ["minecraft:air",true,false,"x","minecraft:air"],
+                ["minecraft:void_air",true,false,"x","minecraft:void_air"],
+                ["minecraft:cave_air",true,false,"x","minecraft:cave_air"],
+                ["minecraft:stone",false,true,"x","minecraft:stone"],
+                ["minecraft:grass_block",false,true,"x","minecraft:grass_block"],
+                ["minecraft:mycelium",false,true,"x","minecraft:mycelium"],
+                ["minecraft:dirt",false,true,"x","minecraft:dirt"]
+            ],"defaults":{"minecraft:air":0,"minecraft:void_air":1,"minecraft:cave_air":2,
+                "minecraft:stone":3,"minecraft:grass_block":4,"minecraft:mycelium":5,"minecraft:dirt":6}}"#,
+        )
+        .unwrap();
+        let registry: &'static BlockRegistry = Box::leak(Box::new(registry));
+        let air = registry.default_state("minecraft:air").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let biomes = BTreeMap::from([(
+            "minecraft:plains",
+            r#"{"temperature":0.8,"downfall":0.4,"has_precipitation":true,"carvers":[]}"#,
+        )]);
+        std::fs::write(
+            dir.join("biomes.json"),
+            serde_json::to_vec(&biomes).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("block_flags.json"),
+            serde_json::to_vec(&flags).unwrap(),
+        )
+        .unwrap();
+        for bundle in [
+            "biome_tags",
+            "block_tags",
+            "carvers",
+            "conditions",
+            "noises",
+            "densities",
+            "rules",
+            "settings",
+            "world_presets",
+            "features",
+            "placed_features",
+        ] {
+            std::fs::write(dir.join(format!("{bundle}.json")), "{}").unwrap();
+        }
+        let data = GeneratorData::load(&dir, registry).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let mut density_registry =
+            DensityRegistry::from_json(&BTreeMap::new(), &BTreeMap::new()).unwrap();
+        let router_fields: BTreeMap<_, _> = RouterField::ALL
+            .iter()
+            .map(|field| (field.name(), 0.0f32))
+            .collect();
+        let noise_router = NoiseRouter::from_json(
+            &serde_json::to_string(&router_fields).unwrap(),
+            &mut density_registry,
+        )
+        .unwrap();
+        let mut compiler = DensityCompiler::new(density_registry.into_graph());
+        let router = noise_router.compile(&mut compiler).unwrap();
+        let zero_density = router.get(RouterField::Erosion).clone();
+        let climate = ClimateSampler::new([
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+        ]);
+        let source = Arc::new(ResolvedBiomeSource::Fixed(FixedBiomeSource {
+            biome: "minecraft:plains".to_owned(),
+        }));
+        let root = LegacyRandom::new(0).fork_positional();
+        let zero_noise: Arc<dyn Noise> = Arc::new(ZeroNoise);
+        let mut named_densities: BTreeMap<String, Arc<dyn DensitySampler>> = BTreeMap::new();
+        named_densities.insert("minecraft:test/pos_sum".into(), Arc::new(PosSampler));
+
+        let pipeline: Pipeline<LegacyRandom> = Pipeline {
+            data,
+            seed: 1,
+            settings: Settings {
+                noise_min_y: -64,
+                noise_height: 384,
+                level_min_y: -64,
+                level_height: 384,
+                sea_level: 63,
+                default_fluid: air,
+                disable_mob_generation: false,
+            },
+            aquifer_random: root,
+            surface: MaterialSurface::new(
+                root,
+                ClayBandBlocks {
+                    terracotta: stone,
+                    orange: stone,
+                    yellow: stone,
+                    brown: stone,
+                    red: stone,
+                    white: stone,
+                    light_gray: stone,
+                },
+                zero_noise.clone(),
+                zero_noise.clone(),
+                zero_noise.clone(),
+            ),
+            extensions: MaterialExtensions::new(
+                root,
+                ExtensionBlocks {
+                    water: air,
+                    packed_ice: stone,
+                    snow: stone,
+                },
+                ExtensionNoises {
+                    badlands_surface: zero_noise.clone(),
+                    badlands_pillar: zero_noise.clone(),
+                    badlands_roof: zero_noise.clone(),
+                    iceberg_surface: zero_noise.clone(),
+                    iceberg_pillar: zero_noise.clone(),
+                    iceberg_roof: zero_noise,
+                },
+                0,
+            ),
+            root,
+            router,
+            climate,
+            aquifer: None,
+            rule: MaterialRule::Block(stone),
+            preliminary: zero_density,
+            source,
+            noises: BTreeMap::new(),
+            picker: GlobalFluidPicker::new(0, air, air, air),
+            zoom: BiomeZoom::new(0),
+            biome_cache: Mutex::new(BiomeChunks::default()),
+            lattice_cache: Mutex::new(FxHashMap::default()),
+            biome_work: ChunkWork::new(),
+            carver_cache: Mutex::new(FxHashMap::default()),
+            decoration: None,
+            structures: None,
+            manual_structures: OnceLock::new(),
+            spawn_target: Vec::new(),
+            old_world: OnceLock::new(),
+            debug_density: Vec::new(),
+            named_densities,
+            spawn_position: OnceLock::new(),
+            flat: None,
+            mod_terrain: None,
+        };
+        let mut worker = WorkerState {
+            temperatures: Vec::new(),
+            terrain_context: SamplerContext::cached(),
+            biome_context: SamplerContext::cached(),
+            carver_context: SamplerContext::default(),
+            carver_biomes: FxHashMap::default(),
+            structure_biomes: FxHashMap::default(),
+            timings: StageTimings::default(),
+            structures_only: false,
+            structure_mobs: None,
+            mod_biome_keys: Default::default(),
+            monster_room_mobs: Default::default(),
+            level_key: None,
+            heights: FxHashMap::default(),
+            surface_rule: None,
+            fill_densities: Vec::new(),
+            noise_solid_markers: Vec::new(),
+            uniform_surface_biomes: UniformSurfaceBiomes::default(),
+            carving_mask: None,
+            aquifer_scratch: AquiferScratch::default(),
+            ore_scratch: Default::default(),
+        };
+        let mut queries = StructureQueries {
+            pipeline: &pipeline,
+            worker: &mut worker,
+            valid: BTreeSet::new(),
+        };
+        assert_eq!(
+            queries.sample_density("minecraft:test/pos_sum", 1, 2, 3),
+            Some(14.0)
+        );
+        assert_eq!(queries.sample_density("test/pos_sum", 4, 5, 6), Some(32.0));
+        assert_eq!(queries.sample_density("minecraft:missing", 0, 0, 0), None);
     }
 }

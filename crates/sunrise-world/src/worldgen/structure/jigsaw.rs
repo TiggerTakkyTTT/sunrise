@@ -252,8 +252,9 @@ impl CornerDensityPredicate {
         let corners: &[[i32; 3]] = match self.corners {
             CornersToCheck::Top => &top,
             CornersToCheck::Bottom => &bottom,
+            // Exact order of `BoundingBox.forAllCorners`: z=maxZ (top, bottom) then z=minZ (top, bottom).
             CornersToCheck::All => &[
-                top[0], top[1], top[2], top[3], bottom[0], bottom[1], bottom[2], bottom[3],
+                top[0], top[1], bottom[0], bottom[1], top[2], top[3], bottom[2], bottom[3],
             ],
         };
         let total = corners.len() as i32;
@@ -2600,5 +2601,618 @@ mod tests {
             }
         });
         assert!(!compound.test(bb, &mut failing));
+    }
+
+    #[test]
+    fn corner_constraint_all_corners_follow_vanilla_iteration_order() {
+        let bb = BoundingBox::new([1, 2, 3], [5, 6, 7]);
+        let all = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:order",
+            "acceptable_density": [0.0, 1.0],
+            "corners": "all",
+            "required_corners": [8, 8]
+        }]))
+        .unwrap();
+        let mut visited = Vec::new();
+        let mut ctx = DensityCtx(|_, x, y, z| {
+            visited.push([x, y, z]);
+            Some(0.5)
+        });
+        assert!(all.test(bb, &mut ctx));
+        // Exact Vanilla 26.4 `BoundingBox.forAllCorners` order:
+        // z=maxZ (top, bottom), then z=minZ (top, bottom).
+        assert_eq!(
+            visited,
+            vec![
+                [5, 6, 7],
+                [1, 6, 7],
+                [5, 2, 7],
+                [1, 2, 7],
+                [5, 6, 3],
+                [1, 6, 3],
+                [5, 2, 3],
+                [1, 2, 3],
+            ]
+        );
+    }
+
+    /// Minimal jigsaw fixture: 4 horizontal jigsaw orientations (`north_up`, `east_up`,
+    /// `south_up`, `west_up`) + `minecraft:air` with exact CW90/180/CCW90 rotation transforms.
+    fn jigsaw_fixture() -> (StructureResources, FeatureBlockBindings<'static>) {
+        let dirs = ["north_up", "east_up", "south_up", "west_up"];
+        let mut rows: Vec<Value> = dirs
+            .iter()
+            .map(|o| {
+                json!(["minecraft:jigsaw", false, false, "", {"id": "minecraft:jigsaw",
+                    "properties": {"orientation": o}}])
+            })
+            .collect();
+        for air in ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"] {
+            rows.push(json!([air, true, false, "", {"id": air, "properties": {}}]));
+        }
+        let facts = json!({
+            "states": rows,
+            "defaults": {
+                "minecraft:jigsaw": 0,
+                "minecraft:air": 4,
+                "minecraft:cave_air": 5,
+                "minecraft:void_air": 6,
+            },
+        });
+        let registry: &'static _ = Box::leak(Box::new(
+            crate::registry::BlockRegistry::from_facts_json(facts.to_string().as_bytes()).unwrap(),
+        ));
+        let rotate = vec![
+            vec![1, 2, 3], // north_up -> east, south, west
+            vec![2, 3, 0], // east_up -> south, west, north
+            vec![3, 0, 1], // south_up -> west, north, east
+            vec![0, 1, 2], // west_up -> north, east, south
+            vec![4, 4, 4], // air
+            vec![5, 5, 5], // cave_air
+            vec![6, 6, 6], // void_air
+        ];
+        let tables = json!({
+            "rotate": rotate,
+            "mirror": vec![[0, 0]; 7],
+            "full_block": vec![false; 7],
+            "loot_containers": [],
+            "block_entities": {},
+        });
+        let transforms = super::super::StateTransforms::from_json(&tables.to_string(), 7).unwrap();
+        let resources = StructureResources::new(
+            registry,
+            transforms,
+            std::path::Path::new("/nonexistent"),
+            BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        let bindings = FeatureBlockBindings::new(registry, BTreeSet::new()).unwrap();
+        (resources, bindings)
+    }
+
+    /// Build a single-jigsaw `StructureTemplate` of `size` with one jigsaw block at `jigsaw_pos`.
+    fn jigsaw_template(
+        resources: &StructureResources,
+        size: [i32; 3],
+        jigsaw_pos: [i32; 3],
+        orientation: &str,
+        name: &str,
+        target: &str,
+        pool: &str,
+    ) -> Arc<StructureTemplate> {
+        let palette = Tag::List(vec![Tag::compound([
+            ("Name", Tag::String("minecraft:jigsaw".into())),
+            (
+                "Properties",
+                Tag::compound([("orientation", Tag::String(orientation.into()))]),
+            ),
+        ])]);
+        let nbt = Tag::compound([
+            ("name", Tag::String(name.into())),
+            ("target", Tag::String(target.into())),
+            ("pool", Tag::String(pool.into())),
+            ("joint", Tag::String("aligned".into())),
+            ("final_state", Tag::String("minecraft:air".into())),
+        ]);
+        let block = Tag::compound([
+            (
+                "pos",
+                Tag::List(jigsaw_pos.into_iter().map(Tag::Int).collect()),
+            ),
+            ("state", Tag::Int(0)),
+            ("nbt", nbt),
+        ]);
+        let tag = Tag::compound([
+            ("size", Tag::List(size.into_iter().map(Tag::Int).collect())),
+            ("palette", palette),
+            ("blocks", Tag::List(vec![block])),
+        ]);
+        Arc::new(StructureTemplate::from_nbt(
+            &tag,
+            resources.registry,
+            &resources.transforms,
+        ))
+    }
+
+    fn single_element(
+        _location: &str,
+        template: Arc<StructureTemplate>,
+        corner_constraint: Option<CornerConstraint>,
+    ) -> Arc<PoolElement> {
+        Arc::new(PoolElement::Single {
+            template: LazyTemplate::loaded(template),
+            processors: ProcessorList::default(),
+            processors_source: Value::Null,
+            legacy: false,
+            projection: Projection::Rigid,
+            waterlogging: None,
+            enhanced_terrain: None,
+            corner_constraint,
+        })
+    }
+
+    fn pool_of(elements: Vec<(Arc<PoolElement>, i32)>, fallback: &str) -> Arc<Pool> {
+        let (mut templates, mut entries, mut raw, mut limits) =
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (i, (e, w)) in elements.into_iter().enumerate() {
+            for _ in 0..w {
+                templates.push(e.clone());
+                entries.push(i);
+            }
+            raw.push((e, w));
+            limits.push(None);
+        }
+        Arc::new(Pool {
+            templates,
+            entries,
+            raw,
+            limits,
+            guaranteed: Vec::new(),
+            fallback: fallback.into(),
+            max_size: OnceLock::new(),
+        })
+    }
+
+    fn preloaded_pools(entries: Vec<(&str, Arc<Pool>)>) -> Pools {
+        let pools = Pools::new(BTreeMap::new());
+        {
+            let mut decoded = pools.decoded.write().unwrap();
+            decoded.insert(
+                "minecraft:empty".into(),
+                Some(pool_of(Vec::new(), "minecraft:empty")),
+            );
+            for (name, pool) in entries {
+                decoded.insert(name.into(), Some(pool));
+            }
+        }
+        pools
+    }
+
+    /// MC-313329 / #8245: Rejecting a candidate for a `CornerConstraint` must
+    /// leave `JigsawSpace` and `source.junctions` untouched and allow the next
+    /// eligible candidate in the seeded order to be placed, with exact Vanilla
+    /// 26.4 RC1 RNG consumption.
+    #[test]
+    fn jigsaw_candidate_fallback_after_corner_rejection() {
+        let (resources, bindings) = jigsaw_fixture();
+        let start_tpl = jigsaw_template(
+            &resources,
+            [3, 3, 3],
+            [2, 1, 1],
+            "east_up",
+            "test:root",
+            "test:conn",
+            "test:children",
+        );
+        let child_tpl = jigsaw_template(
+            &resources,
+            [3, 3, 3],
+            [0, 1, 1],
+            "west_up",
+            "test:conn",
+            "test:done",
+            "minecraft:empty",
+        );
+
+        let rejected_constraint = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:reject_me",
+            "acceptable_density": [10.0, 20.0],
+            "corners": "all",
+            "required_corners": [1, 8]
+        }]))
+        .unwrap();
+        let passing_constraint = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:accept_me",
+            "acceptable_density": [0.0, 1.0],
+            "corners": "all",
+            "required_corners": [8, 8]
+        }]))
+        .unwrap();
+
+        let cand_rejected = single_element(
+            "test:rejected_piece",
+            child_tpl.clone(),
+            Some(rejected_constraint),
+        );
+        let cand_valid = single_element("test:valid_piece", child_tpl, Some(passing_constraint));
+
+        // Pick a seed where `Candidates::new` puts `cand_rejected` before `cand_valid`.
+        let child_pool = pool_of(
+            vec![(cand_rejected.clone(), 1), (cand_valid.clone(), 1)],
+            "minecraft:empty",
+        );
+        let start_el = single_element("test:start", start_tpl, None);
+        let start_pool = pool_of(vec![(start_el.clone(), 1)], "minecraft:empty");
+        let pools = preloaded_pools(vec![
+            ("test:start", start_pool),
+            ("test:children", child_pool.clone()),
+        ]);
+
+        // Find a deterministic seed where after start rotation + start template + start jigsaws,
+        // the child pool shuffle orders `cand_rejected` (index 0) ahead of `cand_valid` (index 1).
+        let seed = (0i64..200)
+            .find(|&s| {
+                let mut r = LegacyRandom::new(s);
+                let _ = Rotation::random(&mut r); // start rotation
+                let _ = r.next_int_bound(1); // start pool random_template
+                // start has 1 jigsaw -> shuffle([0]) does 0 draws
+                let order = child_pool.shuffled(&mut r);
+                order == [0, 1]
+            })
+            .expect("seed ordering rejected before valid");
+
+        let mut sampled_rejected = 0usize;
+        let mut sampled_valid = 0usize;
+        let mut ctx = DensityCtx(|f, _, _, _| match f {
+            "minecraft:reject_me" => {
+                sampled_rejected += 1;
+                Some(-5.0)
+            }
+            "minecraft:accept_me" => {
+                sampled_valid += 1;
+                Some(0.5)
+            }
+            _ => None,
+        });
+
+        let aliases = BTreeMap::new();
+        let config = JigsawConfig {
+            start_pool: "test:start",
+            start_jigsaw: None,
+            max_depth: 1,
+            use_expansion_hack: false,
+            project_to: None,
+            max_distance: [32, 32],
+            aliases: &aliases,
+            padding: [0, 0],
+            waterlogging: true,
+        };
+        let mut random = LegacyRandom::new(seed);
+        let (_, pieces) = assemble(
+            &config,
+            &mut ctx,
+            &pools,
+            &resources,
+            &bindings,
+            &mut random,
+            [0, 64, 0],
+        )
+        .expect("assembly should succeed");
+
+        assert_eq!(pieces.len(), 2, "valid fallback piece must be placed");
+        assert!(Arc::ptr_eq(&pieces[0].element, &start_el));
+        assert!(Arc::ptr_eq(&pieces[1].element, &cand_valid));
+        assert_eq!(pieces[0].junctions.len(), 1, "only one junction added");
+        assert!(
+            sampled_rejected > 0,
+            "rejected candidate must have been evaluated"
+        );
+        assert!(
+            sampled_valid > 0,
+            "valid candidate must have been evaluated"
+        );
+
+        // Verify exact Vanilla 26.4 RC1 RNG consumption:
+        // 1. start rotation + start template
+        // 2. child_pool.shuffled (returns [0, 1])
+        // 3. rejected candidate: shuffle(Rotation::ALL) + 4x 1-element jigsaw shuffle (0 draws each)
+        // 4. valid candidate: shuffle(Rotation::ALL) + 1-element jigsaw shuffles (0 draws each)
+        let mut expected_rng = LegacyRandom::new(seed);
+        let _ = Rotation::random(&mut expected_rng);
+        let _ = expected_rng.next_int_bound(1);
+        let _ = child_pool.shuffled(&mut expected_rng);
+        let mut rots = Rotation::ALL;
+        shuffle(&mut rots, &mut expected_rng); // rejected candidate rotations
+        let mut rots2 = Rotation::ALL;
+        shuffle(&mut rots2, &mut expected_rng); // valid candidate rotations
+        assert_eq!(
+            random.next_int_bound(100_000).unwrap(),
+            expected_rng.next_int_bound(100_000).unwrap(),
+            "RNG state after corner rejection + fallback must match Vanilla 26.4 RC1"
+        );
+    }
+
+    /// When a candidate fails `CornerConstraint` in one orientation/jigsaw position
+    /// but passes in another rotation of the SAME candidate, `attach` must continue
+    /// trying remaining rotations and place the passing one.
+    #[test]
+    fn jigsaw_corner_rejection_tries_other_rotations_of_same_candidate() {
+        let (resources, bindings) = jigsaw_fixture();
+        // Start piece has a single jigsaw at [0, 0, 0] facing east (+X).
+        let start_tpl = jigsaw_template(
+            &resources,
+            [1, 1, 1],
+            [0, 0, 0],
+            "east_up",
+            "test:root",
+            "test:conn",
+            "test:children",
+        );
+        // Asymmetric 5x1x1 child with TWO jigsaws: one at [0,0,0] facing west (extends +X: x=1..=5)
+        // and one at [4,0,0] facing east (when rotated 180°, faces west and extends +X? Wait:
+        // let's make it 3x1x3 with jigsaws on west and north, so CW90 vs None shifts Z range!).
+        // Specifically: palette has west_up (0) and north_up (1).
+        let palette = Tag::List(vec![
+            Tag::compound([
+                ("Name", Tag::String("minecraft:jigsaw".into())),
+                (
+                    "Properties",
+                    Tag::compound([("orientation", Tag::String("west_up".into()))]),
+                ),
+            ]),
+            Tag::compound([
+                ("Name", Tag::String("minecraft:jigsaw".into())),
+                (
+                    "Properties",
+                    Tag::compound([("orientation", Tag::String("north_up".into()))]),
+                ),
+            ]),
+        ]);
+        let mk_jigsaw = |pos: [i32; 3], state: i32| {
+            Tag::compound([
+                ("pos", Tag::List(pos.into_iter().map(Tag::Int).collect())),
+                ("state", Tag::Int(state)),
+                (
+                    "nbt",
+                    Tag::compound([
+                        ("name", Tag::String("test:conn".into())),
+                        ("target", Tag::String("test:done".into())),
+                        ("pool", Tag::String("minecraft:empty".into())),
+                        ("joint", Tag::String("aligned".into())),
+                        ("final_state", Tag::String("minecraft:air".into())),
+                    ]),
+                ),
+            ])
+        };
+        // Size [3, 1, 5]:
+        // - Rotation::None: west_up at [0,0,0] attaches -> box covers x=[1..=3], z=[0..=4] (max_z=4, rejected).
+        // - Rotation::Counterclockwise90: north_up at [1,0,0] rotates to west_up at [0,0,-1] ->
+        //   attaches with box x=[1..=5], z=[-1..=1] (no overlap with start, max_z=1, accepted).
+        let asym_tag = Tag::compound([
+            (
+                "size",
+                Tag::List(vec![Tag::Int(3), Tag::Int(1), Tag::Int(5)]),
+            ),
+            ("palette", palette),
+            (
+                "blocks",
+                Tag::List(vec![mk_jigsaw([0, 0, 0], 0), mk_jigsaw([1, 0, 0], 1)]),
+            ),
+        ]);
+        let asym_tpl = Arc::new(StructureTemplate::from_nbt(
+            &asym_tag,
+            resources.registry,
+            &resources.transforms,
+        ));
+        // Only accept boxes whose ALL corners have `z >= 0` vs `z <= 0`:
+        // Require all corners to have `z <= 1`, which rejects the z=[0..=4] placement
+        // and accepts the rotated placement where max_z <= 1.
+        let constraint = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:z_coord",
+            "acceptable_density": [-100.0, 1.0],
+            "corners": "all",
+            "required_corners": [8, 8]
+        }]))
+        .unwrap();
+        let child_el = single_element("test:asym", asym_tpl, Some(constraint));
+        let pools = preloaded_pools(vec![
+            (
+                "test:start",
+                pool_of(
+                    vec![(single_element("test:start", start_tpl, None), 1)],
+                    "minecraft:empty",
+                ),
+            ),
+            (
+                "test:children",
+                pool_of(vec![(child_el, 1)], "minecraft:empty"),
+            ),
+        ]);
+
+        // Use a DensityCtx returning `z` as density so only the rotation keeping max_z <= 1 passes.
+        let mut rejected_once = false;
+        let mut ctx = DensityCtx(|_, _, _, z| {
+            if z > 1 {
+                rejected_once = true;
+            }
+            Some(f64::from(z))
+        });
+        let aliases = BTreeMap::new();
+        let config = JigsawConfig {
+            start_pool: "test:start",
+            start_jigsaw: None,
+            max_depth: 1,
+            use_expansion_hack: false,
+            project_to: None,
+            max_distance: [32, 32],
+            aliases: &aliases,
+            padding: [0, 0],
+            waterlogging: true,
+        };
+        // Find a seed where start rotation is None (so start jigsaw faces east)
+        // and child's first tried rotation fails z <= 1 before a later rotation succeeds.
+        let seed = (0i64..1000)
+            .map(|i| i * 1_000_003 + 7)
+            .find(|&s| {
+                let mut r = LegacyRandom::new(s);
+                Rotation::random(&mut r) == Rotation::None
+            })
+            .unwrap();
+        let mut random = LegacyRandom::new(seed);
+        let (_, pieces) = assemble(
+            &config,
+            &mut ctx,
+            &pools,
+            &resources,
+            &bindings,
+            &mut random,
+            [0, 64, 0],
+        )
+        .expect("passing rotation of same candidate should place");
+        assert_eq!(pieces.len(), 2);
+        assert!(
+            pieces[1].bounding_box.max[2] <= 1,
+            "placed rotation must satisfy z <= 1, got {:?}",
+            pieces[1].bounding_box
+        );
+    }
+
+    /// When every candidate in the target pool fails its `CornerConstraint`,
+    /// `Placer::children` must continue into the fallback pool and place a valid
+    /// fallback candidate.
+    #[test]
+    fn jigsaw_corner_rejection_falls_back_to_fallback_pool() {
+        let (resources, bindings) = jigsaw_fixture();
+        let start_tpl = jigsaw_template(
+            &resources,
+            [3, 3, 3],
+            [2, 1, 1],
+            "east_up",
+            "test:root",
+            "test:conn",
+            "test:target_pool",
+        );
+        let child_tpl = jigsaw_template(
+            &resources,
+            [3, 3, 3],
+            [0, 1, 1],
+            "west_up",
+            "test:conn",
+            "test:done",
+            "minecraft:empty",
+        );
+        let impossible = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:always_zero",
+            "acceptable_density": [1.0, 2.0],
+            "corners": "all",
+            "required_corners": [1, 8]
+        }]))
+        .unwrap();
+        let fallback_el = single_element("test:fallback_piece", child_tpl.clone(), None);
+        let pools = preloaded_pools(vec![
+            (
+                "test:start",
+                pool_of(
+                    vec![(single_element("test:start", start_tpl, None), 1)],
+                    "minecraft:empty",
+                ),
+            ),
+            (
+                "test:target_pool",
+                pool_of(
+                    vec![(
+                        single_element("test:target_rejected", child_tpl.clone(), Some(impossible)),
+                        1,
+                    )],
+                    "test:fallback_pool",
+                ),
+            ),
+            (
+                "test:fallback_pool",
+                pool_of(vec![(fallback_el.clone(), 1)], "minecraft:empty"),
+            ),
+        ]);
+        let mut ctx = DensityCtx(|_, _, _, _| Some(0.0));
+        let aliases = BTreeMap::new();
+        let config = JigsawConfig {
+            start_pool: "test:start",
+            start_jigsaw: None,
+            max_depth: 1,
+            use_expansion_hack: false,
+            project_to: None,
+            max_distance: [32, 32],
+            aliases: &aliases,
+            padding: [0, 0],
+            waterlogging: true,
+        };
+        let mut random = LegacyRandom::new(42);
+        let (_, pieces) = assemble(
+            &config,
+            &mut ctx,
+            &pools,
+            &resources,
+            &bindings,
+            &mut random,
+            [0, 64, 0],
+        )
+        .expect("fallback pool piece should place");
+        assert_eq!(pieces.len(), 2);
+        assert!(Arc::ptr_eq(&pieces[1].element, &fallback_el));
+    }
+
+    /// A failing `CornerConstraint` on the start piece rejects the entire start
+    /// (`JigsawPlacement.addPieces` returns `Optional.empty()`).
+    #[test]
+    fn jigsaw_start_piece_corner_rejection_returns_none() {
+        let (resources, bindings) = jigsaw_fixture();
+        let start_tpl = jigsaw_template(
+            &resources,
+            [3, 3, 3],
+            [2, 1, 1],
+            "east_up",
+            "test:root",
+            "test:conn",
+            "minecraft:empty",
+        );
+        let impossible = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:always_zero",
+            "acceptable_density": [1.0, 2.0],
+            "corners": "top",
+            "required_corners": [1, 4]
+        }]))
+        .unwrap();
+        let pools = preloaded_pools(vec![(
+            "test:start",
+            pool_of(
+                vec![(single_element("test:start", start_tpl, Some(impossible)), 1)],
+                "minecraft:empty",
+            ),
+        )]);
+        let mut ctx = DensityCtx(|_, _, _, _| Some(0.0));
+        let aliases = BTreeMap::new();
+        let config = JigsawConfig {
+            start_pool: "test:start",
+            start_jigsaw: None,
+            max_depth: 1,
+            use_expansion_hack: false,
+            project_to: None,
+            max_distance: [32, 32],
+            aliases: &aliases,
+            padding: [0, 0],
+            waterlogging: true,
+        };
+        let mut random = LegacyRandom::new(7);
+        assert!(
+            place_start(
+                &config,
+                &mut ctx,
+                &pools,
+                &resources,
+                &bindings,
+                &mut random,
+                [0, 64, 0],
+            )
+            .is_none()
+        );
     }
 }

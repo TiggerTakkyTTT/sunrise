@@ -130,8 +130,11 @@ impl GeneratorData {
         let mut named_densities = BTreeMap::new(); // LOOKUP
         // ORDER-FREE: sorted keys into BTreeMap
         for name in data.densities.keys() {
-            if let Ok(sampler) = library.named_density(name) {
-                named_densities.insert(name.clone(), sampler);
+            if let (Ok(id), Ok(sampler)) = (
+                crate::worldgen::density::identifier(name),
+                library.named_density(name),
+            ) {
+                named_densities.insert(id, sampler);
             }
         }
         let aquifer = aquifers
