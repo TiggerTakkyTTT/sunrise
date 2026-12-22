@@ -1312,6 +1312,9 @@ mod pack_generation_rebuild_tests;
 mod retained_mod_gpu_tests;
 
 #[cfg(all(test, feature = "client"))]
+mod texture_reload_tests;
+
+#[cfg(all(test, feature = "client"))]
 mod overlay_gate_tests {
     use super::*;
 
