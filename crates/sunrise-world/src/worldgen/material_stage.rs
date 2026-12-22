@@ -1172,7 +1172,7 @@ mod tests {
         chunk.set_generation_stage(PreLightChunkStage::Biomes);
         let root = LegacyRandom::new(1).fork_positional();
         let extensions = MaterialExtensions::new(
-            root.clone(),
+            root,
             ExtensionBlocks {
                 water: water_state,
                 packed_ice: STONE,

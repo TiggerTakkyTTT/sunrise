@@ -3042,7 +3042,7 @@ mod tests {
             );
             engine.seed_randoms(seed, 9, 0);
             animate_block(&tables, &mut engine, &ctx, [0, 64, 0], [0, 64, 0], false);
-            engine.sounds.drain(..).collect::<Vec<_>>()
+            std::mem::take(&mut engine.sounds)
         };
 
         // Eligible regular Ice layout on hit seed emits block.ice.ambient at block origin.

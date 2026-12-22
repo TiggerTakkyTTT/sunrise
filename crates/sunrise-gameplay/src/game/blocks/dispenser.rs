@@ -1549,13 +1549,19 @@ impl crate::game::ServerGame<'_> {
             );
         }
         let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(&stack) else {
-            return (Some(stack), FAIL);
+            return (
+                self.dispense_default_in_level(lp, pos, facing, stack),
+                CLICK,
+            );
         };
         let Some((wood, chest)) = sunrise_gameplay_common::game::boats_common::registered_boat(
             &entity_type,
             &self.common.res.items().component_registry,
         ) else {
-            return (Some(stack), FAIL);
+            return (
+                self.dispense_default_in_level(lp, pos, facing, stack),
+                CLICK,
+            );
         };
         let wood = wood.to_owned();
         let front = offset(pos, facing);
@@ -1626,10 +1632,16 @@ impl crate::game::ServerGame<'_> {
             );
         }
         let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(&stack) else {
-            return (Some(stack), FAIL);
+            return (
+                self.dispense_default_in_level(lp, pos, facing, stack),
+                CLICK,
+            );
         };
         let Some(kind) = super::minecarts::CartKind::from_id(&entity_type) else {
-            return (Some(stack), FAIL);
+            return (
+                self.dispense_default_in_level(lp, pos, facing, stack),
+                CLICK,
+            );
         };
         let s = step(facing);
         let c = Self::center(pos);
@@ -3402,7 +3414,7 @@ mod sulfur_cube_dispenser_tests {
                 if primed {
                     let synced =
                         sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key).unwrap();
-                    let mut base = lp.common.lv.store.base(key).unwrap().clone();
+                    let mut base = *lp.common.lv.store.base(key).unwrap();
                     let m = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
                     assert!(
                         sulfur_cube::prime_with_fuse(m, &mut base, synced, false, 80),

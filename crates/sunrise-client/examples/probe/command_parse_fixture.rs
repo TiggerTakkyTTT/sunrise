@@ -116,6 +116,7 @@ fn parser_id(ty: &ArgType) -> String {
             "minecraft:dialog" => "minecraft:dialog".into(),
             _ => "minecraft:feature".into(),
         },
+        ArgType::Pattern { .. } => "minecraft:pattern".into(),
     }
 }
 

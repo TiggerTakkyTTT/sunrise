@@ -547,8 +547,7 @@ impl<'a> Validator<'a> {
                         return None;
                     }
                     let entries = self.catalog.predicate_tags.get(&tag_id);
-                    let res =
-                        entries.map_or(Some(true), |list| self.constant_all_of_refs(list, visited));
+                    let res = entries.and_then(|list| self.constant_all_of_refs(list, visited));
                     visited.remove(&key);
                     res
                 } else {
@@ -596,11 +595,8 @@ impl<'a> Validator<'a> {
                                     if !visited.insert(key.clone()) {
                                         return None;
                                     }
-                                    let res = self
-                                        .catalog
-                                        .predicate_tags
-                                        .get(&tag_id)
-                                        .map_or(Some(false), |list| {
+                                    let res =
+                                        self.catalog.predicate_tags.get(&tag_id).and_then(|list| {
                                             self.constant_any_of_refs(list, visited)
                                         });
                                     visited.remove(&key);
@@ -1244,6 +1240,30 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|(id, _)| id == "test:always_true")
+        );
+    }
+
+    #[test]
+    fn unknown_predicate_tag_does_not_skip_guarded_modifier_validation() {
+        let predicates = BTreeMap::new();
+        let modifiers = BTreeMap::new();
+        let catalog = LootCatalog::from_maps(&predicates, &modifiers);
+
+        // An unloaded/unknown `#test:missing` tag in `any_of` must not evaluate to constant false
+        // and silently skip validating the modifier's missing `block_state` parameter.
+        let modifier = json!({
+            "function": "minecraft:copy_state",
+            "block": "minecraft:oak_log",
+            "properties": ["axis"],
+            "conditions": [
+                {"condition": "minecraft:any_of", "terms": "#test:missing"}
+            ]
+        });
+        let report =
+            validate_item_modifier(&catalog, None, &modifier, ContextKeySet::COMMAND_MODIFIER);
+        assert!(
+            report.has_errors(),
+            "unknown predicate tag must not hide modifier parameter errors: {report:?}"
         );
     }
 }
