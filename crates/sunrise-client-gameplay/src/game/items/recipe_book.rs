@@ -42,6 +42,56 @@ fn recipe_category_label(tab: Tab) -> String {
     }
 }
 
+/// Recipe buttons draw dedicated back and front sprites under the same pose
+/// as their background. An alternative button uses a highlighted background.
+fn recipe_choice_highlight(background: &Drawn, alternative: bool, front: bool) -> Option<Drawn> {
+    let Call::Sprite { id, x, y, w, h } = &background.call else {
+        return None;
+    };
+    let id = match (alternative, front) {
+        (true, true) => return None,
+        (true, false) => format!("{}_highlighted", id.trim_end_matches("_highlighted")),
+        (false, true) => sprite("slot_highlight_front"),
+        (false, false) => sprite("slot_highlight_back"),
+    };
+    Some(Drawn {
+        call: Call::Sprite {
+            id,
+            x: *x,
+            y: *y,
+            w: *w,
+            h: *h,
+        },
+        pose: background.pose,
+    })
+}
+
+#[test]
+fn recipe_highlights_keep_button_geometry_and_use_one_layer_for_alternatives() {
+    let background = Drawn {
+        call: Call::Sprite {
+            id: sprite("furnace_overlay_disabled_highlighted"),
+            x: 1,
+            y: 2,
+            w: 25,
+            h: 25,
+        },
+        pose: [1.5, 0.0, 0.0, 2.0, 3.0, 4.0],
+    };
+    for (alternative, front, expected) in [
+        (false, false, "slot_highlight_back"),
+        (false, true, "slot_highlight_front"),
+        (true, false, "furnace_overlay_disabled_highlighted"),
+    ] {
+        let result = recipe_choice_highlight(&background, alternative, front).unwrap();
+        assert_eq!(result.pose, background.pose);
+        assert!(
+            matches!(result.call, Call::Sprite { id, x: 1, y: 2, w: 25, h: 25 } if id == sprite(expected))
+        );
+    }
+    assert!(recipe_choice_highlight(&background, true, true).is_none());
+}
+
 #[test]
 fn recipe_book_category_labels_use_vanilla_translation_keys() {
     use sunrise_sim::recipe_book::Category;
@@ -2803,23 +2853,35 @@ impl crate::game::ClientGame<'_> {
                     }
                 }
                 sunrise_client::widgets::ResolvedEngineWidget::Unchanged => {
-                    let choice = matches!(
-                        native_action,
-                        Some(RecipeBookAction::Slot(_) | RecipeBookAction::OverlayRecipe(_))
-                    );
-                    let blocked = matches!(native_action, Some(RecipeBookAction::Slot(_)))
-                        && self.client.recipe_ui.0.overlay.is_some();
                     let focused = self.screen_focus_rect() == Some(widget.rect);
-                    let highlight = choice && !blocked && (widget.hovered || focused);
-                    let [x, y, _, _] = widget.rect;
-                    for (i, d) in drawn.calls[widget.range.clone()].iter().enumerate() {
-                        self.paint_book_call(lp, batch, d, &mut tooltip);
-                        if i == 0 && highlight {
-                            self.draw_slot_highlight(batch, false, x + 4.0, y + 4.0);
+                    let highlighted = widget.hovered || focused;
+                    let calls = &drawn.calls[widget.range.clone()];
+                    if let Some((background, rest)) = calls.split_first() {
+                        let alternate =
+                            matches!(native_action, Some(RecipeBookAction::OverlayRecipe(_)));
+                        let grid = matches!(native_action, Some(RecipeBookAction::Slot(_)))
+                            && self.client.recipe_ui.0.overlay.is_none();
+                        let back = (highlighted && (alternate || grid))
+                            .then(|| recipe_choice_highlight(background, alternate, false))
+                            .flatten();
+                        let initial = if alternate {
+                            back.as_ref().unwrap_or(background)
+                        } else {
+                            background
+                        };
+                        self.paint_book_call(lp, batch, initial, &mut tooltip);
+                        if grid && let Some(back) = &back {
+                            self.paint_book_call(lp, batch, back, &mut tooltip);
                         }
-                    }
-                    if highlight {
-                        self.draw_slot_highlight(batch, true, x + 4.0, y + 4.0);
+                        for d in rest {
+                            self.paint_book_call(lp, batch, d, &mut tooltip);
+                        }
+                        if highlighted
+                            && grid
+                            && let Some(front) = recipe_choice_highlight(background, false, true)
+                        {
+                            self.paint_book_call(lp, batch, &front, &mut tooltip);
+                        }
                     }
                     if widget.hovered
                         && tooltip.is_none()
