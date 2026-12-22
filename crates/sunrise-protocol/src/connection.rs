@@ -184,6 +184,18 @@ impl Connection {
         let connection = Self::connect_addresses(host, resolved.addresses, timeout)?;
         Ok((connection, resolved.host, resolved.port))
     }
+    /// Connect through Minecraft's SRV redirect while building Vanilla 26.4
+    /// `ServerConnectionDetails` (preserving query properties and recording `_o`
+    /// when SRV resolution changes the target host or port).
+    pub fn connect_server_with_details(
+        address: &crate::connection_properties::ServerAddress,
+        timeout: Duration,
+    ) -> Result<(Self, crate::connection_properties::ServerConnectionDetails)> {
+        let resolved = crate::resolver::resolve(&address.host, address.port)?;
+        let connection = Self::connect_addresses(&address.host, resolved.addresses, timeout)?;
+        let details = address.connection_details(&resolved.host, resolved.port);
+        Ok((connection, details))
+    }
     /// Each address starts once the earlier ones fail or [`ATTEMPT_DELAY`] after the last
     /// start, alongside those still trying, and the first to connect wins: a dead address
     /// in a round-robin set costs 250 ms instead of the whole timeout.

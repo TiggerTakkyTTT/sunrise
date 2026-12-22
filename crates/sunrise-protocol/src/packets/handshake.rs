@@ -11,7 +11,7 @@ pub const TRANSFER: i32 = 3;
 
 packet!(Intention {
     protocol: i32 => VarInt,
-    host: String => StrN<255>,
+    host: String => StrN<1024>,
     port: u16 => UShort,
     intent: i32 => VarInt,
 });
@@ -41,9 +41,9 @@ mod tests {
         crate::packets::round_trip(p, Serverbound::encode, Serverbound::decode);
     }
 
-    /// `ClientIntentionPacket` reads the host with `readUtf(255)`, and nothing may follow the intent.
+    /// `ClientIntentionPacket` reads the host with `ByteBufCodecs.stringUtf8(1024)` (26.4), and nothing may follow the intent.
     #[test]
-    fn the_host_is_read_up_to_vanillas_255() {
+    fn the_host_is_read_up_to_vanillas_1024() {
         let encode = |host: String| {
             Serverbound::Intention(Intention {
                 protocol: 777,
@@ -54,8 +54,8 @@ mod tests {
             .encode()
         };
         for host in [
-            "a".repeat(255),
-            format!("{}🚀", "a".repeat(253)),
+            "a".repeat(1024),
+            format!("{}🚀", "a".repeat(1022)),
             "entry.test\0suffix".into(),
         ] {
             let body = encode(host.clone());
@@ -66,7 +66,7 @@ mod tests {
             };
             assert_eq!(decoded.host, host);
         }
-        for host in ["a".repeat(256), format!("{}🚀", "a".repeat(254))] {
+        for host in ["a".repeat(1025), format!("{}🚀", "a".repeat(1023))] {
             let body = encode(host);
             assert!(Serverbound::decode(i32::from(body[0]), &body[1..]).is_err());
         }

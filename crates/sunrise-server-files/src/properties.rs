@@ -86,6 +86,7 @@ pub struct ServerProperties {
     pub enforce_secure_profile: bool,
     pub log_ips: bool,
     pub pause_when_empty_seconds: i32,
+    pub allowed_connection_ids: String,
     pub accepts_transfers: bool,
     pub level_seed: String,
     pub seed: i64,
@@ -347,6 +348,7 @@ impl ServerProperties {
         let enforce_secure_profile = r.boolean("enforce-secure-profile", true);
         let log_ips = r.boolean("log-ips", true);
         let pause_when_empty_seconds = r.int("pause-when-empty-seconds", 60);
+        let allowed_connection_ids = r.string("allowed-connection-ids", "");
         let accepts_transfers = r.boolean("accepts-transfers", false);
         // The constructor body.
         let configured_seed =
@@ -459,6 +461,7 @@ impl ServerProperties {
             enforce_secure_profile,
             log_ips,
             pause_when_empty_seconds,
+            allowed_connection_ids,
             accepts_transfers,
             level_seed,
             seed,
@@ -504,6 +507,25 @@ impl ServerProperties {
             let _ = std::fs::remove_file(&tmp);
         }
         written
+    }
+
+    /// `DedicatedServerProperties.acceptsConnectionId`: split `allowed-connection-ids`
+    /// on `,`, trim each token, omit empties, and match `id` exactly.
+    pub fn accepts_connection_id(&self, id: Option<&str>) -> bool {
+        let Some(id) = id else {
+            return false;
+        };
+        self.allowed_connection_ids
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .any(|allowed| allowed == id)
+    }
+
+    /// `DedicatedServer.acceptsConnection`: an empty `allowed-connection-ids`
+    /// allows every connection; otherwise `_id` must match an allowed entry.
+    pub fn accepts_connection(&self, id: Option<&str>) -> bool {
+        self.allowed_connection_ids.is_empty() || self.accepts_connection_id(id)
     }
 
     /// MutableValue.update: change one key and re-read everything (the
@@ -756,7 +778,7 @@ mod tests {
         assert!(stored.contains(&format!("\nmanagement-server-secret={secret}\n")));
         assert!(stored.contains("\nenable-legacy-status=true\n"));
         assert!(stored.ends_with("\nview-distance=10\nwhite-list=true\n"));
-        assert_eq!(stored.lines().count(), 73);
+        assert_eq!(stored.lines().count(), 74);
         assert!(p.random_seed);
         assert_eq!(p.seed, 7);
     }
@@ -819,5 +841,30 @@ mod tests {
             populated.raw.get("status-contact-details").as_deref(),
             Some("admin@example.com")
         );
+    }
+
+    #[test]
+    fn allowed_connection_ids_gate_matches_vanilla() {
+        let default = ServerProperties::new(Properties::default(), &mut Fixed).unwrap();
+        assert_eq!(default.allowed_connection_ids, "");
+        assert_eq!(
+            default.raw.get("allowed-connection-ids").as_deref(),
+            Some("")
+        );
+        // Empty `allowed-connection-ids` allows every connection (even with no `_id`).
+        assert!(default.accepts_connection(None));
+        assert!(default.accepts_connection(Some("any")));
+        // `acceptsConnectionId` itself returns false when the list is empty.
+        assert!(!default.accepts_connection_id(None));
+        assert!(!default.accepts_connection_id(Some("any")));
+
+        let mut raw = Properties::default();
+        raw.put("allowed-connection-ids", " lobby-1 , , arena-2, ".into());
+        let gated = ServerProperties::new(raw, &mut Fixed).unwrap();
+        assert!(gated.accepts_connection(Some("lobby-1")));
+        assert!(gated.accepts_connection(Some("arena-2")));
+        assert!(!gated.accepts_connection(Some("other")));
+        assert!(!gated.accepts_connection(Some("")));
+        assert!(!gated.accepts_connection(None));
     }
 }
