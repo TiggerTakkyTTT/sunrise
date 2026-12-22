@@ -757,6 +757,26 @@ pub fn play_step(
     state: sunrise_world::registry::BlockStateId,
     events: &mut Vec<MobEvent>,
 ) {
+    play_step_with_sound_sets(m, base, w, pos, state, None, None, events);
+}
+
+/// `AbstractHorse.playStepSound` backed by Vanilla 26.4's data-driven `BlockSoundSetRegistry`
+/// and `#minecraft:sounds_wooden` tag lookup.
+///
+/// When `sound_sets` is provided, the block's `sound_set_id` is resolved via
+/// `BlockSoundSetRegistry::resolve` (falling back to `BlockSoundSet::EMPTY`, volume/pitch 1.0)
+/// and wooden step detection uses `#minecraft:sounds_wooden`.
+#[allow(clippy::too_many_arguments)]
+pub fn play_step_with_sound_sets(
+    m: &mut Mob,
+    base: &EntityBase,
+    w: &MobWorld,
+    pos: [i32; 3],
+    state: sunrise_world::registry::BlockStateId,
+    sound_sets: Option<&sunrise_game_data::block_sound_set::BlockSoundSetRegistry>,
+    sound_set_id: Option<&str>,
+    events: &mut Vec<MobEvent>,
+) {
     if matches!(
         &*w.facts.get(state).name,
         "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column"
@@ -766,13 +786,36 @@ pub fn play_step(
     // The snow layer on the block, if any, steps for it; its parts answer, asked at the block
     // below as NeoForge's `getSoundType(snow, level, pos, horse)` is.
     let above = w.world.block(pos[0], pos[1] + 1, pos[2]);
-    let state = if &*w.facts.get(above).name == "minecraft:snow" {
-        above
+    let snow_above = &*w.facts.get(above).name == "minecraft:snow";
+    let state = if snow_above { above } else { state };
+    let effective_sound_set_id = if snow_above {
+        Some("minecraft:snow")
     } else {
-        state
+        sound_set_id
     };
     let sound_type = &w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
-    let (volume, pitch) = (sound_type.volume, sound_type.pitch);
+    let (volume, pitch) = match sound_sets {
+        Some(reg) => {
+            let resolved = reg.resolve(effective_sound_set_id);
+            (resolved.volume, resolved.pitch)
+        }
+        None => (sound_type.volume, sound_type.pitch),
+    };
+    let sounds_wooden = match sound_sets {
+        Some(reg) => reg.is_wooden_sound_type(effective_sound_set_id, sound_type.identity),
+        None => is_wood_sound_type(sound_type.identity),
+    };
+    emit_horse_step_sound(m, base, volume, pitch, sounds_wooden, events);
+}
+
+fn emit_horse_step_sound(
+    m: &mut Mob,
+    base: &EntityBase,
+    volume: f32,
+    pitch: f32,
+    sounds_wooden: bool,
+    events: &mut Vec<MobEvent>,
+) {
     let at = [base.position().x, base.position().y, base.position().z];
     let baby = m.is_baby();
     let can_gallop = !matches!(m.species(), Species::Donkey | Species::Mule);
@@ -803,7 +846,7 @@ pub fn play_step(
                 pitch,
             ));
         }
-    } else if is_wood_sound_type(sound_type.identity) {
+    } else if sounds_wooden {
         events.push(MobEvent::Sound(
             "entity.horse.step_wood",
             at,
@@ -822,8 +865,7 @@ pub fn play_step(
 /// `AbstractHorse.isWoodSoundType`: WOOD, NETHER_WOOD, STEM, CHERRY_WOOD and
 /// BAMBOO_WOOD (not HARD_CROP, which only shares WOOD's step).
 fn is_wood_sound_type(identity: mod_api::BlockSoundTypeIdentity) -> bool {
-    use mod_api::BlockSoundTypeIdentity::*;
-    matches!(identity, Wood | NetherWood | Stem | CherryWood | BambooWood)
+    sunrise_game_data::block_sound_set::is_legacy_wood_identity(identity)
 }
 /// The mount takes its rider's input (`getRiddenInput`, `tickRidden`).
 pub fn ridden_step(
@@ -1973,6 +2015,81 @@ mod follow_mommy_tests {
                 "entity.skeleton_horse.step_water",
                 "entity.skeleton_horse.gallop_water",
             ]
+        );
+    }
+
+    #[test]
+    fn horse_step_uses_data_driven_sounds_wooden_tag_and_sound_set_levels() {
+        use sunrise_game_data::block_sound_set::{
+            BlockSoundSet, BlockSoundSetRegistry, TAG_SOUNDS_WOODEN,
+        };
+
+        let mut reg = BlockSoundSetRegistry::default();
+        reg.insert_set(
+            "custom:hollow_board",
+            BlockSoundSet::from_json(&serde_json::json!({
+                "volume": 0.6,
+                "pitch": 1.25
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        reg.insert_set("minecraft:stone", BlockSoundSet::EMPTY)
+            .unwrap();
+        reg.insert_tag(TAG_SOUNDS_WOODEN, vec!["custom:hollow_board".into()])
+            .unwrap();
+
+        let (mut horse, base) = super::tests::equine(2, Species::Horse, "minecraft:horse");
+        let mut events = Vec::new();
+        let custom_set = reg.resolve(Some("custom:hollow_board"));
+        let wooden = reg.is_wooden_sound_type(
+            Some("custom:hollow_board"),
+            mod_api::BlockSoundTypeIdentity::Other,
+        );
+        assert!(wooden);
+        emit_horse_step_sound(
+            &mut horse,
+            &base,
+            custom_set.volume,
+            custom_set.pitch,
+            wooden,
+            &mut events,
+        );
+        assert!(
+            matches!(
+                events.as_slice(),
+                [MobEvent::Sound("entity.horse.step_wood", _, v, p)]
+                    if (*v - 0.6 * 0.15).abs() < 1e-6 && (*p - 1.25).abs() < 1e-6
+            ),
+            "expected wooden step with custom sound set levels, got {events:?}"
+        );
+
+        // Non-wooden / missing sound set falls back to BlockSoundSet::EMPTY (1.0, 1.0) and plain step.
+        events.clear();
+        let empty = reg.resolve(Some("minecraft:missing_set"));
+        let not_wooden = reg.is_wooden_sound_type(
+            Some("minecraft:missing_set"),
+            mod_api::BlockSoundTypeIdentity::Wood,
+        );
+        assert!(
+            !not_wooden,
+            "loaded #minecraft:sounds_wooden tag is authoritative"
+        );
+        emit_horse_step_sound(
+            &mut horse,
+            &base,
+            empty.volume,
+            empty.pitch,
+            not_wooden,
+            &mut events,
+        );
+        assert!(
+            matches!(
+                events.as_slice(),
+                [MobEvent::Sound("entity.horse.step", _, v, p)]
+                    if (*v - 0.15).abs() < 1e-6 && (*p - 1.0).abs() < 1e-6
+            ),
+            "expected plain horse step with default 1.0 levels, got {events:?}"
         );
     }
 }

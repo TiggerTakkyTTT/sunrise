@@ -119,7 +119,11 @@ pub fn inherited_step_sound(
         S::Warden => Some((Cow::Borrowed("entity.warden.step"), 10.0, 1.0)),
         _ => {
             // Entity.playStepSound: the block's sound type, as its parts answer.
+            // Vanilla 26.4 `BlockSoundSet.stepSound` is optional: skip silent/omitted slots cleanly.
             let sounds = w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
+            if sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.step) {
+                return None;
+            }
             let step = Cow::Owned(sounds.step.as_str().to_owned());
             Some((step, sounds.volume * 0.15, sounds.pitch))
         }

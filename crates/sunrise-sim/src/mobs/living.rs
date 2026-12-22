@@ -2127,13 +2127,16 @@ impl Mob {
             if !w.facts.is_air(state) {
                 let sounds =
                     w.block_sound_type(self, base, pos, state, mod_api::BlockSoundCause::Fall);
-                let at = [base.position().x, base.position().y, base.position().z];
-                events.push(MobEvent::SoundId(
-                    sounds.fall.as_str().to_owned(),
-                    at,
-                    sounds.volume * 0.5,
-                    sounds.pitch * 0.75,
-                ));
+                // Vanilla 26.4 `BlockSoundSet.fallSound` is optional: skip silent/omitted slots cleanly.
+                if !sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.fall) {
+                    let at = [base.position().x, base.position().y, base.position().z];
+                    events.push(MobEvent::SoundId(
+                        sounds.fall.as_str().to_owned(),
+                        at,
+                        sounds.volume * 0.5,
+                        sounds.pitch * 0.75,
+                    ));
+                }
             }
         }
     }

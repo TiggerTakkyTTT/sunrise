@@ -120,6 +120,18 @@ impl BlockSound {
         }
     }
 
+    /// Returns `Some(BlockSound)` for `cause`, or `None` when the sound slot is omitted/silent.
+    pub fn try_from_type(sound: &BlockSoundType, cause: BlockSoundCause) -> Option<Self> {
+        let out = Self::from_type(sound, cause);
+        (!out.is_silent()).then_some(out)
+    }
+
+    /// Returns `true` when this sound carries the silent/empty event sentinel.
+    pub fn is_silent(&self) -> bool {
+        let s = self.event.as_str();
+        s.is_empty() || s == "minecraft:"
+    }
+
     /// `BlockItem.place`: use the placing item's event override, but retain the
     /// contextual sound type's levels for the placement volume and pitch.
     pub fn for_placement(mut self, item: &str) -> Self {

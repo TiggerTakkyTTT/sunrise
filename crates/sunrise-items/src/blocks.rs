@@ -701,6 +701,29 @@ impl BlockFacts {
             "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"
         )
     }
+
+    /// Resolves the playable block sound for `state` and `cause`, returning `None` when
+    /// the optional sound event slot is omitted/silent.
+    pub fn sound_for_cause(
+        &self,
+        state: BlockStateId,
+        cause: BlockSoundCause,
+    ) -> Option<BlockSound> {
+        BlockSound::try_from_type(&self.get(state).sounds, cause)
+    }
+
+    /// Loads the data-driven `minecraft:block_sound_set` registry and tags from `<root>/data`.
+    /// Returns an empty registry if `<root>/data` does not exist.
+    pub fn load_block_sound_sets(
+        root: &Path,
+    ) -> std::result::Result<sunrise_game_data::block_sound_set::BlockSoundSetRegistry, String>
+    {
+        let data = root.join("data");
+        if !data.is_dir() {
+            return Ok(sunrise_game_data::block_sound_set::BlockSoundSetRegistry::default());
+        }
+        sunrise_game_data::block_sound_set::BlockSoundSetRegistry::load_data_root(&data)
+    }
 }
 
 #[cfg(test)]

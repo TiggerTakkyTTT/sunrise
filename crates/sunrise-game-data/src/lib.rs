@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 pub mod block_entity_nbt;
 pub mod block_entity_types;
+pub mod block_sound_set;
 pub mod bossbar;
 pub mod component;
 pub mod core_pack;
