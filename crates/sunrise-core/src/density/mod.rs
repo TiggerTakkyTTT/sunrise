@@ -14,6 +14,8 @@ pub use beardifier::{
     TerrainAdjustment, TerrainKernel,
 };
 mod cache;
+mod domain_warp;
+pub use domain_warp::{ConstDomainWarpSampler, DomainWarpSampler, FlatXzDomainWarpSampler};
 mod world_fields;
 pub use world_fields::{
     BlendDensitySampler, ContextBoundSampler, DensityBlender, EmptyBlender, WorldField, WorldFields,

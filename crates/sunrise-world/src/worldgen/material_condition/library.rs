@@ -86,6 +86,19 @@ impl MaterialRuleLibrary {
             compiled: BTreeMap::new(),
         })
     }
+    pub fn with_vertical_anchors(
+        mut self,
+        anchors: crate::worldgen::anchor::WorldGenerationContext,
+    ) -> Self {
+        self.compiler.set_vertical_anchors(anchors.into());
+        self
+    }
+    pub fn set_vertical_anchors(
+        &mut self,
+        anchors: crate::worldgen::anchor::WorldGenerationContext,
+    ) {
+        self.compiler.set_vertical_anchors(anchors.into());
+    }
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.definitions.keys().map(String::as_str) // ORDER-FREE: sorted keys
     }
@@ -163,7 +176,10 @@ impl MaterialRuleLibrary {
                 positive_y: self
                     .compiler
                     .graph()
-                    .positive_y_bounds(self.roots[roots[0]])?
+                    .positive_y_bounds_with_anchors(
+                        self.roots[roots[0]],
+                        self.compiler.vertical_anchors(),
+                    )?
                     .unwrap_or([i32::MIN, i32::MAX]),
             },
         });
@@ -372,5 +388,145 @@ mod tests {
             worker.try_apply(index, BlockPos::new(0, 64, 0)).unwrap(),
             Some(BlockStateId(0))
         );
+    }
+
+    #[test]
+    fn shared_ore_vein_density_dag_scales_linearly_and_matches_direct_output() {
+        use crate::worldgen::material_condition::MaterialDensitySources;
+        use sunrise_core::{density::SamplerContext, noise::DensityVolume};
+
+        let state = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let names = [
+            "minecraft:stone",
+            "minecraft:copper_ore",
+            "minecraft:raw_copper_block",
+            "minecraft:granite",
+            "minecraft:iron_ore",
+            "minecraft:raw_iron_block",
+            "minecraft:tuff",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            (
+                "states",
+                Tag::List(names.iter().map(|&n| state(n)).collect()),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (*n, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let blocks = BlockStateJsonCodec::new(&registry, BTreeSet::new()).unwrap();
+        let conditions = MaterialConditionRegistry::default();
+
+        // Build a depth-36 diamond DAG shared across density, richness, and filler_gap
+        // of two different ore_vein rules. Without memoization, 2^36 paths would hang.
+        // At every level: d_{k} = cache(mul(add(d_{k-1}, d_{k-1}), 0.5)) == d_0.
+        let mut dag_densities = BTreeMap::from([(
+            "sunrise:d0".to_owned(),
+            r#"{"type":"gradient","axis":"y","from_coordinate":0,"to_coordinate":16,"from_value":0.2,"to_value":0.8}"#.to_owned(),
+        )]);
+        for k in 1..=36 {
+            let prev = format!("sunrise:d{}", k - 1);
+            dag_densities.insert(
+                format!("sunrise:d{k}"),
+                format!(
+                    r#"{{"type":"cache","input":{{"type":"mul","left":{{"type":"add","left":"{prev}","right":"{prev}"}},"right":0.5}}}}"#
+                ),
+            );
+        }
+        dag_densities.insert(
+            "sunrise:gap".to_owned(),
+            r#"{"type":"sub","left":0.25,"right":"sunrise:d36"}"#.to_owned(),
+        );
+        let direct_densities = BTreeMap::from([
+            (
+                "sunrise:d36".to_owned(),
+                r#"{"type":"gradient","axis":"y","from_coordinate":0,"to_coordinate":16,"from_value":0.2,"to_value":0.8}"#.to_owned(),
+            ),
+            (
+                "sunrise:gap".to_owned(),
+                r#"{"type":"sub","left":0.25,"right":"sunrise:d36"}"#.to_owned(),
+            ),
+        ]);
+
+        let rules = BTreeMap::from([(
+            "sunrise:veins".to_owned(),
+            r#"{"type":"sequence","sequence":[
+                {"type":"ore_vein","ore_block":"copper_ore","raw_ore_block":"raw_copper_block","filler_block":"granite","raw_ore_chance":0.2,"density":"sunrise:d36","richness":"sunrise:d36","filler_gap":"sunrise:gap"},
+                {"type":"ore_vein","ore_block":"iron_ore","raw_ore_block":"raw_iron_block","filler_block":"tuff","raw_ore_chance":0.2,"density":"sunrise:d36","richness":"sunrise:d36","filler_gap":"sunrise:gap"}
+            ]}"#
+            .to_owned(),
+        )]);
+
+        let volume = DensityVolume::new([4, 16, 4], [0, 0, 0], [1, 1, 1]).unwrap();
+        let prelim = Arc::new(sunrise_core::density::ConstantSampler(0.0));
+        let generation = WorldGenerationContext::new(0, 64, 32);
+
+        for seed in [7i64, 987654321i64] {
+            let mut dag_lib = MaterialRuleLibrary::from_json(
+                &rules,
+                &conditions,
+                &blocks,
+                DensityRegistry::from_json(&BTreeMap::new(), &dag_densities).unwrap(),
+                seed,
+                false,
+            )
+            .unwrap();
+            let mut direct_lib = MaterialRuleLibrary::from_json(
+                &rules,
+                &conditions,
+                &blocks,
+                DensityRegistry::from_json(&BTreeMap::new(), &direct_densities).unwrap(),
+                seed,
+                false,
+            )
+            .unwrap();
+
+            let dag_rule = dag_lib.rule("sunrise:veins").unwrap();
+            let direct_rule = direct_lib.rule("sunrise:veins").unwrap();
+
+            let eval = |rule: MaterialRule| {
+                let mut rng = LegacyRandom::new(seed);
+                let sources = MaterialDensitySources::new(
+                    Surface,
+                    volume,
+                    prelim.clone(),
+                    SamplerContext::cached(),
+                )
+                .unwrap();
+                let mut worker = MaterialConditions::<LegacyRandom, _>::new(
+                    generation,
+                    rng.fork_positional(),
+                    sources,
+                );
+                let handle = worker.add_rule(rule).unwrap();
+                let mut out = Vec::new();
+                for x in 0..4 {
+                    for z in 0..4 {
+                        worker.update_xz(x, z, 0, 0);
+                        for y in 0..16 {
+                            worker.update_y(0, 0, 0, y);
+                            out.push(worker.try_apply(handle, BlockPos::new(x, y, z)).unwrap());
+                        }
+                    }
+                }
+                out
+            };
+
+            let dag_blocks = eval(dag_rule);
+            let direct_blocks = eval(direct_rule);
+            assert_eq!(dag_blocks, direct_blocks, "mismatch for seed {seed}");
+            assert!(
+                dag_blocks.iter().any(Option::is_some),
+                "veins should place blocks"
+            );
+        }
     }
 }

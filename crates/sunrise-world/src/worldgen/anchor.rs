@@ -33,6 +33,12 @@ impl WorldGenerationContext {
     }
 }
 
+impl From<WorldGenerationContext> for sunrise_core::density::graph::VerticalAnchorContext {
+    fn from(context: WorldGenerationContext) -> Self {
+        Self::new(context.min_y, context.height, context.sea_level)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VerticalAnchor {
     Absolute(i32),

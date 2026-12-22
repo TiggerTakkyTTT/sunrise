@@ -603,3 +603,183 @@ fn positive_y_bounds_read_a_y_range_choice_with_a_nonpositive_fallback() {
     assert_eq!(graph.positive_y_bounds(not_y), Ok(None));
     assert_eq!(graph.positive_y_bounds(gradient), Ok(None));
 }
+
+#[test]
+fn domain_warp_volume_matches_pointwise_for_const_flat_xz_and_3d_paths() {
+    #[derive(Debug)]
+    struct CoordHash {
+        use_y: bool,
+    }
+    impl DensitySampler for CoordHash {
+        fn sample_value(&self, _: &mut SamplerContext, p: [i32; 3]) -> Result<f32, SampleError> {
+            let y = if self.use_y { p[1] } else { 0 };
+            Ok((p[0] * 1000 + y * 100 + p[2]) as f32)
+        }
+    }
+
+    let volume = DensityVolume::new([3, 3, 3], [-1, 2, -2], [1, 1, 1]).unwrap();
+    let mut ctx = SamplerContext::default();
+
+    // 1. Constant offsets (truncating toward zero)
+    let mut graph = DensityGraph::new();
+    let input_3d = graph
+        .bind(Arc::new(CoordHash { use_y: true }), Interval::INFINITE, 7)
+        .unwrap();
+    let ox = graph.insert(GraphNode::Constant(2.9)).unwrap();
+    let oy = graph.insert(GraphNode::Constant(-1.7)).unwrap();
+    let oz = graph.insert(GraphNode::Constant(-0.8)).unwrap();
+    let const_warp = graph
+        .insert(GraphNode::DomainWarp {
+            input: input_3d,
+            offset_x: ox,
+            offset_y: oy,
+            offset_z: oz,
+        })
+        .unwrap();
+
+    // 2. Dynamic offsets with Y-independent input (FlatXzSampler)
+    let input_2d = graph
+        .bind(Arc::new(CoordHash { use_y: false }), Interval::INFINITE, 5)
+        .unwrap();
+    let dyn_x = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::X,
+            tiling: TilingMode::ClampToEdge,
+            from: -2,
+            to: 2,
+            low: -2.9,
+            high: 2.9,
+        })
+        .unwrap();
+    let dyn_y = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::Y,
+            tiling: TilingMode::ClampToEdge,
+            from: 0,
+            to: 5,
+            low: -3.5,
+            high: 3.5,
+        })
+        .unwrap();
+    let dyn_z = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::Z,
+            tiling: TilingMode::ClampToEdge,
+            from: -2,
+            to: 2,
+            low: 1.8,
+            high: -1.8,
+        })
+        .unwrap();
+    let flat_warp = graph
+        .insert(GraphNode::DomainWarp {
+            input: input_2d,
+            offset_x: dyn_x,
+            offset_y: dyn_y,
+            offset_z: dyn_z,
+        })
+        .unwrap();
+
+    // 3. Dynamic offsets with 3D input (bounded volume path)
+    let full_warp = graph
+        .insert(GraphNode::DomainWarp {
+            input: input_3d,
+            offset_x: dyn_x,
+            offset_y: dyn_y,
+            offset_z: dyn_z,
+        })
+        .unwrap();
+
+    // 4. Huge offset spread forcing naive fallback (> 16x volume)
+    let huge_x = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::X,
+            tiling: TilingMode::ClampToEdge,
+            from: -1,
+            to: 1,
+            low: -500.0,
+            high: 500.0,
+        })
+        .unwrap();
+    let naive_warp = graph
+        .insert(GraphNode::DomainWarp {
+            input: input_3d,
+            offset_x: huge_x,
+            offset_y: dyn_y,
+            offset_z: dyn_z,
+        })
+        .unwrap();
+
+    assert_eq!(graph.domain_axes(const_warp), Ok(7));
+    assert_eq!(graph.domain_axes(flat_warp), Ok(7));
+    assert_eq!(graph.domain_axes(full_warp), Ok(7));
+
+    let mut compiler = DensityCompiler::new(graph);
+    for root in [const_warp, flat_warp, full_warp, naive_warp] {
+        let sampler = compiler.get_sampler(root).unwrap();
+        let mut buf = vec![0.0; volume.size()];
+        sampler.sample_volume(&mut ctx, &mut buf, volume).unwrap();
+        let [sx, sy, sz] = volume.sizes();
+        for z in 0..sz {
+            for x in 0..sx {
+                for y in 0..sy {
+                    let pos = [
+                        volume.block(Axis::X, x).unwrap(),
+                        volume.block(Axis::Y, y).unwrap(),
+                        volume.block(Axis::Z, z).unwrap(),
+                    ];
+                    let expected = sampler.sample_value(&mut ctx, pos).unwrap();
+                    let idx = volume.index([x, y, z]).unwrap();
+                    assert_eq!(buf[idx], expected, "mismatch at {pos:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shared_diamond_dag_avoids_exponential_analysis_and_compilation() {
+    // Depth 40 diamond DAG: unmemoized traversal would take 2^40 (~10^12) steps.
+    let mut graph = DensityGraph::new();
+    let mut node = graph
+        .insert(GraphNode::Gradient {
+            axis: Axis::Y,
+            tiling: TilingMode::ClampToEdge,
+            from: 0,
+            to: 100,
+            low: 0.0,
+            high: 1.0,
+        })
+        .unwrap();
+    let half = graph.insert(GraphNode::Constant(0.5)).unwrap();
+    for _ in 0..40 {
+        let sum = graph
+            .insert(GraphNode::Binary {
+                kind: GraphBinary::Add,
+                left: node,
+                right: node,
+            })
+            .unwrap();
+        let scaled = graph
+            .insert(GraphNode::Binary {
+                kind: GraphBinary::Multiply,
+                left: sum,
+                right: half,
+            })
+            .unwrap();
+        node = graph.insert(GraphNode::Cache(scaled)).unwrap();
+    }
+    assert_eq!(graph.domain_axes(node), Ok(2));
+    let range = graph.range(node).unwrap();
+    assert!((range.min() - 0.0).abs() < 1e-6);
+    assert!((range.max() - 1.0).abs() < 1e-6);
+
+    let mut compiler = DensityCompiler::new(graph);
+    let sampler = compiler.get_sampler(node).unwrap();
+    let mut ctx = SamplerContext::cached();
+    let volume = DensityVolume::new([2, 4, 2], [0, 25, 0], [1, 1, 1]).unwrap();
+    let mut buf = vec![0.0; volume.size()];
+    sampler.sample_volume(&mut ctx, &mut buf, volume).unwrap();
+    assert_eq!(buf[0], 0.25);
+    assert_eq!(buf[1], 0.26);
+}

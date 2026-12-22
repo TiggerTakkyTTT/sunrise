@@ -94,7 +94,7 @@ impl ScatteredOreFeature {
                         }
                     }
                     if exposed {
-                        continue;
+                        break;
                     }
                 }
                 world
@@ -791,5 +791,99 @@ mod tests {
         // Seed 4096 gives a first float below 0.5 and a second above it. Vanilla
         // consumes only the first: the matching target loop ends after discard.
         assert_eq!(random.next_long(), -2_297_027_267_632_269_370);
+    }
+
+    #[test]
+    fn scattered_ore_discarded_first_matching_target_stops_before_overlapping_target() {
+        let state = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let names = [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:dirt",
+            "minecraft:cave_air",
+            "minecraft:void_air",
+            "minecraft:deepslate_coal_ore",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(names.iter().map(|&n| state(n)).collect()),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (*n, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let bindings = FeatureBlockBindings::new(&registry, BTreeSet::new()).unwrap();
+        let scattered = ScatteredOreFeature::from_json(
+            r#"{"type":"minecraft:scattered_ore","discard_chance_on_air_exposure":1.0,"size":4,"targets":[{"state":{"id":"minecraft:dirt"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}},{"state":{"id":"minecraft:deepslate_coal_ore"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}}]}"#,
+            &bindings,
+        )
+        .unwrap();
+        // Every block at y == 20 is stone and adjacent to air at y == 21.
+        let mut world = OreWorld {
+            written: BTreeMap::new(),
+            log: Vec::new(),
+            scratch: None,
+        };
+        let mut random = LegacyRandom::new(12345);
+        assert!(
+            scattered
+                .place(&mut world, &mut random, [0, 20, 0])
+                .unwrap()
+        );
+        assert!(
+            !world.written.values().any(|&id| id == BlockStateId(5)),
+            "later overlapping target must not run after air-exposure rejection"
+        );
+
+        // Partial discard chance: verify RNG consumption stops after first matching
+        // target rejects on air exposure (size 1, origin at [0, 20, 0] -> attempt 0
+        // always targets origin [0, 20, 0] with spread 0).
+        let partial = ScatteredOreFeature::from_json(
+            r#"{"type":"minecraft:scattered_ore","discard_chance_on_air_exposure":0.5,"size":1,"targets":[{"state":{"id":"minecraft:dirt"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}},{"state":{"id":"minecraft:deepslate_coal_ore"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}}]}"#,
+            &bindings,
+        )
+        .unwrap();
+        // Find a seed where count == 1 and the air-exposure float is < 0.5.
+        let seed = (0..10_000i64)
+            .find(|&s| {
+                let mut r = LegacyRandom::new(s);
+                if r.next_int_bound(2).unwrap() != 1 {
+                    return false;
+                }
+                for _ in 0..6 {
+                    let _ = r.next_float();
+                }
+                r.next_float() < 0.5
+            })
+            .unwrap();
+        let mut expected_rng = LegacyRandom::new(seed);
+        let _ = expected_rng.next_int_bound(2).unwrap();
+        for _ in 0..6 {
+            let _ = expected_rng.next_float();
+        }
+        let _ = expected_rng.next_float();
+        let expected_next = expected_rng.next_long();
+
+        let mut world = OreWorld {
+            written: BTreeMap::new(),
+            log: Vec::new(),
+            scratch: None,
+        };
+        let mut random = LegacyRandom::new(seed);
+        assert!(partial.place(&mut world, &mut random, [0, 20, 0]).unwrap());
+        assert!(
+            world.written.is_empty(),
+            "discarded first matching target must not fall through to second target"
+        );
+        assert_eq!(random.next_long(), expected_next);
     }
 }

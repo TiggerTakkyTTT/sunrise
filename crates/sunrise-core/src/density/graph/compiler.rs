@@ -8,8 +8,10 @@ pub struct DensityCompiler {
     graph: DensityGraph,
     samplers: FxHashMap<FunctionId, Arc<dyn DensitySampler>>, // LOOKUP
     prepared: FxHashMap<FunctionId, FunctionId>,              // LOOKUP
+    prepared_nodes: FxHashMap<FunctionId, FunctionId>,        // LOOKUP
     next_cache: usize,
     context: Option<seeded::SeededContext>,
+    vertical_anchors: Option<VerticalAnchorContext>,
     /// Distinguishes this compiler's function ids from other compilers'.
     instance: u64,
 }
@@ -21,14 +23,26 @@ impl DensityCompiler {
             graph,
             samplers: FxHashMap::default(),
             prepared: FxHashMap::default(),
+            prepared_nodes: FxHashMap::default(),
             next_cache: 0,
             context: None,
+            vertical_anchors: None,
         }
     }
     pub fn new_seeded(graph: DensityGraph, seed: i64, use_legacy_random: bool) -> Self {
         let mut compiler = Self::new(graph);
         compiler.context = Some(seeded::SeededContext::new(seed, use_legacy_random));
         compiler
+    }
+    pub fn with_vertical_anchors(mut self, anchors: VerticalAnchorContext) -> Self {
+        self.vertical_anchors = Some(anchors);
+        self
+    }
+    pub fn set_vertical_anchors(&mut self, anchors: VerticalAnchorContext) {
+        self.vertical_anchors = Some(anchors);
+    }
+    pub fn vertical_anchors(&self) -> Option<VerticalAnchorContext> {
+        self.vertical_anchors
     }
     pub fn graph(&self) -> &DensityGraph {
         &self.graph
@@ -76,7 +90,8 @@ impl DensityCompiler {
     }
     fn optimize(&mut self, id: FunctionId) -> Result<FunctionId, CompileError> {
         let prepared = self.prepare(id)?;
-        self.slice_uniform_axes(prepared, 7)
+        let mut slice_memo = FxHashMap::default(); // LOOKUP
+        self.slice_uniform_axes(prepared, 7, &mut slice_memo)
     }
     fn prepare(&mut self, mut id: FunctionId) -> Result<FunctionId, CompileError> {
         // Vanilla INLINE_REFERENCE unwraps one holder before detecting caches.
@@ -102,24 +117,38 @@ impl DensityCompiler {
             self.prepared.insert(input, prepared);
             return Ok(prepared);
         }
-        self.rewrite_children(id, Self::prepare)
+        if let Some(&prepared) = self.prepared_nodes.get(&id) {
+            return Ok(prepared);
+        }
+        let rewritten = self.rewrite_children(id, Self::prepare)?;
+        self.prepared_nodes.insert(id, rewritten);
+        Ok(rewritten)
     }
     fn slice_uniform_axes(
         &mut self,
         id: FunctionId,
         parent_axes: u8,
+        memo: &mut FxHashMap<(FunctionId, u8), FunctionId>,
     ) -> Result<FunctionId, CompileError> {
+        if let Some(&cached) = memo.get(&(id, parent_axes)) {
+            return Ok(cached);
+        }
         if matches!(
             self.graph.entry(id)?.definition,
-            Definition::Node(GraphNode::Constant(_) | GraphNode::Gradient { .. })
+            Definition::Node(
+                GraphNode::Constant(_)
+                    | GraphNode::Gradient { .. }
+                    | GraphNode::AnchoredGradient { .. }
+            )
         ) {
             return Ok(id);
         }
         let axes = self.graph.domain_axes(id)?;
         let mut result = self.rewrite_children(id, |compiler, child| {
-            compiler.slice_uniform_axes(child, axes)
+            compiler.slice_uniform_axes(child, axes, memo)
         })?;
         if axes == parent_axes {
+            memo.insert((id, parent_axes), result);
             return Ok(result);
         }
         let mut existing = 0;
@@ -141,6 +170,7 @@ impl DensityCompiler {
                 })?;
             }
         }
+        memo.insert((id, parent_axes), result);
         Ok(result)
     }
     fn constant(&self, id: FunctionId) -> Option<f32> {
@@ -152,16 +182,27 @@ impl DensityCompiler {
     /// Compile exactly the supplied definition, without rewriting. Cache nodes
     /// require get_sampler's preparation pass and are rejected here.
     pub fn compile_raw(&self, id: FunctionId) -> Result<Arc<dyn DensitySampler>, CompileError> {
+        let mut memo = FxHashMap::default(); // LOOKUP
+        self.compile_raw_memo(id, &mut memo)
+    }
+    fn compile_raw_memo(
+        &self,
+        id: FunctionId,
+        memo: &mut FxHashMap<FunctionId, Arc<dyn DensitySampler>>,
+    ) -> Result<Arc<dyn DensitySampler>, CompileError> {
+        if let Some(sampler) = memo.get(&id) {
+            return Ok(sampler.clone());
+        }
         let node = match &self.graph.entry(id)?.definition {
             Definition::Bound { sampler, .. } => return Ok(sampler.clone()),
             Definition::Node(node) => node,
         };
         let sampler: Arc<dyn DensitySampler> = match *node {
             GraphNode::Constant(value) => Arc::new(ConstantSampler(value)),
-            GraphNode::Reference { input, .. } => self.compile_raw(input)?,
+            GraphNode::Reference { input, .. } => self.compile_raw_memo(input, memo)?,
             GraphNode::WorldField(field) => Arc::new(ContextBoundSampler::new(field)),
             GraphNode::BlendDensity(input) => Arc::new(BlendDensitySampler {
-                input: self.compile_raw(input)?,
+                input: self.compile_raw_memo(input, memo)?,
             }),
             GraphNode::EndIslands => self
                 .context
@@ -191,12 +232,12 @@ impl DensityCompiler {
                 } else {
                     // Compilation order differs from the XYZ sampler's sampling
                     // order: vanilla compiles X, then Z, then optional Y.
-                    let x = self.compile_raw(shift_x)?;
-                    let z = self.compile_raw(shift_z)?;
+                    let x = self.compile_raw_memo(shift_x, memo)?;
+                    let z = self.compile_raw_memo(shift_z, memo)?;
                     let y = if zero(shift_y) {
                         None
                     } else {
-                        Some(self.compile_raw(shift_y)?)
+                        Some(self.compile_raw_memo(shift_y, memo)?)
                     };
                     Arc::new(ShiftedNoiseSampler {
                         source: NoiseSampler {
@@ -229,7 +270,7 @@ impl DensityCompiler {
                     if let Some(index) = ids.get(&id) {
                         return Ok::<usize, CompileError>(*index);
                     }
-                    let sampler = self.compile_raw(id)?;
+                    let sampler = self.compile_raw_memo(id, memo)?;
                     // Vanilla validates each unique coordinate range immediately
                     // after compiling it, even if sampling never selects it.
                     self.graph.range(id)?;
@@ -248,10 +289,10 @@ impl DensityCompiler {
                 ref thresholds,
                 ref branches,
             } => {
-                let input = self.compile_raw(input)?;
+                let input = self.compile_raw_memo(input, memo)?;
                 let branches = branches
                     .iter()
-                    .map(|id| self.compile_raw(*id))
+                    .map(|id| self.compile_raw_memo(*id, memo))
                     .collect::<Result<Vec<_>, _>>()?;
                 Arc::new(
                     IntervalSelectSampler::new(input, thresholds.to_vec(), branches)
@@ -266,8 +307,61 @@ impl DensityCompiler {
                 low,
                 high,
             } => Arc::new(GradientSampler::new(axis, tiling, from, to, low, high)),
+            GraphNode::AnchoredGradient {
+                tiling,
+                from,
+                to,
+                low,
+                high,
+            } => {
+                let anchors = self
+                    .vertical_anchors
+                    .ok_or(CompileError::MissingVerticalAnchors)?;
+                let from = from.resolve(anchors);
+                let mut to = to.resolve(anchors);
+                if from == to {
+                    to = from.wrapping_add(1);
+                }
+                Arc::new(GradientSampler::new(Axis::Y, tiling, from, to, low, high))
+            }
+            GraphNode::DomainWarp {
+                input,
+                offset_x,
+                offset_y,
+                offset_z,
+            } => {
+                let compiled_input = self.compile_raw_memo(input, memo)?;
+                if let (Some(ox), Some(oy), Some(oz)) = (
+                    self.constant(offset_x),
+                    self.constant(offset_y),
+                    self.constant(offset_z),
+                ) {
+                    Arc::new(ConstDomainWarpSampler {
+                        input: compiled_input,
+                        offset: [ox as i32, oy as i32, oz as i32],
+                    })
+                } else {
+                    let compiled_x = self.compile_raw_memo(offset_x, memo)?;
+                    let compiled_z = self.compile_raw_memo(offset_z, memo)?;
+                    if self.graph.domain_axes(input)? & 2 == 0 {
+                        Arc::new(FlatXzDomainWarpSampler {
+                            input: compiled_input,
+                            offset_x: compiled_x,
+                            offset_z: compiled_z,
+                        })
+                    } else {
+                        let compiled_y = self.compile_raw_memo(offset_y, memo)?;
+                        Arc::new(DomainWarpSampler {
+                            input: compiled_input,
+                            offset_x: compiled_x,
+                            offset_y: compiled_y,
+                            offset_z: compiled_z,
+                        })
+                    }
+                }
+            }
             GraphNode::Unary { kind, input } => Arc::new(UnarySampler {
-                input: self.compile_raw(input)?,
+                input: self.compile_raw_memo(input, memo)?,
                 operation: kind.operation(),
             }),
             GraphNode::Round {
@@ -275,11 +369,11 @@ impl DensityCompiler {
                 input,
                 multiple,
             } => {
-                let input = self.compile_raw(input)?;
+                let input = self.compile_raw_memo(input, memo)?;
                 let multiple = if self.constant(multiple) == Some(1.0) {
                     None
                 } else {
-                    Some(self.compile_raw(multiple)?)
+                    Some(self.compile_raw_memo(multiple, memo)?)
                 };
                 Arc::new(RoundSampler {
                     mode,
@@ -290,8 +384,8 @@ impl DensityCompiler {
             GraphNode::Power { base, exponent } => {
                 // Both children compile before literal selection, even when one
                 // compiled child will be discarded by the specialization.
-                let compiled_base = self.compile_raw(base)?;
-                let compiled_exponent = self.compile_raw(exponent)?;
+                let compiled_base = self.compile_raw_memo(base, memo)?;
+                let compiled_exponent = self.compile_raw_memo(exponent, memo)?;
                 if let Some(value) = self.constant(base) {
                     Arc::new(UnarySampler {
                         input: compiled_exponent,
@@ -307,10 +401,12 @@ impl DensityCompiler {
                 }
             }
             GraphNode::Binary { kind, left, right } => {
-                return self.compile_binary(kind, left, right);
+                let sampler = self.compile_binary(kind, left, right, memo)?;
+                memo.insert(id, sampler.clone());
+                return Ok(sampler);
             }
             GraphNode::Clamp { input, min, max } => Arc::new(UnarySampler {
-                input: self.compile_raw(input)?,
+                input: self.compile_raw_memo(input, memo)?,
                 operation: UnaryOp::Clamp { min, max },
             }),
             GraphNode::Choice {
@@ -320,7 +416,7 @@ impl DensityCompiler {
                 inside,
                 outside,
             } => {
-                let input = self.compile_raw(input)?;
+                let input = self.compile_raw_memo(input, memo)?;
                 if let (Some(inside), Some(outside)) =
                     (self.constant(inside), self.constant(outside))
                 {
@@ -338,8 +434,8 @@ impl DensityCompiler {
                         input,
                         min_inclusive: min,
                         max_exclusive: max,
-                        when_in_range: self.compile_raw(inside)?,
-                        when_out_of_range: self.compile_raw(outside)?,
+                        when_in_range: self.compile_raw_memo(inside, memo)?,
+                        when_out_of_range: self.compile_raw_memo(outside, memo)?,
                     })
                 }
             }
@@ -348,9 +444,9 @@ impl DensityCompiler {
                 first,
                 second,
             } => {
-                let alpha = self.compile_raw(alpha)?;
-                let first_sampler = self.compile_raw(first)?;
-                let second_sampler = self.compile_raw(second)?;
+                let alpha = self.compile_raw_memo(alpha, memo)?;
+                let first_sampler = self.compile_raw_memo(first, memo)?;
+                let second_sampler = self.compile_raw_memo(second, memo)?;
                 let (first, second) = if let Some(value) = self.constant(first) {
                     (
                         DensityValue::Constant(value),
@@ -406,29 +502,31 @@ impl DensityCompiler {
                 }
                 Arc::new(SliceSampler {
                     axes,
-                    input: self.compile_raw(child)?,
+                    input: self.compile_raw_memo(child, memo)?,
                 })
             }
             GraphNode::Cache(_) => return Err(CompileError::UnpreparedCache),
             GraphNode::Interpolated { input, xz, y } => Arc::new(
-                InterpolatedSampler::new(self.compile_raw(input)?, xz, y)?
+                InterpolatedSampler::new(self.compile_raw_memo(input, memo)?, xz, y)?
                     .with_identity(self.instance, id.0),
             ),
-            GraphNode::Upscale { input, axes } => {
-                Arc::new(UpscaleSampler::new(self.compile_raw(input)?, axes)?)
-            }
+            GraphNode::Upscale { input, axes } => Arc::new(UpscaleSampler::new(
+                self.compile_raw_memo(input, memo)?,
+                axes,
+            )?),
             GraphNode::Surface {
                 density,
                 upper,
                 lower,
                 height,
             } => Arc::new(compile_surface_search(
-                self.compile_raw(density)?,
-                self.compile_raw(upper)?,
+                self.compile_raw_memo(density, memo)?,
+                self.compile_raw_memo(upper, memo)?,
                 lower,
                 height,
             )?),
         };
+        memo.insert(id, sampler.clone());
         Ok(sampler)
     }
     fn compile_binary(
@@ -436,9 +534,10 @@ impl DensityCompiler {
         kind: GraphBinary,
         left_id: FunctionId,
         right_id: FunctionId,
+        memo: &mut FxHashMap<FunctionId, Arc<dyn DensitySampler>>,
     ) -> Result<Arc<dyn DensitySampler>, CompileError> {
-        let left = self.compile_raw(left_id)?;
-        let right = self.compile_raw(right_id)?;
+        let left = self.compile_raw_memo(left_id, memo)?;
+        let right = self.compile_raw_memo(right_id, memo)?;
         let unary = |input, operation| {
             Arc::new(UnarySampler { input, operation }) as Arc<dyn DensitySampler>
         };

@@ -1,12 +1,15 @@
 //! Bounded decoding of density registries into the immutable core graph.
 //! Named registry holders and raw numeric tokens preserve compilation behavior.
-use super::*;
+use super::{anchor::VerticalAnchor, *};
 use std::{collections::BTreeSet, sync::Arc};
 use sunrise_core::{
     density::{
         BlendedNoise, CubicSpline, DistanceMetric, RoundMode, ShiftNoiseKind, SplinePoint,
         TilingMode, UpscaleAxis, UpscaleMode, WorldField,
-        graph::{DensityGraph, FunctionId, GraphBinary, GraphNode, GraphUnary, NoiseId},
+        graph::{
+            DensityGraph, FunctionId, GradientAnchor, GradientCoordinate, GraphBinary, GraphNode,
+            GraphUnary, NoiseId,
+        },
     },
     geometry::Axis,
 };
@@ -49,6 +52,19 @@ fn axis(raw: &RawValue) -> Result<Axis, DecodeError> {
         "y" => Ok(Axis::Y),
         "z" => Ok(Axis::Z),
         _ => Err(DecodeError::Field("axis")),
+    }
+}
+fn gradient_coordinate(raw: &RawValue) -> Result<GradientCoordinate, DecodeError> {
+    if raw.get().starts_with('{') {
+        let anchor = match VerticalAnchor::from_json(raw.get())? {
+            VerticalAnchor::Absolute(v) => GradientAnchor::Absolute(v),
+            VerticalAnchor::AboveBottom(v) => GradientAnchor::AboveBottom(v),
+            VerticalAnchor::BelowTop(v) => GradientAnchor::BelowTop(v),
+            VerticalAnchor::RelativeToSeaLevel(v) => GradientAnchor::RelativeToSeaLevel(v),
+        };
+        Ok(GradientCoordinate::YAnchor(anchor))
+    } else {
+        Ok(GradientCoordinate::Absolute(integer(raw)?))
     }
 }
 fn upscale_axis(raw: &RawValue) -> Result<UpscaleAxis, DecodeError> {
@@ -309,28 +325,64 @@ impl Loader {
                     }
                 }
                 "minecraft:gradient" => {
-                    let from = integer(required(&object, "from_coordinate")?)?;
-                    let to = integer(required(&object, "to_coordinate")?)?;
+                    let axis = axis(required(&object, "axis")?)?;
+                    let from = gradient_coordinate(required(&object, "from_coordinate")?)?;
+                    let to = gradient_coordinate(required(&object, "to_coordinate")?)?;
                     if from == to {
                         return Err(DecodeError::Field("gradient coordinates"));
                     }
-                    GraphNode::Gradient {
-                        axis: axis(required(&object, "axis")?)?,
-                        tiling: match optional(&object, "tiling")
-                            .map(string)
-                            .transpose()?
-                            .as_deref()
-                            .unwrap_or("clamp_to_edge")
-                        {
-                            "clamp_to_edge" => TilingMode::ClampToEdge,
-                            "repeat" => TilingMode::Repeat,
-                            "mirrored_repeat" => TilingMode::MirroredRepeat,
-                            _ => return Err(DecodeError::Field("tiling")),
+                    let tiling = match optional(&object, "tiling")
+                        .map(string)
+                        .transpose()?
+                        .as_deref()
+                        .unwrap_or("clamp_to_edge")
+                    {
+                        "clamp_to_edge" => TilingMode::ClampToEdge,
+                        "repeat" => TilingMode::Repeat,
+                        "mirrored_repeat" => TilingMode::MirroredRepeat,
+                        _ => return Err(DecodeError::Field("tiling")),
+                    };
+                    let low = noise_value(required(&object, "from_value")?)?;
+                    let high = noise_value(required(&object, "to_value")?)?;
+                    match (from, to) {
+                        (GradientCoordinate::Absolute(from), GradientCoordinate::Absolute(to)) => {
+                            GraphNode::Gradient {
+                                axis,
+                                tiling,
+                                from,
+                                to,
+                                low,
+                                high,
+                            }
+                        }
+                        _ if axis != Axis::Y => {
+                            return Err(DecodeError::Field("gradient vertical anchor"));
+                        }
+                        (from, to) => GraphNode::AnchoredGradient {
+                            tiling,
+                            from,
+                            to,
+                            low,
+                            high,
                         },
-                        from,
-                        to,
-                        low: noise_value(required(&object, "from_value")?)?,
-                        high: noise_value(required(&object, "to_value")?)?,
+                    }
+                }
+                "minecraft:domain_warp" => {
+                    let input = self.input(&object, "input", depth)?;
+                    let offset_x = self.optional_input(&object, "offset_x", 0.0, depth)?;
+                    let offset_y = self.optional_input(&object, "offset_y", 0.0, depth)?;
+                    let offset_z = self.optional_input(&object, "offset_z", 0.0, depth)?;
+                    if self.graph.is_literal_zero(offset_x)
+                        && self.graph.is_literal_zero(offset_y)
+                        && self.graph.is_literal_zero(offset_z)
+                    {
+                        return Err(DecodeError::Field("domain_warp offsets"));
+                    }
+                    GraphNode::DomainWarp {
+                        input,
+                        offset_x,
+                        offset_y,
+                        offset_z,
                     }
                 }
                 "minecraft:noise" => GraphNode::Noise {
@@ -663,5 +715,156 @@ mod tests {
                 .is_err()
             );
         }
+    }
+
+    #[test]
+    fn gradient_accepts_vertical_anchors_only_on_y_axis_and_resolves_per_world_height() {
+        use sunrise_core::density::graph::{CompileError, VerticalAnchorContext};
+
+        // Anchors on X or Z axes (even {"absolute": 0}) must be rejected.
+        for bad in [
+            r#"{"type":"gradient","axis":"x","from_coordinate":{"above_bottom":0},"to_coordinate":16,"from_value":0,"to_value":1}"#,
+            r#"{"type":"gradient","axis":"z","from_coordinate":0,"to_coordinate":{"below_top":0},"from_value":0,"to_value":1}"#,
+            r#"{"type":"gradient","axis":"x","from_coordinate":{"absolute":0},"to_coordinate":16,"from_value":0,"to_value":1}"#,
+            r#"{"type":"gradient","axis":"y","from_coordinate":{"above_bottom":8},"to_coordinate":{"above_bottom":8},"from_value":0,"to_value":1}"#,
+        ] {
+            assert!(
+                DensityRegistry::from_json(
+                    &BTreeMap::new(),
+                    &BTreeMap::from([("minecraft:g".into(), bad.into())])
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+
+        // Y-axis gradient mixing above_bottom and below_top anchors.
+        let json = r#"{"type":"gradient","axis":"y","from_coordinate":{"above_bottom":0},"to_coordinate":{"below_top":0},"from_value":0,"to_value":1}"#;
+        let registry = DensityRegistry::from_json(
+            &BTreeMap::new(),
+            &BTreeMap::from([("minecraft:g".into(), json.into())]),
+        )
+        .unwrap();
+        let root = registry.value("minecraft:g").unwrap();
+        let graph = registry.into_graph();
+
+        // Compiling without vertical anchors must fail explicitly.
+        assert_eq!(
+            DensityCompiler::new(graph.clone())
+                .compile_raw(root)
+                .unwrap_err(),
+            CompileError::MissingVerticalAnchors
+        );
+
+        // Tall world: min_y = -64, height = 384 -> max_y = 319.
+        let tall = DensityCompiler::new(graph.clone())
+            .with_vertical_anchors(VerticalAnchorContext::new(-64, 384, 63))
+            .compile_raw(root)
+            .unwrap();
+        let mut ctx = SamplerContext::default();
+        assert_eq!(tall.sample_value(&mut ctx, [0, -64, 0]).unwrap(), 0.0);
+        assert_eq!(tall.sample_value(&mut ctx, [0, 319, 0]).unwrap(), 1.0);
+        assert!(tall.sample_value(&mut ctx, [0, 0, 0]).unwrap() > 0.0);
+
+        // Short world: min_y = 0, height = 128 -> max_y = 127.
+        let short = DensityCompiler::new(graph)
+            .with_vertical_anchors(VerticalAnchorContext::new(0, 128, 63))
+            .compile_raw(root)
+            .unwrap();
+        assert_eq!(short.sample_value(&mut ctx, [0, 0, 0]).unwrap(), 0.0);
+        assert_eq!(short.sample_value(&mut ctx, [0, 127, 0]).unwrap(), 1.0);
+
+        // Anchors resolving to the same Y coordinate clamp to [from, from + 1].
+        let equal_resolved = r#"{"type":"gradient","axis":"y","from_coordinate":{"above_bottom":0},"to_coordinate":{"below_top":127},"from_value":2,"to_value":6}"#;
+        let eq_reg = DensityRegistry::from_json(
+            &BTreeMap::new(),
+            &BTreeMap::from([("minecraft:g".into(), equal_resolved.into())]),
+        )
+        .unwrap();
+        let eq_root = eq_reg.value("minecraft:g").unwrap();
+        let eq_sampler = DensityCompiler::new(eq_reg.into_graph())
+            .with_vertical_anchors(VerticalAnchorContext::new(0, 128, 63))
+            .compile_raw(eq_root)
+            .unwrap();
+        assert_eq!(eq_sampler.sample_value(&mut ctx, [0, 0, 0]).unwrap(), 2.0);
+        assert_eq!(eq_sampler.sample_value(&mut ctx, [0, 1, 0]).unwrap(), 6.0);
+    }
+
+    #[test]
+    fn domain_warp_validates_offsets_and_truncates_toward_zero() {
+        // Reject all offsets missing or explicitly 0.
+        for bad in [
+            r#"{"type":"domain_warp","input":1}"#,
+            r#"{"type":"domain_warp","input":1,"offset_x":0}"#,
+            r#"{"type":"domain_warp","input":1,"offset_x":0,"offset_y":0,"offset_z":0}"#,
+            r#"{"type":"domain_warp","input":1,"offset_y":{"type":"constant","value":0.0}}"#,
+        ] {
+            assert!(
+                DensityRegistry::from_json(
+                    &BTreeMap::new(),
+                    &BTreeMap::from([("minecraft:w".into(), bad.into())])
+                )
+                .is_err(),
+                "{bad}"
+            );
+        }
+
+        // Signed fractional constant offsets truncate toward zero: +1.9 -> +1, -1.9 -> -1, -0.9 -> 0.
+        let densities = BTreeMap::from([
+            (
+                "minecraft:gx".into(),
+                r#"{"type":"gradient","axis":"x","from_coordinate":-100,"to_coordinate":100,"from_value":-100,"to_value":100}"#.into(),
+            ),
+            (
+                "minecraft:gy".into(),
+                r#"{"type":"gradient","axis":"y","from_coordinate":-100,"to_coordinate":100,"from_value":-100,"to_value":100}"#.into(),
+            ),
+            (
+                "minecraft:gz".into(),
+                r#"{"type":"gradient","axis":"z","from_coordinate":-100,"to_coordinate":100,"from_value":-100,"to_value":100}"#.into(),
+            ),
+            (
+                "minecraft:w_pos".into(),
+                r#"{"type":"domain_warp","input":"minecraft:gx","offset_x":1.9}"#.into(),
+            ),
+            (
+                "minecraft:w_neg".into(),
+                r#"{"type":"domain_warp","input":"minecraft:gy","offset_y":-1.9}"#.into(),
+            ),
+            (
+                "minecraft:w_small_neg".into(),
+                r#"{"type":"domain_warp","input":"minecraft:gz","offset_z":-0.9}"#.into(),
+            ),
+        ]);
+        let registry = DensityRegistry::from_json(&BTreeMap::new(), &densities).unwrap();
+        let w_pos = registry.value("minecraft:w_pos").unwrap();
+        let w_neg = registry.value("minecraft:w_neg").unwrap();
+        let w_small_neg = registry.value("minecraft:w_small_neg").unwrap();
+        let mut compiler = DensityCompiler::new(registry.into_graph());
+        let mut ctx = SamplerContext::default();
+        assert_eq!(
+            compiler
+                .get_sampler(w_pos)
+                .unwrap()
+                .sample_value(&mut ctx, [10, 5, 3])
+                .unwrap(),
+            11.0
+        );
+        assert_eq!(
+            compiler
+                .get_sampler(w_neg)
+                .unwrap()
+                .sample_value(&mut ctx, [10, 5, 3])
+                .unwrap(),
+            4.0
+        );
+        assert_eq!(
+            compiler
+                .get_sampler(w_small_neg)
+                .unwrap()
+                .sample_value(&mut ctx, [10, 5, 3])
+                .unwrap(),
+            3.0
+        );
     }
 }

@@ -57,6 +57,72 @@ pub enum GraphBinary {
     Maximum,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VerticalAnchorContext {
+    pub min_y: i32,
+    pub height: i32,
+    pub sea_level: i32,
+}
+impl VerticalAnchorContext {
+    pub const fn new(min_y: i32, height: i32, sea_level: i32) -> Self {
+        Self {
+            min_y,
+            height,
+            sea_level,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GradientAnchor {
+    Absolute(i32),
+    AboveBottom(i32),
+    BelowTop(i32),
+    RelativeToSeaLevel(i32),
+}
+impl GradientAnchor {
+    pub fn resolve(self, context: VerticalAnchorContext) -> i32 {
+        match self {
+            Self::Absolute(y) => y,
+            Self::AboveBottom(offset) => context.min_y.wrapping_add(offset),
+            Self::BelowTop(offset) => context
+                .height
+                .wrapping_sub(1)
+                .wrapping_add(context.min_y)
+                .wrapping_sub(offset),
+            Self::RelativeToSeaLevel(offset) => context.sea_level.wrapping_add(offset),
+        }
+    }
+    fn key_parts(self) -> (u64, u64) {
+        match self {
+            Self::Absolute(v) => (1, u64::from(v as u32)),
+            Self::AboveBottom(v) => (2, u64::from(v as u32)),
+            Self::BelowTop(v) => (3, u64::from(v as u32)),
+            Self::RelativeToSeaLevel(v) => (4, u64::from(v as u32)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GradientCoordinate {
+    Absolute(i32),
+    YAnchor(GradientAnchor),
+}
+impl GradientCoordinate {
+    pub fn resolve(self, context: VerticalAnchorContext) -> i32 {
+        match self {
+            Self::Absolute(y) => y,
+            Self::YAnchor(anchor) => anchor.resolve(context),
+        }
+    }
+    fn key_parts(self) -> (u64, u64) {
+        match self {
+            Self::Absolute(v) => (0, u64::from(v as u32)),
+            Self::YAnchor(anchor) => anchor.key_parts(),
+        }
+    }
+}
+
 /// References belong to the graph that creates them. New nodes may refer only
 /// to existing immutable nodes, keeping the definition graph acyclic.
 #[derive(Clone, Debug)]
@@ -91,6 +157,21 @@ pub enum GraphNode {
         to: i32,
         low: f32,
         high: f32,
+    },
+    /// Y-axis gradient whose endpoints may be vertical anchors resolved against
+    /// the compiler's `VerticalAnchorContext`.
+    AnchoredGradient {
+        tiling: TilingMode,
+        from: GradientCoordinate,
+        to: GradientCoordinate,
+        low: f32,
+        high: f32,
+    },
+    DomainWarp {
+        input: FunctionId,
+        offset_x: FunctionId,
+        offset_y: FunctionId,
+        offset_z: FunctionId,
     },
     Unary {
         kind: GraphUnary,
@@ -164,11 +245,18 @@ impl GraphNode {
             Self::Spline(spline) => spline.coordinates_mut(),
             Self::Constant(_)
             | Self::Gradient { .. }
+            | Self::AnchoredGradient { .. }
             | Self::DistanceToPoint { .. }
             | Self::OffsetNoise { .. }
             | Self::BlendedNoise(_)
             | Self::EndIslands
             | Self::WorldField(_) => vec![],
+            Self::DomainWarp {
+                input,
+                offset_x,
+                offset_y,
+                offset_z,
+            } => vec![input, offset_x, offset_y, offset_z],
             Self::Noise {
                 shift_x,
                 shift_y,
@@ -291,6 +379,23 @@ impl GraphNode {
                 f(low),
                 f(high),
             ],
+            Self::AnchoredGradient {
+                tiling,
+                from,
+                to,
+                low,
+                high,
+            } => {
+                let (fk, fv) = from.key_parts();
+                let (tk, tv) = to.key_parts();
+                vec![25, tiling as u64, fk, fv, tk, tv, f(low), f(high)]
+            }
+            Self::DomainWarp {
+                input,
+                offset_x,
+                offset_y,
+                offset_z,
+            } => vec![24, id(input), id(offset_x), id(offset_y), id(offset_z)],
             Self::Unary { kind, input } => vec![2, kind as u64, id(input)],
             Self::Binary { kind, left, right } => vec![3, kind as u64, id(left), id(right)],
             Self::Clamp { input, min, max } => vec![4, id(input), f(min), f(max)],
@@ -362,6 +467,7 @@ pub enum CompileError {
     DuplicateFunction,
     UnknownHolder,
     MissingSeededContext,
+    MissingVerticalAnchors,
     PoisonedNoiseCache,
     Noise(crate::noise::NoiseBuildError),
     Spline(SplineError),
@@ -401,13 +507,13 @@ enum Definition {
     Bound {
         sampler: Arc<dyn DensitySampler>,
         range: Interval,
-        axes: u8,
     },
 }
 #[derive(Clone, Debug)]
 struct Entry {
     definition: Definition,
     depth: usize,
+    domain_axes: u8,
     equality_id: FunctionId,
     hash_variant: bool,
 }
@@ -511,11 +617,13 @@ impl DensityGraph {
         if depth > 256 {
             return Err(CompileError::NestingTooDeep);
         }
+        let domain_axes = self.compute_node_domain_axes(&node)?;
         let id = FunctionId(self.entries.len());
         let equality_id = *self.equal.entry(key.clone()).or_insert(id);
         self.entries.push(Entry {
             definition: Definition::Node(node),
             depth,
+            domain_axes,
             equality_id,
             hash_variant,
         });
@@ -535,12 +643,9 @@ impl DensityGraph {
         }
         let id = FunctionId(self.entries.len());
         self.entries.push(Entry {
-            definition: Definition::Bound {
-                sampler,
-                range,
-                axes,
-            },
+            definition: Definition::Bound { sampler, range },
             depth: 1,
+            domain_axes: axes,
             equality_id: id,
             hash_variant: false,
         });
@@ -595,6 +700,17 @@ impl DensityGraph {
     pub fn function(&self, name: &str) -> Option<FunctionId> {
         self.function_names.get(name).copied()
     }
+    /// Whether `id` is directly `GraphNode::Constant(0.0)` (positive zero),
+    /// matching Vanilla's `DensityFunction.equals(DensityFunctions.zero())`.
+    pub fn is_literal_zero(&self, id: FunctionId) -> bool {
+        matches!(
+            self.entries.get(id.0),
+            Some(Entry {
+                definition: Definition::Node(GraphNode::Constant(value)),
+                ..
+            }) if value.to_bits() == 0
+        )
+    }
     fn noise_entry(&self, id: NoiseId) -> Result<&seeded::NoiseEntry, CompileError> {
         self.noises.get(id.0).ok_or(CompileError::UnknownNoise)
     }
@@ -603,11 +719,8 @@ impl DensityGraph {
     pub fn java_equals(&self, left: FunctionId, right: FunctionId) -> Result<bool, CompileError> {
         Ok(self.entry(left)?.equality_id == self.entry(right)?.equality_id)
     }
-    pub fn domain_axes(&self, id: FunctionId) -> Result<u8, CompileError> {
-        let mut node = match &self.entry(id)?.definition {
-            Definition::Bound { axes, .. } => return Ok(*axes),
-            Definition::Node(node) => node.clone(),
-        };
+    fn compute_node_domain_axes(&self, node: &GraphNode) -> Result<u8, CompileError> {
+        let mut node = node.clone();
         let mask = match node {
             GraphNode::EndIslands => return Ok(5),
             GraphNode::WorldField(field) => return Ok(field.domain_axes()),
@@ -623,12 +736,13 @@ impl DensityGraph {
                     axes |= 2;
                 }
                 for child in node.children_mut() {
-                    axes |= self.domain_axes(*child)?;
+                    axes |= self.entry(*child)?.domain_axes;
                 }
                 return Ok(axes);
             }
             GraphNode::Constant(_) => return Ok(0),
             GraphNode::Gradient { axis, .. } => return Ok(1 << axis as u8),
+            GraphNode::AnchoredGradient { .. } => return Ok(1 << Axis::Y as u8),
             GraphNode::DistanceToPoint { .. } => return Ok(7),
             GraphNode::Slice { axis, .. } => !(1 << axis as u8),
             GraphNode::Surface { .. } => !2,
@@ -636,16 +750,30 @@ impl DensityGraph {
         };
         let mut axes = 0;
         for child in node.children_mut() {
-            axes |= self.domain_axes(*child)?;
+            axes |= self.entry(*child)?.domain_axes;
         }
         Ok(axes & mask)
     }
+    pub fn domain_axes(&self, id: FunctionId) -> Result<u8, CompileError> {
+        Ok(self.entry(id)?.domain_axes)
+    }
     pub fn range(&self, id: FunctionId) -> Result<Interval, CompileError> {
+        let mut memo = FxHashMap::default(); // LOOKUP
+        self.range_memo(id, &mut memo)
+    }
+    fn range_memo(
+        &self,
+        id: FunctionId,
+        memo: &mut FxHashMap<FunctionId, Interval>,
+    ) -> Result<Interval, CompileError> {
+        if let Some(&interval) = memo.get(&id) {
+            return Ok(interval);
+        }
         let node = match &self.entry(id)?.definition {
             Definition::Bound { range, .. } => return Ok(*range),
             Definition::Node(node) => node,
         };
-        Ok(match *node {
+        let interval = match *node {
             GraphNode::EndIslands => Interval::new(-0.84375, 0.5625)?,
             GraphNode::WorldField(field) => field.range(),
             GraphNode::Noise { noise, .. } => {
@@ -657,19 +785,24 @@ impl DensityGraph {
                 Interval::new(min, max)?.multiply_range(Interval::exact(4.0)?)
             }
             GraphNode::BlendedNoise(definition) => definition.range()?,
-            GraphNode::Spline(ref spline) => spline.try_range(&mut |id| self.range(id))?,
+            GraphNode::Spline(ref spline) => {
+                spline.try_range(&mut |child| self.range_memo(child, memo))?
+            }
             GraphNode::Constant(v) => Interval::exact(v)?,
-            GraphNode::Gradient { low, high, .. } => Interval::encapsulating_values(low, high),
+            GraphNode::Gradient { low, high, .. }
+            | GraphNode::AnchoredGradient { low, high, .. } => {
+                Interval::encapsulating_values(low, high)
+            }
             GraphNode::DistanceToPoint { .. } => Interval::new(0.0, f32::INFINITY)?,
             GraphNode::IntervalSelect { ref branches, .. } => {
                 let ranges = branches
                     .iter()
-                    .map(|id| self.range(*id))
+                    .map(|child| self.range_memo(*child, memo))
                     .collect::<Result<Vec<_>, _>>()?;
                 Interval::encapsulating(&ranges)?
             }
             GraphNode::Unary { kind, input } => {
-                let range = self.range(input)?;
+                let range = self.range_memo(input, memo)?;
                 match kind {
                     GraphUnary::Abs => range.abs(),
                     GraphUnary::Square => range.square(),
@@ -682,8 +815,8 @@ impl DensityGraph {
                 }
             }
             GraphNode::Binary { kind, left, right } => {
-                let left = self.range(left)?;
-                let right = self.range(right)?;
+                let left = self.range_memo(left, memo)?;
+                let right = self.range_memo(right, memo)?;
                 match kind {
                     GraphBinary::Add => left.add_range(right),
                     GraphBinary::Subtract => left.subtract_range(right),
@@ -698,40 +831,51 @@ impl DensityGraph {
                 input,
                 multiple,
             } => {
-                let multiple = self.range(multiple)?;
-                self.range(input)?
+                let multiple = self.range_memo(multiple, memo)?;
+                self.range_memo(input, memo)?
                     .divide_range(multiple)
                     .map_monotonic(|v| mode.integer(v))?
                     .multiply_range(multiple)
             }
-            GraphNode::Power { base, exponent } => self.range(base)?.power(self.range(exponent)?),
-            GraphNode::Clamp { input, min, max } => self.range(input)?.clamp(min, max)?,
+            GraphNode::Power { base, exponent } => self
+                .range_memo(base, memo)?
+                .power(self.range_memo(exponent, memo)?),
+            GraphNode::Clamp { input, min, max } => {
+                self.range_memo(input, memo)?.clamp(min, max)?
+            }
             GraphNode::Choice {
                 inside, outside, ..
-            } => Interval::encapsulating(&[self.range(inside)?, self.range(outside)?])?,
+            } => Interval::encapsulating(&[
+                self.range_memo(inside, memo)?,
+                self.range_memo(outside, memo)?,
+            ])?,
             GraphNode::Lerp {
                 alpha,
                 first,
                 second,
-            } => self
-                .range(alpha)?
-                .lerp_ranges(self.range(first)?, self.range(second)?),
+            } => self.range_memo(alpha, memo)?.lerp_ranges(
+                self.range_memo(first, memo)?,
+                self.range_memo(second, memo)?,
+            ),
             GraphNode::Slice { input, .. }
             | GraphNode::Cache(input)
             | GraphNode::BlendDensity(input)
             | GraphNode::Reference { input, .. }
-            | GraphNode::Interpolated { input, .. } => self.range(input)?,
+            | GraphNode::Interpolated { input, .. }
+            | GraphNode::DomainWarp { input, .. } => self.range_memo(input, memo)?,
             GraphNode::Upscale { input, axes } => {
-                let mut range = self.range(input)?;
+                let mut range = self.range_memo(input, memo)?;
                 range = axes[2].mode.modify_range(range, axes[2].cell_size)?;
                 range = axes[0].mode.modify_range(range, axes[0].cell_size)?;
                 axes[1].mode.modify_range(range, axes[1].cell_size)?
             }
             GraphNode::Surface { upper, lower, .. } => Interval::new(
                 lower as f32,
-                super::arithmetic::java_max(lower as f32, self.range(upper)?.max()),
+                super::arithmetic::java_max(lower as f32, self.range_memo(upper, memo)?.max()),
             )?,
-        })
+        };
+        memo.insert(id, interval);
+        Ok(interval)
     }
     /// Inclusive `y` bounds outside which `id` is never positive, at any x
     /// and z, read from its shape: through registry references, a range
@@ -741,6 +885,13 @@ impl DensityGraph {
     /// `i32::MAX`); `low > high` when the input is never in range. `None` for
     /// any other shape.
     pub fn positive_y_bounds(&self, id: FunctionId) -> Result<Option<[i32; 2]>, CompileError> {
+        self.positive_y_bounds_with_anchors(id, None)
+    }
+    pub fn positive_y_bounds_with_anchors(
+        &self,
+        id: FunctionId,
+        anchors: Option<VerticalAnchorContext>,
+    ) -> Result<Option<[i32; 2]>, CompileError> {
         let Some(&GraphNode::Choice {
             input,
             min,
@@ -755,16 +906,33 @@ impl DensityGraph {
         {
             return Ok(None);
         }
-        let Some(&GraphNode::Gradient {
-            axis: Axis::Y,
-            tiling: TilingMode::ClampToEdge,
-            from,
-            to,
-            low,
-            high,
-        }) = self.resolve_references(input)?
-        else {
-            return Ok(None);
+        let (from, to, low, high) = match self.resolve_references(input)? {
+            Some(&GraphNode::Gradient {
+                axis: Axis::Y,
+                tiling: TilingMode::ClampToEdge,
+                from,
+                to,
+                low,
+                high,
+            }) => (from, to, low, high),
+            Some(&GraphNode::AnchoredGradient {
+                tiling: TilingMode::ClampToEdge,
+                from,
+                to,
+                low,
+                high,
+            }) => {
+                let Some(anchors) = anchors else {
+                    return Ok(None);
+                };
+                let from = from.resolve(anchors);
+                let mut to = to.resolve(anchors);
+                if from == to {
+                    to = from.wrapping_add(1);
+                }
+                (from, to, low, high)
+            }
+            _ => return Ok(None),
         };
         let (first, last) = (from.min(to), from.max(to));
         if i64::from(last) - i64::from(first) > 1 << 16 {
