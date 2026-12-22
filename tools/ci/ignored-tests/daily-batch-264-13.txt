@@ -1,0 +1,6 @@
+sunrise-client cut_layout::game::client_side::stations::tooltip::component_tests::item_tooltip_split_lines_wraps_styled_titles_and_preserves_bundle_image lib daily resources
+sunrise-client-gameplay game::client_side::packs::texture_reload_tests::entity_and_gui_textures_are_republished_and_revert_on_pack_reload lib daily resources
+sunrise-client-gameplay game::client_side::remote_projectiles::nested_spawn_tests::falling_block_outline_keeps_one_color_across_faces lib daily resources
+sunrise-client-gameplay game::client_side::trading_client::repeat_trade_keeps_last_selected_offer_across_scroll_and_needs_a_selection lib daily resources
+sunrise-gameplay game::entity_tick_schedule_tests::cold_sulfur_cube_freezes_only_open_source_water_on_grounded_movement lib daily resources
+sunrise-sim mobs::data::path_type_tests::path_tags_drive_defaults_reload_and_ground_flying_probes lib daily resources
