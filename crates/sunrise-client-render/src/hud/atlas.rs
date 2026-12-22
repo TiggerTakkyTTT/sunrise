@@ -88,7 +88,7 @@ pub struct HudAtlas {
     /// Their Polytone expression uniforms, resolved when they loaded.
     pub sky_expressions: Vec<crate::polytone_post::ExpressionUniform>,
     pub stars_expressions: Vec<crate::polytone_post::ExpressionUniform>,
-    /// The packs' `core/lightmap` (with `core/screenquad`), when a pack replaces either stage.
+    /// The packs' `core/lightmap` (with `core/screentriangle`), when a pack replaces either stage.
     pub lightmap_shader: Option<std::sync::Arc<sunrise_glsl::Translated>>,
     /// Its Polytone expression uniforms (`shader_modifiers`), resolved when it loaded: the
     /// blocks its stages read, with their programs.

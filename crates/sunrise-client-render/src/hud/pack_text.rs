@@ -424,7 +424,7 @@ pub(crate) const STARS: [Required; 1] = [Required {
     glue: &crate::gfx::core_sky::GLUE,
 }];
 
-/// `core/screenquad` with `core/lightmap`.
+/// `core/screentriangle` with `core/lightmap`.
 pub(crate) const LIGHTMAP: [Required; 1] = [Required {
     pipeline: "minecraft:pipeline/lightmap",
     defines: &[],
@@ -445,7 +445,7 @@ type Blocks<'a> = (
 type Checked = (Translated, Vec<crate::polytone_post::ExpressionUniform>);
 
 /// The packs' core shader stages `names` (`shaders/core/<name>.vsh` and `.fsh`, which may
-/// differ, as `core/screenquad` and `core/lightmap` do) over `defaults` (the game's own
+/// differ, as `core/screentriangle` and `core/lightmap` do) over `defaults` (the game's own
 /// resources), as vanilla compiles them for each of `required`'s pipelines: none when no pack
 /// changes either stage or an include any of them keeps, else each pipeline's program in
 /// `required`'s order, with its expression uniforms. A program any of them can't make refuses
@@ -696,7 +696,7 @@ pub(super) fn load_shaders(
     Ok(())
 }
 
-/// The packs' `core/lightmap` with `core/screenquad`, when a pack replaces either stage or an
+/// The packs' `core/lightmap` with `core/screentriangle`, when a pack replaces either stage or an
 /// include they keep: the pass gives it `LightmapInfo` besides vanilla's blocks, and the packs'
 /// expression uniforms (`modifiers`) of either stage's file. Unspecified float blocks read zero.
 fn load_lightmap(
@@ -705,7 +705,7 @@ fn load_lightmap(
     modifiers: &crate::polytone_post::ShaderModifiers,
 ) -> Result<Option<Loaded>, RequiredShaderRefused> {
     let shaders = crate::gfx::core_lightmap::SHADERS;
-    let names = ("screenquad", "lightmap");
+    let names = ("screentriangle", "lightmap");
     let own = [
         crate::gfx::core_lightmap::INFO_BLOCK,
         sunrise_polytone::globals::BLOCK,
@@ -1056,7 +1056,7 @@ mod tests {
         use sunrise_assets::resource_source::Resource;
         let vanilla = [
             (
-                "assets/minecraft/shaders/core/screenquad.vsh",
+                "assets/minecraft/shaders/core/screentriangle.vsh",
                 "#version 330\nlayout(location = 0) out vec2 texCoord;\n\
                  void main() {\n    vec2 uv = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);\n\
                      gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);\n    texCoord = uv;\n}\n",
@@ -1112,7 +1112,7 @@ mod tests {
                       void main() {\n    fragColor = vec4(value, info.SkyFactor, 0.0, 1.0);\n}\n";
         let on =
             |shader: &str| format!("assets/minecraft/polytone/shader_modifiers/core/{shader}.json");
-        for stage in ["lightmap", "screenquad"] {
+        for stage in ["lightmap", "screentriangle"] {
             let (program, expressions) =
                 lightmap_with_expressions(&[(fsh, tinted), (&on(stage), r#"{"Tint": "1"}"#)])
                     .unwrap()
@@ -1230,7 +1230,7 @@ mod tests {
             translate_pair(
                 &ResourceSource::indexed(files),
                 &defaults,
-                ("screenquad", "lightmap"),
+                ("screentriangle", "lightmap"),
                 &[],
                 &crate::gfx::core_lightmap::GLUE,
                 &|block| block == sunrise_polytone::globals::BLOCK,
@@ -1268,7 +1268,7 @@ mod tests {
         translate_pair(
             &root,
             &defaults,
-            ("screenquad", "lightmap"),
+            ("screentriangle", "lightmap"),
             &[],
             &crate::gfx::core_lightmap::GLUE,
             &|block| block == crate::gfx::core_lightmap::INFO_BLOCK,
@@ -1299,7 +1299,7 @@ mod tests {
             translate_pair(
                 root,
                 &defaults,
-                ("screenquad", "lightmap"),
+                ("screentriangle", "lightmap"),
                 &[],
                 &crate::gfx::core_lightmap::GLUE,
                 &|block| block == crate::gfx::core_lightmap::INFO_BLOCK,
@@ -1326,7 +1326,7 @@ mod tests {
     fn a_file_the_selected_packs_hid_does_not_come_back() {
         use sunrise_assets::resource_source::Resource;
         let fsh = "assets/minecraft/shaders/core/lightmap.fsh";
-        let vsh = "assets/minecraft/shaders/core/screenquad.vsh";
+        let vsh = "assets/minecraft/shaders/core/screentriangle.vsh";
         let tint = "assets/minecraft/shaders/core/tint.glsl";
         let (full, defaults) = lightmap_packs(&[(fsh, IMPORTING_FSH), (tint, TINT_GLSL)]);
         // The stack without one file: a filter hid it, though the game's resources have it.
@@ -1361,7 +1361,7 @@ mod tests {
             translate_pair(
                 root,
                 &defaults_with_tint,
-                ("screenquad", "lightmap"),
+                ("screentriangle", "lightmap"),
                 &[],
                 &crate::gfx::core_lightmap::GLUE,
                 &|block| block == crate::gfx::core_lightmap::INFO_BLOCK,
@@ -1427,7 +1427,7 @@ mod tests {
         let refused = translate_pair(
             &root,
             &defaults,
-            ("screenquad", "lightmap"),
+            ("screentriangle", "lightmap"),
             &[],
             &crate::gfx::core_lightmap::GLUE,
             &|block| block == crate::gfx::core_lightmap::INFO_BLOCK,
@@ -1515,7 +1515,7 @@ mod tests {
         );
     }
 
-    /// A pack's `core/lightmap` is loaded with vanilla's `core/screenquad` (a stage of another
+    /// A pack's `core/lightmap` is loaded with vanilla's `core/screentriangle` (a stage of another
     /// name), and the reverse; none when no pack replaces either; the load fails when it reads
     /// an extra block whose layout the lightmap pass cannot bind.
     #[test]
@@ -1524,7 +1524,7 @@ mod tests {
                    layout(location = 0) in vec2 texCoord;\nlayout(location = 0) out vec4 fragColor;\n\
                    void main() {\n    fragColor = vec4(info.SkyFactor, 0.0, 0.0, 1.0);\n}\n";
         let fsh = "assets/minecraft/shaders/core/lightmap.fsh";
-        let vsh = "assets/minecraft/shaders/core/screenquad.vsh";
+        let vsh = "assets/minecraft/shaders/core/screentriangle.vsh";
         let program = lightmap(&[(fsh, red)])
             .unwrap()
             .expect("the pack's lightmap");

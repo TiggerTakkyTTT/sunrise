@@ -15,7 +15,7 @@ const PIPELINES: [(&str, &str); 5] = [
     ("rendertype_lines", "rendertype_lines"),
     ("sky", "sky"),
     ("stars", "stars"),
-    ("screenquad", "lightmap"),
+    ("screentriangle", "lightmap"),
 ];
 
 /// The first pipeline Sunrise draws with each of [`PIPELINES`].

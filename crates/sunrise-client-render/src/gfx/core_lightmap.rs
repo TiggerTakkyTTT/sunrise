@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use sunrise_glsl::{Glue, Translated};
 
-/// `core/screenquad`: no vertex input, three vertices from `gl_VertexIndex`. GL's framebuffer
+/// `core/screentriangle`: no vertex input, three vertices from `gl_VertexIndex`. GL's framebuffer
 /// rows run from the bottom and wgpu's from the top: the flip keeps row `n` at sky level `n`.
 pub(crate) const GLUE: Glue = Glue {
     inputs: &[],
@@ -26,7 +26,7 @@ pub(crate) const GLUE: Glue = Glue {
 pub(crate) const INFO_BLOCK: &str = "LightmapInfo";
 
 /// The pipeline's shaders, whose packs' expression uniforms (`shader_modifiers`) it is given.
-pub const SHADERS: [&str; 2] = ["minecraft:core/screenquad", "minecraft:core/lightmap"];
+pub const SHADERS: [&str; 2] = ["minecraft:core/screentriangle", "minecraft:core/lightmap"];
 
 /// `LightmapInfo`'s offset in the uniform buffer, after vanilla's blocks
 /// (`expression_blocks::VANILLA_OFFSETS`), and its size.

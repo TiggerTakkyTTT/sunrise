@@ -19,7 +19,7 @@ const SHADERS: [(&str, &str); 5] = [
     ("rendertype_lines", "rendertype_lines"),
     ("sky", "sky"),
     ("stars", "stars"),
-    ("screenquad", "lightmap"),
+    ("screentriangle", "lightmap"),
 ];
 
 fn stage(name: &str, extension: &str) -> String {

@@ -237,16 +237,6 @@ fn a_pack_lightmap_shader_fills_the_texture_by_sky_row_and_block_column() {
     assert_eq!(pixels[2], 0, "R's SkyFactor (0), not Q's (153)");
 }
 
-fn resources() -> std::path::PathBuf {
-    std::env::var_os("SUNRISE_RESOURCES")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../.local/sunrise-client")
-                .join(sunrise_core::VANILLA_VERSION)
-        })
-}
-
 /// The light textures vanilla's `lightmap.fsh` draws for [`STATES`], every texel
 /// (`core_lightmap_vanilla.hex`): not Sunrise's, but `lightmap.fsh`'s math run line by line in
 /// float32 by an independent script (numpy, written for this test), rounded to the nearest byte
@@ -317,7 +307,7 @@ fn stores_the_nearest_byte(device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
     }
 }
 
-/// Vanilla's own `screenquad` and `lightmap` through the pack path draw vanilla's light texture
+/// Vanilla's own `screentriangle` and `lightmap` through the pack path draw vanilla's light texture
 /// exactly, all 256 texels, in two lighting states ([`vanilla_textures`]), row by sky level and
 /// column by block level. An adapter that does not store the nearest byte (RADV, NVIDIA) skips
 /// it, as its conversion, not the shader's math, moves some texels down a step; under
@@ -327,15 +317,16 @@ fn stores_the_nearest_byte(device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
 #[ignore = "daily"]
 fn vanillas_lightmap_shaders_draw_vanillas_light_texture() {
     let _gpu = crate::gfx::test_gpu::lock();
-    let root = crate::resource_source::ResourceSource::directory(resources());
-    let shader = |name: &str| root.read_to_string(&format!("assets/minecraft/shaders/core/{name}"));
-    let (Ok(vertex), Ok(fragment)) = (shader("screenquad.vsh"), shader("lightmap.fsh")) else {
-        eprintln!(
-            "skipped: no prepared resources at {}",
-            resources().display()
-        );
-        return;
+    let directory = crate::prepared_test_root::prepared_root(&[
+        &["assets/minecraft/shaders/core/screentriangle.vsh"],
+        &["assets/minecraft/shaders/core/lightmap.fsh"],
+    ]);
+    let root = crate::resource_source::ResourceSource::directory(directory);
+    let shader = |name: &str| {
+        root.read_to_string(&format!("assets/minecraft/shaders/core/{name}"))
+            .unwrap_or_else(|error| panic!("Vanilla lightmap shader {name}: {error}"))
     };
+    let (vertex, fragment) = (shader("screentriangle.vsh"), shader("lightmap.fsh"));
     let include = |id: &str| {
         let (namespace, path) = id.split_once(':')?;
         root.read_to_string(&format!("assets/{namespace}/{path}"))
