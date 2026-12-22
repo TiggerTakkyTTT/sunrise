@@ -307,6 +307,7 @@ impl Opt {
             Opt::Vignette => "options.vignette",
             Opt::Autosave => "options.autosaveIndicator",
             Opt::CutoutLeaves => "options.cutoutLeaves",
+            Opt::ImprovedFog => "options.improvedFog",
             Opt::ImprovedTransparency => "options.improvedTransparency",
             Opt::AttackIndicator => "options.attackIndicator",
             Opt::InactivityFps => "options.inactivityFpsLimit",
@@ -784,6 +785,7 @@ impl Opt {
             Opt::Vignette => on_off(s.vignette),
             Opt::Autosave => on_off(s.autosave_indicator),
             Opt::CutoutLeaves => on_off(s.cutout_leaves),
+            Opt::ImprovedFog => on_off(s.improved_fog),
             Opt::ImprovedTransparency => on_off(s.improved_transparency),
             Opt::AttackIndicator => tr([
                 "options.off",
@@ -959,6 +961,7 @@ impl Opt {
                 | Opt::Mipmaps
                 | Opt::WeatherRadius
                 | Opt::CutoutLeaves
+                | Opt::ImprovedFog
                 | Opt::ImprovedTransparency
                 | Opt::MenuBlur
                 | Opt::ChunkBuilder
@@ -1071,6 +1074,7 @@ impl Opt {
             Opt::Vignette => s.vignette = !s.vignette,
             Opt::Autosave => s.autosave_indicator = !s.autosave_indicator,
             Opt::CutoutLeaves => s.cutout_leaves = !s.cutout_leaves,
+            Opt::ImprovedFog => s.improved_fog = !s.improved_fog,
             Opt::ImprovedTransparency => s.improved_transparency = !s.improved_transparency,
             Opt::AttackIndicator => s.attack_indicator = next(s.attack_indicator, 3),
             Opt::InactivityFps => {
@@ -1193,6 +1197,7 @@ pub fn apply_preset(s: &mut Settings) {
             s.menu_blur = 2;
             s.cloud_range = 32;
             s.cutout_leaves = false;
+            s.improved_fog = false;
             s.improved_transparency = false;
             s.weather_radius = 5;
             set_filtering(s, 1, 0);
@@ -1211,6 +1216,7 @@ pub fn apply_preset(s: &mut Settings) {
             s.menu_blur = 5;
             s.cloud_range = if fabulous { 128 } else { 64 };
             s.cutout_leaves = true;
+            s.improved_fog = true;
             s.improved_transparency = fabulous;
             s.weather_radius = 10;
             // Fabulous takes anisotropic filtering (RGSS on a device with known issues, which
@@ -2734,6 +2740,7 @@ impl OptionsUi {
                     Opt::MenuBlur,
                     Opt::CloudRange,
                     Opt::CutoutLeaves,
+                    Opt::ImprovedFog,
                     Opt::ImprovedTransparency,
                     Opt::TextureFiltering,
                     Opt::MaxAnisotropy,
@@ -5173,6 +5180,7 @@ mod tests {
     fn read_options_are_not_greyed_out() {
         for opt in [
             Opt::ChunkFade,
+            Opt::ImprovedFog,
             Opt::ImprovedTransparency,
             Opt::ChatDelay,
             Opt::SaveChatDrafts,
@@ -5191,6 +5199,39 @@ mod tests {
             Opt::ChunkBuilder,
         ] {
             assert!(!opt.available(), "{opt:?} still has no reader");
+        }
+    }
+
+    #[test]
+    fn improved_fog_defaults_presets_and_roundtrip() {
+        let mut s = Settings::default();
+        assert!(s.improved_fog, "Vanilla 26.4 defaults improvedFog to true");
+        assert_eq!(Opt::ImprovedFog.caption(), "options.improvedFog");
+        assert_eq!(
+            Opt::ImprovedFog.tooltip_key(&s),
+            "options.improvedFog.tooltip"
+        );
+
+        s.graphics_preset = "fast".into();
+        apply_preset(&mut s);
+        assert!(!s.improved_fog, "Fast disables Improved Fog");
+
+        s.graphics_preset = "fancy".into();
+        apply_preset(&mut s);
+        assert!(s.improved_fog, "Fancy enables Improved Fog");
+
+        s.graphics_preset = "fabulous".into();
+        apply_preset(&mut s);
+        assert!(s.improved_fog, "Fabulous enables Improved Fog");
+
+        Opt::ImprovedFog.cycle(&mut s, false, [1920, 1080]);
+        assert!(!s.improved_fog);
+        assert_eq!(s.graphics_preset, "custom");
+
+        let file = s.to_file();
+        if file.get("improvedFog").is_some() {
+            let reloaded = Settings::from_file(file);
+            assert!(!reloaded.improved_fog);
         }
     }
 

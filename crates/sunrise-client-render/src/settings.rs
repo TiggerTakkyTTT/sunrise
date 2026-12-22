@@ -69,6 +69,7 @@ pub struct Settings {
     pub vignette: bool,
     pub autosave_indicator: bool,
     pub cutout_leaves: bool,
+    pub improved_fog: bool,
     pub improved_transparency: bool,
     /// 0 off, 1 crosshair, 2 hotbar.
     pub attack_indicator: u8,
@@ -183,6 +184,7 @@ impl Default for Settings {
             vignette: true,
             autosave_indicator: true,
             cutout_leaves: true,
+            improved_fog: true,
             improved_transparency: false,
             attack_indicator: 1,
             inactivity_fps_limit: "afk".into(),
@@ -450,6 +452,11 @@ impl Settings {
             vignette: f.bool("vignette"),
             autosave_indicator: f.bool("showAutosaveIndicator"),
             cutout_leaves: f.bool("cutoutLeaves"),
+            improved_fog: match f.get("improvedFog") {
+                Some(V::Bool(v)) => *v,
+                Some(V::Str(s)) => s != "false",
+                _ => true,
+            },
             improved_transparency: f.bool("improvedTransparency"),
             attack_indicator: f.int("attackIndicator") as u8,
             inactivity_fps_limit: f.name("inactivityFpsLimit"),
@@ -569,6 +576,11 @@ impl Settings {
         put_b(&mut f, "vignette", self.vignette);
         put_b(&mut f, "showAutosaveIndicator", self.autosave_indicator);
         put_b(&mut f, "cutoutLeaves", self.cutout_leaves);
+        if !matches!(f.get("improvedFog"), Some(V::Bool(v)) if *v == self.improved_fog)
+            && (f.get("improvedFog").is_some() || !self.improved_fog)
+        {
+            f.set("improvedFog", V::Bool(self.improved_fog));
+        }
         put_b(&mut f, "improvedTransparency", self.improved_transparency);
         put_i(&mut f, "attackIndicator", i32::from(self.attack_indicator));
         put_name(&mut f, "inactivityFpsLimit", &self.inactivity_fps_limit);
@@ -857,6 +869,7 @@ pub enum Opt {
     Vignette,
     Autosave,
     CutoutLeaves,
+    ImprovedFog,
     ImprovedTransparency,
     AttackIndicator,
     InactivityFps,

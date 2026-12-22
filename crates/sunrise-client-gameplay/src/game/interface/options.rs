@@ -787,6 +787,7 @@ impl crate::game::ClientGame<'_> {
         let s = &self.client.settings;
         if let Some(r) = self.client.renderer.0.as_mut() {
             r.gamma = s.gamma as f32;
+            r.improved_fog = s.improved_fog;
             r.improved_transparency = s.improved_transparency;
             r.set_present_mode(vsync, s.sunrise.present_mode);
             r.animated_textures = s.sunrise.animated_textures;

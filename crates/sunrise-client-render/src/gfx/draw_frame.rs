@@ -321,9 +321,21 @@ impl Renderer {
             hdr_gains,
             view_origin: [0.0; 4],
             world_view: [0.0; 4],
-            sky_occluder: frame
-                .sky_occluder
-                .map_or([0.0; 4], |[start, end]| [start, end, 0.0, 0.0]),
+            sky_occluder: {
+                let [start, end] = frame.sky_occluder.unwrap_or([0.0, 0.0]);
+                let wants_after_sky = hooks.as_deref().is_some_and(|h| h.wants_after_sky());
+                let fog_on = !frame.title
+                    && self.improved_fog
+                    && self.shader_pack_kind().is_none()
+                    && !wants_after_sky;
+                let clouds_in_fog = fog_on && self.oit_active_for(self.improved_transparency);
+                [
+                    start,
+                    end,
+                    f32::from(u8::from(fog_on)),
+                    f32::from(u8::from(clouds_in_fog)),
+                ]
+            },
         };
         self.uploads
             .buffer(&mut encoder, &self.globals, 0, bytemuck::bytes_of(&globals));
@@ -2294,15 +2306,15 @@ impl Renderer {
                 .is_some_and(|post| post.colortex0_blendable(&self.device));
         let after_pack_custom_geometry =
             live_hooks && world_primitives && pack_draws_terrain && pack_colortex0_blendable;
+        let target_size = self
+            .world_post
+            .size()
+            .filter(|_| scaled.is_some())
+            .unwrap_or([self.config.width, self.config.height]);
+        let mut oit_has_clouds = false;
         if oit_on {
-            let size = self
-                .world_post
-                .size()
-                .filter(|_| scaled.is_some())
-                .unwrap_or([self.config.width, self.config.height]);
             let (device, layout, sprites) =
                 (&self.device, &self.terrain_layout, self.terrain_sprites);
-            let clouds = [0, 1].map(|i| self.cloud_pipeline.get_bind_group_layout(i));
             let format = self.output.frame.format;
             let flat = self
                 .flat
@@ -2321,8 +2333,6 @@ impl Renderer {
                         layout,
                         flat.as_ref(),
                         [&features[0], &features[1], &features[2]],
-                        [&clouds[0], &clouds[1]],
-                        self.gpu_clouds.as_ref().map(|g| g.draw_layout()),
                         sprites,
                         format,
                     );
@@ -2336,28 +2346,67 @@ impl Renderer {
             oit.prepare(
                 &self.device,
                 &self.queue,
-                size,
+                target_size,
                 &views.primary().projection,
-                [
-                    water_mask_quads > 0,
-                    cloud_quads > 0 || gpu_clouds_active || pack_cloud_quads.is_some_and(|q| q > 0),
-                ],
+                water_mask_quads > 0,
             );
-            // A pack's clouds sample the targets just made.
-            if let (Some(core), Some(samples)) = (
-                self.core_clouds
-                    .as_mut()
-                    .filter(|_| pack_cloud_quads.is_some()),
-                self.oit.as_ref().and_then(|o| o.cloud_samples()),
-            ) {
-                core.bind_oit(&self.device, &samples);
-            }
-            // So does a pack's translucent world text (`OIT_TEXT`).
+            // A pack's translucent world text (`OIT_TEXT`) samples the targets just made.
             if let (Some(core), Some(samples)) = (
                 self.core_text.as_mut(),
                 self.oit.as_ref().and_then(|o| o.cloud_samples()),
             ) {
                 core.bind_oit(&self.device, &samples);
+            }
+            // Vanilla 26.4 `LevelRenderer.addCloudsPass`: render clouds into the dedicated
+            // offscreen color/depth target using the classic cloud shader (including ordinary
+            // custom `clouds.fsh`/`clouds.vsh` resource packs), before solid terrain and OIT.
+            if let Some((clouds_color, clouds_depth)) =
+                self.oit.as_ref().and_then(|o| o.clouds_target())
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("OIT offscreen clouds"),
+                    timestamp_writes: self.own_timing.as_mut().and_then(|t| t.writes("Clouds")),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: clouds_color,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: clouds_depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                if !pack_draws_clouds {
+                    if let (Some(core), Some(input)) = (&self.core_clouds, frame.clouds.as_ref())
+                        && pack_cloud_quads.is_some_and(|q| q > 0)
+                        && core.classic()
+                    {
+                        core.draw(&mut pass, !input.fast, &self.indices);
+                        oit_has_clouds = true;
+                    } else if gpu_clouds_active && let Some(gpu) = &self.gpu_clouds {
+                        gpu.draw_classic(&mut pass, &self.entity_group);
+                        oit_has_clouds = true;
+                    } else if cloud_quads > 0 && !self.cloud_ranges.is_empty() {
+                        pass.set_pipeline(&self.cloud_pipeline);
+                        pass.set_bind_group(0, &self.entity_group, &[]);
+                        pass.set_bind_group(1, &self.cloud_group, &[]);
+                        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.set_vertex_buffer(0, self.cloud_buffer.slice(..));
+                        for range in &self.cloud_ranges {
+                            pass.draw_indexed(range.clone(), 0, 0..1);
+                        }
+                        oit_has_clouds = true;
+                    }
+                }
             }
         }
         laps.lap("r_world_pass");
@@ -2365,6 +2414,96 @@ impl Renderer {
         let (world_view, world_depth) = match &scaled {
             Some((color, depth)) => (color, depth),
             None => (&view_target, &self.depth),
+        };
+        // Vanilla 26.4 `LevelRenderer.addSkyPass` for Improved Fog (`#8117`): render the sky
+        // into an offscreen color target before solid terrain so distant terrain blends into
+        // the sky (and offscreen clouds when Improved Transparency is also enabled).
+        let improved_fog_on =
+            !frame.title && self.improved_fog && self.shader_pack_kind().is_none() && !separate_sky;
+        if improved_fog_on {
+            self.improved_fog_state
+                .ensure_sky(&self.device, target_size);
+            {
+                let (sky_view, _) = self
+                    .improved_fog_state
+                    .ensure_sky(&self.device, target_size);
+                let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Improved fog sky"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: sky_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: world_depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Discard,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                let mut pass = pack_timing::CountedPass::plain(pass);
+                pass.set_bind_group(0, &self.group, &[]);
+                if sky_visible {
+                    self.draw_sky_pass_content(
+                        &mut pass,
+                        frame,
+                        sky_visible,
+                        pack_draws_sky,
+                        celestial_vertices,
+                        pack_draws_celestial,
+                        sky_switches,
+                        hdr_gain,
+                    );
+                }
+            }
+            let (oit_gen, oit_clouds_views) = if oit_on {
+                (
+                    self.oit
+                        .as_ref()
+                        .and_then(oit::Oit::targets_generation)
+                        .unwrap_or(0),
+                    self.oit.as_ref().and_then(oit::Oit::clouds_target),
+                )
+            } else {
+                (0, None)
+            };
+            let device = &self.device;
+            let terrain_layout = &self.terrain_layout;
+            let globals = &self.globals;
+            let sprite_views = &self.sprite_views;
+            let sprite_sampler = &self.sprite_sampler;
+            let lightmap_view = &self.lightmap_view;
+            let lightmap_sampler = &self.lightmap_sampler;
+            let emission_view = &self.emission_stats.view;
+            self.improved_fog_state
+                .ensure_terrain_group(oit_gen, oit_clouds_views, |fog_views| {
+                    terrain_group(
+                        device,
+                        "Sunrise improved fog terrain resources",
+                        terrain_layout,
+                        globals,
+                        sprite_views,
+                        sprite_sampler,
+                        lightmap_view,
+                        lightmap_sampler,
+                        emission_view,
+                        fog_views,
+                    )
+                });
+        }
+        let terrain_group = if improved_fog_on {
+            self.improved_fog_state
+                .terrain_group()
+                .unwrap_or(&self.group)
+        } else {
+            &self.group
         };
         if culling && let Some(cull) = &mut self.cull {
             cull.bind_depth(&self.device, world_depth);
@@ -2449,8 +2588,8 @@ impl Renderer {
                 world_pixels,
                 "before translucent",
             );
-            pass.set_bind_group(0, &self.group, &[]);
-            if !separate_sky {
+            pass.set_bind_group(0, terrain_group, &[]);
+            if !separate_sky && !improved_fog_on {
                 if frame.title || (sky_visible && (frame.skybox || frame.end_sky)) {
                     pass.stage(self.own_timing.as_mut(), "sky");
                 }
@@ -2502,7 +2641,7 @@ impl Renderer {
             let plain_pass = |encoder: &mut wgpu::CommandEncoder| {
                 let mut pass = after_culling_pass(encoder, world_view, world_depth, true, None)
                     .forget_lifetime();
-                pass.set_bind_group(0, &self.group, &[]);
+                pass.set_bind_group(0, terrain_group, &[]);
                 pack_timing::CountedPass::plain(pass)
             };
             // Keep the cursor for engine-supplied test batches. Mod stage callbacks draw only
@@ -2547,7 +2686,7 @@ impl Renderer {
                         &self.device,
                         &mut encoder,
                         world_view,
-                        &self.group,
+                        terrain_group,
                         flat,
                         &self.arena,
                         self.own_timing.as_mut(),
@@ -2561,7 +2700,7 @@ impl Renderer {
                         "World after visibility buffer",
                         world_pixels,
                     );
-                    pass.set_bind_group(0, &self.group, &[]);
+                    pass.set_bind_group(0, terrain_group, &[]);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                 }
                 Some(flat) => {
@@ -2612,7 +2751,7 @@ impl Renderer {
                                 "World after culling",
                                 world_pixels,
                             );
-                            pass.set_bind_group(0, &self.group, &[]);
+                            pass.set_bind_group(0, terrain_group, &[]);
                             pass.stage(self.own_timing.as_mut(), "solid terrain phase 2");
                             for (pipeline, _, calls) in passes {
                                 pass.set_pipeline(pipeline);
@@ -2682,7 +2821,7 @@ impl Renderer {
                                 "World after culling",
                                 world_pixels,
                             );
-                            pass.set_bind_group(0, &self.group, &[]);
+                            pass.set_bind_group(0, terrain_group, &[]);
                             pass.set_index_buffer(
                                 self.indices.slice(..),
                                 wgpu::IndexFormat::Uint32,
@@ -2746,7 +2885,7 @@ impl Renderer {
                                     "World after culling",
                                     world_pixels,
                                 );
-                                pass.set_bind_group(0, &self.group, &[]);
+                                pass.set_bind_group(0, terrain_group, &[]);
                                 pass.set_index_buffer(
                                     self.indices.slice(..),
                                     wgpu::IndexFormat::Uint32,
@@ -3051,6 +3190,15 @@ impl Renderer {
                 pass = plain_pass(&mut encoder);
                 pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
             }
+            // Vanilla 26.4 `LevelRenderer.addMainPass`: after opaque terrain and opaque
+            // features, blit the offscreen sky texture into uncovered pixels (`z = 0.0`)
+            // before translucent features, translucent terrain, or OIT.
+            if improved_fog_on && sky_visible {
+                pass.stage(self.own_timing.as_mut(), "blit sky");
+                self.improved_fog_state.blit_sky(&mut pass);
+                pass.set_bind_group(0, terrain_group, &[]);
+                pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+            }
             // FeatureRenderDispatcher.PreparedFrame.executeTranslucent: the shadows
             // come before the translucent items, which then cover them (#7026).
             if shadow_quads > 0 && !oit_on {
@@ -3341,26 +3489,6 @@ impl Renderer {
                             0..1,
                         );
                     };
-                    let clouds = |pass: &mut wgpu::RenderPass<'_>, stage: oit::Stage| {
-                        if let (Some(gpu), Some(pipeline)) = (
-                            self.gpu_clouds.as_ref().filter(|g| g.active()),
-                            oit.clouds_gpu(stage),
-                        ) {
-                            gpu.draw_oit(pass, pipeline, &self.entity_group);
-                            return;
-                        }
-                        if self.cloud_ranges.is_empty() {
-                            return;
-                        }
-                        pass.set_pipeline(oit.clouds(stage));
-                        pass.set_bind_group(0, &self.entity_group, &[]);
-                        pass.set_bind_group(1, &self.cloud_group, &[]);
-                        pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.set_vertex_buffer(0, self.cloud_buffer.slice(..));
-                        for range in &self.cloud_ranges {
-                            pass.draw_indexed(range.clone(), 0, 0..1);
-                        }
-                    };
                     // "Features, World Border, Weather": what follows the opaque
                     // world in the classic pass, one stage at a time.
                     let core_text = self.core_text.as_ref();
@@ -3487,26 +3615,9 @@ impl Renderer {
                             }
                         }
                     };
-                    // A pack's `OIT_CLOUDS` in their place.
-                    let pack_clouds = (self.core_clouds.as_ref())
-                        .zip(frame.clouds.as_ref())
-                        .filter(|_| pack_cloud_quads.is_some_and(|q| q > 0));
-                    let indices = &self.indices;
-                    let pack_clouds = pack_clouds.map(|(core, input)| {
-                        move |pass: &mut wgpu::RenderPass<'_>, stage: oit::Stage| {
-                            core.draw_oit(pass, stage, !input.fast, indices);
-                        }
-                    });
-                    let native_oit_clouds = if gpu_clouds_active { 1 } else { cloud_quads };
                     let mut extras = oit::Extras {
                         water_mask: (water_mask_quads > 0).then_some(&mask as _),
-                        clouds: core_clouds::oit_clouds::<
-                            dyn Fn(&mut wgpu::RenderPass<'_>, oit::Stage),
-                        >(
-                            pack_clouds.as_ref().map(|p| p as _),
-                            &clouds,
-                            native_oit_clouds,
-                        ),
+                        blit_clouds: oit_has_clouds,
                         features: Some(&mut features),
                     };
                     // The draw closure below borrows all of `self`, so the timer is taken out.
@@ -3516,7 +3627,7 @@ impl Renderer {
                         world_view,
                         world_depth,
                         &|pass, stage| {
-                            pass.set_bind_group(0, &self.group, &[]);
+                            pass.set_bind_group(0, terrain_group, &[]);
                             // Flat section draws take the flat pipelines.
                             if let Some((flat, pipeline)) = flat.zip(oit.flat(stage)) {
                                 pass.set_pipeline(pipeline);
@@ -3621,13 +3732,14 @@ impl Renderer {
                 Some(flat) => {
                     pass.split(self.own_timing.as_mut(), "translucent terrain");
                     pass.stage(self.own_timing.as_mut(), "translucent terrain");
+                    pass.set_bind_group(0, terrain_group, &[]);
                     pass.set_pipeline(&flat.translucent);
                     flat.draw(
                         &mut pass,
                         flat.translucent_calls(),
                         flat_vertices(&self.arena, self.translucent_arena.as_ref()),
                     );
-                    pass.set_bind_group(0, &self.group, &[]);
+                    pass.set_bind_group(0, terrain_group, &[]);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     self.mark_translucent_terrain(
                         &mut pass,
@@ -3641,6 +3753,7 @@ impl Renderer {
                 None => {
                     pass.split(self.own_timing.as_mut(), "translucent terrain");
                     pass.stage(self.own_timing.as_mut(), "translucent terrain");
+                    pass.set_bind_group(0, terrain_group, &[]);
                     pass.set_pipeline(&self.translucent);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.set_vertex_buffer(1, self.instances.slice(..));

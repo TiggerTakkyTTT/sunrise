@@ -121,6 +121,7 @@ struct Draw {
 struct OitDraws {
     stages: [Draw; 3],
     /// `getClampToEdge(FilterMode.NEAREST)`, which the stages' samplers are.
+    #[cfg(test)]
     sampler: wgpu::Sampler,
     /// The groups, for the targets of the generation they were made for
     /// ([`super::oit::CloudSamples`]); none until the first frame under Improved Transparency,
@@ -372,6 +373,7 @@ impl CoreClouds {
                 };
                 Ok::<_, String>(Box::new(OitDraws {
                     stages: [stage(0)?, stage(1)?, stage(2)?],
+                    #[cfg(test)]
                     sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                         label: Some("Resource pack clouds"),
                         ..Default::default()
@@ -459,6 +461,7 @@ impl CoreClouds {
 
     /// The Improved Transparency stages' groups for `samples`' targets, made again only when
     /// those targets or the faces buffer were.
+    #[cfg(test)]
     pub(super) fn bind_oit(
         &mut self,
         device: &wgpu::Device,
@@ -504,6 +507,7 @@ impl CoreClouds {
 
     /// `CloudRenderer.renderOit` for `stage`, in the pass `Oit` begins for it: `OIT_CLOUDS`'s
     /// or `OIT_FLAT_CLOUDS`'s pipeline of the stage ([`CoreClouds::bind_oit`] first).
+    #[cfg(test)]
     pub(super) fn draw_oit(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -554,8 +558,12 @@ pub(crate) struct CloudsFrame {
 
 impl CloudsFrame {
     pub(crate) fn pack_draws(self) -> bool {
+        // In Minecraft 26.4, clouds under Improved Transparency render into the offscreen
+        // cloud color/depth target using the classic `core/clouds` shader and are composited
+        // into OIT via `blit_clouds`, so ordinary custom `clouds.fsh`/`clouds.vsh` packs work
+        // with Improved Transparency enabled as well as disabled.
         let shader = if self.improved_transparency {
-            self.pack_oit_shader
+            self.pack_shader || self.pack_oit_shader
         } else {
             self.pack_shader
         };
@@ -577,6 +585,7 @@ pub(crate) fn classic_pass_draws(quads: u32, shader_pack_draws: bool, oit_on: bo
 
 /// What `Oit`'s cloud passes draw (`Extras::clouds`, `CloudRenderer.renderOit`): a pack's
 /// `OIT_CLOUDS` when its faces were prepared this frame, else the native mesh when it has quads.
+#[cfg(test)]
 pub(crate) fn oit_clouds<'a, F: ?Sized>(
     pack: Option<&'a F>,
     native: &'a F,

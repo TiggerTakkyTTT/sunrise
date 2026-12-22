@@ -150,6 +150,7 @@ static TABLE: LazyLock<Vec<Def>> = LazyLock::new(|| {
         i("maxAnisotropyBit", 1, 3, 2),
         id("textureFiltering", 3, 0),
         def("maxFps", O(FrameLimit), V::Int(120)),
+        b("improvedFog", true),
         b("improvedTransparency", false),
         n("inactivityFpsLimit", INACTIVITY, 1),
         i("mipmapLevels", 0, 4, 4),

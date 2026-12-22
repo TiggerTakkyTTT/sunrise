@@ -51,6 +51,20 @@ fn a_packs_clouds_draw_only_where_nothing_else_draws_them() {
     }
 }
 
+/// Vanilla 26.4 draws clouds into an offscreen color/depth target using the classic `core/clouds`
+/// shader and composites them into OIT via `blit_clouds`, so ordinary custom `clouds.fsh`/`clouds.vsh`
+/// packs without `OIT_*` code draw under Improved Transparency too.
+#[test]
+fn ordinary_custom_cloud_pack_draws_under_improved_transparency() {
+    let custom_pack_oit = CloudsFrame {
+        improved_transparency: true,
+        pack_shader: true,
+        pack_oit_shader: false,
+        ..ALL
+    };
+    assert!(custom_pack_oit.pack_draws());
+}
+
 /// The adapter's device, or none (said on stderr) where the machine has no adapter.
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let device = crate::gfx::test_gpu::optional_device();

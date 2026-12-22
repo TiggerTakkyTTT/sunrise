@@ -373,7 +373,7 @@ impl<'a> Draw<'a> {
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         let mut entries = vec![];
-        for binding in 0..if terrain { 13 } else { 8 } {
+        for binding in 0..if terrain { 16 } else { 8 } {
             let sampler = if terrain {
                 binding == 2 || binding == 4
             } else {
@@ -387,6 +387,18 @@ impl<'a> Draw<'a> {
                 }
             } else if sampler {
                 wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
+            } else if terrain && binding == 15 {
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    multisampled: false,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                }
+            } else if terrain && (binding == 13 || binding == 14) {
+                wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    multisampled: false,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                }
             } else {
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -447,6 +459,22 @@ impl<'a> Draw<'a> {
         });
         let image = texture(1, &[200, 100, 50, alpha]).create_view(&Default::default());
         let threshold = texture(1, &[0, 0, 0, 0]).create_view(&Default::default());
+        let dummy_depth = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: F::Depth32Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
         let sampler = device.create_sampler(&Default::default());
         let resources: Vec<_> = entries
             .iter()
@@ -456,10 +484,14 @@ impl<'a> Draw<'a> {
                     wgpu::BindingType::Buffer { .. } => uniform.as_entire_binding(),
                     wgpu::BindingType::Sampler(_) => wgpu::BindingResource::Sampler(&sampler),
                     wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        ..
+                    } => wgpu::BindingResource::TextureView(&dummy_depth),
+                    wgpu::BindingType::Texture {
                         view_dimension: wgpu::TextureViewDimension::D2Array,
                         ..
                     } => wgpu::BindingResource::TextureView(&array),
-                    _ => wgpu::BindingResource::TextureView(if entry.binding == 12 {
+                    _ => wgpu::BindingResource::TextureView(if entry.binding >= 12 {
                         &threshold
                     } else {
                         &image

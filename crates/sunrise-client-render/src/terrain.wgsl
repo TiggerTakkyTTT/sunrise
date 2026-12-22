@@ -50,7 +50,9 @@ struct Globals {
     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's
     // entities come forward (`fs_entity_clipped`), 0 without one; z 1 with a clip plane.
     world_view: vec4<f32>,
-    // SkyRenderer.renderSkyOccluder (26.4): x start angle, y end angle (degrees); zw unused.
+    // SkyRenderer.renderSkyOccluder (26.4): x start angle, y end angle (degrees);
+    // z: 1.0 when Improved Fog is active (samples sky target);
+    // w: 1.0 when Clouds-in-Fog is active (Improved Fog + Improved Transparency).
     sky_occluder: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -70,6 +72,11 @@ struct Globals {
 // pixels must reach to shine in HDR output: r where the bright parts shine, g
 // where all of it does (gfx/hdr_stats.rs, measured from the sprite itself).
 @group(0) @binding(12) var emission_thresholds: texture_2d<f32>;
+// Vanilla 26.4 Improved Fog targets (`SkySampler`, `CloudsSampler`, `CloudsDepthSampler`),
+// bound to 1x1 dummy textures when Improved Fog is off.
+@group(0) @binding(13) var improved_fog_sky: texture_2d<f32>;
+@group(0) @binding(14) var improved_fog_clouds: texture_2d<f32>;
+@group(0) @binding(15) var improved_fog_clouds_depth: texture_depth_2d;
 // How many sprite arrays hold layers (a pipeline constant): 1 for vanilla,
 // which then samples exactly as before.
 override SPRITE_ARRAYS: u32 = 1u;
@@ -554,6 +561,50 @@ fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
     if d >= end { return 1.0; }
     return (d - start) / (end - start);
 }
+const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;
+
+fn sample_improved_fog_background(clip: vec4<f32>) -> vec3<f32> {
+    let p = vec2<i32>(clip.xy);
+    let sky = frame_gamma(textureLoad(improved_fog_sky, p, 0)).rgb;
+    if globals.sky_occluder.w > 0.5 {
+        let cloud = textureLoad(improved_fog_clouds, p, 0);
+        let cloud_depth = textureLoad(improved_fog_clouds_depth, p, 0);
+        // Reversed-Z: cloud is behind terrain when cloud_depth <= clip.z.
+        let clouds_behind = step(cloud_depth, clip.z);
+        let unpremul = select(vec3(0.0), cloud.rgb / cloud.a, cloud.a > 0.0);
+        let cloud_gamma = frame_gamma(vec4(unpremul, cloud.a)).rgb;
+        return mix(sky, cloud_gamma, cloud.a * clouds_behind);
+    }
+    return sky;
+}
+
+// Vanilla 26.4 `terrain.fsh` `calculateFinalColor` fog and chunk fade-in.
+fn apply_terrain_fog(
+    color: vec4<f32>,
+    spherical: f32,
+    cylindrical: f32,
+    visibility: f32,
+    clip: vec4<f32>,
+) -> vec4<f32> {
+    let environmental = linear_fog(spherical, globals.fog.x, globals.fog.y);
+    let render_distance = linear_fog(cylindrical, globals.fog.z, globals.fog.w);
+    let env_bg = smoothstep(ENVIRONMENTAL_BACKGROUND_BLEND_START, 1.0, environmental);
+    let fog_value = max(environmental, render_distance) * globals.fog_color.a;
+    let bg_fog_value = max(env_bg, render_distance);
+    if bg_fog_value > 0.0 || visibility < 1.0 {
+        var bg = globals.fog_color.rgb;
+        var fog_target = bg;
+        if globals.sky_occluder.z > 0.5 {
+            bg = sample_improved_fog_background(clip);
+            fog_target = mix(globals.fog_color.rgb, bg, bg_fog_value);
+        }
+        let fogged = mix(color.rgb, fog_target, fog_value);
+        let faded = mix(bg, fogged, visibility);
+        return vec4(faded, color.a);
+    }
+    return vec4(mix(color.rgb, globals.fog_color.rgb, fog_value), color.a);
+}
+
 fn apply_fog(color: vec4<f32>, spherical: f32, cylindrical: f32) -> vec4<f32> {
     let f = max(linear_fog(spherical, globals.fog.x, globals.fog.y),
                 linear_fog(cylindrical, globals.fog.z, globals.fog.w));
@@ -581,8 +632,7 @@ fn hdr_mark(tier: u32, y: f32) -> f32 {
 @fragment fn fs_opaque(wire: TerrainWire) -> @location(0) vec4<f32> {
     let in = from_wire(wire);
     let texel = sprite(in.uv, in.layer & 0x7fffu);
-    var color = texel * in.color;
-    color = mix(globals.fog_color * vec4(1.0, 1.0, 1.0, color.a), color, in.visibility);
+    let color = texel * in.color;
     return solid_finish(in, texel, color);
 }
 // The water mirror (gfx.rs's reflection pass): what lies below the water plane
@@ -595,9 +645,7 @@ fn hdr_mark(tier: u32, y: f32) -> f32 {
 fn solid_color(in: TerrainOut) -> vec4<f32> {
     // Bit 15 of the layer marks opaque leaves (forceOpaque): no alpha cutout.
     let texel = sprite(in.uv, in.layer & 0x7fffu);
-    var color = texel * in.color;
-    // terrain.fsh: the fade-in mixes toward the fog colour.
-    color = mix(globals.fog_color * vec4(1.0, 1.0, 1.0, color.a), color, in.visibility);
+    let color = texel * in.color;
     if color.a < 0.5 && (in.layer & 0x8000u) == 0u { discard; }
     return solid_finish(in, texel, color);
 }
@@ -646,9 +694,21 @@ fn solid_finish_at(in: TerrainOut, texel: vec4<f32>, color: vec4<f32>, du: vec2<
         if (in.emissive_layer & 0x80000000u) != 0u {
             mask.a = select(0.0, 1.0, mask.a >= 0.1);
         }
-        return apply_fog(vec4(mix(color.rgb, mask.rgb, mask.a), mix(emissive, hdr_mark(3u, 1.0), mask.a)), in.spherical, in.cylindrical);
+        return apply_terrain_fog(
+            vec4(mix(color.rgb, mask.rgb, mask.a), mix(emissive, hdr_mark(3u, 1.0), mask.a)),
+            in.spherical,
+            in.cylindrical,
+            in.visibility,
+            in.clip,
+        );
     }
-    return apply_fog(vec4(color.rgb, emissive), in.spherical, in.cylindrical);
+    return apply_terrain_fog(
+        vec4(color.rgb, emissive),
+        in.spherical,
+        in.cylindrical,
+        in.visibility,
+        in.clip,
+    );
 }
 // What's mostly opaque among translucent faces (water), drawn again after them with only alpha
 // written: `fs_translucent` blends its alpha as coverage, which would leave a light source's mark
@@ -659,14 +719,13 @@ fn solid_finish_at(in: TerrainOut, texel: vec4<f32>, color: vec4<f32>, du: vec2<
     if sprite(in.uv, in.layer & 0x7fffu).a < 0.6 { discard; }
     return vec4(0.0, 0.0, 0.0, 1.0);
 }
-// Translucent faces fade toward the fog colour.
+// Translucent faces fade toward the fog colour (or improved fog background).
 @fragment fn fs_translucent(wire: TerrainWire) -> @location(0) vec4<f32> {
     let in = from_wire(wire);
     let texel = sprite(in.uv, in.layer & 0x7fffu);
-    var color = texel * in.color;
-    color = mix(globals.fog_color * vec4(1.0, 1.0, 1.0, color.a), color, in.visibility);
+    let color = texel * in.color;
     if color.a < 0.01 { discard; }
-    let finished = apply_fog(color, in.spherical, in.cylindrical);
+    let finished = apply_terrain_fog(color, in.spherical, in.cylindrical, in.visibility, in.clip);
     if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 {
         // The surface's own light, whatever its texel's alpha: what is behind it is light already.
         return vec4(hdr_written(finished.rgb, 1.0, globals.hdr_settings, globals.hdr_gains), finished.a);

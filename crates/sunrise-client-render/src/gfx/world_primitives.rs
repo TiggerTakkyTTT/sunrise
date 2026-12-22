@@ -612,7 +612,7 @@ impl WorldPrimitives {
         ];
         let list = wgpu::PrimitiveTopology::TriangleList;
         let strip = wgpu::PrimitiveTopology::TriangleStrip;
-        let pipelines = stages.map(|(stage, suffix)| {
+        let build_stage = |(stage, suffix): (super::oit::Stage, &str)| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("World primitives OIT"),
                 bind_group_layouts: &[Some(&self.layout), None, Some(&oit_layouts[stage as usize])],
@@ -701,6 +701,16 @@ impl WorldPrimitives {
                     ),
                 ],
             }
+        };
+        let pipelines = std::thread::scope(|scope| {
+            let s0 = scope.spawn(|| build_stage(stages[0]));
+            let s1 = scope.spawn(|| build_stage(stages[1]));
+            let s2 = build_stage(stages[2]);
+            [
+                s0.join().expect("OIT primitives bounds"),
+                s1.join().expect("OIT primitives transmittance"),
+                s2,
+            ]
         });
         self.oit_pipelines = Some(pipelines);
     }

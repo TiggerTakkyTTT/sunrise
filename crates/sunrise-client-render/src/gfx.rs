@@ -261,6 +261,7 @@ pub mod mod_render_targets;
 pub mod mod_storage;
 pub mod mod_uniforms;
 use crate::render_slots as native_render;
+mod improved_fog;
 mod occlusion;
 mod oit;
 mod oit_features;
@@ -495,6 +496,7 @@ fn terrain_group(
     lightmap: &wgpu::TextureView,
     lightmap_sampler: &wgpu::Sampler,
     emission_thresholds: &wgpu::TextureView,
+    improved_fog: [&wgpu::TextureView; 3],
 ) -> wgpu::BindGroup {
     let view = |binding, view| wgpu::BindGroupEntry {
         binding,
@@ -526,6 +528,9 @@ fn terrain_group(
             view(10, &sprites[6]),
             view(11, &sprites[7]),
             view(12, emission_thresholds),
+            view(13, improved_fog[0]),
+            view(14, improved_fog[1]),
+            view(15, improved_fog[2]),
         ],
     })
 }
@@ -788,6 +793,8 @@ impl Renderer {
             &self.sprite_unused,
             Some(self.mipmaps + 1),
         );
+        self.improved_fog_state.invalidate_terrain_group();
+        let dummy_fog = self.improved_fog_state.dummy_views();
         self.group = terrain_group(
             &self.device,
             "Sunrise terrain resources",
@@ -798,6 +805,7 @@ impl Renderer {
             &self.lightmap_view,
             &self.lightmap_sampler,
             &self.emission_stats.view,
+            dummy_fog,
         );
         self.fluid_group = terrain_group(
             &self.device,
@@ -809,6 +817,7 @@ impl Renderer {
             &self.lightmap_view,
             &self.lightmap_sampler,
             &self.emission_stats.view,
+            dummy_fog,
         );
         self.terrain_model_group = terrain_group(
             &self.device,
@@ -820,6 +829,7 @@ impl Renderer {
             &self.lightmap_view,
             &self.lightmap_sampler,
             &self.emission_stats.view,
+            dummy_fog,
         );
     }
     /// Block sprite layers per array on this device: a sprite's array is its layer over it, its

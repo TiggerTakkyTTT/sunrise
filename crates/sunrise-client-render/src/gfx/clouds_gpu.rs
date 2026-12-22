@@ -650,11 +650,6 @@ impl GpuClouds {
         })
     }
 
-    /// The `@group(1)` bind group layout shared with `Oit`'s GPU cloud pipelines.
-    pub(crate) fn draw_layout(&self) -> &wgpu::BindGroupLayout {
-        &self.draw_layout
-    }
-
     pub(crate) fn active(&self) -> bool {
         self.active
     }
@@ -904,21 +899,6 @@ impl GpuClouds {
             return;
         };
         pass.set_pipeline(&self.hdr_mark_pipeline);
-        pass.set_bind_group(0, entity_group, &[]);
-        pass.set_bind_group(1, draw_group, &[]);
-        pass.draw_indirect(&self.indirect_buffer, 0);
-    }
-
-    pub(crate) fn draw_oit(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &wgpu::RenderPipeline,
-        entity_group: &wgpu::BindGroup,
-    ) {
-        let Some(draw_group) = self.draw_group.as_ref().filter(|_| self.active) else {
-            return;
-        };
-        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, entity_group, &[]);
         pass.set_bind_group(1, draw_group, &[]);
         pass.draw_indirect(&self.indirect_buffer, 0);

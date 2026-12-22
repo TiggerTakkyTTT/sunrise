@@ -567,6 +567,10 @@ pub struct Renderer {
     pub(crate) screenshot_halvings: u32,
     /// Brightness option (lightmap gamma), 0..1.
     pub gamma: f32,
+    /// The Improved Fog option (`Options.improvedFog`, Vanilla 26.4 `#8117`).
+    pub improved_fog: bool,
+    /// Offscreen sky target, `blit_sky` pipeline, and cached terrain bind group for Improved Fog.
+    pub(crate) improved_fog_state: improved_fog::ImprovedFog,
     /// The Improved transparency option (`GameRenderer.useImprovedTransparency`).
     pub improved_transparency: bool,
     /// Its passes and targets, made when first drawn with.

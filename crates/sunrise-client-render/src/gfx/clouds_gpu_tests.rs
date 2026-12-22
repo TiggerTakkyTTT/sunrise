@@ -1645,10 +1645,11 @@ fn renderer_parity_child() {
                 }
                 if oit_on {
                     assert!(
-                        renderer.oit.as_ref().is_some_and(|o| o
-                            .clouds_gpu(crate::gfx::oit::Stage::Accumulate)
-                            .is_some()),
-                        "OIT GPU cloud pipeline must be built and active"
+                        renderer
+                            .oit
+                            .as_ref()
+                            .is_some_and(|o| o.has_blit_clouds() && o.clouds_target().is_some()),
+                        "OIT 26.4 offscreen cloud target and blit_clouds pipelines must be active"
                     );
                 }
             }

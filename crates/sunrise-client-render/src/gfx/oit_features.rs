@@ -184,79 +184,97 @@ impl Features {
             slope_scale: 0.015,
             clamp: 0.0,
         };
-        Self {
-            entity: set(
-                &entity_module,
-                entities,
-                &entity_buffers,
-                kind("entities", "entity", None, PLAIN),
-            ),
-            text: set(
-                &entity_module,
-                entities,
-                &entity_buffers,
-                kind("text", "entity", Some(wgpu::Face::Back), OIT_TEXT_BIAS),
-            ),
-            crumbling: set(
-                &entity_module,
-                entities,
-                &entity_buffers,
-                kind("breaking cracks", "entity", Some(wgpu::Face::Back), offset),
-            ),
-            shadow: set(
-                &entity_module,
-                entities,
-                &entity_buffers,
-                kind(
-                    "entity shadows",
-                    "shadow",
-                    Some(wgpu::Face::Back),
-                    shadow_bias,
-                ),
-            ),
-            swirl: set(
-                &entity_module,
-                entities,
-                &entity_buffers,
-                kind("energy swirls", "swirl", None, PLAIN),
-            ),
-            lightning: set(
-                &entity_module,
-                entities,
-                &lightning_buffers,
-                Kind {
-                    label: "lightning",
-                    name: "lightning",
-                    vertex: "vs_lightning",
-                    cull: None,
-                    bias: PLAIN,
-                },
-            ),
-            additive: set(
-                &entity_module,
-                entities,
-                &entity_buffers,
-                kind(
-                    "additive entities",
-                    "lightning",
-                    Some(wgpu::Face::Back),
-                    PLAIN,
-                ),
-            ),
-            weather: set(
-                &entity_module,
-                [Some(entity), Some(weather)],
-                &weather_buffers,
-                Kind {
-                    label: "weather",
-                    name: "weather",
-                    vertex: "vs_weather",
-                    cull: None,
-                    bias: PLAIN,
-                },
-            ),
+        // Compile the independent OIT feature pipeline sets in parallel so cold-enabling
+        // Improved Transparency at runtime does not stall on sequential backend compilation.
+        std::thread::scope(|scope| {
+            let entity_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &entity_buffers,
+                    kind("entities", "entity", None, PLAIN),
+                )
+            });
+            let text_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &entity_buffers,
+                    kind("text", "entity", Some(wgpu::Face::Back), OIT_TEXT_BIAS),
+                )
+            });
+            let crumbling_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &entity_buffers,
+                    kind("breaking cracks", "entity", Some(wgpu::Face::Back), offset),
+                )
+            });
+            let shadow_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &entity_buffers,
+                    kind(
+                        "entity shadows",
+                        "shadow",
+                        Some(wgpu::Face::Back),
+                        shadow_bias,
+                    ),
+                )
+            });
+            let swirl_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &entity_buffers,
+                    kind("energy swirls", "swirl", None, PLAIN),
+                )
+            });
+            let lightning_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &lightning_buffers,
+                    Kind {
+                        label: "lightning",
+                        name: "lightning",
+                        vertex: "vs_lightning",
+                        cull: None,
+                        bias: PLAIN,
+                    },
+                )
+            });
+            let additive_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    entities,
+                    &entity_buffers,
+                    kind(
+                        "additive entities",
+                        "lightning",
+                        Some(wgpu::Face::Back),
+                        PLAIN,
+                    ),
+                )
+            });
+            let weather_h = scope.spawn(|| {
+                set(
+                    &entity_module,
+                    [Some(entity), Some(weather)],
+                    &weather_buffers,
+                    Kind {
+                        label: "weather",
+                        name: "weather",
+                        vertex: "vs_weather",
+                        cull: None,
+                        bias: PLAIN,
+                    },
+                )
+            });
             // `OIT_WORLD_BORDER`: a polygon offset of 3 towards the camera.
-            border: set(
+            let border = set(
                 &border_module,
                 [Some(border), None],
                 &border_buffers,
@@ -271,8 +289,19 @@ impl Features {
                         clamp: 0.0,
                     },
                 },
-            ),
-        }
+            );
+            Self {
+                entity: entity_h.join().expect("OIT entity pipelines"),
+                text: text_h.join().expect("OIT text pipelines"),
+                crumbling: crumbling_h.join().expect("OIT crumbling pipelines"),
+                shadow: shadow_h.join().expect("OIT shadow pipelines"),
+                swirl: swirl_h.join().expect("OIT swirl pipelines"),
+                lightning: lightning_h.join().expect("OIT lightning pipelines"),
+                additive: additive_h.join().expect("OIT additive pipelines"),
+                weather: weather_h.join().expect("OIT weather pipelines"),
+                border,
+            }
+        })
     }
 }
 
