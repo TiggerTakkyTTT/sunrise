@@ -5504,7 +5504,7 @@ mod farmland_event_tests {
             let mut vy = None;
             let ran = crate::mobs::world::with_built_test_world(&[], build(fluid), |w, types| {
                 let kind = std::sync::Arc::new(types.types[species_id].clone());
-                let half_w = f64::from(kind.width) * 0.5;
+                let half_w = kind.width * 0.5;
                 let mut m = Mob::new(kind, 0.0);
                 let mut base = test_base(&m, 1, Vec3::new(2.5, 1.5, 1.95 - half_w));
                 let mut synced = MobSyncedWork::for_mob(&m, None);

@@ -39,7 +39,13 @@ impl DensityCompiler {
         self
     }
     pub fn set_vertical_anchors(&mut self, anchors: VerticalAnchorContext) {
-        self.vertical_anchors = Some(anchors);
+        if self.vertical_anchors != Some(anchors) {
+            self.vertical_anchors = Some(anchors);
+            self.samplers.clear();
+            self.prepared.clear();
+            self.prepared_nodes.clear();
+            self.next_cache = 0;
+        }
     }
     pub fn vertical_anchors(&self) -> Option<VerticalAnchorContext> {
         self.vertical_anchors

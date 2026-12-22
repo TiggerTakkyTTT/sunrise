@@ -111,7 +111,16 @@ impl GeneratorData {
             densities,
             seed,
             legacy,
-        )?;
+        )?
+        .with_vertical_anchors(
+            crate::worldgen::anchor::WorldGenerationContext::with_generator(
+                heights.level_min_y,
+                heights.level_height,
+                heights.min_y,
+                heights.height,
+                heights.sea_level,
+            ),
+        );
         let router = library.compile_router(router)?;
         let debug_density = debug_functions
             .into_iter()

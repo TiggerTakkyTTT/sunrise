@@ -97,7 +97,11 @@ impl MaterialRuleLibrary {
         &mut self,
         anchors: crate::worldgen::anchor::WorldGenerationContext,
     ) {
-        self.compiler.set_vertical_anchors(anchors.into());
+        let context: sunrise_core::density::graph::VerticalAnchorContext = anchors.into();
+        if self.compiler.vertical_anchors() != Some(context) {
+            self.compiler.set_vertical_anchors(context);
+            self.compiled.clear();
+        }
     }
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.definitions.keys().map(String::as_str) // ORDER-FREE: sorted keys
