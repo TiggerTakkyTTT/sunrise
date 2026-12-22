@@ -2076,6 +2076,66 @@ mod tests {
         assert!(saved.get("equipment").is_none(), "{saved:?}");
     }
 
+    #[test]
+    fn sulfur_split_inherits_bucket_persistence_through_save_reload() {
+        use crate::mobs::{EmptyRides, Species, TestMob, ai::requires_custom_persistence, cube};
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let ty = Arc::make_mut(&mut kind);
+        ty.id = "minecraft:sulfur_cube".into();
+        ty.species = Species::SulfurCube;
+        let types = [(ty.id.clone(), kind.clone())].into();
+        for bucketed in [false, true] {
+            let mut parent = TestMob::new(1, kind.clone(), Vec3::ZERO, 0.0);
+            parent.extra.size = 2;
+            parent.extra.scratch[3] = i32::from(bucketed);
+            for index in 0..cube::split_count(&mut parent.mob) {
+                let id = index + 2;
+                let mut child = TestMob::new(id, kind.clone(), Vec3::ZERO, 0.0);
+                cube::split_child(
+                    &mut parent.mob,
+                    &parent.base,
+                    parent.synced.read(),
+                    &mut child.mob,
+                    &mut child.base,
+                    &mut child.synced,
+                    index,
+                );
+                assert!(!child.persistent);
+                assert_eq!(
+                    child
+                        .synced
+                        .read()
+                        .species()
+                        .and_then(|slots| slots.from_bucket()),
+                    Some(bucketed),
+                );
+                assert_eq!(
+                    requires_custom_persistence(id, &child.mob, child.synced.read(), &EmptyRides),
+                    bucketed,
+                );
+                let saved = mob_to_nbt(
+                    &child.mob,
+                    &child.base,
+                    child.synced.read(),
+                    None,
+                    None,
+                    |_| None,
+                    &Default::default(),
+                );
+                assert_eq!(
+                    saved.get("from_bucket"),
+                    Some(&Tag::Byte(i8::from(bucketed)))
+                );
+                let (_, reloaded, synced) = mob_from_nbt(&saved, &types, id, None).unwrap();
+                assert!(!reloaded.persistent);
+                assert_eq!(
+                    requires_custom_persistence(id, &reloaded, synced.read(), &EmptyRides),
+                    bucketed
+                );
+            }
+        }
+    }
+
     /// A wolf loads its armor (`equipment.body`) into the body slot with the
     /// durability it lost, and a helmet next to it into the head slot.
     #[test]

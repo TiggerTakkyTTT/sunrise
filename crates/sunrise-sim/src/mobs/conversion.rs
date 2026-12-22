@@ -217,6 +217,26 @@ pub fn common(
     to_synced.set_silent(from_synced.silent());
     // COMPONENTS_TO_COPY: the custom name.
     to_synced.set_custom_name(from_synced.custom_name().cloned().map(SlotComponent));
+    // ConversionType.convertCommon copies Bucketable's provenance, separate
+    // from PersistenceRequired. For sulfur cubes this also covers every split
+    // child and is the flag their save and despawn checks read.
+    use super::Species;
+    let from_bucket = match from.species() {
+        Species::SulfurCube => Some(from.extra.scratch[3] != 0),
+        Species::Tadpole => Some(true),
+        _ => from_synced.species().and_then(|slots| slots.from_bucket()),
+    };
+    if let Some(from_bucket) = from_bucket {
+        if to.species() == Species::SulfurCube {
+            to.extra.scratch[3] = i32::from(from_bucket);
+        }
+        // Tadpole.setFromBucket ignores the argument.
+        if to.species() != Species::Tadpole
+            && let Some(slots) = to_synced.species_mut()
+        {
+            slots.set_from_bucket(from_bucket);
+        }
+    }
 }
 
 #[cfg(test)]
