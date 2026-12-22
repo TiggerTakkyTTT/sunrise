@@ -14,7 +14,7 @@ override TEST_OVERLAY: u32 = 0u;
     var o: TerrainOut;
     o.clip = vec4(p * 2.0 - 1.0, 0.0, 1.0);
     o.uv = vec2(0.5);
-    o.local = vec3(p.x, 0.0, p.y);
+    o.height = 0.0;
     o.color = vec4(0.8, 0.9, 0.7, select(1.0, 0.5, globals.misc.z > 0.5));
     o.scene = vec2(15.0);
     o.spherical = globals.misc.x;
