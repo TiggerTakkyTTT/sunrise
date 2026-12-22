@@ -116,6 +116,18 @@ pub fn set_allow_friend_requests(allow: bool) {
     lock().manager.allow_friend_requests = allow;
 }
 
+/// Check the displayed friends list without cloning it for each chat message.
+pub fn is_listed_friend(id: u128) -> bool {
+    let inner = lock();
+    inner.manager.friend_list_enabled
+        && inner
+            .handler
+            .latest
+            .friends
+            .iter()
+            .any(|friend| friend.id == id)
+}
+
 /// `PlayerSocialManager.getFriends`.
 pub fn friends() -> Vec<Friend> {
     lock().handler.latest.friends.clone()

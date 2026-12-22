@@ -366,6 +366,7 @@ pub struct Chat {
     qol: ChatQol,
     /// chat search is on: the screen shows its prompt.
     pub search_prompt: bool,
+    pub friends_only_prompt: bool,
     /// chat search: only messages holding this (lower case) show.
     search: Option<String>,
     /// A mod's chat history cap in place of `MAX_CHAT_HISTORY` ([`Chat::history_limit`]).
@@ -1183,26 +1184,36 @@ impl Chat {
             }
         };
         paint(batch, self.layout(batch.height as i32, ticks, focused));
-        let restricted = focused && self.abilities.any_restriction();
-        if restricted {
+        let notice = focused.then(|| self.restriction_notice()).flatten();
+        if let Some(key) = notice {
             paint(
                 batch,
-                self.restricted_prompt(&atlas.font, batch.height as i32),
+                self.restricted_prompt(&atlas.font, batch.height as i32, key),
             );
         }
         if focused && self.search_prompt {
-            let row = if restricted { 2 } else { 1 };
+            let row = if notice.is_some() { 2 } else { 1 };
             paint(
                 batch,
                 self.search_prompt(&atlas.font, batch.height as i32, row),
             );
         }
     }
+    pub fn restriction_notice(&self) -> Option<&'static str> {
+        if self.abilities.any_restriction() {
+            Some("chat_screen.restricted")
+        } else if self.friends_only_prompt {
+            Some("chat_screen.restricted_friends_only")
+        } else {
+            None
+        }
+    }
+
     /// `ChatComponent.extractRenderState` for `FOREGROUND_RESTRICTED`: a
     /// background row and the red, underlined "Chat is restricted" line in
     /// the row above the messages, clipped to the chat's width.
-    fn restricted_prompt(&self, font: &crate::font::Font, height: i32) -> Vec<GuiDraw> {
-        let prompt = Text::translate("chat_screen.restricted", &[]).with_style(&Style {
+    fn restricted_prompt(&self, font: &crate::font::Font, height: i32, key: &str) -> Vec<GuiDraw> {
+        let prompt = Text::translate(key, &[]).with_style(&Style {
             color: Some(text::RED),
             underlined: Some(true),
             ..Style::default()

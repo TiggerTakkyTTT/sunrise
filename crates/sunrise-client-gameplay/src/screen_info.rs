@@ -20,10 +20,10 @@ fn join_lines(parts: &[&str]) -> String {
 /// `ChatScreen.updateNarrationState` (and `InBedChatScreen`'s): its title,
 /// how to send (and that the chat is restricted), and the message typed so
 /// far one level in. No widget and no navigation.
-pub fn chat(in_bed: bool, value: &str, restricted: bool, tr: Tr<'_>) -> ScreenInfo {
+pub fn chat(in_bed: bool, value: &str, restriction: Option<&str>, tr: Tr<'_>) -> ScreenInfo {
     let usage = tr("chat_screen.usage", &[]);
-    let usage = if restricted {
-        join_for_narration(&[&usage, &tr("chat_screen.restricted.narration", &[])])
+    let usage = if let Some(key) = restriction {
+        join_for_narration(&[&usage, &tr(key, &[])])
     } else {
         usage
     };
@@ -121,7 +121,7 @@ mod tests {
 
     #[test]
     fn the_chat_narrates_its_usage_and_the_message_typed_but_no_widget() {
-        let empty = chat(false, "", false, &keys);
+        let empty = chat(false, "", None, &keys);
         assert_eq!(empty.id, "chat");
         assert_eq!(empty.title, "chat_screen.title");
         assert!(!empty.widgets && !empty.navigation);
@@ -129,7 +129,12 @@ mod tests {
             empty.extra,
             [(ElementType::Usage, 0, vec!["chat_screen.usage".to_owned()])]
         );
-        let typed = chat(true, "hello", true, &keys);
+        let typed = chat(
+            true,
+            "hello",
+            Some("chat_screen.restricted.narration"),
+            &keys,
+        );
         assert_eq!(typed.id, "chat/in_bed");
         assert_eq!(
             typed.extra,

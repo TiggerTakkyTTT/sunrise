@@ -22,6 +22,8 @@ pub struct BanDetails {
 pub struct UserProperties {
     /// `UserFlag.SERVERS_ALLOWED` (`privileges.multiplayerServer.enabled`).
     pub servers_allowed: bool,
+    /// `UserFlag.CHAT_FRIENDS_ONLY` from the Xbox text communication preference.
+    pub chat_friends_only: bool,
     /// `UserFlag.FRIENDS_ENABLED` (`friendsPreferences.friends`).
     pub friends_enabled: bool,
     /// `UserFlag.ACCEPT_FRIEND_INVITES` (`friendsPreferences.acceptInvites`).
@@ -34,6 +36,7 @@ impl Default for UserProperties {
     fn default() -> Self {
         Self {
             servers_allowed: true,
+            chat_friends_only: false,
             friends_enabled: false,
             accept_friend_invites: false,
             multiplayer_ban: None,
@@ -233,8 +236,13 @@ pub fn parse_properties(body: &str) -> Option<UserProperties> {
                 reason_message: text("reasonMessage"),
             }
         });
+    let chat_friends_only = v
+        .pointer("/chatPreferences/textCommunication")
+        .and_then(|value| value.as_str())
+        == Some("FRIENDS_ONLY");
     Some(UserProperties {
         servers_allowed,
+        chat_friends_only,
         friends_enabled,
         accept_friend_invites,
         multiplayer_ban,
@@ -317,6 +325,24 @@ mod tests {
         let a = parse_profile_actions(r#"{"profileActions":[{"type":"USING_BANNED_SKIN"}]}"#);
         assert!(!a.forced_name_change && a.using_banned_skin);
         assert_eq!(parse_profile_actions("{}"), ProfileActions::default());
+    }
+
+    #[test]
+    fn text_communication_preference_distinguishes_friends_only() {
+        for (value, expected) in [
+            ("FRIENDS_ONLY", true),
+            ("ENABLED", false),
+            ("DISABLED", false),
+        ] {
+            let response = serde_json::json!({"chatPreferences": {"textCommunication": value}});
+            assert_eq!(
+                parse_properties(&response.to_string())
+                    .unwrap()
+                    .chat_friends_only,
+                expected
+            );
+        }
+        assert!(!parse_properties("{}").unwrap().chat_friends_only);
     }
 
     #[test]

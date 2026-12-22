@@ -3712,18 +3712,21 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         };
         self.set_mode(mode);
     }
+    /// The launch account's text-chat preference from the asynchronous account fetch.
+    pub fn chat_friends_only() -> bool {
+        ACCOUNT_STATUS
+            .get()
+            .is_some_and(|status| status.properties.chat_friends_only)
+    }
+
     /// The account fetches vanilla starts in `Minecraft`'s constructor
     /// (`userPropertiesFuture`, `profileFuture`), run once per launch on a thread, only
     /// for a real online session (offline and demo have none). Their result decides
     /// `allowsMultiplayer` and queues `Gui.addInitialScreens`' ban notices, which open
     /// as soon as the title is showing.
     fn poll_account(&mut self) {
-        use crate::ban_notice::{AccountStatus, initial_notices};
-        use std::sync::{
-            OnceLock,
-            atomic::{AtomicBool, Ordering},
-        };
-        static STATUS: OnceLock<AccountStatus> = OnceLock::new();
+        use crate::ban_notice::initial_notices;
+        use std::sync::atomic::{AtomicBool, Ordering};
         static STARTED: AtomicBool = AtomicBool::new(false);
         static QUEUED: AtomicBool = AtomicBool::new(false);
         let Some(session) = crate::auth::current() else {
@@ -3734,13 +3737,13 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             let spawned = std::thread::Builder::new()
                 .name("Account status".into())
                 .spawn(move || {
-                    let _ = STATUS.set(crate::auth::fetch_account_status(&session));
+                    let _ = ACCOUNT_STATUS.set(crate::auth::fetch_account_status(&session));
                 });
             if spawned.is_err() {
                 log::warn!("Sunrise: could not start the account status fetch");
             }
         }
-        let Some(status) = STATUS.get() else {
+        let Some(status) = ACCOUNT_STATUS.get() else {
             return;
         };
         self.allows_multiplayer = status.allows_multiplayer();
@@ -4488,3 +4491,6 @@ mod classic_tests {
         }
     }
 }
+
+static ACCOUNT_STATUS: std::sync::OnceLock<crate::ban_notice::AccountStatus> =
+    std::sync::OnceLock::new();

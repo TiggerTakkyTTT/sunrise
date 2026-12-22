@@ -439,6 +439,8 @@ impl crate::game::ClientGame<'_> {
                 game.chat_abilities(),
             );
             screen.auto_suggestions = game.client.settings.auto_suggestions;
+            game.client.chat_ui.chat.friends_only_prompt =
+                sunrise_client::title::Title::chat_friends_only();
             game.client.chat_ui.chat_screen = Some(screen);
             game.client.chat_ui.chat_opened = Some(std::time::Instant::now());
             game.capture(lp, false);
@@ -1424,7 +1426,13 @@ impl crate::game::ClientGame<'_> {
             super::screen_info::chat(
                 in_bed,
                 screen.value(),
-                screen.abilities.any_restriction(),
+                match self.client.chat_ui.chat.restriction_notice() {
+                    Some("chat_screen.restricted_friends_only") => {
+                        Some("chat_screen.restricted_friends_only.narration")
+                    }
+                    Some(_) => Some("chat_screen.restricted.narration"),
+                    None => None,
+                },
                 &super::screen_info::tr,
             )
         });

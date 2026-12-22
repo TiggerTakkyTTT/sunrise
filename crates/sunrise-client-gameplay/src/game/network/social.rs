@@ -51,6 +51,41 @@ impl crate::game::ClientGame<'_> {
         let me = self.client.remote.as_ref().map_or(0, |r| r.profile());
         id != me
     }
+    /// Whether the account's friends-only policy excludes this sender.
+    pub(in crate::game::client_side) fn friends_only_restricts_chat(&self, sender: u128) -> bool {
+        sunrise_client::title::Title::chat_friends_only()
+            && !self
+                .client
+                .remote
+                .as_ref()
+                .is_some_and(|remote| remote.profile() == sender)
+            && !sunrise_client::social::is_listed_friend(sender)
+    }
+
+    /// Vanilla recognizes the first angle-bracketed player name in plain system chat.
+    pub(in crate::game::client_side) fn friends_only_restricts_system_chat(
+        &self,
+        message: &Text,
+    ) -> bool {
+        if !sunrise_client::title::Title::chat_friends_only() {
+            return false;
+        }
+        let plain = message.plain();
+        let Some((name, _)) = plain
+            .split_once('<')
+            .and_then(|(_, rest)| rest.split_once('>'))
+        else {
+            return false;
+        };
+        self.client
+            .social
+            .names
+            .iter()
+            .any(|(&sender, discovered)| {
+                sender != 0 && discovered == name && self.friends_only_restricts_chat(sender)
+            })
+    }
+
     /// `new SocialInteractionsScreen(lastScreen)`: it opens on All, with an empty search.
     pub(in crate::game::client_side) fn open_social(
         &mut self,

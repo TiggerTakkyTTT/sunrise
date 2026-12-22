@@ -272,6 +272,7 @@ impl crate::game::ClientGame<'_> {
                 );
                 if (only_show_secure && matches!(trust, ChatTrust::NotSecure))
                     || self.social_hides(sender)
+                    || self.friends_only_restricts_chat(sender)
                 {
                     return false;
                 }
@@ -311,7 +312,11 @@ impl crate::game::ClientGame<'_> {
             }
             QueuedChatKind::Error { chat_type } => {
                 // Validation errors use the player channel but no signature or mod event.
-                if self.social_hides(sender) || !has_player || !visible {
+                if self.social_hides(sender)
+                    || self.friends_only_restricts_chat(sender)
+                    || !has_player
+                    || !visible
+                {
                     return false;
                 }
                 let error = serde_json::json!({

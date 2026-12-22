@@ -549,6 +549,7 @@ impl crate::game::ClientGame<'_> {
             if p.actions & 1 != 0 {
                 for e in &p.entries {
                     if let Some(name) = &e.name {
+                        self.client.social.names.insert(e.uuid, name.clone());
                         r.tab_players.entry(e.uuid).or_insert_with(|| {
                             sunrise_level::profile_lookup::TabPlayer::new(e.uuid, name.clone())
                         });
@@ -976,7 +977,9 @@ impl crate::game::ClientGame<'_> {
         if p.overlay {
             self.say_system_queued(&text);
             self.client.titles.set_overlay(text, false);
-        } else if self.add_chat_line(lp, text.clone(), sunrise_client::chat::ChatSource::Server) {
+        } else if !self.friends_only_restricts_system_chat(&text)
+            && self.add_chat_line(lp, text.clone(), sunrise_client::chat::ChatSource::Server)
+        {
             // handleSystemMessage: said once the chat takes it.
             self.say_system_chat_queued(&text);
         }

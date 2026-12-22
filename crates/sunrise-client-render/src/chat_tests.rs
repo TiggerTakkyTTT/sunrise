@@ -1627,3 +1627,16 @@ fn a_keyed_replacement_follows_the_timestamps_and_the_search() {
     assert_eq!(shown(&chat), ["[09:07] altar 3"]);
     assert_eq!(chat.received, 5);
 }
+
+#[test]
+fn friends_only_notice_yields_to_existing_chat_restrictions() {
+    let mut chat = Chat::default();
+    assert_eq!(chat.restriction_notice(), None);
+    chat.friends_only_prompt = true;
+    assert_eq!(
+        chat.restriction_notice(),
+        Some("chat_screen.restricted_friends_only")
+    );
+    chat.abilities = ChatAbilities::new(ChatVisibility::Hidden);
+    assert_eq!(chat.restriction_notice(), Some("chat_screen.restricted"));
+}
