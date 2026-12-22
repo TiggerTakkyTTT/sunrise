@@ -74,6 +74,7 @@ pub struct ServerProperties {
     pub region_file_compression: String,
     pub enable_jmx_monitoring: bool,
     pub enable_status: bool,
+    pub enable_legacy_status: bool,
     pub hide_online_players: bool,
     pub entity_broadcast_range_percentage: i32,
     pub text_filtering_config: String,
@@ -321,6 +322,7 @@ impl ServerProperties {
         let region_file_compression = r.string("region-file-compression", "deflate");
         let enable_jmx_monitoring = r.boolean("enable-jmx-monitoring", false);
         let enable_status = r.boolean("enable-status", true);
+        let enable_legacy_status = r.boolean("enable-legacy-status", true);
         let hide_online_players = r.boolean("hide-online-players", false);
         // Its deserializer is not wrapped: a non-number throws out of the constructor.
         let entity_broadcast_range_percentage = match r.raw("entity-broadcast-range-percentage") {
@@ -443,6 +445,7 @@ impl ServerProperties {
             region_file_compression,
             enable_jmx_monitoring,
             enable_status,
+            enable_legacy_status,
             hide_online_players,
             entity_broadcast_range_percentage,
             text_filtering_config,
@@ -640,6 +643,34 @@ mod tests {
         }
     }
     #[test]
+    fn enable_legacy_status_defaults_true_and_honors_explicit_values() {
+        let default = ServerProperties::new(Properties::default(), &mut Fixed).unwrap();
+        assert!(default.enable_status);
+        assert!(default.enable_legacy_status);
+        assert_eq!(
+            default.raw.get("enable-legacy-status").as_deref(),
+            Some("true")
+        );
+
+        let mut raw = Properties::default();
+        raw.put("enable-legacy-status", "false".into());
+        let disabled = ServerProperties::new(raw, &mut Fixed).unwrap();
+        assert!(disabled.enable_status);
+        assert!(!disabled.enable_legacy_status);
+        assert_eq!(
+            disabled.raw.get("enable-legacy-status").as_deref(),
+            Some("false")
+        );
+
+        let mut raw = Properties::default();
+        raw.put("enable-status", "false".into());
+        raw.put("enable-legacy-status", "true".into());
+        let status_off = ServerProperties::new(raw, &mut Fixed).unwrap();
+        assert!(!status_off.enable_status);
+        assert!(status_off.enable_legacy_status);
+    }
+
+    #[test]
     fn unicode_decimal_server_settings_match_java_number_parsers() {
         for value in ["12", "\u{0661}\u{0662}", "\u{ff11}\u{ff12}"] {
             let mut raw = Properties::default();
@@ -720,8 +751,9 @@ mod tests {
         assert_eq!(secret.len(), 40);
         assert!(secret.bytes().all(|b| b.is_ascii_alphanumeric()));
         assert!(stored.contains(&format!("\nmanagement-server-secret={secret}\n")));
+        assert!(stored.contains("\nenable-legacy-status=true\n"));
         assert!(stored.ends_with("\nview-distance=10\nwhite-list=true\n"));
-        assert_eq!(stored.lines().count(), 71);
+        assert_eq!(stored.lines().count(), 72);
         assert!(p.random_seed);
         assert_eq!(p.seed, 7);
     }

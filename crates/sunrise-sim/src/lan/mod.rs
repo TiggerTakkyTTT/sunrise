@@ -422,6 +422,7 @@ pub struct NetConfig {
     pub rate_limit: i32,
     /// enable-status: answer status pings.
     pub enable_status: bool,
+    pub enable_legacy_status: bool,
     pub hide_online_players: bool,
     /// server-icon.png (64x64 PNG bytes).
     pub favicon: Option<Vec<u8>>,
@@ -508,6 +509,7 @@ impl NetConfig {
             compression_threshold: 256,
             rate_limit: 0,
             enable_status: true,
+            enable_legacy_status: true,
             hide_online_players: false,
             favicon: None,
             secure_chat: None,
@@ -688,6 +690,7 @@ pub struct Shared {
     max_players: AtomicUsize,
     hide_online_players: AtomicBool,
     enable_status: AtomicBool,
+    enable_legacy_status: AtomicBool,
     /// `DedicatedServer.setAcceptsTransfers`: whether a login by transfer from another server
     /// is accepted (`accepts-transfers`), live.
     accepts_transfers: AtomicBool,
@@ -811,6 +814,9 @@ impl Shared {
     /// `DedicatedServer.setRepliesToStatus`: change whether status pings are answered.
     pub fn enable_status(&self) -> bool {
         self.enable_status.load(Ordering::Relaxed)
+    }
+    pub fn enable_legacy_status(&self) -> bool {
+        self.enable_legacy_status.load(Ordering::Relaxed)
     }
     pub fn set_enable_status(&self, enable: bool) {
         self.enable_status.store(enable, Ordering::Relaxed);
@@ -1038,6 +1044,7 @@ impl Lan {
         let (listen, port, announce) = (config.listen, config.port, config.announce);
         let hide_online_players = config.hide_online_players;
         let enable_status = config.enable_status;
+        let enable_legacy_status = config.enable_legacy_status;
         static NEXT_LAN_INCARNATION: AtomicU64 = AtomicU64::new(1);
         let lan_incarnation = NEXT_LAN_INCARNATION
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -1069,6 +1076,7 @@ impl Lan {
             max_players: AtomicUsize::new(config.max_players),
             hide_online_players: AtomicBool::new(hide_online_players),
             enable_status: AtomicBool::new(enable_status),
+            enable_legacy_status: AtomicBool::new(enable_legacy_status),
             accepts_transfers: AtomicBool::new(config.accepts_transfers),
             admission: Mutex::default(),
             next: AtomicU32::new(1),

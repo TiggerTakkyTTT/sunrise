@@ -801,25 +801,7 @@ fn supervise(
             }
         }
         while let Ok(line) = console.try_recv() {
-            let command = line.trim().trim_start_matches('/');
-            // `stop` on the supervisor's own stdin (`run` in a terminal, a hosting panel's console) ends the
-            // supervisor too, as before: such hosts wait for the process to exit. A `stop` that reaches the game
-            // another way (in game, RCON, `sunrise-server cmd`) leaves the supervisor and its API up.
-            if command == "stop" {
-                shared.shutdown.store(true, Ordering::SeqCst);
-            }
-            if command == "stop" && stopping.is_none() {
-                stopping = Some(Instant::now());
-                shared.set_phase(Phase::Stopping);
-                crate::management::stopping(shared);
-            }
-            if let Some(input) = stdin.as_mut()
-                && writeln!(input, "{line}")
-                    .and_then(|()| input.flush())
-                    .is_err()
-            {
-                stdin = None;
-            }
+            forward_console_line(shared, &line, &mut stopping, &mut stdin);
         }
         let requests = signals::requests();
         let signal = requests > handled;
@@ -903,6 +885,44 @@ fn wait_stopped(shared: &Arc<Shared>, console: &mpsc::Receiver<String>) -> bool 
             return true;
         }
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Forward one supervisor console line to the engine's stdin, rejecting commands entered before
+/// startup completes (`DedicatedServer.handleConsoleInputs` when `createCommandSourceStack()` is
+/// null).
+fn forward_console_line<W: Write>(
+    shared: &Arc<Shared>,
+    line: &str,
+    stopping: &mut Option<Instant>,
+    stdin: &mut Option<W>,
+) {
+    let command = line.trim().trim_start_matches('/');
+    if shared.phase() == Phase::Starting && command != "stop" {
+        note(
+            shared,
+            "WARN",
+            &format!("Rejecting command '{line}', server has not started"),
+        );
+        return;
+    }
+    // `stop` on the supervisor's own stdin (`run` in a terminal, a hosting panel's console) ends the
+    // supervisor too, as before: such hosts wait for the process to exit. A `stop` that reaches the game
+    // another way (in game, RCON, `sunrise-server cmd`) leaves the supervisor and its API up.
+    if command == "stop" {
+        shared.shutdown.store(true, Ordering::SeqCst);
+    }
+    if command == "stop" && stopping.is_none() {
+        *stopping = Some(Instant::now());
+        shared.set_phase(Phase::Stopping);
+        crate::management::stopping(shared);
+    }
+    if let Some(input) = stdin.as_mut()
+        && writeln!(input, "{line}")
+            .and_then(|()| input.flush())
+            .is_err()
+    {
+        *stdin = None;
     }
 }
 
@@ -1248,6 +1268,48 @@ mod tests {
         assert!(ended.recv_timeout(Duration::from_millis(300)).is_err());
         stop(&shared);
         assert_eq!(ended.recv_timeout(Duration::from_secs(5)), Ok(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn console_commands_are_rejected_while_starting_and_accepted_once_running() {
+        let dir = std::env::temp_dir().join(format!(
+            "sunrise-server-console-gate-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shared = Shared::with_install(&dir, None);
+        shared.set_phase(Phase::Starting);
+        let mut stopping = None;
+        let mut stdin = Some(Vec::<u8>::new());
+
+        forward_console_line(&shared, "list", &mut stopping, &mut stdin);
+        forward_console_line(&shared, "/say too early", &mut stopping, &mut stdin);
+        assert!(
+            stdin.as_ref().unwrap().is_empty(),
+            "pre-ready console commands must not reach engine stdin"
+        );
+        let (_, log) = shared.log.lock().unwrap().since(0);
+        assert!(
+            log.iter()
+                .any(|line| line.contains("Rejecting command 'list', server has not started")),
+            "expected rejection warning in log: {log:?}"
+        );
+        assert!(
+            log.iter()
+                .any(|line| line
+                    .contains("Rejecting command '/say too early', server has not started")),
+            "expected rejection warning for prefixed command in log: {log:?}"
+        );
+
+        shared.set_phase(Phase::Running);
+        forward_console_line(&shared, "say ready", &mut stopping, &mut stdin);
+        assert_eq!(
+            String::from_utf8(stdin.unwrap()).unwrap(),
+            "say ready\n",
+            "post-ready console command should be forwarded to engine stdin"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

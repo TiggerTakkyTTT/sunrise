@@ -920,17 +920,29 @@ impl crate::game::ServerGame<'_> {
             .then(|| Arc::clone(&services.verify_session));
         let world_dir = std::env::current_dir()?.join(&universe).join(&level_name);
         // The console thread starts first, as in initServer.
+        // Commands arriving before startup completes are rejected (Vanilla 26.4 DedicatedServer.handleConsoleInputs).
         let (tx, console) = mpsc::channel();
+        let console_ready = Arc::new(AtomicBool::new(false));
+        let console_ready_thread = Arc::clone(&console_ready);
         std::thread::Builder::new()
             .name("Server console handler".into())
             .spawn(move || {
                 let stdin = std::io::stdin();
                 let mut line = String::new();
                 while stdin.read_line(&mut line).is_ok_and(|n| n > 0) {
-                    if tx
-                        .send(line.trim_end_matches(['\r', '\n']).to_owned())
-                        .is_err()
-                    {
+                    let trimmed = line.trim_end_matches(['\r', '\n']);
+                    if !console_ready_thread.load(Ordering::Acquire) {
+                        if !trimmed.is_empty() {
+                            log_from(
+                                "Server console handler",
+                                "WARN",
+                                &format!("Rejecting command '{trimmed}', server has not started"),
+                            );
+                        }
+                        line.clear();
+                        continue;
+                    }
+                    if tx.send(trimmed.to_owned()).is_err() {
                         break;
                     }
                     line.clear();
@@ -1183,6 +1195,7 @@ impl crate::game::ServerGame<'_> {
             compression_threshold: props.network_compression_threshold,
             rate_limit: props.rate_limit,
             enable_status: props.enable_status,
+            enable_legacy_status: props.enable_legacy_status,
             hide_online_players: props.hide_online_players,
             favicon,
             secure_chat: Some(secure_chat),
@@ -1362,6 +1375,7 @@ impl crate::game::ServerGame<'_> {
                 )
             });
         }
+        console_ready.store(true, Ordering::Release);
         let mut next = Instant::now();
         // The panic that ended the tick loop, when one did.
         let mut crashed: Option<String> = None;

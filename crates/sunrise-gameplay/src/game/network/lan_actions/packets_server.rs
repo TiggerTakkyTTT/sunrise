@@ -9,6 +9,26 @@ use sunrise_gameplay_common::game::side_ops::world::WorldSideGameExt as _;
 use sunrise_sim::lan::{GuestRead, PlayerBodies as _, PlayerRecords};
 
 impl crate::game::ServerGame<'_> {
+    /// `ServerGamePacketListenerImpl.ackBlockChangesUpTo` + `ServerCommonPacketListenerImpl.onPacketError`:
+    /// a negative sequence throws `IllegalArgumentException`, which disconnects only the offending
+    /// client with `disconnect.packetError`.
+    fn ack_or_disconnect(&mut self, conn: u32, sequence: i32) -> bool {
+        let Some(host) = self.server.lan.as_mut() else {
+            return false;
+        };
+        if sequence < 0 {
+            log::error!(
+                "Failed to handle packet from guest {conn}: Expected packet sequence nr >= 0 (got {sequence})"
+            );
+            host.hub.kick(
+                conn,
+                sunrise_protocol::text::translatable("disconnect.packetError", &[]),
+            );
+            return false;
+        }
+        host.hub.ack(conn, sequence);
+        true
+    }
     /// `ServerPlayer.sendBuildLimitMessage`: the red overlay with the limit.
     pub(in crate::game::server_side) fn build_limit_message(
         &self,
@@ -711,7 +731,15 @@ impl crate::game::ServerGame<'_> {
                 let (receipt, packet) = match decoded {
                     Ok(request) => request,
                     Err(error) => {
-                        log::warn!("authoritative block use from guest {conn} refused: {error}");
+                        log::error!(
+                            "Failed to handle authoritative block use from guest {conn}: {error}"
+                        );
+                        if let Some(host) = self.server.lan.as_mut() {
+                            host.hub.kick(
+                                conn,
+                                sunrise_protocol::text::translatable("disconnect.packetError", &[]),
+                            );
+                        }
                         return;
                     }
                 };
@@ -792,10 +820,9 @@ impl crate::game::ServerGame<'_> {
         match packet {
             S::PlayerAction(a) => match a.action {
                 0 => {
-                    let Some(host) = self.server.lan.as_mut() else {
+                    if !self.ack_or_disconnect(conn, a.sequence) {
                         return;
-                    };
-                    host.hub.ack(conn, a.sequence);
+                    }
                     if spectator {
                         return;
                     }
@@ -957,10 +984,9 @@ impl crate::game::ServerGame<'_> {
                 }
                 1 => {}
                 3 => {
-                    let Some(host) = self.server.lan.as_mut() else {
+                    if !self.ack_or_disconnect(conn, a.sequence) {
                         return;
-                    };
-                    host.hub.ack(conn, a.sequence);
+                    }
                     if !self.guest_within_block_range(lp, gi, a.pos, 1.0) {
                         // Too far (handleBlockBreakAction's "too far"): the ack has the client
                         // undo its prediction, and the dig stays — `destroy_pos` and the ticks
@@ -972,10 +998,12 @@ impl crate::game::ServerGame<'_> {
                     self.guest_stop_digging(lp, conn, a.pos);
                 }
                 2 => {
+                    if !self.ack_or_disconnect(conn, a.sequence) {
+                        return;
+                    }
                     let Some(host) = self.server.lan.as_mut() else {
                         return;
                     };
-                    host.hub.ack(conn, a.sequence);
                     // ServerPlayerGameMode.abortDestroyBlock clears the dig and the crack; the
                     // clock `destroy_pos` names is left to the next START (#4124).
                     if let Some(play) = self.server.players.by_conn_mut(host, conn) {
@@ -1245,10 +1273,9 @@ impl crate::game::ServerGame<'_> {
                 self.native_player_arm_swing(lp, player, &name, "mainhand");
             }
             S::UseItemOn(p) => {
-                let Some(host) = self.server.lan.as_mut() else {
+                if !self.ack_or_disconnect(conn, p.sequence) {
                     return;
-                };
-                host.hub.ack(conn, p.sequence);
+                }
                 let hit = Hit::from_use_item_on(&p);
                 let hand = if p.hand == 1 { Hand::Off } else { Hand::Main };
                 let result = self.guest_use_item_on(lp, conn, gi, hit, hand, receipt);
@@ -1261,10 +1288,12 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             S::UseItem(p) => {
+                if !self.ack_or_disconnect(conn, p.sequence) {
+                    return;
+                }
                 let Some(host) = self.server.lan.as_mut() else {
                     return;
                 };
-                host.hub.ack(conn, p.sequence);
                 let now = host.hub.ticks;
                 host.hub.guests.update(gi, |g| g.last_action_tick = now);
                 let hand = if p.hand == 1 { Hand::Off } else { Hand::Main };

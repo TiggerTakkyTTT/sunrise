@@ -369,3 +369,272 @@ fn configuration_finish_rechecks_admission_on_tcp_and_pipe() {
         });
     });
 }
+
+fn hello_named(game: &ServerGame<'_>, name: &str) -> Connection {
+    let lan = lan(game);
+    let mut client = Connection::local(lan.connect_local().unwrap());
+    client.reader.set_read_timeout(Some(WAIT)).unwrap();
+    client
+        .send(
+            &handshake::Serverbound::Intention(handshake::Intention {
+                protocol: PROTOCOL_VERSION,
+                host: "localhost".into(),
+                port: lan.port,
+                intent: handshake::LOGIN,
+            })
+            .encode(),
+        )
+        .unwrap();
+    client
+        .send(
+            &login::Serverbound::Hello(login::ServerHello {
+                name: name.into(),
+                uuid: offline_uuid(name),
+            })
+            .encode(),
+        )
+        .unwrap();
+    client
+}
+
+fn setup_pipe_with_code_of_conduct(
+    game: &mut ServerGame<'_>,
+    lp: &mut crate::game::server_side::ServerTurn,
+    code_of_conducts: Vec<(String, String)>,
+) {
+    let mut sync = SyncData::empty();
+    sync.add_vanilla_dimension_types();
+    let sync = Arc::new(sync);
+    let net = NetConfig {
+        listen: false,
+        code_of_conducts,
+        ..NetConfig::loopback(0, "Pipe fixture".into(), 4)
+    };
+    let lan = Lan::start_with(sync.clone(), net).unwrap();
+    let encoder = ChunkEncoder::new(
+        [] as [(Arc<str>, bool); 0],
+        &sync.builtin,
+        &[],
+        &[],
+        Default::default(),
+    );
+    let config = HubConfig {
+        default_game_mode: 0,
+        guest_commands: false,
+        force_game_mode: false,
+        hardcore: false,
+        view_distance: 2,
+        simulation_distance: 2,
+        allow_flight: false,
+        seed: 0,
+        max_players: 4,
+        integrated: true,
+        levels: Default::default(),
+        level_seeds: Default::default(),
+    };
+    game.install_test_hub(
+        lp,
+        Hub::new(lan, sync, encoder, config, game.loop_context.clone()),
+    );
+}
+
+fn join_pipe_named(
+    game: &mut ServerGame<'_>,
+    lp: &mut crate::game::server_side::ServerTurn,
+    name: &str,
+) -> Connection {
+    let mut client = hello_named(game, name);
+    configure(&mut client);
+    finish(game, &mut client);
+    turn(game, lp);
+    play_login(&mut client, 0);
+    client
+}
+
+fn recv_until_code_of_conduct(client: &mut Connection) -> String {
+    assert!(matches!(
+        login_packet(client),
+        login::Clientbound::LoginFinished(_)
+    ));
+    client
+        .send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+        .unwrap();
+    loop {
+        let (id, body) = client.recv().unwrap();
+        match cfg::Clientbound::decode(id, &body).unwrap() {
+            cfg::Clientbound::SelectKnownPacks(packs) => {
+                client
+                    .send(&cfg::Serverbound::SelectKnownPacks(packs).encode())
+                    .unwrap();
+            }
+            cfg::Clientbound::CodeOfConduct(packet) => return packet.text,
+            cfg::Clientbound::Disconnect(packet) => {
+                panic!(
+                    "configuration refused before code of conduct: {:?}",
+                    packet.reason
+                )
+            }
+            _ => {}
+        }
+    }
+}
+
+fn recv_until_finish_configuration(client: &mut Connection) {
+    loop {
+        let (id, body) = client.recv().unwrap();
+        match cfg::Clientbound::decode(id, &body).unwrap() {
+            cfg::Clientbound::FinishConfiguration(_) => return,
+            cfg::Clientbound::Disconnect(packet) => {
+                panic!(
+                    "configuration refused after code of conduct: {:?}",
+                    packet.reason
+                )
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn failed_packet_handling_disconnects_offending_client_and_keeps_other_sessions_isolated() {
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            let world = tempfile::tempdir().unwrap();
+            game.server.session.install_fixture_root(world.path());
+            setup_pipe_with_code_of_conduct(game, lp, Vec::new());
+
+            let mut bad_action = join_pipe_named(game, lp, "BadAction");
+            let mut good = join_pipe_named(game, lp, "GoodClient");
+            assert_eq!(lan(game).shared.online(), 2);
+
+            // Mark clients loaded so PlayerAction is not ignored by `hasClientLoaded`.
+            for client in [&mut bad_action, &mut good] {
+                client
+                    .send(&play::Serverbound::PlayerLoaded(Empty).encode())
+                    .unwrap();
+                stage(game, |event| matches!(event, NetEvent::Packet(..)));
+                turn(game, lp);
+            }
+
+            // Negative sequence in PlayerAction fails ackBlockChangesUpTo -> disconnect.packetError.
+            bad_action
+                .send(
+                    &play::Serverbound::PlayerAction(play::PlayerAction {
+                        action: 0,
+                        pos: [0, 64, 0],
+                        direction: 1,
+                        sequence: -1,
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            stage(game, |event| matches!(event, NetEvent::Packet(..)));
+            turn(game, lp);
+            play_disconnect(&mut bad_action, "disconnect.packetError");
+
+            // A second client sending UseItem with a negative sequence is disconnected on the
+            // transport layer (`conn.rs`) with `disconnect.packetError`.
+            let mut bad_use = join_pipe_named(game, lp, "BadUse");
+            bad_use
+                .send(
+                    &play::Serverbound::UseItem(play::UseItem {
+                        hand: 0,
+                        sequence: -1,
+                        yaw: 0.0,
+                        pitch: 0.0,
+                    })
+                    .encode(),
+                )
+                .unwrap();
+            play_disconnect(&mut bad_use, "disconnect.packetError");
+
+            // GoodClient remains connected and its subsequent valid packet succeeds.
+            good.send(
+                &play::Serverbound::PlayerAction(play::PlayerAction {
+                    action: 0,
+                    pos: [0, 64, 0],
+                    direction: 1,
+                    sequence: 7,
+                })
+                .encode(),
+            )
+            .unwrap();
+            stage(game, |event| matches!(event, NetEvent::Packet(..)));
+            turn(game, lp);
+
+            let good_guest = game
+                .server
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guests
+                .iter()
+                .find(|g| g.name == "GoodClient")
+                .expect("GoodClient must remain connected");
+            assert!(!good_guest.disconnect_pending);
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn code_of_conduct_concurrent_accept_reject_and_reconnect_do_not_crash_server() {
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            let world = tempfile::tempdir().unwrap();
+            game.server.session.install_fixture_root(world.path());
+            setup_pipe_with_code_of_conduct(
+                game,
+                lp,
+                vec![("en_us".into(), "Be kind.".into())],
+            );
+
+            // Three concurrent clients enter configuration and receive the code of conduct.
+            let mut alice = hello_named(game, "Alice");
+            let mut bob = hello_named(game, "Bob");
+            let mut charlie = hello_named(game, "Charlie");
+
+            assert_eq!(recv_until_code_of_conduct(&mut alice), "Be kind.");
+            assert_eq!(recv_until_code_of_conduct(&mut bob), "Be kind.");
+            assert_eq!(recv_until_code_of_conduct(&mut charlie), "Be kind.");
+
+            // Bob rejects by disconnecting; Charlie violates protocol with premature FinishConfiguration.
+            drop(bob);
+            charlie
+                .send(&cfg::Serverbound::FinishConfiguration(Empty).encode())
+                .unwrap();
+            assert!(
+                charlie.recv().is_err(),
+                "premature FinishConfiguration before code-of-conduct acceptance should close connection"
+            );
+
+            // Alice accepts and joins cleanly.
+            alice
+                .send(&cfg::Serverbound::AcceptCodeOfConduct(Empty).encode())
+                .unwrap();
+            recv_until_finish_configuration(&mut alice);
+            finish(game, &mut alice);
+            turn(game, lp);
+            play_login(&mut alice, 0);
+
+            // Bob reconnects, accepts the code of conduct, and joins alongside Alice.
+            let mut bob_retry = hello_named(game, "Bob");
+            assert_eq!(recv_until_code_of_conduct(&mut bob_retry), "Be kind.");
+            bob_retry
+                .send(&cfg::Serverbound::AcceptCodeOfConduct(Empty).encode())
+                .unwrap();
+            recv_until_finish_configuration(&mut bob_retry);
+            finish(game, &mut bob_retry);
+            turn(game, lp);
+            play_login(&mut bob_retry, 0);
+
+            assert_eq!(lan(game).shared.online(), 2);
+            assert!(
+                !playerdata::path(world.path(), offline_uuid("Charlie")).exists(),
+                "rejected client must not write player data"
+            );
+        });
+    });
+}

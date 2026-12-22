@@ -1490,9 +1490,13 @@ pub(super) fn serve(
     counted: super::Counted,
 ) -> Result<(), String> {
     let e = |e: sunrise_protocol::Error| e.to_string();
-    // LegacyQueryHandler, ahead of the frame decoder while status is on.
+    // LegacyQueryHandler, ahead of the frame decoder while status and legacy status are on.
     let mut first = [0u8; 1];
-    if shared.enable_status() && stream.peek(&mut first).is_ok_and(|n| n == 1) && first[0] == 0xFE {
+    if shared.enable_status()
+        && shared.enable_legacy_status()
+        && stream.peek(&mut first).is_ok_and(|n| n == 1)
+        && first[0] == 0xFE
+    {
         return serve_legacy(stream, &shared);
     }
     // A peer that stops reading (a frozen game, a dropped network) would otherwise hold
@@ -3269,13 +3273,15 @@ impl io_pool::Session for PlayConn {
                     ))
                 }
             }
-            // handleUseItemOn and handleUseItem: `ackBlockChangesUpTo` throws on a negative sequence
-            // before anything is done, and the server only logs it ("Failed to handle packet ...,
-            // suppressing error"): such a packet does nothing, and no player is disconnected for it.
+            // 26.4 ServerCommonPacketListenerImpl.onPacketError: a negative sequence throws in
+            // `ackBlockChangesUpTo`, disconnecting the offending client with `disconnect.packetError`.
             Ok(
                 play::Serverbound::UseItem(play::UseItem { sequence, .. })
                 | play::Serverbound::UseItemOn(play::UseItemOn { sequence, .. }),
-            ) if sequence < 0 => Verdict::Go,
+            ) if sequence < 0 => kick((
+                translatable("disconnect.packetError", &[]),
+                "Error handling packet".to_owned(),
+            )),
             Ok(play::Serverbound::ResourcePack(r))
                 if r.action == PACK_DECLINED && self.required_pack =>
             {
