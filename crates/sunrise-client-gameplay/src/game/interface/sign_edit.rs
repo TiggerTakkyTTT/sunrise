@@ -253,12 +253,21 @@ impl ClientGame<'_> {
         let side = if edit.front { &sign.front } else { &sign.back };
         Some(side.lines[edit.line].clone())
     }
-    /// `EditBox.setValue` from the line now being edited.
+    /// `EditBox.setValue` from the line now being edited (`SignLineEditBox.setFocused`
+    /// keeps the newly focused line editable and resets its caret blink).
     pub(in crate::game::client_side) fn sign_load(&mut self, lp: &mut crate::game::ClientTurn) {
-        let Some(text) = self.sign_current(lp) else {
+        let text = self.sign_current(lp).or_else(|| {
+            self.client
+                .sign_edit
+                .as_ref()
+                .map(|edit| edit.lines[edit.line].clone())
+        });
+        let Some(text) = text else {
             return;
         };
         if let Some(edit) = self.client.sign_edit.as_mut() {
+            edit.edit.focused = true;
+            edit.edit.editable = true;
             edit.edit.set_value(&text);
         }
     }
@@ -689,5 +698,92 @@ pub(in crate::game) mod tests {
         }
         widgets::set_narrating(false);
         widgets::put(saved);
+    }
+
+    /// MC-313125: moving vertically between sign lines (populated, shorter, empty,
+    /// wrapping around) keeps the destination line focused, editable and its caret
+    /// immediately visible (blink reset), with no stale selection, so typing works.
+    #[test]
+    fn sign_box_vertical_navigation_keeps_caret_visible_and_editable() {
+        use std::time::{Duration, Instant};
+        use winit::keyboard::KeyCode;
+
+        let mut lines = [
+            "Long first line".to_string(),
+            String::new(),
+            "Hi".to_string(),
+            "Bottom".to_string(),
+        ];
+        let mut line = 0usize;
+        let mut edit = super::sign_box();
+        edit.set_value(&lines[line]);
+
+        // Select text on line 0 and move the blink timer into the hidden phase (400ms).
+        edit.key(KeyCode::ArrowLeft, false, true);
+        edit.key(KeyCode::ArrowLeft, false, true);
+        assert_ne!(edit.cursor, edit.highlight);
+        edit.reset_blink_at(Instant::now() - Duration::from_millis(400));
+        assert!(
+            !edit.cursor_visible(),
+            "precondition: caret is in blink-off phase"
+        );
+
+        // Simulate sign_move_line down to empty line 1, then down to shorter line 2,
+        // then up back to empty line 1, then up to line 0, then up wrapping to line 3.
+        for (delta, expected_line, expected_text, typed) in [
+            (1usize, 1usize, "", "Empty now filled"),
+            (1, 2, "Hi", "!"),
+            (3, 1, "Empty now filled", " + more"),
+            (3, 0, "Long first line", "."),
+            (3, 3, "Bottom", "?"),
+        ] {
+            lines[line].clone_from(&edit.value);
+            line = (line + delta) & 3;
+            edit.focused = false;
+            edit.editable = false;
+            // Same sequence as `sign_load`:
+            edit.focused = true;
+            edit.editable = true;
+            edit.set_value(&lines[line]);
+
+            assert_eq!(line, expected_line);
+            assert_eq!(edit.value, expected_text);
+            assert!(
+                edit.focused,
+                "line {line} must stay focused after vertical move"
+            );
+            assert!(
+                edit.editable,
+                "line {line} must stay editable after vertical move"
+            );
+            assert!(
+                edit.cursor_visible(),
+                "line {line} caret must be immediately visible after vertical move"
+            );
+            assert_eq!(
+                edit.cursor,
+                expected_text.chars().count(),
+                "line {line} cursor should be at end"
+            );
+            assert_eq!(
+                edit.highlight, edit.cursor,
+                "line {line} must not carry selection from previous line"
+            );
+
+            edit.insert_text(typed);
+            assert_eq!(edit.value, format!("{expected_text}{typed}"));
+            assert!(edit.cursor_visible());
+            lines[line].clone_from(&edit.value);
+        }
+
+        assert_eq!(
+            lines,
+            [
+                "Long first line.",
+                "Empty now filled + more",
+                "Hi!",
+                "Bottom?",
+            ]
+        );
     }
 }

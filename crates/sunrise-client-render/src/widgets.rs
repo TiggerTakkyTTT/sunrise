@@ -357,9 +357,10 @@ pub fn clip_frame((labelled, targets): (usize, usize), y0: f32, y1: f32) {
 }
 
 /// A prompt comes up over what the frame drew so far: what it covers can't be reached, by the
-/// pointer or a controller, so its widgets, targets, declared buttons and lists go.
+/// pointer or a controller, so its widgets, targets, declared buttons, cursor and lists go.
 pub fn cover_frame() {
     DRAW_ORDER.set(0);
+    CURSOR.set(Cursor::Arrow);
     WIDGETS.with_borrow_mut(|(current, _, _)| current.clear());
     WIDGET_META.with_borrow_mut(|(current, _)| current.clear());
     TARGETS.with_borrow_mut(|(current, _, _)| current.clear());
@@ -1657,10 +1658,18 @@ mod tests {
     #[test]
     fn a_prompt_covers_what_was_drawn_before_it() {
         let _ = take();
+        let _ = take_cursor();
         record("under", [0.0, 0.0, 5.0, 5.0], true);
         target([0.0, 10.0, 5.0, 5.0]);
         scroll_area([0.0, 0.0, 5.0, 5.0], 0.0, 5.0);
+        widget_cursor(true, true);
+        assert_eq!(CURSOR.get(), Cursor::PointingHand);
         cover_frame();
+        assert_eq!(
+            CURSOR.get(),
+            Cursor::Arrow,
+            "a covering modal popup must clear any hover cursor requested behind it"
+        );
         record("over", [0.0, 20.0, 5.0, 5.0], true);
         set_action_screen(7);
         end_frame(102);
@@ -1668,5 +1677,6 @@ mod tests {
         assert_eq!(names, ["over"]);
         assert!(last_targets().is_empty());
         assert!(last_scroll_areas().is_empty());
+        assert_eq!(take_cursor(), Cursor::Arrow);
     }
 }

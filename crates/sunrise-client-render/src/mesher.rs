@@ -1131,7 +1131,9 @@ impl MeshTables {
                 ),
                 blocks_flow: assets.blocks_fluid_flow.contains(&*s.name),
                 ice: s.has_class("IceBlock"),
-                opaque_ice: s.has_class("IceBlock") && !s.has_class("FrostedIceBlock"),
+                opaque_ice: s.has_class("IceBlock")
+                    && !s.has_class("FrostedIceBlock")
+                    && !s.has_class("BrittleIceBlock"),
                 sturdy: s.sturdy_full,
                 face,
                 cover,

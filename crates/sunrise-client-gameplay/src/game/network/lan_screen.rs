@@ -57,6 +57,15 @@ pub enum View {
     GameRules,
 }
 impl WorldOptions {
+    /// Transition to the difficulty-lock confirmation popup (`PopupScreen.added`
+    /// clears focus on the background screen behind the modal).
+    fn open_lock_question(&mut self) {
+        self.focused_button = None;
+        self.port.focused = false;
+        self.popup_focus = None;
+        self.view = View::LockQuestion;
+    }
+
     pub(in crate::game) fn sub_page_key(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -947,6 +956,7 @@ impl crate::game::ClientGame<'_> {
     }
 
     fn draw_lock_question(&self, lp: &mut crate::game::ClientTurn, batch: &mut HudBatch) {
+        widgets::cover_frame();
         let o = self.client.world_options.0.as_ref().unwrap();
         // PopupScreen over WorldOptionsScreen: its title and message.
         sunrise_client::widgets::begin_screen(|| {
@@ -1554,8 +1564,8 @@ impl crate::game::ClientGame<'_> {
                 self.close_world_options(lp);
                 return;
             }
-            // A new lock asks first.
-            Button::Apply if o.locked != o.initial.locked => o.view = View::LockQuestion,
+            // A new lock asks first (`PopupScreen.added` clears the background screen's focus).
+            Button::Apply if o.locked != o.initial.locked => o.open_lock_question(),
             Button::Apply => {
                 self.apply_and_close_world_options(lp, o);
                 return;
@@ -1942,9 +1952,7 @@ impl crate::game::ClientGame<'_> {
                             self.close_world_options(lp);
                             return true;
                         }
-                        Button::Apply if o.locked != o.initial.locked => {
-                            o.view = View::LockQuestion
-                        }
+                        Button::Apply if o.locked != o.initial.locked => o.open_lock_question(),
                         Button::Apply => {
                             self.apply_and_close_world_options(lp, o);
                             return true;
@@ -2380,5 +2388,68 @@ mod tests {
         o.update_personal_mode(3);
         assert_eq!((o.personal_mode, o.initial.personal_mode), (3, 3));
         assert!(!o.active(Button::Apply));
+    }
+
+    /// MC-312775: when `View::LockQuestion` is open over `WorldOptions`, pointer
+    /// hover on controls behind the popup (both physically underneath the popup
+    /// frame and in the dimmed area outside it) is blocked, background focus is
+    /// cleared on open, and only the active popup's controls respond to hover.
+    #[test]
+    fn lock_popup_blocks_hover_on_controls_behind_and_outside_popup() {
+        let mut o = options(false, false);
+        let w = 427.0;
+        let h = 240.0;
+        let atlas = sunrise_client::hud::HudAtlas::boot();
+        let popup = Popup::lock_question(&atlas.font, o.difficulty, (w, h));
+        let (fx, fy, fw, fh) = popup.frame;
+
+        let buttons = o.visible_buttons(w);
+        assert!(!buttons.is_empty());
+
+        // Passing the suppressed pointer `(-1.0, -1.0)` (as `View::LockQuestion` does
+        // to `draw_options_view`) must never hover any background button or port tooltip.
+        let suppressed = (-1.0, -1.0);
+        let inside = suppressed.1 >= HEADER && suppressed.1 < h - FOOTER;
+        for (_, bx, by, bw) in &buttons {
+            assert!(
+                !(inside && ui::hovered(suppressed, *bx, *by, *bw, 20.0)),
+                "background button at ({bx}, {by}) must not hover when suppressed"
+            );
+        }
+        assert!(
+            WorldOptions::port_tooltip(&o.port, suppressed, false).is_none(),
+            "background port tooltip must not trigger when suppressed"
+        );
+
+        // The active popup's own buttons respond to the real pointer; a point in
+        // the dimmed area outside the popup hovers neither popup button.
+        let (yes_x, yes_y) = popup.buttons[0];
+        assert!(ui::hovered(
+            (yes_x + 5.0, yes_y + 5.0),
+            yes_x,
+            yes_y,
+            POPUP_BUTTON,
+            20.0
+        ));
+        let dimmed_point = (fx - 20.0, fy - 20.0);
+        assert!(
+            dimmed_point.0 < fx
+                || dimmed_point.1 < fy
+                || dimmed_point.0 > fx + fw
+                || dimmed_point.1 > fy + fh
+        );
+        for &(bx, by) in &popup.buttons {
+            assert!(!ui::hovered(dimmed_point, bx, by, POPUP_BUTTON, 20.0));
+        }
+
+        // Opening the lock popup clears background focus (`PopupScreen.added`).
+        o.focused_button = Some(Button::Difficulty);
+        o.port.focused = true;
+        o.locked = true;
+        o.open_lock_question();
+        assert_eq!(o.focused_button, None);
+        assert!(!o.port.focused);
+        assert_eq!(o.popup_focus, None);
+        assert_eq!(o.view, View::LockQuestion);
     }
 }

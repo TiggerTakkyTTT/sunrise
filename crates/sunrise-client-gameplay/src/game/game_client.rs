@@ -3592,23 +3592,60 @@ impl crate::game::ClientGame<'_> {
         self.settle_title_toasts(lp);
         let mut batch = self.with_screen_widget_overrides(|this| {
             let mut batch = recycled;
-            if (this.client.server_packs.0.prompt.is_some()
-                || this.client.code_of_conduct.is_some()
-                || this.dialog_open())
-                && lp.common.pl.player.is_none()
-            {
+            let saved_cursor = this.client.cursor;
+            let has_command = this.client.command_prompt.0.is_some();
+            let has_link = this.client.link_prompt.is_some();
+            let has_coc = this.client.code_of_conduct.is_some();
+            let has_pack = this.client.server_packs.0.prompt.is_some();
+            let has_dialog = !has_command && this.dialog_open();
+            let covered_below_dialog = has_dialog || has_pack || has_coc || has_link || has_command;
+            let covered_below_pack = has_pack || has_coc || has_link || has_command;
+            let covered_below_coc = has_coc || has_link || has_command;
+            let covered_below_link = has_link || has_command;
+            if (has_pack || has_coc || this.dialog_open()) && lp.common.pl.player.is_none() {
                 batch.reset_for_frame(&frame);
             } else {
+                // Screen.extractBackgroundScreen / GuiGraphicsExtractor.extractWithoutMouse:
+                // when a modal popup covers the screen behind it, suppress pointer hover on the
+                // background layer so controls underneath and in the dimmed area stay unhovered.
+                if covered_below_dialog {
+                    this.client.cursor = (-1.0, -1.0);
+                }
                 this.hud_layers_for_frame_into(lp, frame, &mut batch);
+                this.client.cursor = saved_cursor;
             }
             // Vanilla's confirmation replaces the dialog as the screen.
-            if this.client.command_prompt.0.is_none() {
+            if has_dialog {
+                if covered_below_pack {
+                    this.client.cursor = (-1.0, -1.0);
+                }
                 this.draw_dialog(lp, &mut batch);
+                this.client.cursor = saved_cursor;
             }
-            this.draw_pack_prompt(lp, &mut batch);
-            this.draw_code_of_conduct(lp, &mut batch);
-            this.draw_link_prompt(lp, &mut batch);
-            this.draw_command_prompt(lp, &mut batch);
+            if has_pack {
+                if covered_below_coc {
+                    this.client.cursor = (-1.0, -1.0);
+                }
+                this.draw_pack_prompt(lp, &mut batch);
+                this.client.cursor = saved_cursor;
+            }
+            if has_coc {
+                if covered_below_link {
+                    this.client.cursor = (-1.0, -1.0);
+                }
+                this.draw_code_of_conduct(lp, &mut batch);
+                this.client.cursor = saved_cursor;
+            }
+            if has_link {
+                if has_command {
+                    this.client.cursor = (-1.0, -1.0);
+                }
+                this.draw_link_prompt(lp, &mut batch);
+                this.client.cursor = saved_cursor;
+            }
+            if has_command {
+                this.draw_command_prompt(lp, &mut batch);
+            }
             batch
         });
         self.draw_pending_widget_tooltip(lp, &mut batch);
