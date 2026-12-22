@@ -138,7 +138,7 @@ const fn renderer(path: &'static str) -> Entry<'static> {
 }
 
 /// `DebugScreenEntries`' registrations, in their order.
-pub const ENTRIES: [Entry<'static>; 46] = [
+pub const ENTRIES: [Entry<'static>; 49] = [
     text("game_version", true),
     text("fps", true),
     text("tps", true),
@@ -152,7 +152,9 @@ pub const ENTRIES: [Entry<'static>; 46] = [
     text("looking_at_entity", false),
     text("looking_at_entity_tags", false),
     text("chunk_render_stats", true),
+    text("chunk_section_status", false),
     text("chunk_generation_stats", false),
+    text("chunk_load_status", false),
     text("entity_render_stats", true),
     text("particle_render_stats", false),
     text("chunk_source_stats", true),
@@ -160,6 +162,7 @@ pub const ENTRIES: [Entry<'static>; 46] = [
     text("player_section_position", true),
     text("player_speed", false),
     text("light_levels", false),
+    text("lightmap_texture", true),
     text("heightmap", false),
     text("biome", false),
     text("local_difficulty", false),
@@ -695,8 +698,11 @@ mod tests {
         assert_eq!(saved["profile"], "performance");
         assert!(DebugEntries::load(&dir).is_using_profile(Profile::Performance));
         e.set_status("biome", Status::AlwaysOn);
+        e.set_status("lightmap_texture", Status::InOverlay);
         let loaded = DebugEntries::load(&dir);
         assert_eq!(loaded.status("biome"), Status::AlwaysOn);
+        assert!(loaded.enabled(&[], "lightmap_texture", true, true));
+        assert!(!loaded.enabled(&[], "lightmap_texture", false, false));
         assert_eq!(loaded.status("fps"), Status::AlwaysOn);
         assert!(!loaded.is_using_profile(Profile::Performance));
         // A broken file is reset to the default profile.
@@ -735,7 +741,7 @@ mod tests {
     #[test]
     fn the_list_sorts_text_before_renderers() {
         let all = search(&[], "");
-        assert_eq!(all.len(), 46);
+        assert_eq!(all.len(), ENTRIES.len());
         assert_eq!(all[0].path, "biome");
         let first_renderer = all
             .iter()

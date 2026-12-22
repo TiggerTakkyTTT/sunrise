@@ -25,7 +25,14 @@ fn the_lightmap_readback_is_asked_for_only_while_f3_charts_the_lightmap() {
             game.client.screen = Screen::Playing;
             assert!(!game.debug_shows_lightmap(), "F3 closed");
             f3_and_4(game, lp);
-            assert!(game.client.debug && game.client.debug_charts.lightmap);
+            assert!(game.client.debug && game.debug_shows_lightmap());
+            for key in [KeyCode::Digit2, KeyCode::Digit3] {
+                game.debug_key(lp, KeyCode::F3, KeyAction::Press);
+                game.debug_key(lp, key, KeyAction::Press);
+                game.debug_key(lp, key, KeyAction::Release);
+                game.debug_key(lp, KeyCode::F3, KeyAction::Release);
+                assert!(game.debug_shows_lightmap());
+            }
             assert!(game.debug_shows_lightmap(), "the chart is on screen");
             // F1 hides the overlay, chart and all, with no screen open.
             game.client.chat_ui.hide_gui = true;
@@ -51,7 +58,6 @@ fn the_lightmap_readback_is_asked_for_only_while_f3_charts_the_lightmap() {
             );
             // F3+4 again turns the chart off with the overlay left open.
             f3_and_4(game, lp);
-            assert!(!game.client.debug_charts.lightmap);
             assert!(!game.debug_shows_lightmap(), "another chart, or none");
         });
     });

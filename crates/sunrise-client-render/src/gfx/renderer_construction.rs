@@ -2520,6 +2520,8 @@ impl Renderer {
             visible: Vec::new(),
             visible_renderable_sections: Vec::new(),
             visible_renderable_scratch: Vec::new(),
+            chunk_section_status_visible: false,
+            chunk_section_status_view: None,
             hook_geometry: Default::default(),
             hook_entities_scratch: Vec::new(),
             hook_see_through_scratch: Vec::new(),

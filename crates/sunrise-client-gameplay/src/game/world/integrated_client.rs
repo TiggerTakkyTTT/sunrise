@@ -12,8 +12,8 @@ use sunrise_game_data::Result;
 use sunrise_gameplay_common::game::Dim;
 use sunrise_gameplay_common::game::execution_role::ExecutionRole;
 use sunrise_gameplay_common::game::integrated_link::{
-    CALL_TIMEOUT, Finished, Flags, Launch, Ready, attach_retained_integrated_thread,
-    resume_retained_integrated_servers, server_thread_stack,
+    CALL_TIMEOUT, ChunkLoadDebugSnapshot, Finished, Flags, Launch, Ready,
+    attach_retained_integrated_thread, resume_retained_integrated_servers, server_thread_stack,
 };
 use sunrise_gameplay_common::game::owner_link::{OwnerRequest, Reply};
 use sunrise_level::level_loading::ServerLoadView;
@@ -58,6 +58,13 @@ impl Integrated {
     /// The server's load progress and chunk status map.
     pub fn load_view(&self) -> &Arc<ServerLoadView> {
         &self.flags.load
+    }
+    /// Request the live status of chunks around the player's current location.
+    pub(in crate::game) fn chunk_load_status(
+        &self,
+        at: Option<(Dim, [i32; 2])>,
+    ) -> Option<Arc<ChunkLoadDebugSnapshot>> {
+        self.flags.chunk_load_status(at)
     }
     /// The world's upgrade while the server opens it.
     pub fn upgrade(&self) -> &sunrise_world::datafix::progress::UpgradeProgress {
@@ -315,10 +322,7 @@ impl crate::game::ClientGame<'_> {
             self.client.settings.sim_settings(),
         );
         sunrise_sim::parallel::set_setting(settings.parallel_tick);
-        let flags = Arc::new(Flags {
-            reports: self.client.client_reports.0.clone(),
-            ..Flags::default()
-        });
+        let flags = Arc::new(Flags::with_reports(self.client.client_reports.0.clone()));
         flags
             .render_distance
             .store(settings.render_distance, Ordering::Relaxed);

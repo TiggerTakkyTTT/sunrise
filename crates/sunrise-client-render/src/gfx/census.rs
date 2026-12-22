@@ -7,6 +7,103 @@ use std::{collections::HashMap, mem::size_of, ops::Deref};
 use super::{Renderer, SectionKey, arena, flat, texture_bytes, visbuffer};
 use crate::fast_hash::FxHashMap;
 
+/// One column in the client chunk section status overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChunkSectionStatusCell {
+    /// The ARGB color of the column's furthest rendering progress.
+    pub color: u32,
+    /// At least one section was visible in the last world frame.
+    pub visible: bool,
+}
+
+fn section_status_color(mesh: bool, compiling: bool, loaded: bool, lit: bool) -> u32 {
+    // DebugEntryChunkSectionStatus.getColorForSection.
+    match (mesh, compiling, loaded, lit) {
+        (true, _, _, _) => 0xff00_ff00,
+        (_, true, _, _) => 0xffff_ff00,
+        (_, _, false, _) => 0xffff_0000,
+        (_, _, _, false) => 0xffff_cccc,
+        _ => 0xff00_0000,
+    }
+}
+
+impl Renderer {
+    /// Enable the primary visibility list while the debug profile needs it,
+    /// including sections whose draw is GPU culled.
+    pub fn set_chunk_section_status_visible(&mut self, visible: bool) {
+        self.chunk_section_status_visible = visible;
+        if !visible {
+            self.chunk_section_status_view = None;
+        }
+    }
+
+    /// The last world frame's view diameter and client section status in
+    /// X-major, Z-minor order around its rendered camera's column.
+    pub fn chunk_section_status(
+        &self,
+        world: &sunrise_level::world::World,
+        streaming: &crate::streaming::MeshStreamer,
+    ) -> Option<(i32, Vec<ChunkSectionStatusCell>)> {
+        let ((center_x, center_z), radius) = self.chunk_section_status_view?;
+        let radius = radius.max(0);
+        let diameter = 2 * radius + 1;
+        let width = diameter as usize;
+        let base_x = center_x - radius;
+        let base_z = center_z - radius;
+        let mut cells = Vec::with_capacity(width * width);
+        for x in base_x..=center_x + radius {
+            for z in base_z..=center_z + radius {
+                let mut mesh = false;
+                let mut compiling = false;
+                for y in (0..world.layout().sections() as i32).rev() {
+                    let key = (x, y, z);
+                    if self
+                        .sections
+                        .find(key)
+                        .is_some_and(|section| section.solid != 0 || section.translucent != 0)
+                    {
+                        mesh = true;
+                        break;
+                    }
+                    compiling |= streaming.is_meshing(key);
+                }
+                cells.push(ChunkSectionStatusCell {
+                    color: section_status_color(
+                        mesh,
+                        compiling,
+                        world.chunks.contains_key(&(x, z)),
+                        streaming.is_lit(x, z),
+                    ),
+                    visible: false,
+                });
+            }
+        }
+        for &(_, (x, _, z), _) in &self.visible_renderable_scratch {
+            let (x, z) = (
+                x.wrapping_sub(base_x) as usize,
+                z.wrapping_sub(base_z) as usize,
+            );
+            if x < width && z < width {
+                cells[x * width + z].visible = true;
+            }
+        }
+        Some((diameter, cells))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn chunk_section_status_prioritizes_rendering_progress_over_column_data() {
+    assert_eq!(section_status_color(true, true, false, false), 0xff00_ff00);
+    assert_eq!(section_status_color(false, true, false, false), 0xffff_ff00);
+    assert_eq!(
+        section_status_color(false, false, false, false),
+        0xffff_0000
+    );
+    assert_eq!(section_status_color(false, false, true, false), 0xffff_cccc);
+    assert_eq!(section_status_color(false, false, true, true), 0xff00_0000);
+}
+
 type SectionBlock = ([i32; 3], u32);
 type SectionBlocks = FxHashMap<SectionKey, Vec<SectionBlock>>;
 

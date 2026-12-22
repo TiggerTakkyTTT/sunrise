@@ -1190,6 +1190,13 @@ impl crate::game::ClientGame<'_> {
 }
 #[cfg(feature = "client")]
 impl crate::game::ClientGame<'_> {
+    pub(in crate::game::client_side) fn update_chunk_section_status_visibility(&mut self) {
+        let visible = self.debug_entry("chunk_section_status") && self.debug_overlay_visible();
+        if let Some(renderer) = &mut self.client.renderer.0 {
+            renderer.set_chunk_section_status_visible(visible);
+        }
+    }
+
     /// What the packs' Polytone animation modes read this tick (wiki "Variant Textures"): the
     /// time of day, the weather, and for expressions the packs' Polytone frame, or the time and
     /// weather alone when no Polytone pack makes one.

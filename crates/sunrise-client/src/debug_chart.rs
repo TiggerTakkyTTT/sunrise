@@ -66,8 +66,6 @@ pub struct DebugCharts {
     pub fps: bool,
     /// `renderNetworkCharts` (F3+3).
     pub network: bool,
-    /// `renderLightmapTexture` (F3+4).
-    pub lightmap: bool,
     /// `frameTimeLogger`: nanoseconds between frames.
     pub frame_times: SampleLogger,
     /// `tickTimeLogger`: the integrated server's ticks.
@@ -95,7 +93,6 @@ impl DebugCharts {
         if self.fps {
             *overlay = true;
             self.network = false;
-            self.lightmap = false;
         }
     }
     /// `toggleNetworkCharts`.
@@ -104,16 +101,6 @@ impl DebugCharts {
         if self.network {
             *overlay = true;
             self.fps = false;
-            self.lightmap = false;
-        }
-    }
-    /// `toggleLightmapTexture`.
-    pub fn toggle_lightmap(&mut self, overlay: &mut bool) {
-        self.lightmap = !*overlay || !self.lightmap;
-        if self.lightmap {
-            *overlay = true;
-            self.fps = false;
-            self.network = false;
         }
     }
     /// `ClientDebugSubscriber.tick`: the request to send when the wanted subscriptions differ
@@ -235,13 +222,9 @@ impl DebugCharts {
     }
 }
 
-/// The lightmap view (`showLightmapTexture`): the 16 by 16 texture at 64
-/// by 64 in the bottom right corner on a black border, sky light up and
-/// block light right (the blit flips the texture's rows). `pixels` are RGBA
-/// rows of sky level by block level.
-pub fn lightmap(pixels: &[u8; 16 * 16 * 4], width: i32, height: i32) -> Vec<GuiDraw> {
-    let (x, y) = (width - 64 - 2, height - 64 - 2);
-    let mut out = vec![fill(x - 1, y - 1, x + 64 + 1, y + 64 + 1, 0xFF00_0000)];
+/// Paint the lightmap sample, with sky light up and block light to the right.
+pub fn lightmap(pixels: &[u8; 16 * 16 * 4], x: i32, y: i32) -> Vec<GuiDraw> {
+    let mut out = Vec::with_capacity(16 * 16);
     for (i, p) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let (sky, block) = ((i / 16) as i32, (i % 16) as i32);
         let color = argb(255, u32::from(p[0]), u32::from(p[1]), u32::from(p[2]));
@@ -568,9 +551,8 @@ mod tests {
         assert!(c.network && !c.fps);
         c.toggle_network(&mut overlay);
         assert!(!c.network && overlay);
-        c.toggle_lightmap(&mut overlay);
         c.toggle_fps(&mut overlay);
-        assert!(c.fps && !c.lightmap);
+        assert!(c.fps);
         // With the overlay hidden, the key shows it again with the chart on.
         c.toggle_fps(&mut overlay);
         overlay = false;
@@ -583,9 +565,8 @@ mod tests {
         let mut pixels = [0u8; 16 * 16 * 4];
         // Sky 15, block 0: the last row's first texel.
         pixels[15 * 64..15 * 64 + 4].copy_from_slice(&[10, 20, 30, 255]);
-        let draws = lightmap(&pixels, 427, 240);
-        assert_eq!(draws[0], fill(360, 173, 426, 239, 0xFF00_0000));
-        assert_eq!(draws.len(), 257);
+        let draws = lightmap(&pixels, 361, 174);
+        assert_eq!(draws.len(), 256);
         assert!(draws.contains(&fill(361, 174, 365, 178, 0xFF0A_141E)));
     }
 

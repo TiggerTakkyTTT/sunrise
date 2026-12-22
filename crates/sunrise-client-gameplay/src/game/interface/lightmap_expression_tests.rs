@@ -86,7 +86,10 @@ fn drawn_texture(
 ) -> [u8; 16 * 16 * 4] {
     game.client.screen = super::Screen::Playing;
     game.client.debug = true;
-    game.client.debug_charts.lightmap = true;
+    game.client.debug_entries.0.set_status(
+        "lightmap_texture",
+        sunrise_client::debug_entries::Status::InOverlay,
+    );
     for _ in 0..32 {
         game.render_with(lp, |renderer, frame| renderer.render(frame, None))
             .unwrap();

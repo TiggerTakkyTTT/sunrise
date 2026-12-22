@@ -44,6 +44,8 @@ pub struct PaintLayout {
     pub clip: Option<[u32; 4]>,
     pub font_epoch: u64,
     pub lightmap: bool,
+    pub chunk_load_ready: bool,
+    pub profile_revision: u64,
 }
 
 impl PaintCache {
@@ -65,7 +67,80 @@ pub struct Displayer {
     left: Vec<String>,
     right: Vec<String>,
     lines: Vec<String>,
-    groups: Vec<(Cow<'static, str>, Vec<String>)>,
+    groups: Vec<DebugGroup>,
+}
+
+#[derive(Debug)]
+struct DebugGroup {
+    name: Cow<'static, str>,
+    lines: Vec<String>,
+    graphics: Vec<Graphic>,
+}
+
+#[derive(Debug)]
+pub struct Graphic {
+    pub size: [i32; 2],
+    pub draws: Vec<GuiDraw>,
+}
+
+/// A top-down chunk status map, ordered by X then Z. Visible columns get a border.
+pub fn chunk_status_grid(diameter: i32, cells: impl IntoIterator<Item = (u32, bool)>) -> Graphic {
+    const PITCH: i32 = 5;
+    const CELL: i32 = 3;
+    let mut draws = Vec::new();
+    for (i, (color, visible)) in cells.into_iter().enumerate() {
+        let x = i as i32 / diameter * PITCH;
+        let y = i as i32 % diameter * PITCH;
+        if visible {
+            draws.push(fill(x - 1, y - 1, x + CELL + 1, y + CELL + 1, 0xffff_ffff));
+        }
+        draws.push(fill(x, y, x + CELL, y + CELL, color));
+    }
+    Graphic {
+        size: [(diameter - 1) * PITCH + CELL; 2],
+        draws,
+    }
+}
+
+/// Chunk generation stages from the integrated server's live status view.
+pub fn chunk_load_grid(
+    radius: i32,
+    cells: &[Option<sunrise_level::level_loading::Status>],
+) -> Graphic {
+    const PITCH: i32 = 5;
+    const CELL: i32 = 3;
+    let diameter = radius * 2 + 1;
+    let center = radius * PITCH + 1;
+    let mut draws = vec![fill(
+        center - 2,
+        center - 2,
+        center + 4,
+        center + 4,
+        0xffff_0000,
+    )];
+    draws.extend(cells.iter().enumerate().map(|(i, status)| {
+        let x = i as i32 / diameter * PITCH + 1;
+        let y = i as i32 % diameter * PITCH + 1;
+        let color = match status {
+            // The live 26.4 view colors the BIOMES stage differently from the
+            // older startup palette, which predates NOISE_BIOMES.
+            Some(sunrise_level::level_loading::Status::Biomes) => 0x226622,
+            other => other.map_or(0, |status| status.color()),
+        };
+        fill(x, y, x + CELL, y + CELL, 0xff00_0000 | color)
+    }));
+    Graphic {
+        size: [diameter * PITCH - 1; 2],
+        draws,
+    }
+}
+
+pub type ColumnGraphics = [Vec<(usize, Graphic)>; 2];
+
+impl DebugGroup {
+    fn has_content(&self) -> bool {
+        !self.lines.is_empty() || !self.graphics.is_empty()
+    }
 }
 
 impl Displayer {
@@ -87,19 +162,31 @@ impl Displayer {
         group: impl Into<Cow<'static, str>>,
         lines: impl IntoIterator<Item = String>,
     ) {
-        let group = group.into();
-        let index = match self.groups.iter().position(|(g, _)| *g == group) {
-            Some(i) => i,
+        self.group_mut(group.into()).lines.extend(lines);
+    }
+
+    /// Add a graphic in local coordinates below its group's text.
+    pub fn graphic(&mut self, group: &'static str, graphic: Graphic) {
+        self.group_mut(group.into()).graphics.push(graphic);
+    }
+
+    fn group_mut(&mut self, name: Cow<'static, str>) -> &mut DebugGroup {
+        let index = match self.groups.iter().position(|group| group.name == name) {
+            Some(index) => index,
             None => {
-                self.groups.push((group, Vec::new()));
+                self.groups.push(DebugGroup {
+                    name,
+                    lines: Vec::new(),
+                    graphics: Vec::new(),
+                });
                 self.groups.len() - 1
             }
         };
-        self.groups[index].1.extend(lines);
+        &mut self.groups[index]
     }
-    /// `extractRenderState`: the left and right columns, then `footer` (the
-    /// chart keys, shown while the overlay is open) under the left one.
-    pub fn columns(self, footer: &[String]) -> (Vec<String>, Vec<String>) {
+
+    /// Return the text columns and the graphics attached to rows in each column.
+    pub fn columns_with_graphics(self, footer: &[String]) -> ([Vec<String>; 2], ColumnGraphics) {
         let (mut left, mut right) = (self.left, self.right);
         if !left.is_empty() {
             left.push(String::new());
@@ -117,18 +204,31 @@ impl Displayer {
             }
         }
         let mid = self.groups.len().div_ceil(2);
-        for (i, (_, lines)) in self.groups.into_iter().enumerate() {
-            if lines.is_empty() {
+        let mut graphics = [Vec::new(), Vec::new()];
+        for (i, group) in self.groups.into_iter().enumerate() {
+            if !group.has_content() {
                 continue;
             }
-            let column = if i < mid { &mut left } else { &mut right };
-            column.extend(lines);
+            let side = usize::from(i >= mid);
+            let column = if side == 0 { &mut left } else { &mut right };
+            column.extend(group.lines);
+            graphics[side].extend(
+                group
+                    .graphics
+                    .into_iter()
+                    .map(|graphic| (column.len(), graphic)),
+            );
             column.push(String::new());
         }
         if !footer.is_empty() {
             left.push(String::new());
             left.extend_from_slice(footer);
         }
+        ([left, right], graphics)
+    }
+
+    pub fn columns(self, footer: &[String]) -> (Vec<String>, Vec<String>) {
+        let ([left, right], _) = self.columns_with_graphics(footer);
         (left, right)
     }
 }
@@ -328,8 +428,32 @@ pub fn scale(
 /// `extractLines` for both columns under the overlay's pose: each line's
 /// background first, then the text, right-aligned in the right column.
 pub fn draw(font: &Font, columns: [&[String]; 2], scale: f32, width: i32) -> Vec<GuiDraw> {
+    draw_with_graphics(font, columns, scale, width, [Vec::new(), Vec::new()])
+}
+
+pub fn draw_with_graphics(
+    font: &Font,
+    columns: [&[String]; 2],
+    scale: f32,
+    width: i32,
+    graphics: ColumnGraphics,
+) -> Vec<GuiDraw> {
     let mut out = vec![GuiDraw::Push(vec![PoseOp::Scale(scale, scale)])];
-    for (lines, align_left) in [(columns[0], true), (columns[1], false)] {
+    for (column, (lines, graphics)) in columns.into_iter().zip(graphics).enumerate() {
+        let align_left = column == 0;
+        let mut graphic_offset = 0;
+        for (row, graphic) in &graphics {
+            let x = if align_left {
+                2
+            } else {
+                width - 2 - graphic.size[0]
+            };
+            let y = 2 + LINE_HEIGHT * *row as i32 + graphic_offset;
+            out.push(GuiDraw::Push(vec![PoseOp::Translate(x as f32, y as f32)]));
+            out.extend(graphic.draws.iter().cloned());
+            out.push(GuiDraw::Pop);
+            graphic_offset += graphic.size[1];
+        }
         let placed: Vec<(&String, i32, i32, i32)> = lines
             .iter()
             .enumerate()
@@ -337,7 +461,12 @@ pub fn draw(font: &Font, columns: [&[String]; 2], scale: f32, width: i32) -> Vec
             .map(|(i, l)| {
                 let w = font.width(l) as i32;
                 let left = if align_left { 2 } else { width - 2 - w };
-                (l, left, 2 + LINE_HEIGHT * i as i32, w)
+                let offset: i32 = graphics
+                    .iter()
+                    .take_while(|(row, _)| *row <= i)
+                    .map(|(_, graphic)| graphic.size[1])
+                    .sum();
+                (l, left, 2 + LINE_HEIGHT * i as i32 + offset, w)
             })
             .collect();
         for (_, left, top, w) in &placed {
@@ -636,6 +765,8 @@ mod tests {
             clip: None,
             font_epoch: 5,
             lightmap: true,
+            chunk_load_ready: false,
+            profile_revision: 0,
         };
         let start = Instant::now();
         let mut cache = PaintCache::default();
@@ -882,6 +1013,42 @@ mod tests {
             .lines()
             .expect("the meter reads the same counters");
         assert!(lines[0].starts_with("Mem: "), "{lines:?}");
+    }
+
+    #[test]
+    fn chunk_status_grid_keeps_chunk_axes_and_marks_visible_columns() {
+        let chart = chunk_status_grid(2, [(1, false), (2, true), (3, false), (4, false)]);
+        assert_eq!(chart.size, [8, 8]);
+        assert_eq!(
+            chart.draws,
+            [
+                fill(0, 0, 3, 3, 1),
+                fill(-1, 4, 4, 9, 0xffff_ffff),
+                fill(0, 5, 3, 8, 2),
+                fill(5, 0, 8, 3, 3),
+                fill(5, 5, 8, 8, 4),
+            ]
+        );
+    }
+
+    #[test]
+    fn lightmap_is_laid_out_after_the_light_group_readings() {
+        let mut display = Displayer::default();
+        display.group("light", ["Sky and block light".to_owned()]);
+        display.group("region", ["Region status".to_owned()]);
+        display.graphic(
+            "light",
+            Graphic {
+                size: [64; 2],
+                draws: Vec::new(),
+            },
+        );
+
+        let ([left, right], graphics) = display.columns_with_graphics(&[]);
+        assert_eq!(left, lines(&["Sky and block light", ""]));
+        assert_eq!(right, lines(&["Region status", ""]));
+        assert_eq!(graphics[0][0].0, 1);
+        assert!(graphics[1].is_empty());
     }
 
     #[test]

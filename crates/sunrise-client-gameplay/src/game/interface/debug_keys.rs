@@ -380,7 +380,11 @@ impl crate::game::ClientGame<'_> {
                     if remote { "Bandwidth + Ping" } else { "Ping" },
                     c.network
                 ),
-                chart("key.debug.lightmapTexture", "Lightmap", c.lightmap),
+                chart(
+                    "key.debug.lightmapTexture",
+                    "Lightmap",
+                    self.debug_entry("lightmap_texture")
+                ),
             ),
             format!("To edit: press {}", key("key.debug.debugOptions")),
         ]
@@ -421,6 +425,7 @@ impl crate::game::ClientGame<'_> {
             // Nothing reads the server's lines now: it stops computing them each tick.
             if let Some(server) = &self.client.integrated {
                 server.request_debug(None);
+                server.chunk_load_status(None);
             }
             return;
         }
@@ -435,6 +440,22 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .filter(|_| self.debug_shows_lightmap())
             .and_then(|r| r.lightmap_sample());
+        let chunk_load = self.client.integrated.as_ref().and_then(|server| {
+            let at = lp
+                .common
+                .pl
+                .player
+                .as_ref()
+                .filter(|_| self.debug_entry("chunk_load_status"))
+                .map(|player| {
+                    let p = player.position;
+                    (
+                        lp.common.lv.dim(),
+                        [(p.x.floor() as i32) >> 4, (p.z.floor() as i32) >> 4],
+                    )
+                });
+            server.chunk_load_status(at)
+        });
         let layout = debug_overlay::PaintLayout {
             framebuffer: size,
             gui_size: [batch.width.to_bits(), batch.height.to_bits()],
@@ -443,6 +464,8 @@ impl crate::game::ClientGame<'_> {
             clip: batch.content_clip(),
             font_epoch: self.client.gui.atlas.font.epoch(),
             lightmap: lightmap.is_some(),
+            chunk_load_ready: chunk_load.is_some(),
+            profile_revision: self.client.debug_entries.0.enabled_version(),
         };
         if let Some(vertices) = self.client.debug_paint.borrow().fresh(now, layout) {
             batch.vertices.extend_from_slice(vertices);
@@ -468,9 +491,38 @@ impl crate::game::ClientGame<'_> {
         } else {
             Vec::new()
         };
-        let (left, right) = d.columns(&footer);
+        if let Some(pixels) = lightmap {
+            d.graphic(
+                "light",
+                debug_overlay::Graphic {
+                    size: [64; 2],
+                    draws: sunrise_client::debug_chart::lightmap(pixels, 0, 0),
+                },
+            );
+        }
+        if self.debug_entry("chunk_section_status")
+            && let Some(renderer) = self.client.renderer.0.as_ref()
+            && let Some((diameter, cells)) =
+                renderer.chunk_section_status(&lp.common.lv.world, &self.client.streaming)
+        {
+            d.graphic(
+                "chunk_rendering",
+                debug_overlay::chunk_status_grid(
+                    diameter,
+                    cells.into_iter().map(|cell| (cell.color, cell.visible)),
+                ),
+            );
+        }
+        if let Some(snapshot) = chunk_load {
+            d.graphic(
+                "chunk_generation",
+                debug_overlay::chunk_load_grid(snapshot.radius, &snapshot.cells),
+            );
+        }
+        let ([left, right], graphics) = d.columns_with_graphics(&footer);
         let atlas = &self.client.gui.atlas;
-        let mut draws = debug_overlay::draw(&atlas.font, [&left, &right], scale, width);
+        let mut draws =
+            debug_overlay::draw_with_graphics(&atlas.font, [&left, &right], scale, width, graphics);
         if self.client.debug {
             let charts = self.client.debug_charts.draw(
                 &atlas.font,
@@ -484,9 +536,6 @@ impl crate::game::ClientGame<'_> {
                 scale, scale,
             )]));
             draws.extend(charts);
-            if let Some(pixels) = lightmap {
-                draws.extend(sunrise_client::debug_chart::lightmap(pixels, width, height));
-            }
             draws.push(hud_layout::GuiDraw::Pop);
         }
         hud_layout::paint(batch, atlas, &draws);
@@ -495,11 +544,13 @@ impl crate::game::ClientGame<'_> {
             .borrow_mut()
             .store(now, layout, &batch.vertices[first_vertex..]);
     }
-    /// Whether F3's lightmap chart (F3+4) is on screen: the overlay drawn, open and charting
-    /// the lightmap. Only then does the renderer read a pack-drawn light texture back for it
+    /// Whether the debug profile's lightmap is visible. Only then does the renderer
+    /// read a pack-drawn light texture back for it
     /// (`Renderer::set_lightmap_readback`).
     pub fn debug_shows_lightmap(&self) -> bool {
-        self.debug_overlay_visible() && self.client.debug && self.client.debug_charts.lightmap
+        self.client.title.0.is_none()
+            && self.debug_overlay_visible()
+            && self.debug_entry("lightmap_texture")
     }
     /// Whether the overlay is listing GPU pass times (its `system_specs` lines), the only reason
     /// it has to time passes.
@@ -1006,9 +1057,19 @@ impl crate::game::ClientGame<'_> {
                 true
             }
             DebugAction::LightmapTexture => {
-                let mut visible = self.client.debug;
-                self.client.debug_charts.toggle_lightmap(&mut visible);
-                self.set_debug_overlay(visible);
+                use sunrise_client::debug_entries::Status;
+                let enabled = !self.debug_entry("lightmap_texture");
+                self.client.debug_entries.0.set_status(
+                    "lightmap_texture",
+                    if enabled {
+                        Status::InOverlay
+                    } else {
+                        Status::Never
+                    },
+                );
+                if enabled {
+                    self.set_debug_overlay(true);
+                }
                 true
             }
             // Other title submenus still need their own interruption/close policy.

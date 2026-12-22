@@ -481,7 +481,9 @@ impl Renderer {
         let reachable = &self.occlusion;
         let mut visible = std::mem::take(&mut self.visible);
         visible.clear();
-        let lend_sections = !frame.title && hooks.is_some();
+        let lend_sections = !frame.title && (hooks.is_some() || self.chunk_section_status_visible);
+        self.chunk_section_status_view = (!frame.title && self.chunk_section_status_visible)
+            .then(|| (resident::camera_column(camera), radius));
         self.visible_renderable_scratch.clear();
         crate::spans::time("visibility", || {
             // GPU culling draws the solid quads of the near whole sections it has records of:

@@ -11,7 +11,10 @@ use std::{
     time::{Duration, Instant},
 };
 use sunrise_game_data::Result;
-use sunrise_level::{level_loading::ServerLoadView, sim_settings::SimSettings};
+use sunrise_level::{
+    level_loading::{ServerLoadView, Status},
+    sim_settings::SimSettings,
+};
 use sunrise_protocol::connection::Pipe;
 use sunrise_sim::{chunk_io::Reports, lan::OwnerProfile, world_options::WorldOptions};
 
@@ -40,6 +43,60 @@ pub fn stack_for(min_stack: Option<&str>) -> usize {
 
 /// `LevelLoadProgressTracker.EXPECTED_PLAYER_CHUNKS`: the 7x7 chunks around the spawn.
 pub const PLAYER_CHUNKS: usize = 49;
+
+/// DebugEntryChunkLoadStatus uses a 16-chunk radius plus the full generation
+/// dependency radius. Vanilla 26.4 ChunkLevel.RADIUS_AROUND_FULL_CHUNK is 11.
+const CHUNK_LOAD_DEBUG_RADIUS: i32 = 16 + 11;
+
+pub struct ChunkLoadDebugSnapshot {
+    pub radius: i32,
+    /// X-major columns, starting at the north-west corner of the status view.
+    pub cells: Vec<Option<Status>>,
+}
+
+#[derive(Default)]
+struct ChunkLoadDebug {
+    focus: Option<(Dim, [i32; 2])>,
+    revision: u64,
+    ready: Option<Arc<ChunkLoadDebugSnapshot>>,
+}
+
+#[cfg(test)]
+#[test]
+fn chunk_load_debug_snapshots_follow_the_requested_dimension_and_center() {
+    let flags = Flags::default();
+    let center = [8, -12];
+    let focus = Some((Dim::Overworld, center));
+    flags.publish_chunk_load_status(Dim::Overworld, |_, _| panic!("disabled"));
+    assert!(flags.chunk_load_status(focus).is_none());
+    flags.publish_chunk_load_status(Dim::Nether, |_, _| panic!("different level"));
+    flags.publish_chunk_load_status(Dim::Overworld, |x, z| {
+        if [x, z] == center {
+            Some(Status::Full)
+        } else if [x, z] == [center[0] + 1, center[1]] {
+            Some(Status::Light)
+        } else {
+            None
+        }
+    });
+    let snapshot = flags.chunk_load_status(focus).unwrap();
+    assert_eq!(snapshot.radius, 27);
+    let width = (2 * snapshot.radius + 1) as usize;
+    let middle = snapshot.radius as usize * (width + 1);
+    assert_eq!(snapshot.cells.len(), width * width);
+    assert_eq!(snapshot.cells[middle], Some(Status::Full));
+    assert_eq!(snapshot.cells[middle + width], Some(Status::Light));
+    assert_eq!(snapshot.cells[middle + 1], None);
+
+    // A server read in flight must not resurrect a snapshot the window
+    // discarded, even if the window then returns to the same location.
+    flags.publish_chunk_load_status(Dim::Overworld, |_, _| {
+        flags.chunk_load_status(None);
+        flags.chunk_load_status(focus);
+        Some(Status::Terrain)
+    });
+    assert!(flags.chunk_load_status(focus).is_none());
+}
 
 /// What the window and its server thread share.
 #[derive(Default)]
@@ -78,6 +135,8 @@ pub struct Flags {
     /// What the server's `LevelLoadListener` reports, for the window's
     /// `LevelLoadingScreen` (`LevelLoadTracker.serverProgress/statusView`).
     pub load: Arc<ServerLoadView>,
+    /// Live status display, separate from the startup progress snapshot.
+    chunk_load_debug: Mutex<ChunkLoadDebug>,
     /// What the world's upgrade has done (`UpgradeProgress`): the window shows it on
     /// `FileFixerProgressScreen` while the file fixers run, and its Cancel stops them.
     pub upgrade: Arc<sunrise_world::datafix::progress::UpgradeProgress>,
@@ -88,6 +147,62 @@ pub struct Flags {
 }
 
 impl Flags {
+    pub fn with_reports(reports: Arc<Reports>) -> Self {
+        Self {
+            reports,
+            ..Self::default()
+        }
+    }
+
+    /// Select the dimension and center chunk the overlay is showing. A center
+    /// change retires the old snapshot immediately, including when disabled.
+    pub fn chunk_load_status(
+        &self,
+        focus: Option<(Dim, [i32; 2])>,
+    ) -> Option<Arc<ChunkLoadDebugSnapshot>> {
+        let mut debug = self.chunk_load_debug.lock().ok()?;
+        if debug.focus != focus {
+            debug.focus = focus;
+            debug.revision = debug.revision.wrapping_add(1);
+            debug.ready = None;
+        }
+        debug.ready.clone()
+    }
+
+    /// Refresh the requested level after its tick. Never hold the window's
+    /// mutex while looking up chunk scheduling state.
+    pub fn publish_chunk_load_status(
+        &self,
+        dimension: Dim,
+        mut latest_status: impl FnMut(i32, i32) -> Option<Status>,
+    ) {
+        let (center, revision) = {
+            let Ok(debug) = self.chunk_load_debug.lock() else {
+                return;
+            };
+            match debug.focus {
+                Some((requested, center)) if requested == dimension => (center, debug.revision),
+                _ => return,
+            }
+        };
+        let radius = CHUNK_LOAD_DEBUG_RADIUS;
+        let width = (2 * radius + 1) as usize;
+        let mut cells = Vec::with_capacity(width * width);
+        for x in -radius..=radius {
+            for z in -radius..=radius {
+                cells.push(latest_status(
+                    center[0].wrapping_add(x),
+                    center[1].wrapping_add(z),
+                ));
+            }
+        }
+        if let Ok(mut debug) = self.chunk_load_debug.lock()
+            && debug.revision == revision
+        {
+            debug.ready = Some(Arc::new(ChunkLoadDebugSnapshot { radius, cells }));
+        }
+    }
+
     pub fn emergency_save(&self, server: std::thread::ThreadId, timeout: Duration) -> bool {
         if std::thread::current().id() == server || self.finished.load(Ordering::Acquire) {
             return true;

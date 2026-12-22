@@ -104,10 +104,7 @@ impl Serving {
 
     #[cfg(any(test, feature = "test-support"))]
     pub(in crate::game) fn fixture_with_reports(port: u16, reports: Arc<Reports>) -> Self {
-        let flags = Arc::new(Flags {
-            reports,
-            ..Flags::default()
-        });
+        let flags = Arc::new(Flags::with_reports(reports));
         flags.published.store(port, Ordering::Relaxed);
         let (_sender, tasks) = channel();
         Self {
@@ -417,6 +414,9 @@ impl crate::game::ServerGame<'_> {
         let Some(serving) = &self.server.serving else {
             return;
         };
+        serving.flags.publish_chunk_load_status(dim, |x, z| {
+            lp.lv.streaming.latest_status(&lp.common.lv.world, x, z)
+        });
         let want = serving.flags.debug_at.lock().ok().and_then(|w| *w);
         if let Some((at, feet)) = want
             && at == dim

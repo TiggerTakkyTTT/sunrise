@@ -340,6 +340,9 @@ pub struct Renderer {
     /// Canonical primary-camera visible sections exposed to `FrameHooks` (reused across frames).
     pub(crate) visible_renderable_sections: Vec<mod_api::RenderableSection>,
     pub(crate) visible_renderable_scratch: Vec<(u64, SectionKey, Option<u32>)>,
+    pub(crate) chunk_section_status_visible: bool,
+    /// Camera chunk and radius of the world frame that populated the status visibility list.
+    pub(crate) chunk_section_status_view: Option<((i32, i32), i32)>,
     /// Reusable submission and merge buffers for `FrameHooks`' CPU models and name tags.
     pub(crate) hook_geometry: world_primitives::PreparedHookGeometry,
     pub(crate) hook_entities_scratch: Vec<Vertex>,
