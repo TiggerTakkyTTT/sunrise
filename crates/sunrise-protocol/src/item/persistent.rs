@@ -607,9 +607,48 @@ mod tests {
     }
 
     #[test]
+    fn tooltip_split_lines_uses_two_boolean_bytes_and_defaults_to_true() {
+        use crate::item::component as k;
+        let make = |split_lines| Component::TooltipDisplay {
+            split_lines,
+            hide: false,
+            hidden: Vec::new(),
+        };
+        for (tag, split, wire) in [
+            (Tag::Compound(Default::default()), true, [1, 0, 0]),
+            (
+                Tag::compound([("split_lines", Tag::Byte(1))]),
+                true,
+                [1, 0, 0],
+            ),
+            (
+                Tag::compound([("split_lines", Tag::Byte(0))]),
+                false,
+                [0, 0, 0],
+            ),
+        ] {
+            assert_eq!(
+                component_from_tag(k::TOOLTIP_DISPLAY, &tag, &registry_id).unwrap(),
+                make(split),
+            );
+            assert_eq!(
+                Component::read(k::TOOLTIP_DISPLAY, &mut Reader::new(&wire)).unwrap(),
+                make(split),
+            );
+            let encoded = component_to_tag(k::TOOLTIP_DISPLAY, &make(split), &Registry)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                encoded.get("split_lines"),
+                (!split).then_some(&Tag::Byte(0))
+            );
+        }
+    }
+
+    #[test]
     fn tooltip_wire_values_keep_hidden_types_in_first_seen_order() {
         use crate::item::component as k;
-        let mut r = Reader::new(&[0, 3, 3, 20, 3]);
+        let mut r = Reader::new(&[1, 0, 3, 3, 20, 3]);
         let component = Component::read(k::TOOLTIP_DISPLAY, &mut r).unwrap();
         let hidden = Tag::List(vec![
             Tag::String("minecraft:damage".into()),

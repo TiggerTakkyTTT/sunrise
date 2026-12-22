@@ -852,6 +852,7 @@ fn encode_leaf(kind: i32, v: &Value, w: &mut Writer, ids: &dyn Ids) -> Result<()
             })?;
         }
         kind::TOOLTIP_DISPLAY => {
+            w.bool(b(v, "split_lines", true)?);
             w.bool(b(v, "hide_tooltip", false)?);
             sequence(w, values(v, "hidden_components")?, |w, v| {
                 let name = string(v)?;

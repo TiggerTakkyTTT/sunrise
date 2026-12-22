@@ -5,6 +5,7 @@ use sunrise_core::nbt::Tag;
 /// Borrowed decoded fields; registry lookup happens only while compiling a payload.
 #[derive(Clone, Copy, Debug)]
 pub struct TooltipDisplay<'a> {
+    pub split_lines: bool,
     pub hide_tooltip: bool,
     hidden: &'a [Tag],
 }
@@ -15,16 +16,20 @@ impl<'a> TooltipDisplay<'a> {
         let Tag::Compound(_) = value else {
             return None;
         };
-        let hide_tooltip = match value.get("hide_tooltip") {
-            None | Some(Tag::End) => false,
-            Some(Tag::Byte(v)) => *v != 0,
-            Some(Tag::Short(v)) => *v != 0,
-            Some(Tag::Int(v)) => *v != 0,
-            Some(Tag::Long(v)) => *v != 0,
-            Some(Tag::Float(v)) => f32::from_bits(*v) != 0.0,
-            Some(Tag::Double(v)) => f64::from_bits(*v) != 0.0,
-            _ => return None,
-        };
+        let split_lines = value.get("split_lines").map_or(Some(true), |tag| {
+            if tag == &Tag::End {
+                Some(true)
+            } else {
+                crate::item_data::component_bool(tag)
+            }
+        })?;
+        let hide_tooltip = value.get("hide_tooltip").map_or(Some(false), |tag| {
+            if tag == &Tag::End {
+                Some(false)
+            } else {
+                crate::item_data::component_bool(tag)
+            }
+        })?;
         // NbtOps accepts all CollectionTags. Numeric arrays can only decode as an
         // empty component list, since each nonempty element must be a string key.
         let hidden = match value.get("hidden_components") {
@@ -39,6 +44,7 @@ impl<'a> TooltipDisplay<'a> {
             return None;
         }
         Some(Self {
+            split_lines,
             hide_tooltip,
             hidden,
         })
@@ -52,7 +58,8 @@ impl<'a> TooltipDisplay<'a> {
 
     /// Java Set equality ignores insertion order and repeated references.
     pub fn equal(self, other: Self) -> bool {
-        self.hide_tooltip == other.hide_tooltip
+        self.split_lines == other.split_lines
+            && self.hide_tooltip == other.hide_tooltip
             && self
                 .components()
                 .all(|id| other.components().any(|other| id == other))
@@ -81,6 +88,9 @@ impl<'a> TooltipDisplay<'a> {
             b's' as u16,
         ];
         let banner = identifier_units(BANNER).expect("literal component key");
-        !self.hide_tooltip && !self.hidden.is_empty() && self.components().all(|id| id == banner)
+        self.split_lines
+            && !self.hide_tooltip
+            && !self.hidden.is_empty()
+            && self.components().all(|id| id == banner)
     }
 }

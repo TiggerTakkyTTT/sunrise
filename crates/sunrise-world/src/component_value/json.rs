@@ -1120,7 +1120,7 @@ fn prepare_component_json(
             _ => Ok(None),
         }),
         "tooltip_display" => expect_record(v, |k, v| match k {
-            "hide_tooltip" => expect_bool(v).map(Some),
+            "split_lines" | "hide_tooltip" => expect_bool(v).map(Some),
             "hidden_components" => expect_list(v, expect_string).map(Some),
             _ => Ok(None),
         }),

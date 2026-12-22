@@ -89,9 +89,9 @@ impl crate::retained::OwnedHeap for Component {
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(flags))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(strings))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(colors)),
-            Self::TooltipDisplay { hide, hidden } => 0usize
-                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(hide))
-                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(hidden)),
+            Self::TooltipDisplay { hidden, .. } => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(hidden))
+            }
             Self::WritableBook { pages, filtered } => 0usize
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(pages))
                 .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(filtered)),
@@ -358,6 +358,7 @@ pub enum Component {
         colors: Vec<i32>,
     },
     TooltipDisplay {
+        split_lines: bool,
         hide: bool,
         hidden: Vec<i32>,
     },
@@ -676,13 +677,18 @@ impl Component {
                 }
             }
             TOOLTIP_DISPLAY => {
+                let split_lines = r.bool()?;
                 let hide = r.bool()?;
                 let n = r.count(r.remaining())?;
                 let mut hidden = Vec::with_capacity(n.min(64));
                 for _ in 0..n {
                     hidden.push(r.varint()?);
                 }
-                Self::TooltipDisplay { hide, hidden }
+                Self::TooltipDisplay {
+                    split_lines,
+                    hide,
+                    hidden,
+                }
             }
             FIREWORKS => {
                 let flight = r.varint()?;
@@ -863,7 +869,12 @@ impl Component {
                 w.varint(colors.len() as i32);
                 colors.iter().for_each(|c| w.i32(*c));
             }
-            Self::TooltipDisplay { hide, hidden } => {
+            Self::TooltipDisplay {
+                split_lines,
+                hide,
+                hidden,
+            } => {
+                w.bool(*split_lines);
                 w.bool(*hide);
                 w.varint(hidden.len() as i32);
                 hidden.iter().for_each(|h| w.varint(*h));

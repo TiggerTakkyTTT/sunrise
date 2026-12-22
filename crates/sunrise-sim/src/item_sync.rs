@@ -841,7 +841,11 @@ fn components_tag(
                     Tag::List(colors.iter().map(|c| Tag::Int(*c)).collect()),
                 ),
             ]),
-            Component::TooltipDisplay { hide, hidden } => {
+            Component::TooltipDisplay {
+                split_lines,
+                hide,
+                hidden,
+            } => {
                 let hidden = hidden
                     .iter()
                     .filter_map(|id| Some(Tag::String(name(*id)?.into())));
@@ -849,6 +853,9 @@ fn components_tag(
                 // out when it is false; `decode_components` compares the raid
                 // captain banner's tooltip against that form exactly.
                 let mut entries = vec![("hidden_components", Tag::List(hidden.collect()))];
+                if !split_lines {
+                    entries.push(("split_lines", Tag::Byte(0)));
+                }
                 if *hide {
                     entries.push(("hide_tooltip", Tag::Byte(1)));
                 }
@@ -3324,6 +3331,7 @@ mod tests {
         assert_eq!(
             slot.component(component::TOOLTIP_DISPLAY),
             Some(&Component::TooltipDisplay {
+                split_lines: true,
                 hide: false,
                 hidden: vec![component::BANNER_PATTERNS, component::ITEM_NAME],
             })

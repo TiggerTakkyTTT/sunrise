@@ -83,7 +83,7 @@ public final class VanillaTooltipDisplayOracle {
             var hidden = new LinkedHashSet<DataComponentType<?>>();
             if (hideAttributes) hidden.add(DataComponents.ATTRIBUTE_MODIFIERS);
             var stack = new ItemStack(Items.DIAMOND_SWORD, 1);
-            stack.set(DataComponents.TOOLTIP_DISPLAY, new TooltipDisplay(hideTooltip, hidden));
+            stack.set(DataComponents.TOOLTIP_DISPLAY, new TooltipDisplay(true, hideTooltip, hidden));
             TooltipFlag flag = creative ? TooltipFlag.Default.NORMAL.asCreative() : TooltipFlag.Default.NORMAL;
             var tooltip = stack.getTooltipLines(context, null, flag);
             output.add((!tooltip.isEmpty()) + "\t" + (tooltip.size() > 1));

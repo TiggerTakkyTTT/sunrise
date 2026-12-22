@@ -663,6 +663,10 @@ pub(crate) fn network_stack_projecting(
             stack.added.push((
                 sunrise_protocol::item::component::TOOLTIP_DISPLAY,
                 sunrise_protocol::item::Component::TooltipDisplay {
+                    split_lines: display
+                        .get("split_lines")
+                        .and_then(crate::item_data::component_bool)
+                        .unwrap_or(true),
                     hide: display
                         .get("hide_tooltip")
                         .and_then(crate::item_data::component_bool)

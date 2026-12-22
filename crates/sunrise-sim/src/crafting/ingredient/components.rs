@@ -188,7 +188,10 @@ pub(super) fn json_patch(data: &serde_json::Map<String, Value>) -> Option<Compou
         ("use_cooldown", &["cooldown_group"]),
         ("lodestone_tracker", &["target", "tracked"]),
         ("container_loot", &["seed"]),
-        ("tooltip_display", &["hide_tooltip", "hidden_components"]),
+        (
+            "tooltip_display",
+            &["split_lines", "hide_tooltip", "hidden_components"],
+        ),
         ("attack_animation", &["type", "duration"]),
         (
             "use_effects",

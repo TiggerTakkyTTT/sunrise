@@ -1465,6 +1465,7 @@ fn component_leaf(name: &str, id: &str, t: &Tag, source: Source<'_>) -> Result<V
             r.list("colors", rgb)
         })?,
         "tooltip_display" => record(t, |r| {
+            r.b("split_lines", true)?;
             r.b("hide_tooltip", false)?;
             if let Some(v) = t.get("hidden_components") {
                 let Tag::List(v) = v else {

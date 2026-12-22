@@ -161,6 +161,8 @@ fn tooltip_default_prototype_and_optional_null_fields_match_defaults() {
     for payload in [
         json!({}),
         json!({"hidden_components":[]}),
+        json!({"split_lines":null}),
+        json!({"split_lines":true}),
         json!({"hide_tooltip":null}),
         json!({"hidden_components":null}),
     ] {
