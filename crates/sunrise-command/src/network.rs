@@ -271,8 +271,38 @@ pub fn argument_type(id: i32, props: &[u8]) -> ArgType {
         "minecraft:feature" => {
             ArgType::ResourceOrId(RegistryId::from_static("minecraft:worldgen/feature"))
         }
+        "minecraft:pattern" => match p {
+            ArgumentProperties::Pattern {
+                pattern,
+                error_message,
+            } => ArgType::Pattern {
+                pattern,
+                error_message: error_message.as_ref().map(component_tag_to_text),
+            },
+            _ => ArgType::Pattern {
+                pattern: String::new(),
+                error_message: None,
+            },
+        },
         "minecraft:uuid" => ArgType::Uuid,
         _ => ArgType::Word,
+    }
+}
+
+fn component_tag_to_text(tag: &sunrise_core::nbt::Tag) -> sunrise_game_data::text::Text {
+    use sunrise_game_data::text::Text;
+    match tag {
+        sunrise_core::nbt::Tag::String(s) => Text::literal(s.to_string_lossy()),
+        _ => {
+            let v = sunrise_game_data::scoreboard::tag_to_json(tag);
+            if let Some(key) = v.get("translate").and_then(|t| t.as_str()) {
+                Text::translate(key, &[]).with_component(v)
+            } else if let Some(text) = v.get("text").and_then(|t| t.as_str()) {
+                Text::literal(text).with_component(v)
+            } else {
+                Text::literal(v.to_string()).with_component(v)
+            }
+        }
     }
 }
 
@@ -696,5 +726,60 @@ mod tests {
             assert_eq!(r.remaining(), 0, "{name}");
             let _ = argument_type(id as i32, &w.data);
         }
+    }
+
+    #[test]
+    fn pattern_argument_round_trips_and_validates_regex() {
+        let id = ARGUMENT_TYPES
+            .iter()
+            .position(|&name| name == "minecraft:pattern")
+            .unwrap() as i32;
+
+        // Valid pattern with custom error message.
+        let mut props = Writer::new();
+        props.string("[a-z]+");
+        props.bool(true);
+        props.nbt(&sunrise_core::nbt::Tag::String("lowercase only".into()));
+        let ty = argument_type(id, &props.data);
+        let ArgType::Pattern {
+            ref pattern,
+            ref error_message,
+        } = ty
+        else {
+            panic!("expected ArgType::Pattern, got {ty:?}");
+        };
+        assert_eq!(pattern, "[a-z]+");
+        assert_eq!(
+            error_message.as_ref().map(|t| t.plain()),
+            Some("lowercase only".to_owned())
+        );
+
+        // Parse matching prefix and reject non-matching input with custom message.
+        let reg = crate::Registries::default();
+        let mut ok_reader = crate::Reader::new("hello world");
+        let parsed = ty.parse(&mut ok_reader, &reg).unwrap();
+        assert!(matches!(parsed, crate::Arg::Str(ref s) if s == "hello"));
+        assert_eq!(ok_reader.cursor, 5);
+
+        let mut bad_reader = crate::Reader::new("123");
+        let err = ty.parse(&mut bad_reader, &reg).unwrap_err();
+        assert_eq!(err.message.plain(), "lowercase only");
+        assert_eq!(bad_reader.cursor, 0);
+
+        // Default error message uses argument.pattern.not_matched.
+        let default_ty = ArgType::pattern("[0-9]+", None).unwrap();
+        let mut bad_default = crate::Reader::new("abc");
+        let default_err = default_ty.parse(&mut bad_default, &reg).unwrap_err();
+        assert_eq!(
+            default_err.message.translation_key(),
+            Some("argument.pattern.not_matched")
+        );
+
+        // Malformed regex is rejected at both ArgType::pattern and protocol decode.
+        assert!(ArgType::pattern("[unclosed", None).is_err());
+        let mut malformed = Writer::new();
+        malformed.string("[unclosed");
+        malformed.bool(false);
+        assert!(ArgumentProperties::decode(id, &malformed.data).is_err());
     }
 }

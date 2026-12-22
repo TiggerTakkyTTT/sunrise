@@ -618,11 +618,13 @@ fn properties(parser: &str, p: &Value, builtin: &Builtin) -> Vec<u8> {
                     .as_str()
                     .expect("pattern command argument must name its pattern"),
             );
-            assert!(
-                p.get("error_message").is_none(),
-                "pattern error messages need text NBT encoding"
-            );
-            w.bool(false);
+            if let Some(error_message) = p.get("error_message").filter(|v| !v.is_null()) {
+                w.bool(true);
+                let tag = super::data::component_nbt(error_message);
+                w.nbt(&tag);
+            } else {
+                w.bool(false);
+            }
         }
         _ => {}
     }
@@ -797,6 +799,45 @@ mod tests {
         let (parser, properties_json) = command_argument(&child);
         assert_eq!(parser, "minecraft:vec3");
         assert_eq!(properties(&parser, &properties_json, &builtin), vec![1]);
+
+        let pattern_id = sunrise_protocol::packets::play::ARGUMENT_TYPES
+            .iter()
+            .position(|&name| name == "minecraft:pattern")
+            .unwrap() as i32;
+        let plain = serde_json::json!({
+            "type": "argument",
+            "argument": {"type": "minecraft:pattern", "pattern": "[a-z0-9_]+"},
+        });
+        let (parser, properties_json) = command_argument(&plain);
+        assert_eq!(parser, "minecraft:pattern");
+        let bytes = properties(&parser, &properties_json, &builtin);
+        assert_eq!(
+            sunrise_protocol::packets::play::ArgumentProperties::decode(pattern_id, &bytes)
+                .unwrap(),
+            sunrise_protocol::packets::play::ArgumentProperties::Pattern {
+                pattern: "[a-z0-9_]+".into(),
+                error_message: None,
+            }
+        );
+
+        let with_error = serde_json::json!({
+            "type": "argument",
+            "argument": {
+                "type": "minecraft:pattern",
+                "pattern": "[0-9]+",
+                "error_message": "digits only",
+            },
+        });
+        let (parser, properties_json) = command_argument(&with_error);
+        let bytes = properties(&parser, &properties_json, &builtin);
+        assert_eq!(
+            sunrise_protocol::packets::play::ArgumentProperties::decode(pattern_id, &bytes)
+                .unwrap(),
+            sunrise_protocol::packets::play::ArgumentProperties::Pattern {
+                pattern: "[0-9]+".into(),
+                error_message: Some(sunrise_core::nbt::Tag::String("digits only".into())),
+            }
+        );
     }
 
     /// A mod's root of a vanilla name merges into vanilla's node, as NeoForge's

@@ -85,6 +85,11 @@ pub enum ArgumentProperties {
     ContextKeySet(i32),
     /// The resource arguments' registry.
     Registry(String),
+    /// Vanilla 26.4 `PatternStringArgument` (`minecraft:pattern`).
+    Pattern {
+        pattern: String,
+        error_message: Option<sunrise_core::nbt::Tag>,
+    },
 }
 
 impl ArgumentProperties {
@@ -157,11 +162,17 @@ impl ArgumentProperties {
                 Self::ContextKeySet(id)
             }
             "minecraft:pattern" => {
-                let _pattern = r.string(32767)?;
-                if r.bool()? {
-                    let _error_message = r.nbt()?;
+                let pattern = r.string(32767)?;
+                if let Err(err) = regex::Regex::new(&pattern) {
+                    return Err(crate::Error::new(format!(
+                        "Invalid regex pattern '{pattern}': {err}"
+                    )));
                 }
-                Self::None
+                let error_message = if r.bool()? { Some(r.nbt()?) } else { None };
+                Self::Pattern {
+                    pattern,
+                    error_message,
+                }
             }
             "minecraft:angle"
             | "minecraft:block_pos"
@@ -470,6 +481,12 @@ impl crate::retained::OwnedHeap for ArgumentProperties {
             Self::Registry(field_0) => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
             }
+            Self::Pattern {
+                pattern,
+                error_message,
+            } => 0usize
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(pattern))
+                .saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(error_message)),
         }
     }
 }

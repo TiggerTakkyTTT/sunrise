@@ -1803,6 +1803,14 @@ fn run(
     let network =
         (!singleplayer).then(|| (address, sunrise_hooks::engine::client_identity(address)));
     native_client_identity(&mut c, network, &payloads.local).map_err(e)?;
+    c.send(
+        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+            channel: sunrise_protocol::packets::custom_payload::VANILLA_MOD_LIST_CHANNEL.into(),
+            data: sunrise_protocol::packets::custom_payload::VANILLA_MOD_LIST_EMPTY.to_vec(),
+        })
+        .encode(),
+    )
+    .map_err(e)?;
     c.send(&cfg::Serverbound::ClientInformation(info).encode())
         .map_err(e)?;
     let (mut reader, writer) = c.split();

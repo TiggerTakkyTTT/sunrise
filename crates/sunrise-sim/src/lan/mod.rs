@@ -424,6 +424,9 @@ pub struct NetConfig {
     pub enable_status: bool,
     pub enable_legacy_status: bool,
     pub hide_online_players: bool,
+    /// `status-contact-details` (`DedicatedServer.statusContactDetails`):
+    /// included in the status response as `"contact"` when non-empty.
+    pub status_contact_details: Option<String>,
     /// server-icon.png (64x64 PNG bytes).
     pub favicon: Option<Vec<u8>>,
     /// Secure chat (a dedicated server; none on a LAN world).
@@ -511,6 +514,7 @@ impl NetConfig {
             enable_status: true,
             enable_legacy_status: true,
             hide_online_players: false,
+            status_contact_details: None,
             favicon: None,
             secure_chat: None,
             accepts_transfers: false,
@@ -896,6 +900,14 @@ impl Shared {
         }
         if self.config.enforces_secure_chat() {
             status.push(("enforcesSecureChat".to_owned(), Json::Bool(true)));
+        }
+        if let Some(contact) = self
+            .config
+            .status_contact_details
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            status.push(("contact".to_owned(), Json::String(contact.to_owned())));
         }
         Json::Object(status).compact()
     }
@@ -1952,6 +1964,30 @@ mod tests {
         let hidden = lan.shared.status_json();
         assert!(!hidden.contains("\"sample\""));
         assert!(!hidden.contains("Player"));
+    }
+
+    #[test]
+    fn status_json_contact_details_omitted_empty_and_populated() {
+        let make = |contact: Option<String>| {
+            let config = NetConfig {
+                announce: false,
+                listen: false,
+                status_contact_details: contact,
+                ..NetConfig::loopback(0, "Status".into(), 8)
+            };
+            let lan = Lan::start_with(Arc::new(data::SyncData::empty()), config).unwrap();
+            lan.shared.status_json()
+        };
+
+        let omitted = make(None);
+        assert!(!omitted.contains("\"contact\""));
+
+        let empty = make(Some(String::new()));
+        assert!(!empty.contains("\"contact\""));
+
+        let populated = make(Some("ops@example.com".into()));
+        let parsed: serde_json::Value = serde_json::from_str(&populated).unwrap();
+        assert_eq!(parsed["contact"], "ops@example.com");
     }
 
     /// One public address takes at most [`PER_ADDRESS`] places, its own coming back as they end;

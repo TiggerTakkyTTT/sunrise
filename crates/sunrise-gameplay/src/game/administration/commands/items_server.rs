@@ -559,27 +559,44 @@ impl crate::game::ServerGame<'_> {
             Some(Arg::Resource(s) | Arg::Str(s)) => s.clone(),
             _ => return Err(err("command.failed", &[])),
         };
-        if raw.starts_with('{') || raw.starts_with('[') {
-            return Self::parse_inline_item_modifier(&raw);
-        }
-        let id = if raw.contains(':') {
-            raw
+        let (root_id, value) = if raw.starts_with('{') || raw.starts_with('[') {
+            (None, Self::parse_inline_item_modifier(&raw)?)
         } else {
-            format!("minecraft:{raw}")
+            let id = if raw.contains(':') {
+                raw
+            } else {
+                format!("minecraft:{raw}")
+            };
+            let value = self
+                .server
+                .fns
+                .0
+                .store
+                .item_modifiers
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| {
+                    err(
+                        "argument.resource_or_id.no_such_element",
+                        &[&id, &"minecraft:item_modifier"],
+                    )
+                })?;
+            (Some(id), value)
         };
-        self.server
-            .fns
-            .0
-            .store
-            .item_modifiers
-            .get(&id)
-            .cloned()
-            .ok_or_else(|| {
-                err(
-                    "argument.resource_or_id.no_such_element",
-                    &[&id, &"minecraft:item_modifier"],
-                )
-            })
+        let catalog = crate::game::server_side::functions::loot_validation::LootCatalog::from_maps(
+            &self.server.fns.0.store.predicates,
+            &self.server.fns.0.store.item_modifiers,
+        );
+        let report = crate::game::server_side::functions::loot_validation::validate_item_modifier(
+            &catalog,
+            root_id.as_deref(),
+            &value,
+            crate::game::server_side::functions::loot_validation::ContextKeySet::COMMAND_MODIFIER,
+        );
+        if report.has_errors() {
+            return Err(err("argument.resource.validation_failed", &[]));
+        }
+        Ok(value)
     }
     pub fn slot_get(
         &mut self,

@@ -31,6 +31,7 @@ aes = "0.8.4"
 ring = "0.17"
 subtle = "2"
 socket2 = { version = "0.6", features = ["all"] }
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 
 # The name servers of Windows' network adapters, for Minecraft SRV redirects.
 [target.'cfg(windows)'.dependencies]

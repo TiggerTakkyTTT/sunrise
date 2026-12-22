@@ -307,8 +307,29 @@ pub enum ArgType {
     ResourceOrId(RegistryId),
     /// ResourceSelectorArgument: a `*`/`?` pattern over a registry's ids.
     ResourceSelector(RegistryId),
+    /// Vanilla 26.4 `PatternStringArgument` (`minecraft:pattern`): regex match at cursor.
+    Pattern {
+        pattern: String,
+        error_message: Option<Text>,
+    },
     /// A registered argument type: the mod's parser and suggestions.
     Custom(CustomArgument),
+}
+
+impl ArgType {
+    /// Constructs a validated `PatternStringArgument` (`minecraft:pattern`).
+    pub fn pattern(
+        pattern: impl Into<String>,
+        error_message: Option<Text>,
+    ) -> Result<Self, String> {
+        let pattern = pattern.into();
+        regex::Regex::new(&pattern)
+            .map_err(|err| format!("Invalid regex pattern '{pattern}': {err}"))?;
+        Ok(Self::Pattern {
+            pattern,
+            error_message,
+        })
+    }
 }
 
 /// FilenameUtils.wildcardMatch (case-sensitive) of `*` and `?` patterns.
@@ -1919,6 +1940,30 @@ impl ArgType {
                     }
                 }
             }
+            ArgType::Pattern {
+                pattern,
+                error_message,
+            } => {
+                // PatternStringArgument.parse: Matcher.region(cursor, len).lookingAt().
+                let anchored = format!(r"\A(?:{pattern})");
+                let re = regex::Regex::new(&anchored).map_err(|_| {
+                    let message = error_message
+                        .clone()
+                        .unwrap_or_else(|| Text::tr("argument.pattern.not_matched", &[]));
+                    CommandError::at(message, reader)
+                })?;
+                let remaining = reader.remaining();
+                if let Some(m) = re.find(remaining) {
+                    let matched = m.as_str().to_owned();
+                    reader.cursor += m.end();
+                    Arg::Str(matched)
+                } else {
+                    let message = error_message
+                        .clone()
+                        .unwrap_or_else(|| Text::tr("argument.pattern.not_matched", &[]));
+                    return Err(CommandError::at(message, reader));
+                }
+            }
             ArgType::Custom(custom) => {
                 let text = match custom.kind {
                     CustomArgumentKind::Word => reader.read_unquoted_string().to_owned(),
@@ -2131,6 +2176,7 @@ impl ArgType {
             ArgType::Anchor => builder.suggest_matching(["eyes", "feet"]),
             ArgType::Component | ArgType::Style | ArgType::NbtTag => super::snbt::suggest(builder),
             ArgType::Swizzle | ArgType::Message | ArgType::Nbt => {}
+            ArgType::Pattern { .. } => {}
             ArgType::Custom(custom) => {
                 let prefix = builder.input[builder.start..].to_owned();
                 let arguments = parsed_arguments(context, builder.input, builder.start);

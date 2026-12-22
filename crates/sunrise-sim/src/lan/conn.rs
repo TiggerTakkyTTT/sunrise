@@ -2129,6 +2129,13 @@ fn login_and_configure(
                 }
             }
             cfg::Serverbound::CustomPayload(p)
+                if p.channel
+                    == sunrise_protocol::packets::custom_payload::VANILLA_MOD_LIST_CHANNEL =>
+            {
+                // Vanilla 26.4 `ModListPayload` (wire format already validated by the codec;
+                // distinct from `sunrise:mod_list`).
+            }
+            cfg::Serverbound::CustomPayload(p)
                 if p.channel == sunrise_protocol::mod_list::CHANNEL =>
             {
                 match sunrise_protocol::mod_list::decode(&p.data) {
@@ -4347,6 +4354,71 @@ mod tests {
             panic!("expected a play connection");
         };
         assert_eq!(joined.brand, "sunrise");
+    }
+
+    #[test]
+    fn vanilla_client_mod_list_payload_completes_configuration() {
+        let config = crate::lan::NetConfig {
+            announce: false,
+            listen: false,
+            ..crate::lan::NetConfig::lan(0, "Vanilla 26.4".into(), 8)
+        };
+        let lan = crate::lan::Lan::start_with(Arc::new(SyncData::empty()), config).unwrap();
+        let mut c = Connection::local(lan.connect_local().unwrap());
+        let timeout = Duration::from_secs(10);
+        c.reader.set_read_timeout(Some(timeout)).unwrap();
+        login_profile(&mut c, "VanillaGuest");
+        c.send(&login::Serverbound::LoginAcknowledged(sunrise_protocol::packets::Empty).encode())
+            .unwrap();
+        // Vanilla 26.4 ClientHandshakePacketListenerImpl.handleLoginFinished order:
+        // brand, empty minecraft:mod_list, then ClientInformation.
+        let mut brand = ::sunrise_core::vanilla_bytes::Writer::new();
+        brand.string("vanilla");
+        c.send(
+            &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                channel: "minecraft:brand".into(),
+                data: brand.data,
+            })
+            .encode(),
+        )
+        .unwrap();
+        c.send(
+            &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
+                channel: sunrise_protocol::packets::custom_payload::VANILLA_MOD_LIST_CHANNEL.into(),
+                data: sunrise_protocol::packets::custom_payload::VANILLA_MOD_LIST_EMPTY.to_vec(),
+            })
+            .encode(),
+        )
+        .unwrap();
+        c.send(&cfg::Serverbound::ClientInformation(cfg::ClientInformation::new(8)).encode())
+            .unwrap();
+        loop {
+            let (id, payload) = c.recv().unwrap();
+            match cfg::Clientbound::decode(id, &payload).unwrap() {
+                cfg::Clientbound::SelectKnownPacks(p) => {
+                    c.send(&cfg::Serverbound::SelectKnownPacks(p).encode())
+                        .unwrap();
+                }
+                cfg::Clientbound::Ping(p) => {
+                    c.send(&cfg::Serverbound::Pong(p).encode()).unwrap();
+                }
+                cfg::Clientbound::Disconnect(d) => panic!("unexpected refusal: {:?}", d.reason),
+                cfg::Clientbound::FinishConfiguration(_) => {
+                    c.send(
+                        &cfg::Serverbound::FinishConfiguration(sunrise_protocol::packets::Empty)
+                            .encode(),
+                    )
+                    .unwrap();
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let (event, _credit) = lan.events.recv_timeout_owned(timeout).unwrap().into_parts();
+        let NetEvent::Joined(joined, _) = event else {
+            panic!("expected a play connection");
+        };
+        assert_eq!(joined.brand, "vanilla");
     }
 
     #[test]

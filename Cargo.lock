@@ -4886,6 +4886,7 @@ dependencies = [
 name = "sunrise-command"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "sunrise-core",
  "sunrise-game-data",
  "sunrise-items",
@@ -5648,6 +5649,7 @@ dependencies = [
  "getrandom 0.3.4",
  "ipconfig",
  "log",
+ "regex",
  "ring",
  "serde",
  "serde_json",

@@ -13,6 +13,7 @@ mod_vocab = { package = "sunrise-mod-vocab", path = "../sunrise-mod-vocab" }
 sunrise-items = { path = "../sunrise-items" }
 sunrise-protocol = { path = "../sunrise-protocol" }
 sunrise-world = { path = "../sunrise-world" }
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
 
 [features]
 # Sunrise's own commands (/pregen; docs/forking.md): without it, set_sunrise_commands turns none on.

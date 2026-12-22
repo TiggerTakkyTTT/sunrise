@@ -1197,6 +1197,8 @@ impl crate::game::ServerGame<'_> {
             enable_status: props.enable_status,
             enable_legacy_status: props.enable_legacy_status,
             hide_online_players: props.hide_online_players,
+            status_contact_details: (!props.status_contact_details.is_empty())
+                .then(|| props.status_contact_details.clone()),
             favicon,
             secure_chat: Some(secure_chat),
             accepts_transfers: props.accepts_transfers,

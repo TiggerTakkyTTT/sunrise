@@ -29,6 +29,7 @@ pub struct ServerProperties {
     pub server_ip: String,
     pub allow_flight: bool,
     pub motd: String,
+    pub status_contact_details: String,
     pub code_of_conduct: bool,
     pub bug_report_link: String,
     pub force_game_mode: bool,
@@ -253,6 +254,7 @@ impl ServerProperties {
         let server_ip = r.string("server-ip", "");
         let allow_flight = r.boolean("allow-flight", false);
         let motd = r.string("motd", "A Minecraft Server");
+        let status_contact_details = r.string("status-contact-details", "");
         let code_of_conduct = r.boolean("enable-code-of-conduct", false);
         let bug_report_link = r.string("bug-report-link", "");
         let force_game_mode = r.boolean("force-gamemode", false);
@@ -402,6 +404,7 @@ impl ServerProperties {
             server_ip,
             allow_flight,
             motd,
+            status_contact_details,
             code_of_conduct,
             bug_report_link,
             force_game_mode,
@@ -753,7 +756,7 @@ mod tests {
         assert!(stored.contains(&format!("\nmanagement-server-secret={secret}\n")));
         assert!(stored.contains("\nenable-legacy-status=true\n"));
         assert!(stored.ends_with("\nview-distance=10\nwhite-list=true\n"));
-        assert_eq!(stored.lines().count(), 72);
+        assert_eq!(stored.lines().count(), 73);
         assert!(p.random_seed);
         assert_eq!(p.seed, 7);
     }
@@ -796,6 +799,25 @@ mod tests {
         assert_eq!(
             parse_uuid("1-2-3-4-5"),
             Some(0x0000_0001_0002_0003_0004_0000_0000_0005)
+        );
+    }
+
+    #[test]
+    fn status_contact_details_defaults_empty_and_round_trips() {
+        let default = ServerProperties::new(Properties::default(), &mut Fixed).unwrap();
+        assert_eq!(default.status_contact_details, "");
+        assert_eq!(
+            default.raw.get("status-contact-details").as_deref(),
+            Some("")
+        );
+
+        let mut raw = Properties::default();
+        raw.put("status-contact-details", "admin@example.com".into());
+        let populated = ServerProperties::new(raw, &mut Fixed).unwrap();
+        assert_eq!(populated.status_contact_details, "admin@example.com");
+        assert_eq!(
+            populated.raw.get("status-contact-details").as_deref(),
+            Some("admin@example.com")
         );
     }
 }

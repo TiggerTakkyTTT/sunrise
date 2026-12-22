@@ -1,5 +1,7 @@
 //! Data packs in the game: functions (`/function`, `/return`, tick and load
 //! tags, `/schedule`), predicates, `/reload` and `/datapack`.
+#[path = "loot_validation.rs"]
+pub mod loot_validation;
 use super::commands::{
     R, Target, err,
     execute::{ExecState, Source},
@@ -442,6 +444,29 @@ impl crate::game::ServerGame<'_> {
             store.predicates = copy(tables.loot.predicates());
             store.item_modifiers = copy(tables.loot.item_modifiers());
             store.slot_sources = copy(tables.loot.slot_sources());
+        }
+        // Vanilla 26.4 `VanillaRegistries.validateLootData`: keep warning-only
+        // predicates/modifiers loaded and reject entries with validation errors
+        // (such as recursive ID/tag references).
+        let loot_summary = loot_validation::validate_pack_catalog(
+            &loot_validation::LootCatalog::from_maps(&store.predicates, &store.item_modifiers),
+        );
+        for (id, warning) in &loot_summary.warnings {
+            log::warn!("Sunrise: loot validation warning in {id}: {warning}");
+        }
+        for (id, errors) in &loot_summary.invalid_predicates {
+            store.predicates.remove(id);
+            log::warn!(
+                "Sunrise: rejected invalid predicate {id}: {}",
+                errors.join("; ")
+            );
+        }
+        for (id, errors) in &loot_summary.invalid_modifiers {
+            store.item_modifiers.remove(id);
+            log::warn!(
+                "Sunrise: rejected invalid item_modifier {id}: {}",
+                errors.join("; ")
+            );
         }
         self.sync_enchantment_registries();
         // A function's `loot ... loot <id>` names the reloaded packs' tables.
@@ -1793,30 +1818,46 @@ impl crate::game::ServerGame<'_> {
         self.ensure_datapacks(lp);
         // ResourceOrIdArgument retains either an inline value or a named id.
         // Both use the same evaluator and command-source context below.
-        let json = if id.starts_with('{') {
+        let (root_id, json) = if id.starts_with('{') {
             let (tag, _) = sunrise_core::nbt::parse_snbt(id)
                 .map_err(|e| err("argument.nbt.invalid", &[&e]))?;
-            sunrise_game_data::scoreboard::tag_to_json(&tag)
+            (None, sunrise_game_data::scoreboard::tag_to_json(&tag))
         } else {
-            self.server
+            let normalized = if id.contains(':') {
+                id.to_string()
+            } else {
+                format!("minecraft:{id}")
+            };
+            let value = self
+                .server
                 .fns
                 .0
                 .store
                 .predicates
-                .get(id)
+                .get(&normalized)
+                .or_else(|| self.server.fns.0.store.predicates.get(id))
                 .cloned()
                 .ok_or_else(|| {
-                    let id = if id.contains(':') {
-                        id.to_string()
-                    } else {
-                        format!("minecraft:{id}")
-                    };
                     err(
                         "argument.resource_or_id.no_such_element",
-                        &[&id, &"minecraft:predicate"],
+                        &[&normalized, &"minecraft:predicate"],
                     )
-                })?
+                })?;
+            (Some(normalized), value)
         };
+        let catalog = loot_validation::LootCatalog::from_maps(
+            &self.server.fns.0.store.predicates,
+            &self.server.fns.0.store.item_modifiers,
+        );
+        let report = loot_validation::validate_predicate(
+            &catalog,
+            root_id.as_deref(),
+            &json,
+            loot_validation::ContextKeySet::COMMAND_PREDICATE,
+        );
+        if report.has_errors() {
+            return Err(err("argument.resource.validation_failed", &[]));
+        }
         let node = self
             .bind_command_loot(lp, InlineKind::Condition, &json, "predicate")
             .map_err(|e| err("argument.nbt.invalid", &[&e]))?;
