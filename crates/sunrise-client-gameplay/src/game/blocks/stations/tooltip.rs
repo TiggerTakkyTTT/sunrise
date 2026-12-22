@@ -174,6 +174,9 @@ pub(in crate::game::client_side) fn wrap_tooltip_width(
     (tooltip_text_width, needs_wrap)
 }
 
+/// Vanilla `Tooltip.splitTooltip`'s width in GUI units.
+const ITEM_TOOLTIP_WRAP_WIDTH: i32 = 170;
+
 /// Emit one resolved engine text line into `out`, splitting via `Font::split_formatted_with_font`
 /// when `wrap_width` is set and the text is non-empty (empty text stays as one empty line,
 /// matching NeoForge `ClientHooks.splitLine`).
@@ -346,6 +349,22 @@ impl crate::game::ClientGame<'_> {
         mouse_x: i32,
         screen: (f32, f32),
     ) -> GatheredTooltip {
+        self.gather_item_tooltip(lp, stack, lines, mouse_x, screen, &mut 0)
+    }
+
+    fn gather_item_tooltip(
+        &self,
+        lp: &mut crate::game::ClientTurn,
+        stack: &ItemStack,
+        lines: Vec<(sunrise_game_data::text::Text, u32)>,
+        mouse_x: i32,
+        screen: (f32, f32),
+        title_lines: &mut usize,
+    ) -> GatheredTooltip {
+        let split_lines = stack
+            .component(self.items().get(&stack.item), "minecraft:tooltip_display")
+            .and_then(sunrise_items::properties::tooltip_display::TooltipDisplay::parse)
+            .is_none_or(|display| display.split_lines);
         let raw_image = self.resolve_raw_tooltip_image(lp, stack);
 
         // If the snapshot cannot cross the mod API, skip Gather and keep the engine content.
@@ -434,7 +453,12 @@ impl crate::game::ClientGame<'_> {
                 screen.0 as i32,
                 max_width,
             );
-            let wrap = needs_wrap.then_some(wrap_width);
+            let wrap = split_lines.then_some(if needs_wrap {
+                wrap_width.min(ITEM_TOOLTIP_WRAP_WIDTH)
+            } else {
+                ITEM_TOOLTIP_WRAP_WIDTH
+            });
+            *title_lines = 1;
             let original_bundle = vanilla_bundle_snapshot
                 .as_ref()
                 .and_then(mod_api::TooltipComponent::as_bundle);
@@ -466,8 +490,8 @@ impl crate::game::ClientGame<'_> {
             return GatheredTooltip::Ready(out);
         }
 
-        // GuiGraphicsExtractor.setTooltipForNextFrame keeps each vanilla item line intact.
-        // With no Gather dispatch, skip NeoForge wrapping as well as the API round-trip.
+        // The item tooltip splits the title separately so the image and gap
+        // follow the entire title. The ordinary Vanilla path uses a fixed width.
         let prepared_image = match raw_image
             .map(|image| match image {
                 RawTooltipImage::VanillaBundle => self.prepare_bundle_tooltip(Cow::Borrowed(stack)),
@@ -478,15 +502,73 @@ impl crate::game::ClientGame<'_> {
             Ok(prepared) => prepared,
             Err(err) => return GatheredTooltip::PrepareError(err),
         };
-        let mut out: Vec<_> = lines
-            .into_iter()
-            .map(|(text, color)| PreparedTooltipItem::Text {
-                text: text.resolve_legacy(),
-                color,
-            })
-            .collect();
+        let font = &self.client.gui.atlas.font;
+        let item_font = self.item_tooltip_font(lp, stack);
+        let default_font = font_id_str(&item_font);
+        let mut lines = lines.into_iter();
+        let mut out = Vec::with_capacity(lines.len() + usize::from(prepared_image.is_some()));
+        if let Some((title, color)) = lines.next() {
+            let text = title.resolve_legacy();
+            if split_lines {
+                let wrapped = font.split_formatted_with_font(
+                    &text,
+                    ITEM_TOOLTIP_WRAP_WIDTH as f32,
+                    &default_font,
+                );
+                out.extend(
+                    wrapped
+                        .into_iter()
+                        .map(|text| PreparedTooltipItem::Text { text, color }),
+                );
+            } else {
+                out.push(PreparedTooltipItem::Text { text, color });
+            }
+        }
+        *title_lines = if split_lines { out.len() } else { 1 };
+        let message_count = lines.len();
+        for (index, (text, color)) in lines.enumerate() {
+            let text = text.resolve_legacy();
+            if !split_lines || (index > 0 && text.is_empty()) {
+                // The join's preceding newline leaves a blank row even when the
+                // last message has no characters of its own.
+                out.push(PreparedTooltipItem::Text { text, color });
+            } else if index + 1 < message_count {
+                // CommonComponents.joinLines inserts a newline at each message
+                // boundary. Split each joined piece with that separator in place
+                // so we can keep the original paint color, dropping the trailing
+                // blank row that the next piece represents.
+                let joined = text.append(sunrise_game_data::text::Text::literal("\n"));
+                let mut wrapped = font.split_formatted_with_font(
+                    &joined,
+                    ITEM_TOOLTIP_WRAP_WIDTH as f32,
+                    &default_font,
+                );
+                wrapped.pop();
+                out.extend(
+                    wrapped
+                        .into_iter()
+                        .map(|text| PreparedTooltipItem::Text { text, color }),
+                );
+            } else {
+                let wrapped = font.split_formatted_with_font(
+                    &text,
+                    ITEM_TOOLTIP_WRAP_WIDTH as f32,
+                    &default_font,
+                );
+                out.extend(
+                    wrapped
+                        .into_iter()
+                        .map(|text| PreparedTooltipItem::Text { text, color }),
+                );
+            }
+        }
         if let Some(image) = prepared_image {
-            out.insert(usize::from(!out.is_empty()), image);
+            let insert_at = if out.is_empty() {
+                0
+            } else {
+                (*title_lines).clamp(1, out.len())
+            };
+            out.insert(insert_at, image);
         }
         GatheredTooltip::Ready(out)
     }
@@ -619,6 +701,28 @@ impl crate::game::ClientGame<'_> {
         positioner: &dyn ClientTooltipPositioner,
         extra_space_after_first_line: bool,
     ) -> Option<[f32; 4]> {
+        self.draw_tooltip_with_title(
+            lp,
+            batch,
+            stack,
+            components,
+            at,
+            positioner,
+            usize::from(extra_space_after_first_line),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_tooltip_with_title(
+        &self,
+        lp: &mut crate::game::ClientTurn,
+        batch: &mut HudBatch,
+        stack: Option<&ItemStack>,
+        components: &mut [PreparedTooltipItem],
+        at: [i32; 2],
+        positioner: &dyn ClientTooltipPositioner,
+        title_lines: usize,
+    ) -> Option<[f32; 4]> {
         if components.is_empty() {
             return None;
         }
@@ -630,11 +734,10 @@ impl crate::game::ClientGame<'_> {
         let chosen_font_str = tooltip_font.name();
 
         let mut w = 0_i32;
-        let mut h = if extra_space_after_first_line && components.len() != 1 {
-            0_i32
-        } else {
-            -2_i32
-        };
+        let title_gap = (1..components.len())
+            .contains(&title_lines)
+            .then_some(title_lines);
+        let mut h = if title_gap.is_some() { 0_i32 } else { -2_i32 };
         for component in components.iter() {
             let (cw, ch) = self.measure_prepared_item(component, &tooltip_font)?;
             if cw > w {
@@ -677,14 +780,9 @@ impl crate::game::ClientGame<'_> {
                 paint.discard(batch);
                 return None;
             };
-            local_y =
-                local_y
-                    .wrapping_add(ch)
-                    .wrapping_add(if extra_space_after_first_line && i == 0 {
-                        2
-                    } else {
-                        0
-                    });
+            local_y = local_y
+                .wrapping_add(ch)
+                .wrapping_add(if title_gap == Some(i + 1) { 2 } else { 0 });
         }
 
         let mut local_y = y;
@@ -728,14 +826,9 @@ impl crate::game::ClientGame<'_> {
                 paint.discard(batch);
                 return None;
             };
-            local_y =
-                local_y
-                    .wrapping_add(ch)
-                    .wrapping_add(if extra_space_after_first_line && i == 0 {
-                        2
-                    } else {
-                        0
-                    });
+            local_y = local_y
+                .wrapping_add(ch)
+                .wrapping_add(if title_gap == Some(i + 1) { 2 } else { 0 });
         }
 
         Some([x as f32, y as f32, w as f32, h as f32])
@@ -791,12 +884,14 @@ impl crate::game::ClientGame<'_> {
         y: f32,
     ) {
         let anchor = quantize_tooltip_anchor((x, y));
-        let mut components = match self.gather_tooltip_components(
+        let mut title_lines = 0;
+        let mut components = match self.gather_item_tooltip(
             lp,
             stack,
             lines,
             anchor[0],
             (batch.width, batch.height),
+            &mut title_lines,
         ) {
             GatheredTooltip::Ready(components) => components,
             GatheredTooltip::Cancelled => return,
@@ -805,14 +900,14 @@ impl crate::game::ClientGame<'_> {
                 return;
             }
         };
-        self.draw_prepared_tooltip(
+        self.draw_tooltip_with_title(
             lp,
             batch,
             Some(stack),
             &mut components,
             anchor,
             &DefaultTooltipPositioner,
-            true,
+            title_lines,
         );
     }
 }

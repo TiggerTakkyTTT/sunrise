@@ -157,6 +157,8 @@ pub struct StationUi {
     pub(in crate::game::client_side) rename: sunrise_client::ui::EditBox,
     /// Stonecutter: the screen's first shown recipe index (`startIndex`).
     pub start: usize,
+    /// The last offer explicitly selected in this merchant screen.
+    pub(in crate::game::client_side) last_trade: Option<usize>,
     /// Stonecutter: the screen's `scrollOffs` (0 to 1) and `scrolling`, the
     /// scroller held by the mouse.
     pub scroll: f32,
@@ -178,6 +180,7 @@ impl StationUi {
         Self {
             rename: rename_box(),
             start: 0,
+            last_trade: None,
             scroll: 0.0,
             scrolling: false,
             anvil_last: None,

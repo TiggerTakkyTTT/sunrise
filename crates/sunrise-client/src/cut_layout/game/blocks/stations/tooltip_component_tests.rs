@@ -140,6 +140,75 @@ fn text_lines(components: &[PreparedTooltipItem]) -> Vec<String> {
         .collect()
 }
 
+#[test]
+#[ignore = "daily"]
+fn item_tooltip_split_lines_wraps_styled_titles_and_preserves_bundle_image() {
+    use sunrise_core::nbt::Tag;
+    use sunrise_game_data::text::Text;
+    with_client_game(|game| {
+        game.with_here(|game, lp| {
+            game.client.gui.atlas.font = synthetic_ascii_fonts([("default", 10)]);
+            let title = Text::literal("abcdefghijklmnop q").with_color(0xff214365);
+            let lore = Text::literal("one\ntwo");
+            for split in [None, Some(true), Some(false)] {
+                let mut stack = populated_bundle();
+                if let Some(split) = split {
+                    stack.data_mut().set_other(
+                        "minecraft:tooltip_display",
+                        Some(Tag::compound([("split_lines", Tag::Byte(i8::from(split)))])),
+                    );
+                }
+                let prepared = game
+                    .gather_tooltip_components(
+                        lp,
+                        &stack,
+                        vec![(title.clone(), u32::MAX), (lore.clone(), u32::MAX)],
+                        25,
+                        (140.0, 200.0),
+                    )
+                    .unwrap_ready();
+                if split == Some(false) {
+                    assert_eq!(text_lines(&prepared), ["abcdefghijklmnop q", "one\ntwo"]);
+                    assert!(matches!(prepared[1], PreparedTooltipItem::Bundle { .. }));
+                } else {
+                    assert_eq!(
+                        text_lines(&prepared),
+                        ["abcdefghijklmnop", "q", "one", "two"]
+                    );
+                    assert!(matches!(prepared[2], PreparedTooltipItem::Bundle { .. }));
+                }
+            }
+
+            let bundle = populated_bundle();
+            let gather = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+                          lp: &mut sunrise_client_gameplay::game::ClientTurn,
+                          inputs: &[&str]| {
+                game.gather_tooltip_components(
+                    lp,
+                    &bundle,
+                    inputs
+                        .iter()
+                        .map(|&line| (Text::literal(line), u32::MAX))
+                        .collect(),
+                    25,
+                    (140.0, 200.0),
+                )
+                .unwrap_ready()
+            };
+            // A title that wraps into no lines leaves the first body line before the image.
+            let empty_title = gather(game, lp, &["", "first", "", "last", ""]);
+            assert_eq!(text_lines(&empty_title), ["first", "", "last", ""]);
+            assert!(matches!(empty_title[1], PreparedTooltipItem::Bundle { .. }));
+            // A sole empty message wraps into no lines.
+            let empty_body = gather(game, lp, &["title", ""]);
+            assert_eq!(text_lines(&empty_body), ["title"]);
+            assert!(matches!(empty_body[1], PreparedTooltipItem::Bundle { .. }));
+            let empty = gather(game, lp, &["", ""]);
+            assert!(matches!(&empty[..], [PreparedTooltipItem::Bundle { .. }]));
+        });
+    });
+}
+
 /// Pack-independent ASCII metrics: each lowercase letter and the space have the given advance.
 fn synthetic_ascii_fonts<const N: usize>(fonts: [(&str, i32); N]) -> sunrise_client::font::Font {
     use sunrise_assets::resource_source::{Resource, ResourceSource};
@@ -1203,12 +1272,17 @@ fn audit_88_no_listener_fast_path_and_deep_local_text() {
     ) {
         return;
     }
-    // This one line is 198 pixels wide. Neither side of x=145 on a 160-pixel screen can fit
-    // it, but vanilla's item tooltip still passes it to the positioner intact.
+    // Opt out of wrapping to exercise the intact line path even at the screen edge.
     const WIDE: &str = "long item name near a screen edge";
     let assert_unwrapped = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
                             lp: &mut sunrise_client_gameplay::game::ClientTurn,
                             stack: &ItemStack| {
+        use sunrise_core::nbt::Tag;
+        let mut stack = stack.clone();
+        stack.data_mut().set_other(
+            "minecraft:tooltip_display",
+            Some(Tag::compound([("split_lines", Tag::Byte(0))])),
+        );
         let original_font = std::mem::replace(
             &mut game.client.gui.atlas.font,
             synthetic_ascii_fonts([("default", 6)]),
@@ -1216,7 +1290,7 @@ fn audit_88_no_listener_fast_path_and_deep_local_text() {
         let gathered = game
             .gather_tooltip_components(
                 lp,
-                stack,
+                &stack,
                 vec![(sunrise_game_data::text::Text::literal(WIDE), u32::MAX)],
                 145,
                 (160.0, 240.0),
