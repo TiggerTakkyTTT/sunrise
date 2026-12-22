@@ -196,7 +196,9 @@ impl ServerGame<'_> {
                     .get_mut(key)
                     .and_then(|m| m.take_body_equipment())
                     .expect("the carpet was just seen");
-                self.server_play_sound("minecraft:item.llama_carpet.unequip", at, 1.0, 1.0);
+                if let Some(sound) = self.items().shearing_sound(&carpet) {
+                    self.server_play_sound(&sound, at, 1.0, 1.0);
+                }
                 self.spawn_item(lp, carpet, at, [0.0, 0.2, 0.0], 10);
                 self.damage_held_tool(lp);
                 self.mob_equip_event(lp, id, pos, false);
@@ -211,10 +213,20 @@ impl ServerGame<'_> {
                             stack.count = 1;
                             stack
                         });
+                let equip_sound = held.as_ref().and_then(|s| self.items().equip_sound(s));
                 if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
                     m.extra.set_body_stack(held);
                 }
-                self.llama_sound(lp, key, "entity.llama.swag", 1.0);
+                if let Some(sound) = equip_sound {
+                    let at = mob_body(lp, key)
+                        .map(|(m, base)| m.center(base).components())
+                        .unwrap_or(pos);
+                    let pitch = (lp.common.lv.world.random.get_mut().next_float()
+                        - lp.common.lv.world.random.get_mut().next_float())
+                        * 0.2
+                        + 1.0;
+                    self.server_play_sound(&sound, at, 1.0, pitch);
+                }
                 self.consume_held(lp);
                 self.mob_equip_event(lp, id, pos, true);
                 return true;
@@ -264,3 +276,5 @@ impl ServerGame<'_> {
 use sunrise_gameplay_common::game::creatures::ModGameExt1 as _;
 
 use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
+
+use sunrise_gameplay_common::game::tables::GameItems as _;

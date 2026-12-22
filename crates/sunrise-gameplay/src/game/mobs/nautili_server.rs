@@ -154,24 +154,34 @@ impl ServerGame<'_> {
             let bodied = m.extra.body_id().is_some();
             if item == "minecraft:saddle" && tame && !saddled {
                 let held = lp.common.pl.inventory[lp.common.pl.selected].clone();
+                let held_equip_sound = held.as_ref().and_then(|s| self.items().equip_sound(s));
                 let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) else {
                     return false;
                 };
                 m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
-                let sound = nautilus::saddle_sound(m);
-                self.nautilus_sound(lp, key, sound);
+                let sound = Self::resolve_mob_equip_sound(
+                    m,
+                    crate::dispense_rules::Slot::Saddle,
+                    held_equip_sound,
+                );
+                if let Some(sound) = sound {
+                    self.server_play_sound(&sound, at, 1.0, 1.0);
+                }
                 self.consume_held(lp);
                 self.mob_equip_event(lp, id, at, true);
                 return true;
             }
             if wears_body && tame && !bodied {
                 let held = lp.common.pl.inventory[lp.common.pl.selected].clone();
+                let held_equip_sound = held.as_ref().and_then(|s| self.items().equip_sound(s));
                 let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) else {
                     return false;
                 };
                 m.extra
                     .set_body_stack(held.map(|s| ItemStack { count: 1, ..s }));
-                self.nautilus_sound(lp, key, "item.armor.equip_nautilus");
+                if let Some(sound) = held_equip_sound {
+                    self.server_play_sound(&sound, at, 1.0, 1.0);
+                }
                 self.consume_held(lp);
                 self.mob_equip_event(lp, id, at, true);
                 return true;

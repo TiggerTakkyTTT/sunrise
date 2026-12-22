@@ -12,7 +12,7 @@ use sunrise_protocol::packets::play;
 use sunrise_sim::store::key::EntityKey;
 use sunrise_sim::{
     menu::{Kind, Menu, QuickCraftDrag},
-    mobs::{MobRead, nautilus},
+    mobs::MobRead,
 };
 
 fn mount_read(lp: &crate::game::server_side::ServerTurn, mob: u32) -> Option<MobRead<'_>> {
@@ -464,14 +464,16 @@ impl crate::game::ServerGame<'_> {
                 .and_then(Option::as_ref)
                 .filter(|_| m.extra.body_id().is_none())
         };
-        let sound = if saddle_put_on && nautilus::is_nautilus(m.species()) {
-            // AbstractNautilus.getEquipSound: its own saddle sounds.
-            Some(format!("minecraft:{}", nautilus::saddle_sound(m)))
-        } else {
-            put_on.map(|s| {
-                sunrise_sim::item_sync::equip_sound(s, self.common.res.items())
-                    .unwrap_or_else(|| "minecraft:item.armor.equip_generic".into())
+        let sound = if saddle_put_on {
+            put_on.and_then(|s| {
+                Self::resolve_mob_equip_sound(
+                    m,
+                    crate::dispense_rules::Slot::Saddle,
+                    self.common.res.items().equip_sound(s),
+                )
             })
+        } else {
+            put_on.and_then(|s| self.common.res.items().equip_sound(s))
         };
         let pos = base.position();
         let saddle_off = m.extra.saddled() && saddle.is_none();

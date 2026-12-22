@@ -2566,10 +2566,8 @@ impl crate::game::ServerGame<'_> {
         let Some(slot) = Slot::from_name(equippable.slot).filter(|_| dispensable) else {
             return false;
         };
-        // Equippable.equipSound defaults to the generic armour sound.
-        let sound = (self.items().get(&stack.item))
-            .and_then(|info| info.equip_sound.clone())
-            .or_else(|| Some("minecraft:item.armor.equip_generic".into()));
+        // Equippable.equipSound is optional in 26.4: an omitted sound stays silent.
+        let sound = self.items().equip_sound(stack);
         let front = offset(pos, facing);
         let one = ItemStack {
             count: 1,
@@ -2709,7 +2707,7 @@ impl crate::game::ServerGame<'_> {
                         if synced.silent() {
                             None
                         } else {
-                            equip_sound(m, slot, sound)
+                            Self::resolve_mob_equip_sound(m, slot, sound)
                         }
                     });
                 (key_position(lp, key), sound)

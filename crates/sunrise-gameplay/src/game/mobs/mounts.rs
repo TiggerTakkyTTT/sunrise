@@ -495,6 +495,7 @@ impl ServerGame<'_> {
                 sunrise_sim::mobs::species::vanilla_id(species),
             )
         });
+        let held_equip_sound = held.as_ref().and_then(|s| self.items().equip_sound(s));
         let lv = &mut lp.common.lv;
         let (Some(m), Some(base), Some(synced)) = (
             lv.bodies.mobs.get_mut(key),
@@ -515,29 +516,31 @@ impl ServerGame<'_> {
             .unwrap_or(false);
         let silent = synced.silent();
         let mut chest_placed = false;
+        let mut equipped = false;
         let sound = if item == "minecraft:saddle" && tamed && !m.extra.saddled() {
             m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
-            // Camel.getSaddleSound (the equip sound of a camel's saddle).
-            Some(match species {
-                Species::Camel => "minecraft:entity.camel.saddle",
-                Species::CamelHusk => "minecraft:entity.camel_husk.saddle",
-                _ => "minecraft:entity.horse.saddle",
-            })
+            equipped = true;
+            Self::resolve_mob_equip_sound(m, crate::dispense_rules::Slot::Saddle, held_equip_sound)
         } else if wears_body && tamed && m.extra.body_id().is_none() {
             m.extra
                 .set_body_stack(held.map(|s| ItemStack { count: 1, ..s }));
-            Some("minecraft:entity.horse.armor")
+            equipped = true;
+            held_equip_sound
         } else if item == "minecraft:chest"
             && matches!(species, Species::Donkey | Species::Mule)
             && tamed
             && !chested
         {
             chest_placed = true;
+            equipped = true;
             // AbstractChestedHorse.playChestEquipsSound, which Mule overrides with its own chest sound.
-            Some(match species {
-                Species::Mule => "minecraft:entity.mule.chest",
-                _ => "minecraft:entity.donkey.chest",
-            })
+            Some(
+                match species {
+                    Species::Mule => "minecraft:entity.mule.chest",
+                    _ => "minecraft:entity.donkey.chest",
+                }
+                .to_owned(),
+            )
         } else {
             None
         };
@@ -548,26 +551,28 @@ impl ServerGame<'_> {
                 }
             });
         }
-        if let Some(sound) = sound {
+        if equipped {
             let chest = item == "minecraft:chest";
-            let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) else {
-                return false;
-            };
-            // `LivingEntity.onEquipItem`: a saddle's or armour's equip sound plays at the mount's feet at pitch `1.0F`, seeded with the mount's own random's `nextLong`.
-            let pitch = if chest {
-                (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0
-            } else {
-                1.0
-            };
-            let seed = if chest || silent {
-                None
-            } else {
-                Some(m.random.next_long())
-            };
-            if !silent {
-                match seed {
-                    Some(seed) => self.server_play_sound_seeded(sound, feet, 1.0, pitch, seed),
-                    None => self.server_play_sound(sound, feet, 1.0, pitch),
+            if let Some(sound) = sound {
+                let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) else {
+                    return false;
+                };
+                // `LivingEntity.onEquipItem`: a saddle's or armour's equip sound plays at the mount's feet at pitch `1.0F`, seeded with the mount's own random's `nextLong`.
+                let pitch = if chest {
+                    (m.random.next_float() - m.random.next_float()) * 0.2 + 1.0
+                } else {
+                    1.0
+                };
+                let seed = if chest || silent {
+                    None
+                } else {
+                    Some(m.random.next_long())
+                };
+                if !silent {
+                    match seed {
+                        Some(seed) => self.server_play_sound_seeded(&sound, feet, 1.0, pitch, seed),
+                        None => self.server_play_sound(&sound, feet, 1.0, pitch),
+                    }
                 }
             }
             self.consume_held(lp);
@@ -617,16 +622,20 @@ impl ServerGame<'_> {
         }
         let at = m.center(base).components();
         if item == "minecraft:saddle" && !m.extra.saddled() {
-            let sound = if m.species() == Species::Strider {
-                "minecraft:entity.strider.saddle"
-            } else {
-                "minecraft:entity.pig.saddle"
-            };
+            let held_equip_sound = held.as_ref().and_then(|s| self.items().equip_sound(s));
+            let silent = mob_synced_ref(&lp.common.lv.store, key).is_some_and(|s| s.silent());
+            let sound = Self::resolve_mob_equip_sound(
+                m,
+                crate::dispense_rules::Slot::Saddle,
+                held_equip_sound,
+            );
             let pos = base.position().components();
             if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
                 m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
             }
-            self.server_play_sound(sound, at, 1.0, 1.0);
+            if !silent && let Some(sound) = sound {
+                self.server_play_sound(&sound, at, 1.0, 1.0);
+            }
             self.consume_held(lp);
             self.mob_equip_event(lp, id, pos, true);
             lp.common
@@ -713,14 +722,9 @@ impl ServerGame<'_> {
         let r = sunrise_sim::mobs::mob_read(&lp.common.lv.bodies.mobs, &lp.common.lv.store, key)?;
         let target = self.mob_entity(lp, r.mob, r.base, r.synced);
         self.trigger_item_entity(lp, "minecraft:player_sheared_equipment", &saddle, &target);
-        // attemptToShearEquipment: playSound(equippable.shearingSound()).
-        if !silent {
-            self.server_play_sound(
-                "minecraft:item.saddle.unequip",
-                [at.x, at.y, at.z],
-                1.0,
-                1.0,
-            );
+        // attemptToShearEquipment: equippable.shearingSound().ifPresent(this::playSound).
+        if !silent && let Some(sound) = self.items().shearing_sound(&saddle) {
+            self.server_play_sound(&sound, [at.x, at.y, at.z], 1.0, 1.0);
         }
         Some(true)
     }
