@@ -186,6 +186,29 @@ fn write_stage_chunk(
         }
         writeln!(w, "{line}")?;
     }
+    write_postprocessing_marks(w, chunk, x, z)?;
+    Ok(())
+}
+
+fn write_postprocessing_marks(
+    w: &mut impl std::io::Write,
+    chunk: &ProtoChunk,
+    x: i32,
+    z: i32,
+) -> Result<(), Error> {
+    let base = chunk.terrain.min_y() >> 4;
+    for (i, marks) in chunk.terrain.postprocessing().iter().enumerate() {
+        for &packed in marks {
+            let p = i32::from(packed);
+            writeln!(
+                w,
+                "p {} {} {}",
+                x * 16 + (p & 15),
+                (base + i as i32) * 16 + ((p >> 4) & 15),
+                z * 16 + ((p >> 8) & 15)
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -604,20 +627,7 @@ pub fn main() -> Result<(), Error> {
                         p.x, p.y, p.z, t.priority as i32
                     )?;
                 }
-                // Postprocessing marks, per section in list order.
-                let base = chunk.terrain.min_y() >> 4;
-                for (i, marks) in chunk.terrain.postprocessing().iter().enumerate() {
-                    for &packed in marks {
-                        let p = i32::from(packed);
-                        writeln!(
-                            w,
-                            "p {} {} {}",
-                            x * 16 + (p & 15),
-                            (base + i as i32) * 16 + ((p >> 4) & 15),
-                            z * 16 + ((p >> 8) & 15)
-                        )?;
-                    }
-                }
+                write_postprocessing_marks(&mut w, chunk, x, z)?;
             }
         }
     }

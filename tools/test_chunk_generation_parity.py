@@ -109,6 +109,7 @@ class Oracle:
             # say how it ended and show its last output, or the failure reads as an empty message.
             how = f'exit {result.returncode}' + (' (killed by signal %d)' % -result.returncode if result.returncode < 0 else '')
             raise SystemExit(f'oracle failed ({how}): ' + ' | '.join(lines[:10] or output[-10:]))
+        return result.stdout + result.stderr
 
     def run_lighting(self, out, block_dump, seed, dimension, min_y, max_y):
         self.run(out, ['light', seed, dimension, block_dump, min_y, max_y])
@@ -507,6 +508,40 @@ def compare_ice_caves_stages(oracle, binary, names, limit):
         sys.exit(1)
 
 
+def compare_terrain_stages(oracle, binary, names, fixtures, limit):
+    """Compare fresh Vanilla/Rust noise, surface, and carver snapshots."""
+    totals = Counter()
+    os.environ['SUNRISE_PHASE'] = 'terrain'
+    for stage in ICE_CAVES_STAGE_NAMES:
+        os.environ['SUNRISE_STAGE'] = stage
+        for seed, dimension, rect, label in fixtures:
+            tag = f'{dimension}-{seed}-stage-{stage}-focused'
+            vanilla_path = build_dir() / f'vanilla-{tag}.txt'
+            rust_path = build_dir() / f'rust-{tag}.txt'
+            with ThreadPoolExecutor(2) as pool:
+                rust_run = pool.submit(run_rust, binary, rust_path, seed, dimension, [rect])
+                oracle.run(vanilla_path, ['dump', seed, dimension, rect])
+                stderr = rust_run.result()
+            for line in stderr.splitlines()[:5]:
+                print('  sunrise:', line)
+            vanilla, rust = parse(vanilla_path), parse(rust_path)
+            result = compare(vanilla, rust, names, f'{tag} {label}', limit=limit)
+            totals.update(dict(zip(('chunks', 'blocks', 'biomes', 'entities'), result)))
+            solid_rows = 0
+            if stage == 'noise':
+                solid_rows = compare_noise_solid_rows(vanilla, rust, f'{tag} {label}', limit=limit)
+                totals['solid_rows'] += solid_rows
+            print(f'{tag}: {len(vanilla)} chunks, differing chunks {result[0]} '
+                  f'(blocks {result[1]}, biome cells {result[2]}, block entities {result[3]}), '
+                  f'solid occupancy rows {solid_rows}', flush=True)
+    os.environ.pop('SUNRISE_STAGE', None)
+    print(f'Focused stage differences: {totals["chunks"]} chunks, {totals["blocks"]} blocks, '
+          f'{totals["biomes"]} biome cells, {totals["entities"]} block entities, '
+          f'{totals["solid_rows"]} Noise occupancy rows')
+    if totals['chunks'] or totals['solid_rows']:
+        sys.exit(1)
+
+
 def pick_structures(starts, per_kind, rng):
     by_kind = defaultdict(list)
     for s in starts:
@@ -538,6 +573,7 @@ def main():
     parser.add_argument('--structures-only', action='store_true')
     parser.add_argument('--ice-caves', action='store_true', help='compare natural Ice Caves biome and feature witnesses (seed 0)')
     parser.add_argument('--ice-caves-stages', action='store_true', help='compare Noise, Surface, and Carvers snapshots for the natural Ice Caves witnesses')
+    parser.add_argument('--stages', action='store_true', help='compare Noise, Surface, and Carvers snapshots for selected seeds and rectangles')
     args = parser.parse_args()
     if (args.ice_caves or args.ice_caves_stages) and (args.seed or args.rect or args.dimension or args.filter or args.phase != 'full'):
         parser.error('--ice-caves modes select their own seed, dimension, and chunks')
@@ -545,10 +581,26 @@ def main():
     focused_fixtures = fixtures_for_mode(args.ice_caves)
     dimensions = sorted({dimension for _, dimension, _, _ in focused_fixtures}) if focused_fixtures else args.dimension or ['overworld', 'the_nether', 'the_end']
     oracle = Oracle()
-    binary = rust_binary(test_support=args.ice_caves_stages)
+    binary = rust_binary(test_support=args.ice_caves_stages or args.stages)
     names = state_names()
     if args.ice_caves_stages:
         compare_ice_caves_stages(oracle, binary, names, args.limit)
+        return
+    if args.stages:
+        if not args.seed or not args.rect:
+            parser.error('--stages requires at least one --seed and --rect')
+        stage_fixtures = []
+        for seed in args.seed:
+            for dimension in (args.dimension or ['overworld']):
+                for value in args.rect:
+                    try:
+                        coordinates = tuple(map(int, value.split(',')))
+                    except ValueError:
+                        parser.error('--rect must be x0,z0,x1,z1')
+                    if len(coordinates) != 4:
+                        parser.error('--rect must be x0,z0,x1,z1')
+                    stage_fixtures.append((seed, dimension, value, 'selected stage fixture'))
+        compare_terrain_stages(oracle, binary, names, stage_fixtures, args.limit)
         return
     build = build_dir()
     totals = Counter()

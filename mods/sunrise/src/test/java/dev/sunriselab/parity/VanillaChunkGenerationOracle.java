@@ -352,9 +352,12 @@ public final class VanillaChunkGenerationOracle {
                 int[][] solidRows = new int[OracleLevel.height][16];
                 for (int x = 0; x < volume.sizeX(); x++) for (int z = 0; z < volume.sizeZ(); z++) {
                     NoiseColumn column = noiseChunk.prepareColumn(x, z);
-                    for (int y = 0; y <= column.topIndexY(); y++) {
+                    for (int y = column.topIndexY(); y >= 0; y--) {
                         var state = column.getBlockForIndex(y);
                         int blockY = column.blockY(y);
+                        if (column.scheduleFluidUpdateForIndex(y)) {
+                            chunk.markPosForPostProcessing(new BlockPos(volume.blockX(x), blockY, volume.blockZ(z)));
+                        }
                         if (state == NoiseColumn.SOLID) {
                             solidRows[blockY - OracleLevel.minY][z] |= 1 << x;
                         } else if (state != null && state != NoiseColumn.AIR) {
@@ -616,7 +619,7 @@ public final class VanillaChunkGenerationOracle {
                 int x0 = Integer.parseInt(args[4]), z0 = Integer.parseInt(args[5]), x1 = Integer.parseInt(args[6]), z1 = Integer.parseInt(args[7]);
                 for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
                     var chunk = chunkAt.apply(x, z);
-                    generator.createStructures(access, state, OracleLevel.structures, chunk, templates, levelKey);
+                    generator.createStructures(access, state, OracleLevel.structures, chunk, templates, levelKey).join();
                     for (var start : chunk.getAllStarts().values()) {
                         var box = start.getBoundingBox();
                         var id = access.lookupOrThrow(Registries.STRUCTURE).getKey(start.getStructure());
@@ -684,7 +687,7 @@ public final class VanillaChunkGenerationOracle {
             for (int z = sz0; z <= sz1; z++) for (int x = sx0; x <= sx1; x++) {
                 if (oldChunks.contains(ChunkPos.pack(x, z))) continue;
                 var chunk = chunkAt.apply(x, z);
-                generator.createStructures(access, state, OracleLevel.structures, chunk, templates, levelKey);
+                generator.createStructures(access, state, OracleLevel.structures, chunk, templates, levelKey).join();
                 chunk.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
             }
             int rm = oldChunks.isEmpty() ? 0 : 1; // Blender.of asks for the centre chunk itself at STRUCTURE_REFERENCES
