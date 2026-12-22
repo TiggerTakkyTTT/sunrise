@@ -5,6 +5,7 @@ The vanilla side (VanillaItemModelOracle) decodes every `items/*.json` with the
 client codec, discovers and bakes all models with `ModelBakery` against real
 PNG sprites, and resolves stacks through `ItemStackRenderState` layers.
 Pass `--component-conditions` to run only the synthetic component-condition corpus.
+Pass `--generated-geometry` to run the single-pixel, cutout, and layered witnesses.
 The Rust side (`item_model_fixture`) must pick the same layers, tints, foil,
 transformations, special-renderer configurations and baked quads."""
 import json
@@ -18,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools import lab, test_rust_parity as base, test_model_baking_parity as baking
+from tools.pad_glyphs.pngio import write_png
 
 CONTEXTS = ['gui', 'ground', 'fixed', 'head', 'thirdperson_righthand', 'thirdperson_lefthand',
             'firstperson_righthand', 'firstperson_lefthand', 'on_shelf', 'none']
@@ -317,6 +319,33 @@ def definition_cases(rows):
     return cases
 
 
+def generated_geometry(resources):
+    """Give both bakers identical generated models and alpha masks."""
+    paths = resources / 'assets/minecraft'
+    masks = {
+        'pixel': ('...', '.#.', '...'),
+        'cutout': ('###', '#.#', '###'),
+    }
+    for name, mask in masks.items():
+        write_png(paths / f'textures/item/sunrise_geometry_{name}.png', [
+            [(255, 255, 255, 255 if pixel == '#' else 0) for pixel in row] for row in mask
+        ])
+    definitions = {}
+    cases = []
+    for name, layers in [('pixel', ['pixel']), ('cutout', ['cutout']), ('layered', ['cutout', 'pixel'])]:
+        model = f'item/sunrise_geometry_{name}'
+        (paths / f'models/{model}.json').write_text(json.dumps({
+            'parent': 'minecraft:item/generated',
+            'textures': {f'layer{i}': f'minecraft:item/sunrise_geometry_{layer}' for i, layer in enumerate(layers)},
+        }))
+        definition = f'sunrise:geometry_{name}'
+        definitions[definition] = json.dumps({'model': {'type': 'minecraft:model', 'model': f'minecraft:{model}'}})
+        for context in CONTEXTS:
+            cases.append({'id': f'{name}-{context}', 'item': 'minecraft:stick', 'count': 1,
+                          'context': context, 'components': {'minecraft:item_model': definition}})
+    return cases, definitions
+
+
 import struct
 def float_bits(value):
     return struct.unpack('<I', struct.pack('<f', value))[0]
@@ -343,11 +372,16 @@ def rows_of(path):
 
 def main():
     lock, jars, libraries = base.verify_artifacts()
-    build = lab.LOCAL / 'item-model-parity'; build.mkdir(parents=True, exist_ok=True)
+    geometry = '--generated-geometry' in sys.argv
+    focused = '--component-conditions' in sys.argv
+    if geometry and focused:
+        raise SystemExit('Choose one focused item model corpus')
+    build = lab.LOCAL / ('item-model-geometry-parity' if geometry else 'item-model-parity')
+    build.mkdir(parents=True, exist_ok=True)
     report_path = build / 'report.json'; report_path.unlink(missing_ok=True)
     oracle = lab.ROOT / 'mods/sunrise/src/test/java/dev/sunriselab/parity/VanillaItemModelOracle.java'
     crate = lab.ROOT / 'crates/sunrise-assets'
-    sources = [oracle, Path(__file__), lab.ROOT / 'tools/lab.py', lab.ROOT / 'tools/test_rust_parity.py', lab.ROOT / 'Cargo.toml',
+    sources = [oracle, Path(__file__), lab.ROOT / 'tools/pad_glyphs/pngio.py', lab.ROOT / 'tools/lab.py', lab.ROOT / 'tools/test_rust_parity.py', lab.ROOT / 'Cargo.toml',
                lab.ROOT / 'Cargo.lock', crate / 'Cargo.toml', *sorted(crate.rglob('*.rs'))]
     tested = base.source_hashes(sources)
     resources = build / 'resources'
@@ -355,11 +389,13 @@ def main():
     _, directory = lab.config()
     prototypes_path = lab.LOCAL / 'sunrise-client' / lock['minecraft']['version'] / 'items.json'
     prototypes = json.loads(prototypes_path.read_text())
-    focused = '--component-conditions' in sys.argv
-    cases = [] if focused else corpus(prototypes)
-    rows = {} if focused else definitions()
-    rows.update(component_definitions())
-    cases += definition_cases(rows)
+    if geometry:
+        cases, rows = generated_geometry(resources)
+    else:
+        cases = [] if focused else corpus(prototypes)
+        rows = {} if focused else definitions()
+        rows.update(component_definitions())
+        cases += definition_cases(rows)
     inputs = build / 'cases.jsonl'; inputs.write_text(''.join(json.dumps(c) + '\n' for c in cases))
     (build / 'cases.jsonl.definitions').write_text(''.join(json.dumps({'name': n, 'json': j}) + '\n' for n, j in rows.items()))
     classes = build / 'classes'; classes.mkdir(exist_ok=True)
@@ -417,6 +453,8 @@ def main():
             continue
         if key[0] == 'decode':
             decoded += 1
+            if geometry and key[1] in rows:
+                assert left['ok'] and right['ok'], f'Unable to decode geometry model {key[1]}'
             if left['ok'] != right['ok']:
                 mismatch_count += 1
                 if len(mismatches) < 5:
@@ -426,6 +464,8 @@ def main():
             skipped += 1
             continue
         compared += 1
+        if geometry:
+            assert any(layer.get('quads') for layer in left['layers']), f'No Vanilla quads for {key[1]}'
         left.pop('derived', None)  # an input Sunrise received, not an output
         for side in (left, right):
             for layer in side['layers']:
@@ -443,14 +483,18 @@ def main():
             print(kind, name, '\nvanilla:', json.dumps(left)[:1500], '\nrust:   ', json.dumps(right)[:1500])
         raise AssertionError(f'{mismatch_count} item model mismatches')
     base.ensure_sources_unchanged(sources, tested)
-    assert compared > 1000, 'Too few cases compared'
-    assert skipped * 20 < len(cases), f'Too many cases rejected by vanilla: {skipped}'
+    if geometry:
+        assert compared == len(cases) and not skipped, 'Missing generated geometry comparisons'
+        assert not rows.keys() & set(unbaked), 'A generated geometry model did not bake'
+    else:
+        assert compared > 1000, 'Too few cases compared'
+        assert skipped * 20 < len(cases), f'Too many cases rejected by vanilla: {skipped}'
     report = {'schema': 1, 'minecraft': lock['minecraft']['version'], 'manifest_sha1': lock['minecraft']['manifest_sha1'],
               'platform': platform.platform(), 'java': subprocess.check_output(['java', '--version'], text=True).splitlines()[0],
               'rustc': subprocess.check_output(['rustc', '--version'], text=True).strip(),
               'cases': len(cases), 'compared': compared, 'rejected_by_vanilla': skipped, 'definitions_decoded': decoded,
               'definitions_unbaked': unbaked, 'sources_sha256': tested,
-              'scope': ('Synthetic component-condition corpus only. ' if focused else '') + 'Actual ClientItem codec, ModelDiscovery, ModelBakery item baking and ItemModelResolver semantics against real sprites in a unit atlas. Every bundled items/*.json is decoded. Full mode resolves every item prototype in every display context; focused mode resolves synthetic component conditions on representative stacks. Layer content, tints, foil, composed transformation matrices (numeric equality), special-renderer codec forms and arguments, baked quads by float bits, render properties. Not covered: GPU rendering, atlas packing, level-dependent needles (see the needle tests), player/keybind/team-based properties that need a live client.'}
+              'scope': ('Synthetic generated geometry corpus only. ' if geometry else 'Synthetic component-condition corpus only. ' if focused else '') + 'Actual ClientItem codec, ModelDiscovery, ModelBakery item baking and ItemModelResolver semantics against real sprites in a unit atlas. Every bundled items/*.json is decoded. Full mode resolves every item prototype in every display context; focused modes resolve synthetic component conditions or generated models. Layer content, tints, foil, composed transformation matrices (numeric equality), special-renderer codec forms and arguments, baked quads by float bits, render properties. Not covered: GPU rendering, atlas packing, level-dependent needles (see the needle tests), player/keybind/team-based properties that need a live client.'}
     lab.write_json(report_path, report)
     print(f'Item models: {compared:,} resolved stacks match ({skipped:,} rejected by vanilla, {decoded:,} definitions); {report_path}', flush=True)
 

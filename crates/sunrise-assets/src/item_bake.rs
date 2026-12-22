@@ -692,6 +692,37 @@ mod tests {
     }
 
     #[test]
+    fn generated_pixel_preserves_vanilla_uv_axes_and_vertex_order() {
+        let mask = SpriteMask {
+            width: 3,
+            height: 3,
+            frames: vec![vec![true, true, true, true, false, true, true, true, true]],
+        };
+        let material = Material {
+            sprite: "minecraft:item/test".into(),
+            force_translucent: false,
+        };
+        let quads = extrude_layer(&mask, &material, 0).unwrap();
+        assert_eq!(quads.len(), 6);
+        // Vanilla 26.4's packed UV words from the unit-atlas center-pixel
+        // fixture, decoded as low-word U and high-word V.
+        let lo = 0x3eac5f93;
+        let hi = 0x3f29d037;
+        let one = 1.0_f32.to_bits();
+        for (face, expected) in [
+            (Direction::South, [[0, 0], [0, one], [one, one], [one, 0]]),
+            (Direction::North, [[one, 0], [one, one], [0, one], [0, 0]]),
+            (Direction::Down, [[lo, lo], [lo, hi], [hi, hi], [hi, lo]]),
+            (Direction::Up, [[lo, lo], [lo, hi], [hi, hi], [hi, lo]]),
+            (Direction::East, [[hi, lo], [hi, hi], [lo, hi], [lo, lo]]),
+            (Direction::West, [[hi, lo], [hi, hi], [lo, hi], [lo, lo]]),
+        ] {
+            let quad = quads.iter().find(|q| q.facing == face).unwrap();
+            assert_eq!(quad.uv.map(|uv| uv.map(f32::to_bits)), expected, "{face:?}");
+        }
+    }
+
+    #[test]
     fn generated_layers_inset_planes_and_merge_offset_side_spans() {
         let material = Material {
             sprite: "minecraft:item/test".into(),

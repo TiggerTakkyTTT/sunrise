@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.stream.*;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.model.geom.EntityModelSet;
+import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.item.*;
 import net.minecraft.client.renderer.item.properties.select.SelectItemModelProperty;
 import net.minecraft.client.renderer.special.SpecialModelRenderer;
@@ -252,7 +253,8 @@ public final class VanillaItemModelOracle {
         var positions = new long[4][3]; var uvs = new long[4][2];
         for (int i = 0; i < 4; i++) {
             var p = q.position(i); positions[i] = new long[]{bits(p.x()), bits(p.y()), bits(p.z())};
-            long packed = q.packedUV(i); uvs[i] = new long[]{packed >>> 32, packed & 0xffffffffL};
+            long packed = q.packedUV(i);
+            uvs[i] = new long[]{bits(UVPair.unpackU(packed)), bits(UVPair.unpackV(packed))};
         }
         var info = q.materialInfo();
         return map("positions", positions, "uv", uvs, "facing", q.direction().getName(), "tint", info.tintIndex(),
@@ -307,13 +309,7 @@ public final class VanillaItemModelOracle {
             net.minecraft.tags.TagLoader.loadTagsForExistingRegistries(data, layers.getLayer(net.minecraft.server.RegistryLayer.STATIC))
                 .forEach(net.minecraft.core.Registry.PendingTags::apply);
         }
-        ItemModels.bootstrap();
-        SpecialModelRenderers.bootstrap();
-        net.minecraft.client.color.item.ItemTintSources.bootstrap();
-        net.minecraft.client.renderer.item.properties.select.SelectItemModelProperties.bootstrap();
-        net.minecraft.client.renderer.item.properties.conditional.ConditionalItemModelProperties.bootstrap();
-        net.minecraft.client.renderer.item.properties.numeric.RangeSelectItemModelProperties.bootstrap();
-        net.minecraft.client.renderer.texture.atlas.SpriteSources.bootstrap();
+        net.minecraft.client.core.registries.BuiltInClientRegistries.bootStrap();
         var u = Class.forName("sun.misc.Unsafe");
         var uf = u.getDeclaredField("theUnsafe"); uf.setAccessible(true); unsafe = uf.get(null);
         allocate = u.getMethod("allocateInstance", Class.class);
