@@ -216,10 +216,11 @@ impl crate::game::ServerGame<'_> {
         }
         let name = self.common.res.facts().get(block.state).name.clone();
         let anvil = name.ends_with("anvil");
-        // Fallable.onBrokenAfterFall: the anvil's, the pointed dripstone's and the sulfur spike's level event.
+        // Fallable.onBrokenAfterFall: the anvil's, the pointed dripstone's, the sulfur spike's and the icicle's level event.
         let sound_event = match &*name {
             "minecraft:pointed_dripstone" => Some(1045),
             "minecraft:sulfur_spike" => Some(1052),
+            "minecraft:icicle" => Some(1055),
             _ if anvil => Some(1029),
             _ => None,
         };

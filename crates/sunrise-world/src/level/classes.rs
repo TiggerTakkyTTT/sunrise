@@ -223,6 +223,7 @@ classes! {
     Speleothem = "SpeleothemBlock" => "sunrise:class/speleothem",
     PointedDripstone = "PointedDripstoneBlock" => "sunrise:class/pointed_dripstone",
     SulfurSpike = "SulfurSpikeBlock" => "sunrise:class/sulfur_spike",
+    Icicle = "IcicleBlock" => "sunrise:class/icicle",
     Potato = "PotatoBlock" => "sunrise:class/potato",
     PowderSnow = "PowderSnowBlock" => "sunrise:class/powder_snow",
     Powered = "PoweredBlock" => "sunrise:class/powered",
