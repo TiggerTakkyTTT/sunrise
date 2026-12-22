@@ -1,0 +1,2 @@
+sunrise-sim stations::recipe_load_tests::freezing_potions_brew_with_vanilla_variants_and_effects lib daily resources
+sunrise-world level::tests::ice_crystals_attach_to_all_six_faces_and_drop_on_support_loss lib daily resources
