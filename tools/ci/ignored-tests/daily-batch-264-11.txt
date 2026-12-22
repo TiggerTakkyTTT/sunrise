@@ -1,0 +1,8 @@
+sunrise-client-render mesher::opaque_ice_tests::on_leaves_brittle_ice_translucent lib daily resources
+sunrise-client-render mesher::opaque_ice_tests::ice_variants_cull_shared_interior_faces_across_pairs_and_chunk_boundaries lib daily resources
+sunrise-sim motion::freeze_fire_tests::player_fluid_exit_requires_jumping_or_swimming lib daily resources
+sunrise-sim mobs::living::farmland_event_tests::jump_out_of_fluid_requires_jumping_swimming_or_controlling_passenger lib daily resources
+sunrise-sim mobs::ai::ridden_tests::ridden_horse_retains_knockback_and_wind_launch_motion_when_ticked lib daily resources
+sunrise-gameplay game::server_side::sculk_server::index_order_tests::breaking_eligible_entities_angers_nearby_warden lib daily resources
+sunrise-gameplay game::server_side::lan::admission_tests::failed_packet_handling_disconnects_offending_client_and_keeps_other_sessions_isolated lib daily resources
+sunrise-gameplay game::server_side::lan::admission_tests::code_of_conduct_concurrent_accept_reject_and_reconnect_do_not_crash_server lib daily resources
