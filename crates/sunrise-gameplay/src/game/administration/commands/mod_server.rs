@@ -227,10 +227,6 @@ impl crate::game::ServerGame<'_> {
         }
         // CloneCommands.clone: every column of both boxes must be loaded, in each level.
         self.clone_boxes_loaded(lp, [(from_dim, a, b), (to_dim, dest, dmax)])?;
-        // CloneCommands.clone: the destination level being a Debug world fails it.
-        if self.server.world_debug {
-            return Err(err("commands.clone.failed", &[]));
-        }
         let filter = match ctx.get("filter") {
             Some(Arg::Block(f)) => Some(f.clone()),
             _ => None,
@@ -373,10 +369,6 @@ impl crate::game::ServerGame<'_> {
             .int_at(sunrise_game_data::gamerules::vanilla::MAX_BLOCK_MODIFICATIONS);
         if area > i64::from(limit) {
             return Err(err("commands.fill.toobig", &[&limit, &area]));
-        }
-        // FillCommand.fillBlocks: `ServerLevel.isDebug` fails it.
-        if self.server.world_debug {
-            return Err(err("commands.fill.failed", &[]));
         }
         let state = self.block_state(&block)?;
         let (hollow, outline, destroy, strict, keep) = (
@@ -849,10 +841,6 @@ impl crate::game::ServerGame<'_> {
             return Ok(0);
         };
         let state = self.block_state(&b)?;
-        // SetBlockCommand.setBlock: `ServerLevel.isDebug` fails it.
-        if self.server.world_debug {
-            return Err(err("commands.setblock.failed", &[]));
-        }
         let current = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
         if ctx.has("keep") && !self.common.res.facts().is_air(current) {
             return Err(err("commands.setblock.failed", &[]));

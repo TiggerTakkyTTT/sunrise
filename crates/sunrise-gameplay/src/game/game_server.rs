@@ -3011,7 +3011,6 @@ impl crate::game::ServerGame<'_> {
                 native_player_entity: self.server.players.actor_entity().map(|id| id as i32),
                 native_player_incarnation,
                 liquid_transaction_open,
-                debug: self.server.world_debug,
                 native_sounds: &mut self.server.pending_native_sounds,
                 loop_context: &self.common.loop_context,
                 side: server_game_side!(lp; self; level_dim),

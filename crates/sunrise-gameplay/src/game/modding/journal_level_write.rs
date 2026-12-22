@@ -81,7 +81,6 @@ impl<'g, 'a> JournalLevelWrite<'g, 'a> {
     fn can_replace_block(&self, pos: [i32; 3], old: BlockStateId, state: BlockStateId) -> bool {
         let [x, y, z] = pos;
         old != state
-            && !self.at.g.server.world_debug
             && (-30_000_000..30_000_000).contains(&x)
             && (-30_000_000..30_000_000).contains(&z)
             && self.at.lp.common.lv.world.shape.contains_y(y)

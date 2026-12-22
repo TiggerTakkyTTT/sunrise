@@ -328,7 +328,6 @@ impl crate::game::ClientGame<'_> {
             native_player_entity: None,
             native_player_incarnation: None,
             liquid_transaction_open,
-            debug: false,
             native_sounds: &mut scratch_native_sounds,
             loop_context: &self.common.loop_context,
             side,

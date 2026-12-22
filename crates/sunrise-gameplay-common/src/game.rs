@@ -1098,8 +1098,6 @@ pub struct GameLevel<'w> {
     pub native_player_incarnation: Option<mod_api::Incarnation>,
     /// Direct liquid part writes may not bypass an open Game transaction.
     pub liquid_transaction_open: bool,
-    /// `Level.isDebug`: `setBlock` changes nothing.
-    pub debug: bool,
     pub native_sounds: &'w mut Vec<creatures::NativeSound>,
     pub loop_context: &'w sunrise_world::native_load_context::LoopContext,
     /// This side's level data, for the read-only level a block's sound type is asked in.

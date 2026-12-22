@@ -68,11 +68,35 @@ impl ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
     ) -> Result<()> {
         let dedicated = self.is_dedicated_server();
-        if self.common.level.world_spawn.is_none() && self.server.world_debug {
-            // Debug worlds skip the spawn hook and bonus chest.
-            self.common.level.world_spawn = Some([0, 80, 0]);
-            self.common.level.world_spawn_angle = [0.0, 0.0];
-            self.common.level.spawn = Some([0.0, 80.0, 0.0]);
+        if self.server.world_debug {
+            // MinecraftServer freezes debug levels on load. setupDebugLevel sets
+            // the defaults only once, so edits and saved rule changes survive.
+            self.common.clock.set_frozen(true);
+            if self.common.level.world_spawn.is_none() {
+                self.common.level.world_spawn = Some([0, 80, 0]);
+                self.common.level.world_spawn_angle = [0.0, 0.0];
+                self.common.level.spawn = Some([0.0, 80.0, 0.0]);
+                self.common.level.difficulty_locked = true;
+                self.common.ui.difficulty = 2;
+                self.common.level.set_difficulty(2);
+                for rule in [
+                    "minecraft:advance_weather",
+                    "minecraft:advance_time",
+                    "minecraft:spawn_wandering_traders",
+                    "minecraft:tnt_explodes",
+                ] {
+                    self.common.ui.rules.set_string(rule, "false");
+                }
+                self.common.level.day_time = 6000;
+                self.common
+                    .ui
+                    .clocks
+                    .set_total(sunrise_world::clock_layout::ClockId::OVERWORLD, 6000);
+                let mode = sunrise_core::game_mode::GameMode::Spectator;
+                self.common.level.game_mode = mode.id();
+                self.set_mode(lp, mode);
+                self.common.sync_rules(&mut lp.common);
+            }
         }
         if self.common.level.world_spawn.is_none() {
             if dedicated {

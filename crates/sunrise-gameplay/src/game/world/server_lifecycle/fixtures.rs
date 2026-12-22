@@ -565,6 +565,16 @@ fn debug_world_uses_fixed_spawn_without_create_spawn_position() {
                     game.open_configured_levels(lp, &[Dim::Overworld]).unwrap();
                     assert_eq!(game.level.world_spawn, Some([0, 80, 0]));
                     assert_eq!(game.level.world_spawn_angle, [0.0, 0.0]);
+                    assert!(game.clock.frozen());
+                    assert!(game.level.difficulty_locked);
+                    assert_eq!(game.ui.difficulty, 2);
+                    assert_eq!(game.level.game_mode, 3);
+                    assert!(
+                        !game
+                            .ui
+                            .rules
+                            .bool_at(sunrise_game_data::gamerules::vanilla::TNT_EXPLODES)
+                    );
                 })
             })
         },
