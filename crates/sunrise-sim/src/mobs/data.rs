@@ -13,10 +13,10 @@ use mod_api::{
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     sync::{
         Arc,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
 };
 use sunrise_assets::resource_source::ResourceRoot;
@@ -54,6 +54,22 @@ pub(super) const ADJACENT_KNOWN: u16 = 16384;
 /// overwritten by [`MobData::populate_adjacent_flags`].
 const ADJACENT_FLAGS_MASK: u16 =
     ADJACENT_BERRY_BUSH | ADJACENT_BURNING | ADJACENT_MODDED_FLUID | ADJACENT_KNOWN;
+
+/// The tagged PathType entries, in the order Vanilla tests them.
+const PATH_TAGS: [(PathType, &str); 9] = [
+    (PathType::Open, "minecraft:pathfinding/open"),
+    (PathType::DropDown, "minecraft:pathfinding/drop_down"),
+    (PathType::PowderSnow, "minecraft:pathfinding/powder_snow"),
+    (PathType::Rail, "minecraft:pathfinding/rails"),
+    (PathType::Damaging, "minecraft:pathfinding/damaging"),
+    (PathType::Leaves, "minecraft:pathfinding/leaves"),
+    (PathType::Sticky, "minecraft:pathfinding/sticky"),
+    (PathType::AvoidInAir, "minecraft:pathfinding/avoid_in_air"),
+    (
+        PathType::DamageCautious,
+        "minecraft:pathfinding/damage_cautious",
+    ),
+];
 
 /// The path flag bit of `kind`.
 fn path_bit(kind: PathComputationType) -> u16 {
@@ -223,6 +239,8 @@ pub struct MobData {
     /// What the mods' block parts made of each state, by state (see [`MobData::resolve_parts`]).
     /// Empty until parts first resolve: every state then answers as the export says.
     pub resolved: std::sync::OnceLock<Vec<ResolvedState>>,
+    /// Once the server has installed its tag view, neighbours use the resolved path type.
+    pub(super) path_tags_bound: AtomicBool,
     pub placements: FxHashMap<String, Placement>, // LOOKUP
     /// Each entity type's `SpawnPlacements.getHeightmapType`.
     pub heightmaps: FxHashMap<String, Heightmap>, // LOOKUP
@@ -334,6 +352,18 @@ impl MobData {
     /// with no answer in `answers` gives every state its block's answer again. `facts` says
     /// which states are air and which hold water.
     pub fn resolve_parts(&self, facts: &BlockFacts, answers: &PartAnswers<'_>) {
+        self.resolve_parts_with_tags(facts, answers, None);
+    }
+
+    /// Resolve live path tags and native part answers together on world entry or reload.
+    pub fn resolve_parts_with_tags(
+        &self,
+        facts: &BlockFacts,
+        answers: &PartAnswers<'_>,
+        tags: Option<&HashMap<String, HashSet<String>>>,
+    ) {
+        let path_tags = tags.map(|tags| PATH_TAGS.map(|(kind, id)| (kind, tags.get(id))));
+        let fire = tags.and_then(|tags| tags.get("minecraft:fire"));
         let table = self
             .resolved
             .get_or_init(|| self.states.iter().map(ResolvedState::exported).collect());
@@ -347,11 +377,51 @@ impl MobData {
             } else {
                 data.flags & LAND != 0
             };
-            let water = facts.get(state).fluid == Fluid::Water;
-            let path = data.path_with_land(land, facts.is_air(state), water);
+            let fact = facts.get(state);
+            let water = fact.fluid == Fluid::Water;
+            let path = match &path_tags {
+                None => data.path_with_land(land, facts.is_air(state), water),
+                Some(tags) => tags
+                    .iter()
+                    .find_map(|&(kind, members)| {
+                        members
+                            .is_some_and(|set| set.contains(&*fact.name))
+                            .then_some(kind)
+                    })
+                    .unwrap_or_else(|| {
+                        // A state exported under one of the vanilla path tags can
+                        // fall through to ordinary land/water classification when
+                        // a data pack removes that membership.
+                        if fact.fluid == Fluid::Lava {
+                            PathType::Lava
+                        } else if vanilla_burning_block(
+                            &fact.name,
+                            fact.emission > 0,
+                            fire.is_some_and(|set| set.contains(&*fact.name)),
+                        ) {
+                            PathType::Fire
+                        } else if matches!(
+                            data.path,
+                            PathType::Fence
+                                | PathType::DoorOpen
+                                | PathType::DoorWoodClosed
+                                | PathType::DoorIronClosed
+                        ) {
+                            data.path
+                        } else if !land {
+                            PathType::Blocked
+                        } else if water {
+                            PathType::Water
+                        } else {
+                            PathType::Open
+                        }
+                    }),
+            };
             slot.pathfindable.store(given, Ordering::Relaxed);
             slot.path.store(path as u8, Ordering::Relaxed);
         }
+        self.path_tags_bound
+            .store(tags.is_some(), Ordering::Relaxed);
     }
     pub fn biome_has(&self, tag: &str, biome: &str) -> bool {
         self.biome_tags.get(tag).is_some_and(|s| s.contains(biome))

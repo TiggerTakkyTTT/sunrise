@@ -172,7 +172,7 @@ pub fn register(m: &mut Mob) {
     m.set_malus(PathType::Fire, -1.0);
     m.set_malus(PathType::Water, -1.0);
     m.set_malus(PathType::WaterBorder, 16.0);
-    m.set_malus(PathType::Cocoa, -1.0);
+    m.set_malus(PathType::AvoidInAir, -1.0);
     m.set_malus(PathType::Fence, -1.0);
     let tempt = m.kind.tempt.clone();
     let g = &mut m.ai.goals;

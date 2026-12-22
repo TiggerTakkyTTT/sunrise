@@ -9,6 +9,7 @@ use super::{
 use crate::blocks::Fluid;
 use crate::fast_hash::FxHashMap;
 use crate::items::BlockTagFlags;
+use std::sync::atomic::Ordering;
 use sunrise_core::geometry::{Aabb, Vec3};
 use sunrise_core::position::BlockPos;
 
@@ -61,10 +62,10 @@ impl MobWorld<'_> {
                 }
                 PathType::Fire => PathType::Fire,
                 PathType::Damaging => PathType::Damaging,
-                PathType::StickyHoney => PathType::StickyHoney,
+                PathType::Sticky => PathType::Sticky,
                 PathType::PowderSnow => PathType::OnTopOfPowderSnow,
                 PathType::DamageCautious => PathType::DamageCautious,
-                PathType::Trapdoor => PathType::OnTopOfTrapdoor,
+                PathType::DropDown => PathType::OnTopOfDropDown,
                 _ => self.check_neighbours(x, y, z, PathType::Walkable),
             }
         } else {
@@ -75,6 +76,7 @@ impl MobWorld<'_> {
     /// (`getAdjacentBlockPathType`) decides it. The neighbour step saturates, so a
     /// node at the edge of the `i32` range still reads its eight neighbours (#4443).
     pub fn check_neighbours(&self, x: i32, y: i32, z: i32, t: PathType) -> PathType {
+        let tags_bound = self.data.path_tags_bound.load(Ordering::Relaxed);
         // Cache the last chunk lookup across the 24 neighbours: interior nodes
         // hit a single chunk instead of hashing `(cx, cz)` 24 times.
         let mut cached_chunk: Option<((i32, i32), Option<&crate::chunk::Chunk>)> = None;
@@ -102,6 +104,19 @@ impl MobWorld<'_> {
                     let pos = [nx, ny, nz];
                     let state = block_at(nx, ny, nz);
                     let own = self.path_type_from_known_state(nx, ny, nz, state);
+                    if tags_bound {
+                        let default = data::vanilla_adjacent(own).or_else(|| {
+                            (self.facts.get(state).fluid == Fluid::Modded)
+                                .then_some(PathType::WaterBorder)
+                        });
+                        let adjacent = self.mob_hooks.map_or(default, |hooks| {
+                            hooks.adjacent_block_path_type(state, pos, own, default)
+                        });
+                        if let Some(adjacent) = adjacent {
+                            return adjacent;
+                        }
+                        continue;
+                    }
                     let raw_flags = self.data.state(state).flags;
                     let adj_flags = if raw_flags & data::ADJACENT_KNOWN != 0 {
                         raw_flags
@@ -617,7 +632,7 @@ impl<'a, 'w> Finder<'a, 'w> {
             t = match below {
                 PathType::Fire | PathType::Lava => PathType::Fire,
                 PathType::Damaging => PathType::Damaging,
-                PathType::Cocoa => PathType::Cocoa,
+                PathType::AvoidInAir => PathType::AvoidInAir,
                 PathType::Fence => {
                     if [x, below_y, z] != self.mob.block_position() {
                         PathType::Fence
@@ -970,7 +985,7 @@ impl<'a, 'w> Finder<'a, 'w> {
             && jump > 0
             && (t != PathType::Fence || self.mob.can_walk_over_fences)
             && t != PathType::UnpassableRail
-            && t != PathType::Trapdoor
+            && t != PathType::DropDown
             && t != PathType::PowderSnow
         {
             best = self.try_jump_on(x, y, z, jump, node_height, dir, current);
@@ -1108,7 +1123,7 @@ impl<'a, 'w> Finder<'a, 'w> {
         let above = self.cached(px, py + 1, pz);
         let current = self.cached(px, py, pz);
         let mut jump = 0;
-        if self.malus(above) >= 0.0 && current != PathType::StickyHoney {
+        if self.malus(above) >= 0.0 && current != PathType::Sticky {
             jump = self.mob.max_up_step.max(1.0).floor() as i32;
         }
         let height = self.floor_level(px, py, pz);
@@ -1162,7 +1177,7 @@ impl<'a, 'w> Finder<'a, 'w> {
             }
             if self.neighbor_valid(down, pos)
                 && down.is_some_and(|d| self.nodes[d as usize].kind == PathType::Water)
-                && current != PathType::Trapdoor
+                && current != PathType::DropDown
             {
                 out.push(down.unwrap_or_default());
             }

@@ -15,7 +15,7 @@ impl PathComputationType {
     pub const ALL: [Self; 3] = [Self::Land, Self::Water, Self::Air];
 }
 /// `PathType`: what a pathfinding node is for a mob, each with a default
-/// malus a mob may override (`Mob.setPathfindingMalus`). Vanilla 26.3's set.
+/// malus a mob may override (`Mob.setPathfindingMalus`). Vanilla 26.4's set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 // exhaustive: a closed set the game matches without a wildcard
 #[derive(sunrise_mod_api_macros::Wire)]
@@ -24,7 +24,7 @@ pub enum PathType {
     Open,
     Walkable,
     WalkableDoor,
-    Trapdoor,
+    DropDown,
     PowderSnow,
     OnTopOfPowderSnow,
     Fence,
@@ -42,10 +42,10 @@ pub enum PathType {
     DoorIronClosed,
     Breach,
     Leaves,
-    StickyHoney,
-    Cocoa,
+    Sticky,
+    AvoidInAir,
     DamageCautious,
-    OnTopOfTrapdoor,
+    OnTopOfDropDown,
     BigMobsCloseToDanger,
 }
 impl PathType {
@@ -57,7 +57,7 @@ impl PathType {
         Self::Open,
         Self::Walkable,
         Self::WalkableDoor,
-        Self::Trapdoor,
+        Self::DropDown,
         Self::PowderSnow,
         Self::OnTopOfPowderSnow,
         Self::Fence,
@@ -75,10 +75,10 @@ impl PathType {
         Self::DoorIronClosed,
         Self::Breach,
         Self::Leaves,
-        Self::StickyHoney,
-        Self::Cocoa,
+        Self::Sticky,
+        Self::AvoidInAir,
         Self::DamageCautious,
-        Self::OnTopOfTrapdoor,
+        Self::OnTopOfDropDown,
         Self::BigMobsCloseToDanger,
     ];
     /// The vanilla `PathType` constant `name` names, as the block data writes
@@ -88,7 +88,7 @@ impl PathType {
             "OPEN" => Self::Open,
             "WALKABLE" => Self::Walkable,
             "WALKABLE_DOOR" => Self::WalkableDoor,
-            "TRAPDOOR" => Self::Trapdoor,
+            "DROP_DOWN" => Self::DropDown,
             "POWDER_SNOW" => Self::PowderSnow,
             "ON_TOP_OF_POWDER_SNOW" => Self::OnTopOfPowderSnow,
             "FENCE" => Self::Fence,
@@ -106,10 +106,10 @@ impl PathType {
             "DOOR_IRON_CLOSED" => Self::DoorIronClosed,
             "BREACH" => Self::Breach,
             "LEAVES" => Self::Leaves,
-            "STICKY_HONEY" => Self::StickyHoney,
-            "COCOA" => Self::Cocoa,
+            "STICKY" => Self::Sticky,
+            "AVOID_IN_AIR" => Self::AvoidInAir,
             "DAMAGE_CAUTIOUS" => Self::DamageCautious,
-            "ON_TOP_OF_TRAPDOOR" => Self::OnTopOfTrapdoor,
+            "ON_TOP_OF_DROP_DOWN" => Self::OnTopOfDropDown,
             "BIG_MOBS_CLOSE_TO_DANGER" => Self::BigMobsCloseToDanger,
             _ => Self::Blocked,
         }
@@ -125,7 +125,7 @@ impl PathType {
             | Self::WaterBorder
             | Self::FireInNeighbor
             | Self::DamagingInNeighbor
-            | Self::StickyHoney => 8.0,
+            | Self::Sticky => 8.0,
             Self::Fire => 16.0,
             Self::Breach | Self::BigMobsCloseToDanger => 4.0,
             _ => 0.0,

@@ -506,12 +506,17 @@ impl crate::game::ServerGame<'_> {
                     })
                     .fold(0, |bits, kind| bits | PartAnswers::pathfindable_bit(kind))
             });
-        data.resolve_parts(
+        data.resolve_parts_with_tags(
             self.common.res.facts(),
             &PartAnswers {
                 pathfindable: pathfindable.as_deref(),
             },
+            Some(&server_world_items!(self).block_tags),
         );
+        lp.common.lv.world.invalidate_path_type_cache();
+        for (_, level) in self.server.levels.0.iter_home() {
+            level.common.world.invalidate_path_type_cache();
+        }
     }
     #[inline(always)]
     pub(in crate::game) fn server_tags_ready(&self) -> bool {

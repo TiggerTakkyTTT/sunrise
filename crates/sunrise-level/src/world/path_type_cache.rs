@@ -59,6 +59,14 @@ impl PathTypeCache {
     }
 }
 impl World {
+    /// Forget classifications after the server installs a new path-tag view.
+    pub fn invalidate_path_type_cache(&self) {
+        if let Some(cache) = self.path_type_cache.get() {
+            for cell in &cache.slots {
+                cell.store(0, Ordering::Relaxed);
+            }
+        }
+    }
     /// Initialize once at the logical server's mob-view boundary, before workers
     /// borrow the World. Clients and raw storage worlds leave this uninitialized.
     pub fn enable_path_type_cache(&self) {
@@ -77,7 +85,7 @@ impl World {
     /// The cache side of sendBlockUpdated, independent of optional client logs.
     /// Ordinary writes call this only after their actual-change, UPDATE_CLIENTS
     /// and full-status checks. Direct block-entity notifications clear even when
-    /// state is unchanged. Raw writes, time, reload and chunk lifetime do not clear.
+    /// state is unchanged. Raw writes, time and chunk lifetime do not clear.
     pub fn path_type_block_updated(&self, pos: BlockPos) {
         if let Some(cache) = self.path_type_cache.get() {
             cache.invalidate(pos);
@@ -90,6 +98,31 @@ mod tests {
     use super::*;
     use std::cell::Cell;
     use sunrise_world::registry::BlockStateId;
+
+    #[test]
+    fn a_new_path_tag_view_forgets_cached_classifications() {
+        let world = World::new(BlockStateId(0), 0);
+        world.enable_path_type_cache();
+        let first = BlockPos::new(0, 64, 0);
+        let second = BlockPos::new(1, 64, 0);
+        assert_eq!(
+            world.cached_path_type(first, || PathType::Open),
+            PathType::Open
+        );
+        assert_eq!(
+            world.cached_path_type(second, || PathType::Sticky),
+            PathType::Sticky
+        );
+        world.invalidate_path_type_cache();
+        assert_eq!(
+            world.cached_path_type(first, || PathType::Damaging),
+            PathType::Damaging
+        );
+        assert_eq!(
+            world.cached_path_type(second, || PathType::Blocked),
+            PathType::Blocked
+        );
+    }
 
     #[test]
     fn slot_matches_long_mix_vectors() {

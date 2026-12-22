@@ -1176,6 +1176,20 @@ pub(crate) fn with_built_test_world(
 ) -> bool {
     with_built_test_world_rules(others, true, true, build, f)
 }
+/// A test world with independent path classification tables for tag reload tests.
+#[cfg(test)]
+pub(crate) fn with_isolated_path_test_world(
+    build: impl FnOnce(&mut crate::world::World, &sunrise_world::registry::BlockRegistry),
+    f: impl FnOnce(&MobWorld<'_>, &super::MobTypes),
+) {
+    let root = crate::prepared_test_root::prepared_root(&[&[
+        "entity-types.json",
+        "movement-properties.nbt",
+    ]]);
+    let resources = TestResources::load(&root).expect("prepared mob test resources");
+    run_test_world(&resources, &[], true, true, build, f);
+}
+
 /// `with_built_test_world` with the `mob_griefing` game rule the world reports.
 #[cfg(test)]
 pub(crate) fn with_built_test_world_rules(

@@ -162,7 +162,7 @@ fn client_block_state_path_type_matches_vanilla() {
                 );
                 assert_eq!(
                     states.path_type(state("minecraft:honey_block")),
-                    Some(PathType::StickyHoney)
+                    Some(PathType::Sticky)
                 );
                 assert_eq!(
                     states.path_type(state("minecraft:powder_snow")),

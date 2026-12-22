@@ -406,11 +406,11 @@ fn constructor_maluses(m: &mut Mob) {
         S::Parrot => {
             m.set_malus(P::FireInNeighbor, -1.0);
             m.set_malus(P::Fire, -1.0);
-            m.set_malus(P::Cocoa, -1.0);
+            m.set_malus(P::AvoidInAir, -1.0);
         }
         S::Frog => {
             m.set_malus(P::Water, 4.0);
-            m.set_malus(P::Trapdoor, -1.0);
+            m.set_malus(P::DropDown, -1.0);
         }
         S::Goat | S::Wolf => {
             m.set_malus(P::PowderSnow, -1.0);

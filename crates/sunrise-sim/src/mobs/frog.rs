@@ -800,9 +800,9 @@ fn acceptable_landing(m: &Mob, w: &MobWorld, [x, y, z]: [i32; 3]) -> bool {
         return true;
     }
     let here = w.path_type_static(x, y, z);
-    if here == PathType::Trapdoor
+    if here == PathType::DropDown
         || w.facts.is_air(w.world.block(x, y, z))
-            && w.path_type_static(x, y - 1, z) == PathType::Trapdoor
+            && w.path_type_static(x, y - 1, z) == PathType::DropDown
     {
         return true;
     }
