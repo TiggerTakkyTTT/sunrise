@@ -468,42 +468,51 @@ pub(crate) fn fix_1493(base: &Path) -> io::Result<()> {
     for (ids, folder, dimension, generator) in dimensions {
         let mut structures: BTreeMap<(i32, i32), LegacyData> = BTreeMap::new(); // LOOKUP
         for id in ids {
-            let path = base.join("data").join(format!("{id}.dat"));
-            let Some(data) = read_saved_data(&path, Ty::SavedStructureFeatureIndices, 1493)? else {
-                continue;
-            };
-            let Some(Tag::Compound(features)) = data.get("Features") else {
-                continue;
-            };
-            let values = features.iter().collect();
-            for (_, value) in super::items::java_hash_order(values, |(k, _)| (*k).clone()) {
-                let mut value = value.clone();
-                let chunk_x = as_int(value.get("ChunkX"), 0);
-                let chunk_z = as_int(value.get("ChunkZ"), 0);
-                let children = super::dynamic::stream(value.get("Children"));
-                if let Some(first) = children.first()
-                    && let Some(current) = as_str(first.get("id"))
-                        .and_then(|i| LEGACY_TO_CURRENT.iter().find(|(from, _)| *from == i))
-                {
-                    put(&mut value, "id", string(current.1));
-                }
-                let Some(feature_id) = as_str(value.get("id")) else {
+            let mut paths = vec![base.join("data").join(format!("{id}.dat"))];
+            if !folder.is_empty() {
+                paths.push(base.join(folder).join("data").join(format!("{id}.dat")));
+            }
+            for path in paths {
+                let Some(data) = read_saved_data(&path, Ty::SavedStructureFeatureIndices, 1493)?
+                else {
                     continue;
                 };
-                structures
-                    .entry((chunk_x, chunk_z))
-                    .or_default()
-                    .starts
-                    .insert(feature_id.clone(), value);
-                for nx in chunk_x - 8..=chunk_x + 8 {
-                    for nz in chunk_z - 8..=chunk_z + 8 {
-                        structures
-                            .entry((nx, nz))
-                            .or_default()
-                            .indexes
-                            .entry(feature_id.clone())
-                            .or_default()
-                            .push(pack(chunk_x, chunk_z));
+                let Some(Tag::Compound(features)) = data.get("Features") else {
+                    continue;
+                };
+                let values = features.iter().collect();
+                for (_, value) in super::items::java_hash_order(values, |(k, _)| (*k).clone()) {
+                    let mut value = value.clone();
+                    let chunk_x = as_int(value.get("ChunkX"), 0);
+                    let chunk_z = as_int(value.get("ChunkZ"), 0);
+                    let children = super::dynamic::stream(value.get("Children"));
+                    if let Some(first) = children.first()
+                        && let Some(current) = as_str(first.get("id"))
+                            .and_then(|i| LEGACY_TO_CURRENT.iter().find(|(from, _)| *from == i))
+                    {
+                        put(&mut value, "id", string(current.1));
+                    }
+                    let Some(feature_id) = as_str(value.get("id")) else {
+                        continue;
+                    };
+                    structures
+                        .entry((chunk_x, chunk_z))
+                        .or_default()
+                        .starts
+                        .insert(feature_id.clone(), value);
+                    let packed = pack(chunk_x, chunk_z);
+                    for nx in chunk_x - 8..=chunk_x + 8 {
+                        for nz in chunk_z - 8..=chunk_z + 8 {
+                            let list = structures
+                                .entry((nx, nz))
+                                .or_default()
+                                .indexes
+                                .entry(feature_id.clone())
+                                .or_default();
+                            if !list.contains(&packed) {
+                                list.push(packed);
+                            }
+                        }
                     }
                 }
             }
@@ -1859,6 +1868,124 @@ mod upgrade_tests {
         assert_eq!(
             fs::read(base.join("generated/test/structure/house.nbt")).unwrap(),
             b"template"
+        );
+    }
+
+    /// 1493 `LegacyStructureFileFix` (26.4 MC-133992): pre-1.13 Nether `Fortress.dat`
+    /// under `DIM-1/data/` is imported into Nether chunks and upgrades to `minecraft:fortress`.
+    #[test]
+    fn legacy_nether_fortress_in_dim_minus_1_data_is_restored_and_upgraded() {
+        let scratch = tempfile::tempdir().unwrap();
+        let base = scratch.path();
+        let level = Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("DataVersion", Tag::Int(1343)),
+                ("generatorName", string("default")),
+            ]),
+        )]);
+        write_dat(&base.join("level.dat"), &level).unwrap();
+
+        let fortress_start = Tag::compound([
+            ("id", string("Fortress")),
+            ("ChunkX", Tag::Int(0)),
+            ("ChunkZ", Tag::Int(0)),
+            ("BB", Tag::IntArray(vec![0, 48, 0, 18, 66, 18])),
+            (
+                "Children",
+                Tag::List(vec![Tag::compound([
+                    ("id", string("NeBCr")),
+                    ("BB", Tag::IntArray(vec![0, 48, 0, 18, 66, 18])),
+                    ("O", Tag::Int(0)),
+                    ("GD", Tag::Int(0)),
+                ])]),
+            ),
+        ]);
+        let fortress_dat = Tag::compound([(
+            "data",
+            Tag::compound([(
+                "Features",
+                Tag::compound([("[0,0]", fortress_start.clone())]),
+            )]),
+        )]);
+        // Place Fortress.dat in DIM-1/data/ (and duplicate in data/ to verify reference dedup).
+        write_dat(&base.join("DIM-1/data/Fortress.dat"), &fortress_dat).unwrap();
+        write_dat(&base.join("data/Fortress.dat"), &fortress_dat).unwrap();
+
+        // Create a minimal 1.12 Nether chunk at (0, 0).
+        let region_path = base.join("DIM-1/region/r.0.0.mca");
+        fs::create_dir_all(region_path.parent().unwrap()).unwrap();
+        let chunk = Tag::compound([
+            ("DataVersion", Tag::Int(1343)),
+            (
+                "Level",
+                Tag::compound([
+                    ("xPos", Tag::Int(0)),
+                    ("zPos", Tag::Int(0)),
+                    ("Sections", Tag::List(vec![])),
+                ]),
+            ),
+        ]);
+        let record = ChunkRecord::from_nbt(
+            &NamedTag {
+                name: JavaString::default(),
+                tag: chunk,
+            },
+            Compression::Zlib,
+            0,
+            Limits::saved(),
+        )
+        .unwrap();
+        let origin = sunrise_core::position::ChunkPos::new(0, 0);
+        let mut writer = RegionWriter::create(&region_path).unwrap();
+        writer.write(origin, &record).unwrap();
+        writer.finish().unwrap();
+
+        fix_1493(base).unwrap();
+
+        let mut region = RegionFile::open(&region_path).unwrap();
+        let record = region.read(origin).unwrap().expect("nether chunk");
+        let mut named = record.nbt(Limits::saved()).unwrap();
+        let structures = named
+            .tag
+            .get("Level")
+            .and_then(|l| l.get("Structures"))
+            .expect("Level.Structures populated by fix_1493");
+        assert!(
+            structures
+                .get("Starts")
+                .and_then(|s| s.get("Fortress"))
+                .is_some(),
+            "Fortress start restored"
+        );
+        // Deduplicated LongLinkedOpenHashSet semantics even when both files contain [0,0].
+        assert_eq!(
+            structures.get("References").and_then(|r| r.get("Fortress")),
+            Some(&Tag::LongArray(vec![0]))
+        );
+
+        // Upgrading the chunk to CURRENT converts Fortress -> minecraft:fortress.
+        crate::datafix::update_chunk(
+            &mut named.tag,
+            "minecraft:the_nether",
+            Some("minecraft:noise"),
+        );
+        let upgraded = named
+            .tag
+            .get("structures")
+            .expect("upgraded structures tag");
+        assert!(
+            upgraded
+                .get("starts")
+                .and_then(|s| s.get("minecraft:fortress"))
+                .is_some(),
+            "upgraded chunk keeps minecraft:fortress start"
+        );
+        assert_eq!(
+            upgraded
+                .get("References")
+                .and_then(|r| r.get("minecraft:fortress")),
+            Some(&Tag::LongArray(vec![0]))
         );
     }
 }

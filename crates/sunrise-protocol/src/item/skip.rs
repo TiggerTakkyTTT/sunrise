@@ -80,7 +80,7 @@ pub(super) fn component(kind: i32, r: &mut Reader) -> Result<()> {
         kind::CONSUMABLE => {
             f32(r)?;
             varint(r)?;
-            sound(r)?;
+            optional(r, sound)?;
             boolean(r)?;
             list(r, consume_effect)
         }
@@ -367,12 +367,12 @@ fn tool(r: &mut Reader) -> Result<()> {
 }
 fn equippable(r: &mut Reader) -> Result<()> {
     varint(r)?;
-    sound(r)?;
+    optional(r, sound)?;
     optional(r, ident)?;
     optional(r, ident)?;
     optional(r, holder_set)?;
     (0..5).try_for_each(|_| boolean(r))?;
-    sound(r)
+    optional(r, sound)
 }
 fn blocks_attacks(r: &mut Reader) -> Result<()> {
     f32(r)?;

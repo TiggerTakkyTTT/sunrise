@@ -1958,7 +1958,13 @@ impl crate::game::ServerGame<'_> {
         hit: &Hit,
         stack: &ItemStack,
     ) -> bool {
-        let Some(kind) = CartKind::from_id(&stack.item) else {
+        if !CartKind::from_id(&stack.item).is_some_and(|k| k != CartKind::Spawner) {
+            return false;
+        }
+        let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(stack) else {
+            return false;
+        };
+        let Some(kind) = CartKind::from_id(&entity_type) else {
             return false;
         };
         let Some(rail) = self.rail(lp, None, hit.pos[0], hit.pos[1], hit.pos[2]) else {

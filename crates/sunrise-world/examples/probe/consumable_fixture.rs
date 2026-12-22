@@ -364,7 +364,7 @@ fn run<R: RandomSource>(f: Value, out: &mut dyn Write, make: fn(i64) -> R) {
     let component = Consumable::<u8, u8> {
         seconds: fl(&w.f, "seconds"),
         animation,
-        sound: n(&w.f, "sound") as u8,
+        sound: w.f.get("sound").and_then(Value::as_i64).map(|v| v as u8),
         particles: w.f["has_particles"].as_bool().unwrap(),
         effects: (0..n(&w.f, "effects") as u8).collect(),
     };

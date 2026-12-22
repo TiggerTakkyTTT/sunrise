@@ -496,9 +496,7 @@ impl ConsumableComponent {
                 }
                 _ => sunrise_core::use_animation::UseAnimation::Eat,
             },
-            sound: sound
-                .and_then(|sound| string(sound.get("sound_id").unwrap_or(sound)))
-                .unwrap_or_else(|| "minecraft:entity.generic.eat".to_owned()),
+            sound: sound.and_then(|sound| string(sound.get("sound_id").unwrap_or(sound))),
             particles: raw
                 .get("has_consume_particles")
                 .and_then(component_bool)

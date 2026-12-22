@@ -159,13 +159,6 @@ fn sound(w: &mut Writer, v: &Value, ids: &dyn Ids) -> Result<()> {
     }
     Ok(())
 }
-fn sound_default(w: &mut Writer, v: &Value, k: &str, d: &str, ids: &dyn Ids) -> Result<()> {
-    if let Some(v) = field(v, k) {
-        sound(w, v, ids)
-    } else {
-        sound(w, &Value::string(d), ids)
-    }
-}
 fn holders(w: &mut Writer, v: &Value, registry: &str, ids: &dyn Ids) -> Result<()> {
     if let Value::String(_) = v {
         let name = string(v)?;
@@ -875,7 +868,7 @@ fn encode_leaf(kind: i32, v: &Value, w: &mut Writer, ids: &dyn Ids) -> Result<()
         kind::CONSUMABLE => {
             w.f32(f(v, "consume_seconds", 1.6)?);
             w.varint(named_default(v, "animation", 1, &ANIMATION)?);
-            sound_default(w, v, "sound", "minecraft:entity.generic.eat", ids)?;
+            optional(w, field(v, "sound"), |w, v| sound(w, v, ids))?;
             w.bool(b(v, "has_consume_particles", true)?);
             consume_list(w, values(v, "on_consume_effects")?, ids)?;
         }
@@ -930,13 +923,7 @@ fn encode_leaf(kind: i32, v: &Value, w: &mut Writer, ids: &dyn Ids) -> Result<()
         )?)?),
         kind::EQUIPPABLE => {
             w.varint(named(need(v, "slot")?, SLOT)?);
-            sound_default(
-                w,
-                v,
-                "equip_sound",
-                "minecraft:item.armor.equip_generic",
-                ids,
-            )?;
+            optional(w, field(v, "equip_sound"), |w, v| sound(w, v, ids))?;
             for k in ["asset_id", "camera_overlay"] {
                 optional(w, field(v, k), |w, v| {
                     w.string(&string(v)?);
@@ -955,7 +942,7 @@ fn encode_leaf(kind: i32, v: &Value, w: &mut Writer, ids: &dyn Ids) -> Result<()
             ] {
                 w.bool(b(v, k, d)?);
             }
-            sound_default(w, v, "shearing_sound", "minecraft:item.shears.snip", ids)?;
+            optional(w, field(v, "shearing_sound"), |w, v| sound(w, v, ids))?;
         }
         kind::DEATH_PROTECTION => consume_list(w, values(v, "death_effects")?, ids)?,
         kind::BLOCKS_ATTACKS => blocks(w, v, ids)?,

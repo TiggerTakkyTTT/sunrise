@@ -57,11 +57,9 @@ fn list_with<O: Ops, T>(
     Some(out)
 }
 
-/// A `SoundEvent` holder: the codec form and, for a reference, its name (what a
-/// field default compares against).
+/// A `SoundEvent` holder: the codec form.
 pub(super) struct Sound<O: Ops> {
     pub(super) code: O::Value,
-    name: Option<String>,
 }
 /// `SoundEvent.STREAM_CODEC`: 0 and the event itself, or the registry id plus one.
 pub(super) fn sound_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<Sound<O>> {
@@ -75,24 +73,14 @@ pub(super) fn sound_with<O: Ops>(r: &mut Reader, names: &dyn Names) -> Option<So
                     .field("sound_id", id)
                     .optional("range", range.map(O::create_f32))
                     .build(),
-                name: None,
             })
         }
         id => {
             let name = names.name("minecraft:sound_event", id - 1)?;
             Some(Sound {
                 code: string_with::<O>(&name),
-                name: Some(name),
             })
         }
-    }
-}
-/// `SoundEvent.CODEC.optionalFieldOf(name, default)`.
-fn sound_or_with<O: Ops>(rec: Record<O>, name: &str, s: Sound<O>, default: &str) -> Record<O> {
-    if s.name.as_deref() == Some(default) {
-        rec
-    } else {
-        rec.field(name, s.code)
     }
 }
 /// `ByteBufCodecs.holderSet`: 0 and a tag, or the size plus one and the ids.
@@ -395,7 +383,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
         kind::CONSUMABLE => {
             let seconds = float_with::<O>(r)?;
             let animation = int_with::<O>(r)?;
-            let snd = sound_with::<O>(r, names)?;
+            let snd = optional_with::<O, _>(r, |r| sound_with::<O>(r, names))?;
             let particles = boolean_with::<O>(r)?;
             let effects = consume_effects_with::<O>(r, names)?;
             let rec = float_or_with::<O>(Record::<O>::new(), "consume_seconds", seconds, 1.6);
@@ -405,8 +393,8 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
                 animation,
                 1,
                 pick_with::<O>(&USE_ANIMATION, animation)?,
-            );
-            let rec = sound_or_with::<O>(rec, "sound", snd, "minecraft:entity.generic.eat");
+            )
+            .optional("sound", snd.map(|s| s.code));
             let rec = bool_or_with::<O>(rec, "has_consume_particles", particles, true);
             if effects.is_empty() {
                 rec
@@ -467,7 +455,7 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
         }
         kind::EQUIPPABLE => {
             let slot = pick_with::<O>(&SLOT, int_with::<O>(r)?)?;
-            let equip = sound_with::<O>(r, names)?;
+            let equip = optional_with::<O, _>(r, |r| sound_with::<O>(r, names))?;
             let asset = optional_with::<O, _>(r, ident_with::<O>)?;
             let overlay = optional_with::<O, _>(r, ident_with::<O>)?;
             let entities = optional_with::<O, _>(r, |r| {
@@ -480,29 +468,20 @@ pub(super) fn code_with<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) ->
                 boolean_with::<O>(r)?,
                 boolean_with::<O>(r)?,
             ];
-            let shearing = sound_with::<O>(r, names)?;
-            let rec = Record::<O>::new().field("slot", slot);
-            let rec = sound_or_with::<O>(
-                rec,
-                "equip_sound",
-                equip,
-                "minecraft:item.armor.equip_generic",
-            )
-            .optional("asset_id", asset)
-            .optional("camera_overlay", overlay)
-            .optional("allowed_entities", entities);
+            let shearing = optional_with::<O, _>(r, |r| sound_with::<O>(r, names))?;
+            let rec = Record::<O>::new()
+                .field("slot", slot)
+                .optional("equip_sound", equip.map(|s| s.code))
+                .optional("asset_id", asset)
+                .optional("camera_overlay", overlay)
+                .optional("allowed_entities", entities);
             let rec = bool_or_with::<O>(rec, "dispensable", flags[0], true);
             let rec = bool_or_with::<O>(rec, "swappable", flags[1], true);
             let rec = bool_or_with::<O>(rec, "damage_on_hurt", flags[2], true);
             let rec = bool_or_with::<O>(rec, "equip_on_interact", flags[3], false);
             let rec = bool_or_with::<O>(rec, "can_be_sheared", flags[4], false);
-            sound_or_with::<O>(
-                rec,
-                "shearing_sound",
-                shearing,
-                "minecraft:item.shears.snip",
-            )
-            .build()
+            rec.optional("shearing_sound", shearing.map(|s| s.code))
+                .build()
         }
         kind::DEATH_PROTECTION => {
             let effects = consume_effects_with::<O>(r, names)?;

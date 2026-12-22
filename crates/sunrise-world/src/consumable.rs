@@ -5,7 +5,7 @@ use sunrise_core::{random::RandomSource, use_animation::UseAnimation};
 pub struct Consumable<S, E = ()> {
     pub seconds: f32,
     pub animation: UseAnimation,
-    pub sound: S,
+    pub sound: Option<S>,
     pub particles: bool,
     pub effects: Vec<E>,
 }
@@ -62,24 +62,26 @@ impl<S: Clone, E> Consumable<S, E> {
         stack: W::Stack,
         count: i32,
     ) -> Result<(), W::Error> {
-        let source = world.random_source(random);
-        let eat_volume = if source.next_boolean() { 0.5 } else { 1.0 };
-        let eat_pitch = source.triangle_float(1.0, 0.2);
-        let drink_pitch = 0.9f32 + source.next_float() * (1.0f32 - 0.9f32);
-        let (volume, pitch) = if self.animation == UseAnimation::Drink {
-            (0.5, drink_pitch)
-        } else {
-            (eat_volume, eat_pitch)
-        };
         if self.particles {
             world.spawn_item_particles(stack.clone(), count)?;
         }
         let sound = if world.overrides_consume_sound() {
-            world.consume_sound(stack)?
+            Some(world.consume_sound(stack)?)
         } else {
             self.sound.clone()
         };
-        world.play_sound(sound, volume, pitch)
+        if let Some(sound) = sound {
+            let source = world.random_source(random);
+            let (volume, pitch) = if self.animation == UseAnimation::Drink {
+                (0.5, 0.9f32 + source.next_float() * (1.0f32 - 0.9f32))
+            } else {
+                let eat_volume = if source.next_boolean() { 0.5 } else { 1.0 };
+                let eat_pitch = source.triangle_float(1.0, 0.2);
+                (eat_volume, eat_pitch)
+            };
+            world.play_sound(sound, volume, pitch)?;
+        }
+        Ok(())
     }
 }
 
@@ -192,5 +194,109 @@ impl<S: Clone, E> Consumable<S, E> {
             stack.write().shrink(1);
         }
         Ok(stack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::convert::Infallible;
+    use sunrise_core::random::LegacyRandom;
+
+    struct TestEmitter {
+        rng: LegacyRandom,
+        override_sound: Option<&'static str>,
+        particles: Vec<i32>,
+        sounds: Vec<(&'static str, f32, f32)>,
+    }
+
+    impl EmissionWorld for TestEmitter {
+        type Error = Infallible;
+        type Stack = ();
+        type Sound = &'static str;
+        type Random = ();
+        type Source = LegacyRandom;
+
+        fn random_source(&mut self, (): ()) -> &mut Self::Source {
+            &mut self.rng
+        }
+        fn spawn_item_particles(&mut self, (): (), count: i32) -> Result<(), Infallible> {
+            self.particles.push(count);
+            Ok(())
+        }
+        fn overrides_consume_sound(&self) -> bool {
+            self.override_sound.is_some()
+        }
+        fn consume_sound(&mut self, (): ()) -> Result<&'static str, Infallible> {
+            Ok(self.override_sound.expect("override sound"))
+        }
+        fn play_sound(
+            &mut self,
+            sound: &'static str,
+            volume: f32,
+            pitch: f32,
+        ) -> Result<(), Infallible> {
+            self.sounds.push((sound, volume, pitch));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn omitted_sound_emits_no_audio_and_skips_rng() {
+        let consumable = Consumable::<&'static str> {
+            seconds: 1.6,
+            animation: UseAnimation::Eat,
+            sound: None,
+            particles: false,
+            effects: vec![],
+        };
+        let mut emitter = TestEmitter {
+            rng: LegacyRandom::new(42),
+            override_sound: None,
+            particles: vec![],
+            sounds: vec![],
+        };
+        let before = emitter.rng.next_int();
+        emitter.rng = LegacyRandom::new(42);
+        consumable.emit(&mut emitter, (), (), 16).unwrap();
+        assert!(emitter.particles.is_empty());
+        assert!(emitter.sounds.is_empty());
+        assert_eq!(emitter.rng.next_int(), before);
+    }
+
+    #[test]
+    fn explicit_sound_and_override_play_audio() {
+        let consumable = Consumable::<&'static str> {
+            seconds: 1.6,
+            animation: UseAnimation::Drink,
+            sound: Some("minecraft:entity.generic.drink"),
+            particles: true,
+            effects: vec![],
+        };
+        let mut emitter = TestEmitter {
+            rng: LegacyRandom::new(7),
+            override_sound: None,
+            particles: vec![],
+            sounds: vec![],
+        };
+        consumable.emit(&mut emitter, (), (), 5).unwrap();
+        assert_eq!(emitter.particles, vec![5]);
+        assert_eq!(emitter.sounds.len(), 1);
+        assert_eq!(emitter.sounds[0].0, "minecraft:entity.generic.drink");
+        assert_eq!(emitter.sounds[0].1, 0.5);
+
+        let silent = Consumable::<&'static str> {
+            sound: None,
+            ..consumable
+        };
+        let mut override_emitter = TestEmitter {
+            rng: LegacyRandom::new(7),
+            override_sound: Some("minecraft:entity.fox.eat"),
+            particles: vec![],
+            sounds: vec![],
+        };
+        silent.emit(&mut override_emitter, (), (), 16).unwrap();
+        assert_eq!(override_emitter.sounds.len(), 1);
+        assert_eq!(override_emitter.sounds[0].0, "minecraft:entity.fox.eat");
     }
 }

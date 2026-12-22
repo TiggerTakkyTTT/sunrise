@@ -153,7 +153,7 @@ fn run<R: RandomSource>(f: Value, out: &mut dyn Write, make: fn(i64) -> R) {
     };
     w.reset();
     w.all();
-    let result = properties.on_consume(&mut w, (), 0, 1);
+    let result = properties.on_consume(&mut w, (), Some(0), 1);
     writeln!(w.out, "result {}", result.err().unwrap_or("ok")).unwrap();
     w.all();
     for (i, r) in w.random.iter_mut().enumerate() {

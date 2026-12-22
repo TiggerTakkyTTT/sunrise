@@ -422,9 +422,9 @@ fn namespaced(id: String) -> String {
 fn decode_equippable(bytes: &[u8]) -> Option<Equippable> {
     let mut r = Reader::new(bytes);
     let slot = equipment_slot_name(r.varint().ok()?)?.to_owned();
-    // SoundEvent.STREAM_CODEC (ByteBufCodecs.holder): a registry id + 1, or 0
-    // then the direct event, its id and optional fixed range.
-    if r.varint().ok()? == 0 {
+    // Optional SoundEvent.STREAM_CODEC (26.4): bool present, then registry id + 1
+    // or 0 followed by the direct event, its id and optional fixed range.
+    if r.bool().ok()? && r.varint().ok()? == 0 {
         r.string(32767).ok()?;
         if r.bool().ok()? {
             r.f32().ok()?;
@@ -1134,7 +1134,11 @@ fn consumable_tag(
         .get(animation_id as usize)
         .copied()
         .unwrap_or("none");
-    let sound = sound_tag(&mut r, builtin)?;
+    let sound = if r.bool().ok()? {
+        Some(sound_tag(&mut r, builtin)?)
+    } else {
+        None
+    };
     let particles = r.bool().ok()?;
     let n = r.count(r.remaining()).ok()?;
     let mut effects = Vec::with_capacity(n.min(64));
@@ -1147,9 +1151,11 @@ fn consumable_tag(
     let mut fields = vec![
         ("consume_seconds", Tag::Float(seconds.to_bits())),
         ("animation", Tag::String(animation.into())),
-        ("sound", sound),
         ("has_consume_particles", Tag::Byte(i8::from(particles))),
     ];
+    if let Some(sound) = sound {
+        fields.push(("sound", sound));
+    }
     if !effects.is_empty() {
         fields.push(("on_consume_effects", Tag::List(effects)));
     }
@@ -1772,9 +1778,9 @@ mod tests {
                 crate::item_data::Wire::new(stack.clone(), Arc::from(patch.to_vec()));
             stack
         };
-        // Equippable: slot 3 (chest), a sound reference, no asset, overlay or
-        // allowed entities, its five flags, the shearing sound.
-        let equippable = [3, 1, 0, 0, 0, 1, 1, 1, 0, 0, 1];
+        // Equippable: slot 3 (chest), optional sound present + reference, no asset,
+        // overlay or allowed entities, its five flags, optional shearing sound present + reference.
+        let equippable = [3, 1, 1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 1];
         let mut adds = vec![
             2,
             0,
@@ -1843,7 +1849,7 @@ mod tests {
         assert_eq!(c.seconds, 1.6);
         assert_eq!(c.ticks(), 32);
         assert_eq!(c.animation, UseAnimation::Eat);
-        assert_eq!(c.sound, "minecraft:entity.generic.eat");
+        assert_eq!(c.sound, None);
         assert!(c.particles);
 
         // /give @s stick[consumable={consume_seconds:3.0f,animation:"drink",sound:"minecraft:entity.generic.drink"}]
@@ -1863,7 +1869,7 @@ mod tests {
         assert_eq!(c.seconds, 3.0);
         assert_eq!(c.ticks(), 60);
         assert_eq!(c.animation, UseAnimation::Drink);
-        assert_eq!(c.sound, "minecraft:entity.generic.drink");
+        assert_eq!(c.sound.as_deref(), Some("minecraft:entity.generic.drink"));
         assert!(!c.particles);
 
         // removal !minecraft:consumable
@@ -1907,6 +1913,7 @@ mod tests {
         let mut r = ::sunrise_core::vanilla_bytes::Writer::new();
         r.f32(2.0);
         r.varint(2); // Drink
+        r.bool(true); // Optional sound present (26.4)
         r.varint(0); // Direct sound
         r.string("minecraft:custom_drink");
         r.bool(false); // No fixed sound range
@@ -1921,7 +1928,7 @@ mod tests {
             .expect("wire patch consumable");
         assert_eq!(c.seconds, 2.0);
         assert_eq!(c.animation, UseAnimation::Drink);
-        assert_eq!(c.sound, "minecraft:custom_drink");
+        assert_eq!(c.sound.as_deref(), Some("minecraft:custom_drink"));
         assert!(c.particles);
 
         // Removal
@@ -1945,6 +1952,7 @@ mod tests {
         let mut r = ::sunrise_core::vanilla_bytes::Writer::new();
         r.f32(1.6);
         r.varint(2); // Drink
+        r.bool(true); // Optional sound present (26.4)
         r.varint(1); // Registered sound holder (id 0 + 1)
         r.bool(true); // particles
         r.varint(4); // 4 effects
@@ -2035,7 +2043,10 @@ mod tests {
             .consumable(None)
             .expect("network stack consumable");
         assert_eq!(net_c.animation, UseAnimation::Drink);
-        assert_eq!(net_c.sound, "minecraft:entity.generic.drink");
+        assert_eq!(
+            net_c.sound.as_deref(),
+            Some("minecraft:entity.generic.drink")
+        );
         assert_eq!(net_c.effects, effects);
 
         s.added.clear();
@@ -2183,7 +2194,7 @@ mod tests {
             )])),
         );
         assert_eq!(
-            stack.consumable(None).map(|c| c.sound.as_str()),
+            stack.consumable(None).and_then(|c| c.sound.as_deref()),
             Some("minecraft:entity.generic.drink")
         );
         stack.data_mut().set_other(
@@ -2235,7 +2246,10 @@ mod tests {
         let previous = stack.consumable(None).unwrap();
         assert_eq!(previous.seconds, 2.0);
         assert_eq!(previous.animation, UseAnimation::Drink);
-        assert_eq!(previous.sound, "minecraft:item.honey_bottle.drink");
+        assert_eq!(
+            previous.sound.as_deref(),
+            Some("minecraft:item.honey_bottle.drink")
+        );
         assert!(!previous.particles);
         assert_eq!(previous.effects, [ConsumeEffect::ClearAllEffects]);
         stack.data_mut().set_other(
@@ -2251,7 +2265,7 @@ mod tests {
         let c = stack.consumable(None).expect("saved consumable");
         assert_eq!(c.seconds, 1.6);
         assert_eq!(c.animation, UseAnimation::Eat);
-        assert_eq!(c.sound, "minecraft:entity.generic.drink");
+        assert_eq!(c.sound.as_deref(), Some("minecraft:entity.generic.drink"));
         assert!(c.particles);
         assert!(c.effects.is_empty(), "replacement removes previous effects");
         stack.data_mut().set_other(

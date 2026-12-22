@@ -7463,8 +7463,14 @@ impl crate::game::ServerGame<'_> {
         }
         Ok(())
     }
-    /// `stack.getItem() instanceof SpawnEggItem`: only eggs carry a default `minecraft:entity_data`.
+    /// `stack.getItem() instanceof SpawnEggItem`: in 26.4 boats and minecarts also carry default
+    /// `minecraft:entity_data`, so exclude them here.
     pub(in crate::game) fn is_spawn_egg(&self, stack: &ItemStack) -> bool {
+        if sunrise_gameplay_common::game::boats_common::any_boat_wood(&stack.item).is_some()
+            || super::minecarts::CartKind::from_id(&stack.item).is_some()
+        {
+            return false;
+        }
         self.common
             .res
             .items()

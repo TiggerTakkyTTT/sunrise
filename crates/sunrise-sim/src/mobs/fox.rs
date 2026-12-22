@@ -705,10 +705,12 @@ pub fn consumed_before_effects(
     // consumable's sound again, at full volume. A fox is no player, so it eats
     // no food and does not burp; `Level.playSound` is no `Entity.playSound`, so
     // a silent fox's food is still heard.
-    if food.is_some() {
+    if food.is_some()
+        && let Some(sound) = &consumable.sound
+    {
         let pitch = m.random.triangle_float(1.0, 0.4);
         let at = [base.position().x, base.position().y, base.position().z];
-        events.push(MobEvent::SoundId(consumable.sound.clone(), at, 1.0, pitch));
+        events.push(MobEvent::SoundId(sound.clone(), at, 1.0, pitch));
     }
 }
 

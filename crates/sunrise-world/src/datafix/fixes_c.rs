@@ -235,6 +235,33 @@ pub(super) fn register(out: &mut Vec<(Key, FixFn)>) {
             },
         );
     }));
+    // `DefaultComponentSoundRemainderFix` (26.4): restore the 26.3 implicit default sounds
+    // when upgrading older `equippable` and `consumable` components that omitted them.
+    out.push((key(5125, 0), |cx| {
+        cx.each(Ty::DataComponents, |c| {
+            if let Some(equippable) = c.get_mut("minecraft:equippable") {
+                if equippable.get("equip_sound").is_none() {
+                    set(
+                        equippable,
+                        "equip_sound",
+                        string("minecraft:item.armor.equip_generic"),
+                    );
+                }
+                if equippable.get("shearing_sound").is_none() {
+                    set(
+                        equippable,
+                        "shearing_sound",
+                        string("minecraft:item.shears.snip"),
+                    );
+                }
+            }
+            if let Some(consumable) = c.get_mut("minecraft:consumable")
+                && consumable.get("sound").is_none()
+            {
+                set(consumable, "sound", string("minecraft:entity.generic.eat"));
+            }
+        });
+    }));
 }
 
 // ------------------------------------------------------------------ 4424

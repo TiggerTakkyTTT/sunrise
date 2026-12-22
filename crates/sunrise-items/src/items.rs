@@ -143,11 +143,7 @@ pub fn parse_consumable(
     Ok(ItemConsumable {
         seconds: cons["consume_seconds"].as_f64().map_or(1.6, |s| s as f32),
         animation: crate::use_animation::consumable_animation(cons),
-        sound: cons["sound"]
-            .as_str()
-            .or_else(|| cons["sound"]["sound_id"].as_str())
-            .unwrap_or("minecraft:entity.generic.eat")
-            .to_owned(),
+        sound: sound_event_json(&cons["sound"]),
         particles: cons["has_consume_particles"].as_bool().unwrap_or(true),
         effects,
     })
@@ -2062,6 +2058,40 @@ impl Items {
             |info| info.shearing_sound.as_deref(),
             self,
         )
+    }
+    /// `TypedEntityData.getType(ItemStack)` for a boat or minecart item (26.4).
+    /// A patched `minecraft:entity_data` replaces the prototype; `!minecraft:entity_data`
+    /// removes it (`None`); otherwise uses the item's default `minecraft:entity_data`
+    /// (falling back to the item id when `component_defaults` has no entry, e.g. in
+    /// synthetic registries without 26.4 `items.json`).
+    pub fn vehicle_entity_data_type(&self, stack: &ItemStack) -> Option<String> {
+        const ID: &str = "minecraft:entity_data";
+        let entity_id = |tag: &Tag| -> Option<String> {
+            let Tag::String(id) = tag.get("id")? else {
+                return None;
+            };
+            let s = id.to_string_lossy();
+            Some(if s.contains(':') {
+                s
+            } else {
+                format!("minecraft:{s}")
+            })
+        };
+        let patch = stack.data();
+        if let Some(tag) = patch.and_then(|p| p.other(ID)) {
+            return entity_id(tag);
+        }
+        if patch.is_some_and(|p| p.other("!minecraft:entity_data").is_some()) {
+            return None;
+        }
+        if let Some(tag) = self
+            .component_defaults
+            .get(stack.item.as_ref())
+            .and_then(|defaults| defaults.get(&ID.into()))
+        {
+            return entity_id(tag);
+        }
+        Some(stack.item.to_string())
     }
     /// `item`'s `villager_food` nutrition (`DataComponents.VILLAGER_FOOD`) in
     /// this registry: 0 for an item without the component, `None` for an item
@@ -4813,5 +4843,92 @@ mod villager_food_tests {
         );
         assert_eq!(items.equip_sound(&removed), None);
         assert_eq!(items.shearing_sound(&removed), None);
+    }
+
+    #[test]
+    fn consumable_sound_is_optional_on_prototype_and_stack() {
+        let silent = parse_consumable(&serde_json::json!({"consume_seconds": 1.6})).unwrap();
+        assert_eq!(silent.sound, None);
+
+        let eat = parse_consumable(&serde_json::json!({
+            "sound": "minecraft:entity.generic.eat"
+        }))
+        .unwrap();
+        assert_eq!(eat.sound.as_deref(), Some("minecraft:entity.generic.eat"));
+
+        let inline = parse_consumable(&serde_json::json!({
+            "sound": {"sound_id": "test:crunch"}
+        }))
+        .unwrap();
+        assert_eq!(inline.sound.as_deref(), Some("test:crunch"));
+
+        let mut stack = ItemStack::new("minecraft:apple", 1);
+        stack.data_mut().set_other(
+            "minecraft:consumable",
+            Some(Tag::compound([(
+                "consume_seconds",
+                Tag::Float(1.0f32.to_bits()),
+            )])),
+        );
+        assert_eq!(stack.consumable(None).unwrap().sound, None);
+
+        stack.data_mut().set_other(
+            "minecraft:consumable",
+            Some(Tag::compound([(
+                "sound",
+                Tag::String("minecraft:entity.generic.drink".into()),
+            )])),
+        );
+        assert_eq!(
+            stack.consumable(None).unwrap().sound.as_deref(),
+            Some("minecraft:entity.generic.drink")
+        );
+    }
+
+    #[test]
+    fn vehicle_entity_data_type_resolves_overrides_and_removals() {
+        let items = Items::default();
+
+        // Default boat/minecart resolves to its item id.
+        let oak = ItemStack::new("minecraft:oak_boat", 1);
+        assert_eq!(
+            items.vehicle_entity_data_type(&oak).as_deref(),
+            Some("minecraft:oak_boat")
+        );
+
+        // Overridden boat/raft/minecart resolves to patched entity_data.id.
+        let mut raft = ItemStack::new("minecraft:oak_boat", 1);
+        raft.data_mut().set_other(
+            "minecraft:entity_data",
+            Some(Tag::compound([(
+                "id",
+                Tag::String("bamboo_chest_raft".into()),
+            )])),
+        );
+        assert_eq!(
+            items.vehicle_entity_data_type(&raft).as_deref(),
+            Some("minecraft:bamboo_chest_raft")
+        );
+
+        let mut tnt_cart = ItemStack::new("minecraft:minecart", 1);
+        tnt_cart.data_mut().set_other(
+            "minecraft:entity_data",
+            Some(Tag::compound([(
+                "id",
+                Tag::String("minecraft:tnt_minecart".into()),
+            )])),
+        );
+        assert_eq!(
+            items.vehicle_entity_data_type(&tnt_cart).as_deref(),
+            Some("minecraft:tnt_minecart")
+        );
+
+        // Removed entity_data returns None (placement must reject without consuming stack).
+        let mut stripped = ItemStack::new("minecraft:oak_boat", 1);
+        stripped.data_mut().set_other(
+            "!minecraft:entity_data",
+            Some(Tag::compound(Vec::<(&str, Tag)>::new())),
+        );
+        assert_eq!(items.vehicle_entity_data_type(&stripped), None);
     }
 }

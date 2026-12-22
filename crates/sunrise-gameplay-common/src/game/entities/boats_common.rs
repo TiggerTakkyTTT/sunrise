@@ -791,10 +791,14 @@ pub trait BoatsCommonGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         lp: &crate::game::Turn<Self::TurnSide>,
         stack: &ItemStack,
     ) -> Option<(Boat, Vec3)> {
-        let (wood, chest) = registered_boat_item(&stack.item, self.res.items())?;
+        let items = self.res.items();
+        registered_boat_item(&stack.item, items)?;
+        let entity_type = items.vehicle_entity_data_type(stack)?;
+        let (wood, chest) = registered_boat(&entity_type, &items.component_registry)?;
+        let wood: Arc<str> = Arc::from(wood);
         let hit = self.boat_item_hit(lp)?;
         let at = Vec3::new(hit[0], hit[1], hit[2]);
-        let mut boat = Boat::new(Arc::from(wood), at, lp.common.pl.yaw);
+        let mut boat = Boat::new(wood, at, lp.common.pl.yaw);
         if chest {
             boat = boat.with_chest();
         }

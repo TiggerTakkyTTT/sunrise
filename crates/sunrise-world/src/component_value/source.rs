@@ -1111,7 +1111,7 @@ fn effect_component(t: &Tag, consumable: bool, source: Source<'_>) -> Result<Val
         let key = if consumable {
             r.f("consume_seconds", 1.6)?;
             r.id("animation", "eat", string_value)?;
-            r.id("sound", "minecraft:entity.generic.eat", sound)?;
+            r.optional("sound", sound)?;
             r.b("has_consume_particles", true)?;
             "on_consume_effects"
         } else {
@@ -1398,7 +1398,7 @@ fn component_leaf(name: &str, id: &str, t: &Tag, source: Source<'_>) -> Result<V
         })?,
         "equippable" => record(t, |r| {
             r.required("slot", string_value)?;
-            r.id("equip_sound", "minecraft:item.armor.equip_generic", sound)?;
+            r.optional("equip_sound", sound)?;
             r.optional("asset_id", ident)?;
             r.optional("camera_overlay", ident)?;
             r.optional("allowed_entities", holder_set)?;
@@ -1411,7 +1411,7 @@ fn component_leaf(name: &str, id: &str, t: &Tag, source: Source<'_>) -> Result<V
             ] {
                 r.b(k, v)?;
             }
-            r.id("shearing_sound", "minecraft:item.shears.snip", sound)
+            r.optional("shearing_sound", sound)
         })?,
         "death_protection" => effect_component(t, false, source)?,
         "piercing_weapon" => record(t, |r| {

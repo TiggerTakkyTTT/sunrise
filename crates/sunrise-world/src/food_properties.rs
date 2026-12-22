@@ -52,20 +52,22 @@ impl FoodProperties {
         &self,
         world: &mut W,
         level: W::Level,
-        consume_sound: W::Sound,
+        consume_sound: Option<W::Sound>,
         burp_sound: W::Sound,
     ) -> Result<(), W::Error> {
         let random = world.get_random()?;
-        let position = world.position();
-        let pitch = world.random_source(random).triangle_float(1.0, 0.4);
-        world.play_sound(ConsumptionSound {
-            level,
-            position,
-            sound: consume_sound,
-            category: SoundCategory::Neutral,
-            volume: 1.0,
-            pitch,
-        })?;
+        if let Some(consume_sound) = consume_sound {
+            let position = world.position();
+            let pitch = world.random_source(random).triangle_float(1.0, 0.4);
+            world.play_sound(ConsumptionSound {
+                level,
+                position,
+                sound: consume_sound,
+                category: SoundCategory::Neutral,
+                volume: 1.0,
+                pitch,
+            })?;
+        }
         if world.is_player() {
             world
                 .food_data()?

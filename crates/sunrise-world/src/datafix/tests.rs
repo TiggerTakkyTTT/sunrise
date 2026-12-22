@@ -400,3 +400,101 @@ fn cat_split_preserves_owned_ocelot_trust_and_old_cat_conversion() {
         Some(&Tag::String("legacy-owner".into()))
     );
 }
+
+#[test]
+fn default_component_sound_remainder_fix_restores_26_3_defaults_only_when_omitted() {
+    let mut legacy = snbt(
+        r#"{
+            id: "minecraft:apple",
+            count: 1,
+            components: {
+                "minecraft:consumable": {consume_seconds: 2.0f},
+                "minecraft:equippable": {slot: "head"}
+            }
+        }"#,
+    );
+    update(Ty::ItemStack, &mut legacy, 5124, 5125);
+    let components = legacy.get("components").unwrap();
+    let consumable = components.get("minecraft:consumable").unwrap();
+    assert_eq!(
+        consumable.get("sound"),
+        Some(&Tag::String("minecraft:entity.generic.eat".into()))
+    );
+    let equippable = components.get("minecraft:equippable").unwrap();
+    assert_eq!(
+        equippable.get("equip_sound"),
+        Some(&Tag::String("minecraft:item.armor.equip_generic".into()))
+    );
+    assert_eq!(
+        equippable.get("shearing_sound"),
+        Some(&Tag::String("minecraft:item.shears.snip".into()))
+    );
+
+    // Explicit sounds are preserved untouched.
+    let mut explicit = snbt(
+        r#"{
+            id: "minecraft:apple",
+            count: 1,
+            components: {
+                "minecraft:consumable": {sound: "minecraft:entity.generic.drink"},
+                "minecraft:equippable": {
+                    slot: "saddle",
+                    equip_sound: "minecraft:entity.horse.saddle",
+                    shearing_sound: "minecraft:item.saddle.unequip"
+                }
+            }
+        }"#,
+    );
+    update(Ty::ItemStack, &mut explicit, 5124, 5125);
+    let components = explicit.get("components").unwrap();
+    assert_eq!(
+        components.get("minecraft:consumable").unwrap().get("sound"),
+        Some(&Tag::String("minecraft:entity.generic.drink".into()))
+    );
+    assert_eq!(
+        components
+            .get("minecraft:equippable")
+            .unwrap()
+            .get("equip_sound"),
+        Some(&Tag::String("minecraft:entity.horse.saddle".into()))
+    );
+    assert_eq!(
+        components
+            .get("minecraft:equippable")
+            .unwrap()
+            .get("shearing_sound"),
+        Some(&Tag::String("minecraft:item.saddle.unequip".into()))
+    );
+
+    // Items already at 5125 keep omitted sounds absent (silent in 26.4).
+    let mut modern = snbt(
+        r#"{
+            id: "minecraft:apple",
+            count: 1,
+            components: {
+                "minecraft:consumable": {consume_seconds: 1.6f},
+                "minecraft:equippable": {slot: "head"}
+            }
+        }"#,
+    );
+    update(Ty::ItemStack, &mut modern, 5125, CURRENT);
+    let components = modern.get("components").unwrap();
+    assert_eq!(
+        components.get("minecraft:consumable").unwrap().get("sound"),
+        None
+    );
+    assert_eq!(
+        components
+            .get("minecraft:equippable")
+            .unwrap()
+            .get("equip_sound"),
+        None
+    );
+    assert_eq!(
+        components
+            .get("minecraft:equippable")
+            .unwrap()
+            .get("shearing_sound"),
+        None
+    );
+}

@@ -688,4 +688,72 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn consumable_and_equippable_sounds_are_optional_on_the_wire() {
+        use sunrise_core::nbt::parse_snbt;
+        let ids = |reg: &str, name: &str| match (reg, name) {
+            ("minecraft:sound_event", "minecraft:entity.generic.eat") => Some(1),
+            ("minecraft:sound_event", "minecraft:item.armor.equip_generic") => Some(2),
+            ("minecraft:sound_event", "minecraft:item.shears.snip") => Some(3),
+            _ => None,
+        };
+        struct Names;
+        impl crate::item::hash::Names for Names {
+            fn name(&self, registry: &str, id: i32) -> Option<String> {
+                match (registry, id) {
+                    ("minecraft:sound_event", 1) => Some("minecraft:entity.generic.eat".into()),
+                    ("minecraft:sound_event", 2) => {
+                        Some("minecraft:item.armor.equip_generic".into())
+                    }
+                    ("minecraft:sound_event", 3) => Some("minecraft:item.shears.snip".into()),
+                    _ => None,
+                }
+            }
+        }
+
+        // Omitted sound vs explicit default sound must produce distinct wire bytes and hashes.
+        let (silent_cons_tag, _) = parse_snbt(r#"{consume_seconds: 1.6f}"#).unwrap();
+        let (eat_cons_tag, _) =
+            parse_snbt(r#"{consume_seconds: 1.6f, sound: "minecraft:entity.generic.eat"}"#)
+                .unwrap();
+        let silent_cons = component_from_tag(kind::CONSUMABLE, &silent_cons_tag, &ids).unwrap();
+        let eat_cons = component_from_tag(kind::CONSUMABLE, &eat_cons_tag, &ids).unwrap();
+        assert_ne!(silent_cons, eat_cons);
+        assert_ne!(
+            silent_cons.hash(kind::CONSUMABLE, &Names),
+            eat_cons.hash(kind::CONSUMABLE, &Names)
+        );
+        // Round-trip through Component::read (which runs skip::component for Raw components).
+        for comp in [&silent_cons, &eat_cons] {
+            let mut w = Writer::new();
+            comp.write(kind::CONSUMABLE, &mut w);
+            let mut r = Reader::new(&w.data);
+            let decoded = Component::read(kind::CONSUMABLE, &mut r).unwrap();
+            assert_eq!(r.remaining(), 0);
+            assert_eq!(&decoded, comp);
+        }
+
+        // Equippable with omitted sounds vs explicit generic sounds.
+        let (silent_eq_tag, _) = parse_snbt(r#"{slot: "head"}"#).unwrap();
+        let (loud_eq_tag, _) = parse_snbt(
+            r#"{slot: "head", equip_sound: "minecraft:item.armor.equip_generic", shearing_sound: "minecraft:item.shears.snip"}"#,
+        )
+        .unwrap();
+        let silent_eq = component_from_tag(kind::EQUIPPABLE, &silent_eq_tag, &ids).unwrap();
+        let loud_eq = component_from_tag(kind::EQUIPPABLE, &loud_eq_tag, &ids).unwrap();
+        assert_ne!(silent_eq, loud_eq);
+        assert_ne!(
+            silent_eq.hash(kind::EQUIPPABLE, &Names),
+            loud_eq.hash(kind::EQUIPPABLE, &Names)
+        );
+        for comp in [&silent_eq, &loud_eq] {
+            let mut w = Writer::new();
+            comp.write(kind::EQUIPPABLE, &mut w);
+            let mut r = Reader::new(&w.data);
+            let decoded = Component::read(kind::EQUIPPABLE, &mut r).unwrap();
+            assert_eq!(r.remaining(), 0);
+            assert_eq!(&decoded, comp);
+        }
+    }
 }
