@@ -2153,10 +2153,12 @@ pub(in crate::game) mod nested_spawn_tests {
                 // Sand uses position-only lighting normals. Verify that the
                 // submitted geometry still spans the full block silhouette.
                 for axis in 0..3 {
-                    let (low, high) = vertices.iter().map(|vertex| vertex.pos[axis]).fold(
-                        (f32::INFINITY, f32::NEG_INFINITY),
-                        |(low, high), value| (low.min(value), high.max(value)),
-                    );
+                    let (low, high) = vertices
+                        .iter()
+                        .map(|vertex| vertex.pos[axis])
+                        .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), value| {
+                            (low.min(value), high.max(value))
+                        });
                     assert_eq!(high - low, 1.0);
                 }
                 for (edge, model) in outline.iter().zip(&vertices) {
