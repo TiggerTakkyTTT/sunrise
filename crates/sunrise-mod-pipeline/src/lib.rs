@@ -66,12 +66,12 @@ pub const BLOCKS_WITH_SPRITE: [(&str, u32); 5] = [
 /// Samplers bound for a textured mod pipeline in set 0 (`Sampler0` at binding 4, sampler at 5).
 pub const TEXTURED_SAMPLERS: [(&str, u32); 1] = [("Sampler0", 4)];
 
-/// Samplers the OIT stages bind (`DepthBoundsSampler`, `Coeff0`, `Coeff1`), in the order
+/// Samplers the OIT stages bind (`DepthBoundsSampler`, `Bins0`, `Bins1`), in the order
 /// `Oit::cloud_samples` supplies their texture views.
-pub const OIT_STAGE_SAMPLERS: [&str; 3] = ["DepthBoundsSampler", "Coeff0", "Coeff1"];
+pub const OIT_STAGE_SAMPLERS: [&str; 3] = ["DepthBoundsSampler", "Bins0", "Bins1"];
 
 /// Preprocessor defines and extra samplers for one OIT sub-pass (`DepthBounds`, `Transmittance`,
-/// `Accumulate`), matching vanilla 26.3's `RenderPipelines.OIT_*_SNIPPET`.
+/// `Accumulate`), matching vanilla 26.4's `RenderPipelines.OIT_*_SNIPPET`.
 #[derive(Clone, Copy, Debug)]
 pub struct OitStageSpec {
     /// Human-readable stage name for diagnostics.
@@ -88,9 +88,8 @@ pub const OIT_STAGES: [OitStageSpec; 3] = [
         name: "depth_bounds",
         defines: &[
             "OIT",
-            "OIT_WAVELET_RANK 2",
-            "OIT_COEFF_COUNT 8",
-            "OIT_COEFF_ATTACHMENT_COUNT 2",
+            "OIT_NUMBER_OF_DEPTH_BINS 8",
+            "OIT_TRANSMITTANCE_TARGET_COUNT 2",
             "OIT_ALPHA_ONLY",
             "OIT_DEPTH_BOUNDS",
         ],
@@ -100,9 +99,8 @@ pub const OIT_STAGES: [OitStageSpec; 3] = [
         name: "transmittance",
         defines: &[
             "OIT",
-            "OIT_WAVELET_RANK 2",
-            "OIT_COEFF_COUNT 8",
-            "OIT_COEFF_ATTACHMENT_COUNT 2",
+            "OIT_NUMBER_OF_DEPTH_BINS 8",
+            "OIT_TRANSMITTANCE_TARGET_COUNT 2",
             "OIT_ALPHA_ONLY",
             "OIT_TRANSMITTANCE",
         ],
@@ -112,9 +110,8 @@ pub const OIT_STAGES: [OitStageSpec; 3] = [
         name: "accumulate",
         defines: &[
             "OIT",
-            "OIT_WAVELET_RANK 2",
-            "OIT_COEFF_COUNT 8",
-            "OIT_COEFF_ATTACHMENT_COUNT 2",
+            "OIT_NUMBER_OF_DEPTH_BINS 8",
+            "OIT_TRANSMITTANCE_TARGET_COUNT 2",
             "OIT_ACCUMULATE",
         ],
         samplers: &OIT_STAGE_SAMPLERS,
@@ -591,7 +588,7 @@ fn read_include(
     include: &dyn Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<String>, String> {
     if id != SPRITE_INCLUDE {
-        return include(id);
+        return Ok(include(id)?.map(|text| prepare_vanilla_include(id, text)));
     }
     if sprite {
         return Ok(Some(PIPELINE_SPRITE_GLSL.to_owned()));
@@ -599,6 +596,53 @@ fn read_include(
     Err(format!(
         "{SPRITE_INCLUDE} requires a sprite texture (RenderPipeline::textured)"
     ))
+}
+
+/// Adapt the prepared Vanilla OIT includes to separate render passes. Their
+/// input attachments are sampled as textures at the current integer pixel.
+pub fn prepare_vanilla_include(id: &str, text: String) -> String {
+    if !matches!(
+        id,
+        "minecraft:shaders/include/oit_depth_sample.glsl"
+            | "minecraft:shaders/include/oit_sample.glsl"
+    ) {
+        return text;
+    }
+
+    let mut lowered = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if let Some((layout, declaration)) = line.split_once(')')
+            && layout.trim_start().starts_with("layout")
+            && layout.contains("input_attachment_index")
+            && let Some(declaration) = declaration.trim_start().strip_prefix("uniform")
+            && let Some(name) = declaration.trim_start().strip_prefix("subpassInput")
+            && name.starts_with(char::is_whitespace)
+        {
+            lowered.push_str("uniform sampler2D ");
+            lowered.push_str(name.trim_start());
+            continue;
+        }
+
+        let mut rest = line;
+        const LOAD: &str = "subpassLoad";
+        while let Some((before, call)) = rest.split_once(LOAD) {
+            lowered.push_str(before);
+            if !before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+                && let Some(call) = call.trim_start().strip_prefix('(')
+                && let Some((input, after)) = call.split_once(')')
+            {
+                lowered.push_str("texelFetch(");
+                lowered.push_str(input.trim());
+                lowered.push_str(", ivec2(gl_FragCoord.xy), 0)");
+                rest = after;
+            } else {
+                lowered.push_str(LOAD);
+                rest = call;
+            }
+        }
+        lowered.push_str(rest);
+    }
+    lowered
 }
 
 /// The [`Includes`] of a program's stages, reading files through `read` ([`read_include`]).
@@ -1568,7 +1612,7 @@ void main() {
         assert_eq!(translucent[1].translated.other, ["DepthBoundsSampler"]);
         assert_eq!(
             translucent[2].translated.other,
-            ["DepthBoundsSampler", "Coeff0", "Coeff1"]
+            ["DepthBoundsSampler", "Bins0", "Bins1"]
         );
 
         let additive = translate_oit(&sources(VSH, oit_fsh), &opts, true, &stub_include)

@@ -2101,8 +2101,8 @@ impl MeshDraw {
 pub const MAX_PUSH_CONSTANT_SIZE: u32 = 128;
 
 /// Built-in vanilla set-0 uniform block, texel buffer, and sampler names declared in vanilla
-/// 26.3's `net.minecraft.client.renderer.BindGroupLayouts` (including `Coeff0`..`Coeff1` for
-/// `LevelRenderer.OIT_TRANSMITTANCE_TARGET_COUNT = OIT_COEFFICIENT_COUNT / 4 = 2`).
+/// 26.4's `net.minecraft.client.renderer.BindGroupLayouts` (including `Bins0`..`Bins1` for
+/// `LevelRenderer.OIT_TRANSMITTANCE_TARGET_COUNT = 2`).
 /// Mod-declared set-1 bindings may not reuse any of these names.
 pub const VANILLA_BIND_GROUP_LAYOUT_NAMES: &[&str] = &[
     "DynamicTransforms",
@@ -2126,8 +2126,8 @@ pub const VANILLA_BIND_GROUP_LAYOUT_NAMES: &[&str] = &[
     "NextSprite",
     "GlintSampler",
     "DepthBoundsSampler",
-    "Coeff0",
-    "Coeff1",
+    "Bins0",
+    "Bins1",
 ];
 
 /// Texture filtering mode for a mod-declared [`BindingKind::CombinedImageSampler`].
@@ -5490,7 +5490,7 @@ mod tests {
             Err(BindGroupLayoutError::DuplicateName("ModParams".to_owned()))
         );
 
-        // Vanilla BindGroupLayouts.java reserved names refused (including Coeff0/Coeff1).
+        // Vanilla BindGroupLayouts.java reserved names refused (including Bins0/Bins1).
         for reserved in [
             "Globals",
             "Projection",
@@ -5498,8 +5498,8 @@ mod tests {
             "Fog",
             "Sampler0",
             "DepthBoundsSampler",
-            "Coeff0",
-            "Coeff1",
+            "Bins0",
+            "Bins1",
             "CloudFaces",
         ] {
             assert_eq!(

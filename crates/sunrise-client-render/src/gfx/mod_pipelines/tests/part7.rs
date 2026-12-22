@@ -1,5 +1,54 @@
     #[test]
     #[ignore = "daily"]
+    fn mod_oit_variants_accept_the_prepared_vanilla_depth_bin_shaders() {
+        let root = crate::prepared_test_root::prepared_root(&[&[
+            "assets/minecraft/shaders/include/oit.glsl",
+        ]]);
+        let resources = crate::resource_source::ResourceSource::directory(root);
+        const FRAGMENT: &str = "#version 330
+#include <minecraft:oit.glsl>
+#ifndef OIT_ALPHA_ONLY
+out vec4 fragColor;
+#endif
+void main() {
+    float depth = gl_FragCoord.z;
+#ifdef OIT_ALPHA_ONLY
+    executeAlphaOnlyPhase(depth, 0.5);
+#elif defined(OIT_ACCUMULATE)
+    fragColor = sampleColorForAccumulation(vec4(1.0, 0.0, 0.0, 0.5), depth);
+#else
+    fragColor = vec4(1.0, 0.0, 0.0, 0.5);
+#endif
+}";
+        let shader = Identifier::parse("test:core/prepared_oit").unwrap();
+        let registrations = [
+            ("test:prepared_translucent", PipelineBlend::Translucent),
+            ("test:prepared_additive", PipelineBlend::Additive),
+        ]
+        .map(|(id, blend)| {
+            RenderPipeline::new(
+                Identifier::parse(id).unwrap(),
+                shader.clone(),
+                blend,
+                WorldDepth::ThroughWalls,
+            )
+            .order_independent()
+        });
+        let pipelines = Pipelines::build(&registrations, 1, |file| match file {
+            "assets/test/shaders/core/prepared_oit.vsh" => Ok(Some(VSH.to_owned())),
+            "assets/test/shaders/core/prepared_oit.fsh" => Ok(Some(FRAGMENT.to_owned())),
+            _ => resources
+                .read_to_string(file)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+        })
+        .unwrap();
+        assert!(pipelines.is_oit_eligible(0));
+        assert!(pipelines.is_oit_eligible(1));
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn prepared_oit_run_ranges_after_rejected_run_draw_their_own_pipeline() {
         use super::super::oit::{CloudSamples, Stage};
         let _guard = crate::gfx::test_gpu::lock();

@@ -1,14 +1,8 @@
 // Improved transparency (the options screen's order-independent transparency),
-// appended to terrain.wgsl. Vanilla 26.3 draws its translucent layer three
-// times: once to find each pixel's nearest and furthest see-through depth (the
-// depth bounds), once to add each fragment's absorbance into a small wavelet
-// transform over that range (the transmittance), and once to weight every
-// fragment's colour by what the transform says lies in front of it (the
-// accumulation). A last full-screen pass puts the sum over the opaque world.
-//
-// Eight coefficients in two RGBA16F targets: [0] is the mean absorbance, [1]
-// the widest wavelet, [2..4] the next level, [4..8] the finest, one per depth
-// bin pair.
+// appended to terrain.wgsl. The 26.4 renderer first records each pixel's
+// translucent depth bounds. It then adds per-fragment absorbance into eight
+// cumulative depth bins (two RGBA16F targets), and weights each surface color
+// by the transmittance accumulated in front of it.
 struct OitParams {
     // x, y: the projection's [2][2] and [3][2], which turn a device depth into
     // a distance along the view axis: y / (depth + x).
@@ -63,72 +57,34 @@ struct OitCoefficients {
     @location(0) first: vec4<f32>,
     @location(1) second: vec4<f32>,
 }
-// One fragment's contribution to the transform (summed by additive blending).
+// The fragment contributes a fraction to its own bin and its full
+// absorbance to every bin behind it.
 fn oit_add_transmittance(transmittance: f32, frag_depth: f32, pixel: vec2<f32>) -> OitCoefficients {
-    var c: array<f32, 8>;
+    var bins: array<f32, 8>;
     let absorbance = oit_absorbance(transmittance);
-    let original = oit_normalize_depth(frag_depth, pixel);
-    let depth = original * f32(OIT_BINS - 1) / f32(OIT_BINS);
-    c[0] = absorbance * (1.0 - depth);
-    // The wavelet tree's leaves start at index 8.
-    var tree = i32(floor(original * f32(OIT_BINS - 1))) + OIT_BINS;
-    for (var level = 0; level <= 2; level++) {
-        let power = 2 - level;
-        let parent = tree >> 1u;
-        let index_at_parent = f32(parent & ((1 << u32(power)) - 1));
-        let right = tree & 1;
-        let side = 1 - (right << 1u);
-        let width = exp2(-f32(power));
-        let height = exp2(f32(power) * 0.5);
-        let offset = depth - width * index_at_parent;
-        c[parent] = (f32(right) * width + f32(side) * offset) * height * absorbance;
-        tree = parent;
-    }
-    return OitCoefficients(vec4(c[0], c[1], c[2], c[3]), vec4(c[4], c[5], c[6], c[7]));
-}
-
-// The absorbance in front of `original` (a normalized depth), without the
-// fragment's own contribution `current` that the transform already holds.
-fn oit_sample_absorbance(coefficients: array<f32, 8>, original: f32, current: f32) -> f32 {
-    var c = coefficients;
-    var average = c[0];
-    if average == 0.0 {
-        return 0.0;
-    }
-    let in_bins = original * f32(OIT_BINS - 1);
-    let depth = in_bins / f32(OIT_BINS);
-    average -= current * (1.0 - depth);
-    // B: the bin the fragment is in; A: the one before it.
-    var tree_b = clamp(i32(floor(in_bins)), 0, OIT_BINS - 1);
-    let sample_a_too = tree_b >= 1;
-    var tree_a = select(tree_b, tree_b - 1, sample_a_too);
-    tree_b += OIT_BINS;
-    tree_a += OIT_BINS;
-    var sample_b = average;
-    var sample_a = select(0.0, average, sample_a_too);
-    for (var level = 0; level <= 2; level++) {
-        let power = 2 - level;
-        let width = exp2(-f32(power));
-        let height = exp2(f32(power) * 0.5);
-        let parent_b = tree_b >> 1u;
-        let right_b = tree_b & 1;
-        let side_b = 1 - (right_b << 1u);
-        let index_at_parent = f32(parent_b & ((1 << u32(power)) - 1));
-        let offset = depth - width * index_at_parent;
-        let own = (f32(right_b) * width + f32(side_b) * offset) * height * current;
-        let difference_b = c[parent_b] - own;
-        sample_b -= height * difference_b * f32(side_b);
-        tree_b = parent_b;
-        if sample_a_too {
-            let parent_a = tree_a >> 1u;
-            let difference_a = select(c[parent_a], difference_b, parent_a == parent_b);
-            let side_a = 1 - ((tree_a & 1) << 1u);
-            sample_a -= height * difference_a * f32(side_a);
-            tree_a = parent_a;
+    let depth = oit_normalize_depth(frag_depth, pixel) * f32(OIT_BINS - 1);
+    let index = i32(floor(depth));
+    for (var i = 0; i < OIT_BINS; i++) {
+        if i > index {
+            bins[i] = absorbance;
+        } else if i == index {
+            bins[i] = absorbance * (1.0 - fract(depth));
         }
     }
-    let blend = select(fract(in_bins), 1.0, in_bins >= f32(OIT_BINS));
-    return mix(sample_a, sample_b, blend);
+    return OitCoefficients(vec4(bins[0], bins[1], bins[2], bins[3]),
+        vec4(bins[4], bins[5], bins[6], bins[7]));
+}
+
+fn oit_sample_absorbance(bins: array<f32, 8>, original: f32, current: f32) -> f32 {
+    if bins[OIT_BINS - 1] == 0.0 {
+        return 0.0;
+    }
+    let depth = original * f32(OIT_BINS - 1);
+    let within = fract(depth);
+    let index = clamp(i32(floor(depth)), 0, OIT_BINS - 1);
+    let before = select(0.0, bins[max(index - 1, 0)], index >= 1);
+    let here = bins[index] - current * (1.0 - within);
+    return mix(before, here, select(within, 1.0, depth >= f32(OIT_BINS)));
 }
 fn oit_sample_transmittance(pixel: vec2<i32>, depth: f32, current: f32) -> f32 {
     let a = textureLoad(oit_coeff0, pixel, 0);

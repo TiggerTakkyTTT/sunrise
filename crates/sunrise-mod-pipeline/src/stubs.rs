@@ -113,32 +113,38 @@ void executeAlphaOnlyPhase(float deviceDepth, float alpha) {
 }
 #elif defined(OIT) && defined(OIT_TRANSMITTANCE)
 uniform sampler2D DepthBoundsSampler;
-layout(location = 0) out vec4 sunriseOitCoeff0;
-layout(location = 1) out vec4 sunriseOitCoeff1;
+layout(location = 0) out vec4 sunriseOitBins0;
+layout(location = 1) out vec4 sunriseOitBins1;
 void executeAlphaOnlyPhase(float deviceDepth, float alpha) {
 #ifdef OIT_ADDITIVE
     discard;
 #else
     vec4 b = texelFetch(DepthBoundsSampler, ivec2(gl_FragCoord.xy), 0);
-    sunriseOitCoeff0 = vec4(alpha, deviceDepth, b.r, b.g);
-    sunriseOitCoeff1 = vec4(0.0);
+    sunriseOitBins0 = vec4(alpha, deviceDepth, b.r, b.g);
+    sunriseOitBins1 = vec4(0.0);
 #endif
 }
 #elif defined(OIT) && defined(OIT_ACCUMULATE)
 uniform sampler2D DepthBoundsSampler;
-uniform sampler2D Coeff0;
-uniform sampler2D Coeff1;
-vec4 sampleColorForAccumulation(vec4 color) {
+uniform sampler2D Bins0;
+uniform sampler2D Bins1;
+vec4 sampleColorForAccumulation(vec4 color, float deviceDepth) {
     ivec2 p = ivec2(gl_FragCoord.xy);
     float d = texelFetch(DepthBoundsSampler, p, 0).r;
-    float c0 = texelFetch(Coeff0, p, 0).r;
-    float c1 = texelFetch(Coeff1, p, 0).r;
+    float c0 = texelFetch(Bins0, p, 0).r;
+    float c1 = texelFetch(Bins1, p, 0).r;
     float t = clamp(exp(-max(c0 + c1 + d * 0.0, 0.0)), 0.0001, 1.0);
+#ifdef RENDERPEARL_EXPLICIT_DEPTH_INVARIANCE
+    gl_FragDepth = deviceDepth;
+#endif
 #ifdef OIT_ADDITIVE
     return vec4(color.rgb * color.a, 0.0) * t;
 #else
     return vec4(color.rgb * color.a, color.a) * t;
 #endif
+}
+vec4 sampleColorForAccumulation(vec4 color) {
+    return sampleColorForAccumulation(color, gl_FragCoord.z);
 }
 #else
 void executeAlphaOnlyPhase(float deviceDepth, float alpha) {}

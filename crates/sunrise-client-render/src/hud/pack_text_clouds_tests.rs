@@ -78,15 +78,15 @@ fn clouds(fsh: &str) -> Result<Option<Arc<crate::clouds::pack::Programs>>, Requi
 
 /// The shader is translated once outside Improved Transparency and once for each of its stages
 /// with that stage's defines (`OIT_SNIPPET`'s and the stage's): here the transmittance stage
-/// alone writes its two coefficient targets (`OIT_COEFF_ATTACHMENT_COUNT` is 2), and each
+/// alone writes its two coefficient targets (`OIT_TRANSMITTANCE_TARGET_COUNT` is 2), and each
 /// stage's `#ifdef` picks its own colour.
 #[test]
 fn a_clouds_shader_is_translated_for_each_improved_transparency_stage() {
     let fsh = fragment(
-        "#ifdef OIT_TRANSMITTANCE\nlayout(location = 0) out vec4 coeff[OIT_COEFF_ATTACHMENT_COUNT];\n\
+        "#ifdef OIT_TRANSMITTANCE\nlayout(location = 0) out vec4 coeff[OIT_TRANSMITTANCE_TARGET_COUNT];\n\
          #else\nlayout(location = 0) out vec4 fragColor;\n#endif",
         "#if defined(OIT_TRANSMITTANCE) && defined(OIT_ALPHA_ONLY) && defined(OIT) \
-         && OIT_COEFF_COUNT == 8 && OIT_WAVELET_RANK == 2 && defined(RENDERPEARL_DEPTH_IS_ZERO_TO_ONE)\n\
+         && OIT_NUMBER_OF_DEPTH_BINS == 8 && defined(RENDERPEARL_DEPTH_IS_ZERO_TO_ONE)\n\
          coeff[0] = vertexColor;\n    coeff[1] = vertexColor;\n\
          #elif defined(OIT_DEPTH_BOUNDS) && defined(OIT_ALPHA_ONLY)\n    fragColor = vec4(1.0);\n\
          #elif defined(OIT_ACCUMULATE) && !defined(OIT_ALPHA_ONLY)\n    fragColor = vec4(2.0);\n\
@@ -105,8 +105,8 @@ fn a_clouds_shader_is_translated_for_each_improved_transparency_stage() {
 /// programs, leaving the native clouds there, while the classic one still loads.
 #[test]
 fn each_improved_transparency_stage_is_given_its_passs_samplers() {
-    let samplers = "uniform sampler2D DepthBoundsSampler;\nuniform sampler2D Coeff0;\n\
-        uniform sampler2D Coeff1;\nuniform sampler2D Coeff2;\nlayout(location = 0) out vec4 fragColor;";
+    let samplers = "uniform sampler2D DepthBoundsSampler;\nuniform sampler2D Bins0;\n\
+        uniform sampler2D Bins1;\nuniform sampler2D Bins2;\nlayout(location = 0) out vec4 fragColor;";
     let read = |stage: &str, sampler: &str| {
         fragment(
             samplers,
@@ -121,7 +121,7 @@ fn each_improved_transparency_stage_is_given_its_passs_samplers() {
         "fragColor = vertexColor;\n#if defined(OIT_TRANSMITTANCE) || defined(OIT_ACCUMULATE)\n\
          fragColor += texelFetch(DepthBoundsSampler, ivec2(0), 0);\n#endif\n\
          #ifdef OIT_ACCUMULATE\n\
-         fragColor += texelFetch(Coeff0, ivec2(0), 0) + texelFetch(Coeff1, ivec2(0), 0);\n#endif",
+         fragColor += texelFetch(Bins0, ivec2(0), 0) + texelFetch(Bins1, ivec2(0), 0);\n#endif",
     ))
     .expect("every sampler is its stage's")
     .expect("the pack's clouds");
@@ -135,9 +135,9 @@ fn each_improved_transparency_stage_is_given_its_passs_samplers() {
     };
     assert!(!fragment_reads(&oit[0], "DepthBoundsSampler"));
     assert!(fragment_reads(&oit[1], "DepthBoundsSampler"));
-    assert!(!fragment_reads(&oit[1], "Coeff0"));
+    assert!(!fragment_reads(&oit[1], "Bins0"));
     assert!(fragment_reads(&oit[2], "DepthBoundsSampler"));
-    assert!(fragment_reads(&oit[2], "Coeff0") && fragment_reads(&oit[2], "Coeff1"));
+    assert!(fragment_reads(&oit[2], "Bins0") && fragment_reads(&oit[2], "Bins1"));
     for (stage, sampler, pipeline) in [
         (
             "OIT_DEPTH_BOUNDS",
@@ -146,12 +146,12 @@ fn each_improved_transparency_stage_is_given_its_passs_samplers() {
         ),
         (
             "OIT_TRANSMITTANCE",
-            "Coeff0",
+            "Bins0",
             "minecraft:pipeline/oit_transmittance_clouds",
         ),
         (
             "OIT_ACCUMULATE",
-            "Coeff2",
+            "Bins2",
             "minecraft:pipeline/oit_accumulate_clouds",
         ),
     ] {

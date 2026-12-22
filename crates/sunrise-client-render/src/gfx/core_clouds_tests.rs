@@ -597,36 +597,42 @@ const BOUNDS_CLEAR: wgpu::Color = wgpu::Color {
     a: 0.0,
 };
 
-/// Vanilla's own `clouds.fsh` (its `oit.glsl` includes and all) as each of `OIT_CLOUDS`'s
-/// stages, for an opaque fragment at device depth 0.5, 3 blocks away:
+/// A staged cloud pack using Vanilla's 26.4 `oit.glsl` functions. Vanilla now calls
+/// those functions from `blit_clouds.fsh`, after drawing the cloud color and depth.
+/// The pack calls them with the same opaque fragment at device depth 0.5, 3 blocks away:
 /// - depth bounds (`calculateDepthBounds`): -3, 3, 0.5 and, opaque, 0.5, the depth written by
 ///   the fancy pipeline only (`OIT_CLOUDS`' DEFAULT depth modifier);
-/// - transmittance (`addTransmittance`), the bounds 2 to 4 blocks: depth 0.5 of the range, so
-///   bin 3 and 0.4375 of the 7/8 scale, absorbance 4 (`toAbsorbance(0)`): coefficient 0 is
-///   4 x 0.5625 = 2.25; the tree from index 11: coefficient 5 = (0.25 - 0.1875) x 2 x 4 = 0.5,
-///   coefficient 2 = (0.5 - 0.4375) x sqrt 2 x 4 = 0.3536 (0.353515625 in half floats),
-///   coefficient 1 = 0.4375 x 4 = 1.75;
+/// - transmittance (`addTransmittance`), the bounds 2 to 4 blocks: depth 0.5 of the range,
+///   so bin 3 receives half the absorbance (2), and bins 4 through 7 receive all of it (4);
 /// - accumulate (`sampleColorForAccumulation`), distinct coefficient inputs and bounds 2 to 6:
 ///   transmittance rounds to 0.5 in RGBA16Float, scaling the premultiplied colour.
 #[test]
 #[ignore = "daily"]
-fn vanillas_clouds_fragment_shader_draws_each_improved_transparency_stage() {
+fn cloud_pack_draws_each_improved_transparency_stage_with_vanilla_includes() {
     use super::super::oit::Stage;
     let _gpu = crate::gfx::test_gpu::lock();
     let root = crate::resource_source::ResourceSource::directory(resources());
-    let Ok(fragment) = root.read_to_string("assets/minecraft/shaders/core/clouds.fsh") else {
-        eprintln!(
-            "skipped: no prepared resources at {}",
-            resources().display()
-        );
-        return;
-    };
+    let fragment = r#"#version 330
+#include <minecraft:oit.glsl>
+layout(location = 0) in float vertexDistance;
+layout(location = 1) in vec4 vertexColor;
+#ifndef OIT_ALPHA_ONLY
+layout(location = 0) out vec4 fragColor;
+#endif
+void main() {
+    #ifdef OIT_ALPHA_ONLY
+    executeAlphaOnlyPhase(gl_FragCoord.z, vertexColor.a);
+    #else
+    fragColor = sampleColorForAccumulation(vertexColor, gl_FragCoord.z);
+    #endif
+}
+"#;
     let include = |id: &str| {
         let (namespace, path) = id.split_once(':')?;
         root.read_to_string(&format!("assets/{namespace}/{path}"))
             .ok()
     };
-    let programs = oit_programs(&fragment, &include);
+    let programs = oit_programs(fragment, &include);
     let Some((device, queue)) = crate::gfx::test_gpu::oit_device() else {
         return;
     };
@@ -699,17 +705,17 @@ fn vanillas_clouds_fragment_shader_draws_each_improved_transparency_stage() {
             (&coefficients[1], wgpu::Color::TRANSPARENT),
         ],
     );
-    assert_eq!(f16s(&texels[0]), [2.25, 1.75, 362.0 / 1024.0, 0.0]);
-    assert_eq!(f16s(&texels[1]), [0.0, 0.5, 0.0, 0.0]);
-    // Accumulate at depth 1/4 in the new bounds. With coefficients 2 and 3 zero,
-    // the shader's wavelet interpolation gives absorbance c0 - c1 + c4 - 0.75.
-    // Here it is just below ln(2), so the scaled colour rounds to the exact half
-    // values below. Swapping the inputs instead gives absorbance 0.25.
-    for (texture, coefficient) in coefficients_in
+    assert_eq!(f16s(&texels[0]), [0.0, 0.0, 0.0, 2.0]);
+    assert_eq!(f16s(&texels[1]), [4.0; 4]);
+    // At depth 1/4, the blend between bins 0 and 1 has weights 1/4 and 3/4.
+    // The opaque fragment contributes 1 to bin 1. After subtracting it, these
+    // half-float inputs interpolate to 0.6929931640625. Its transmittance is
+    // just above 0.5, so even truncating blend stores give the same texel.
+    for (texture, bins) in coefficients_in
         .iter()
-        .zip([[1.25, 233.0 / 4096.0, 0.0, 0.0], [0.25, 0.5, 0.0, 0.0]])
+        .zip([[0.501_464_84, 1.756_835_9, 3.0, 3.0], [4.0; 4]])
     {
-        let texel = coefficient.map(|value| half::f16::from_f32(value).to_bits());
+        let texel = bins.map(|value| half::f16::from_f32(value).to_bits());
         queue.write_texture(
             texture.as_image_copy(),
             bytemuck::cast_slice(&texel.repeat((SIZE * SIZE) as usize)),
@@ -846,8 +852,7 @@ const FACES_VSH: &str = "#version 330\nuniform isamplerBuffer CloudFaces;\n\
 /// The stages' groups follow what they bind:
 /// - new Improved Transparency targets (generation 2): the transmittance stage reads the new
 ///   bounds, 3 to 7 blocks, where the fragment (3 blocks) is at depth 0 of the range: bin 0,
-///   coefficient 0 = 4 x 1 = 4 and every wavelet 0 (generation 1's bounds, 2 to 4, gave 2.25,
-///   1.75, 0.3535 and 0.5);
+///   all bins receive 4 (generation 1's bounds, 2 to 4, gave bin 3 half the absorbance);
 /// - a faces buffer made again for more faces than it held (the same targets): every cell of a
 ///   texture filled, range 14 (19 cells), more than the first buffer's 1024 faces; the bounds
 ///   stage's MAX over the faces' cell x bytes is 19 >> 1 = 9, read from the new buffer.
@@ -920,10 +925,7 @@ fn the_improved_transparency_groups_follow_new_targets_and_a_grown_faces_buffer(
     );
     assert_eq!(
         transmittance(&core),
-        [
-            vec![2.25, 1.75, 362.0 / 1024.0, 0.0],
-            vec![0.0, 0.5, 0.0, 0.0]
-        ]
+        [vec![0.0, 0.0, 0.0, 2.0], vec![4.0; 4]]
     );
     let second = filled(&device, &queue, [-3.0, 7.0, 0.0, 0.0]);
     let second = second.create_view(&Default::default());
@@ -932,10 +934,7 @@ fn the_improved_transparency_groups_follow_new_targets_and_a_grown_faces_buffer(
         views: [&second, &zero, &zero],
     };
     core.bind_oit(&device, &samples);
-    assert_eq!(
-        transmittance(&core),
-        [vec![4.0, 0.0, 0.0, 0.0], vec![0.0; 4]]
-    );
+    assert_eq!(transmittance(&core), [vec![4.0; 4], vec![4.0; 4]]);
     let all = (4, 4, vec![true; 16]);
     let many = crate::clouds::Input {
         range: 14,

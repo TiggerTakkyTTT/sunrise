@@ -57,7 +57,7 @@ struct OitFragment {
     let culled_depth = select(0.0, bitcast<f32>(bitcast<u32>(b.a) - 4u), b.a > 0.0);
     return OitFragment(vec4(b.r, min(b.g, opaque), b.b, b.a), culled_depth);
 }
-// The sum over the world, renormalized to the coverage the transform gives.
+// The sum over the world, renormalized to the coverage the depth bins give.
 @fragment fn fs_oit_composite(@builtin(position) pos: vec4<f32>) -> OitFragment {
     let p = vec2<i32>(pos.xy);
     let accumulated = textureLoad(oit_accumulated, p, 0);

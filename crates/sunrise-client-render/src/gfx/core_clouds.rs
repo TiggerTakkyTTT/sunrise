@@ -54,52 +54,29 @@ pub(crate) struct OitStageSource {
 
 /// The stage samplers, in the order [`super::oit::CloudSamples::views`] gives their textures (the
 /// pack text's Improved Transparency stages bind them by the same names).
-pub(crate) const STAGE_SAMPLERS: [&str; 3] = ["DepthBoundsSampler", "Coeff0", "Coeff1"];
+pub(crate) use sunrise_mod_pipeline::OIT_STAGE_SAMPLERS as STAGE_SAMPLERS;
 
 /// The defines of `CLOUDS` and `FLAT_CLOUDS`: none of their own. The backend's, which every
 /// program has, the translator adds (`core_shader::DEPTH_ZERO_TO_ONE`).
 pub(crate) const CLASSIC_DEFINES: [&str; 0] = [];
 
-/// `OitStage`'s order. `OIT_COEFF_COUNT` is `LevelRenderer.OIT_COEFFICIENT_COUNT` (8), its
+/// `OitStage`'s order. `OIT_NUMBER_OF_DEPTH_BINS` is `LevelRenderer.OIT_NUMBER_OF_DEPTH_BINS` (8), its
 /// attachments `OIT_TRANSMITTANCE_TARGET_COUNT` (2), as `oit.rs` draws them. The backend's
 /// define, which every program has, the translator adds.
 pub(crate) const OIT_STAGES: [OitStageSource; 3] = [
-    OitStageSource {
-        pipeline: "minecraft:pipeline/oit_depth_bounds_clouds",
-        defines: &[
-            "OIT",
-            "OIT_WAVELET_RANK 2",
-            "OIT_COEFF_COUNT 8",
-            "OIT_COEFF_ATTACHMENT_COUNT 2",
-            "OIT_ALPHA_ONLY",
-            "OIT_DEPTH_BOUNDS",
-        ],
-        samplers: &[],
-    },
-    OitStageSource {
-        pipeline: "minecraft:pipeline/oit_transmittance_clouds",
-        defines: &[
-            "OIT",
-            "OIT_WAVELET_RANK 2",
-            "OIT_COEFF_COUNT 8",
-            "OIT_COEFF_ATTACHMENT_COUNT 2",
-            "OIT_ALPHA_ONLY",
-            "OIT_TRANSMITTANCE",
-        ],
-        samplers: &[STAGE_SAMPLERS[0]],
-    },
-    OitStageSource {
-        pipeline: "minecraft:pipeline/oit_accumulate_clouds",
-        defines: &[
-            "OIT",
-            "OIT_WAVELET_RANK 2",
-            "OIT_COEFF_COUNT 8",
-            "OIT_COEFF_ATTACHMENT_COUNT 2",
-            "OIT_ACCUMULATE",
-        ],
-        samplers: &STAGE_SAMPLERS,
-    },
+    cloud_oit_stage("minecraft:pipeline/oit_depth_bounds_clouds", 0),
+    cloud_oit_stage("minecraft:pipeline/oit_transmittance_clouds", 1),
+    cloud_oit_stage("minecraft:pipeline/oit_accumulate_clouds", 2),
 ];
+
+const fn cloud_oit_stage(pipeline: &'static str, index: usize) -> OitStageSource {
+    let spec = sunrise_mod_pipeline::OIT_STAGES[index];
+    OitStageSource {
+        pipeline,
+        defines: spec.defines,
+        samplers: spec.samplers,
+    }
+}
 
 /// `RenderPipelines.CLOUDS`' location (`FLAT_CLOUDS` is made from the same program).
 pub(crate) const CLASSIC_PIPELINE: &str = "minecraft:pipeline/clouds";

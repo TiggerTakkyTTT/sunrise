@@ -21,7 +21,7 @@ pub(super) struct CompiledOitStage {
     vanilla_mask: u8,
     reads_sampler0: bool,
     reads_sprite_rect: bool,
-    /// `(binding, cloud_samples_index)` for `DepthBoundsSampler` (0), `Coeff0` (1), `Coeff1` (2).
+    /// `(binding, cloud_samples_index)` for `DepthBoundsSampler` (0), `Bins0` (1), `Bins1` (2).
     oit_samplers: Vec<(u32, usize)>,
     /// Cached bind group for `CompiledOit::group_generation`.
     group: Option<wgpu::BindGroup>,
@@ -145,7 +145,7 @@ impl ModPipelines {
         })
     }
 
-    /// Ensure OIT bind groups (`DepthBoundsSampler`, `Coeff0`, `Coeff1`) match the current OIT
+    /// Ensure OIT bind groups (`DepthBoundsSampler`, `Bins0`, `Bins1`) match the current OIT
     /// targets generation. Rebuilt only when `samples.generation` changes (e.g. resize/reload).
     pub(crate) fn prepare_oit_groups(
         &mut self,

@@ -619,7 +619,7 @@ void main() {
 
 At resource load the engine translates three OIT variants (`OIT_ALPHA_ONLY` + `OIT_DEPTH_BOUNDS`,
 `OIT_ALPHA_ONLY` + `OIT_TRANSMITTANCE`, and `OIT_ACCUMULATE`; plus `OIT_ADDITIVE` for
-`PipelineBlend::Additive`) and binds `DepthBoundsSampler`, `Coeff0`, and `Coeff1`. Prepare quads
+`PipelineBlend::Additive`) and binds `DepthBoundsSampler`, `Bins0`, and `Bins1`. Prepare quads
 for `RenderLevelStage::OitTranslucent(stage)` via `PrepareRenderBuffersContext::pipeline_quads`
 and draw the returned `PreparedWorldDraw` in `render_level_stage`. Submitting an `Opaque` pipeline
 or one without `.order_independent()` to `OitTranslucent` returns

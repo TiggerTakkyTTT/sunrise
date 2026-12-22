@@ -12,10 +12,10 @@ const VSH: &str = "#version 330\nlayout(location = 0) in vec3 Position;\n\
 /// Each stage writes what it reads, so a wrong binding shows in the targets: the glyphs'
 /// (`Sampler0`) red, the lightmap's (`Sampler2`) green, its own expression uniform (`Bounds`,
 /// `Trans`, `Acc`: each stage's block in its own place of the buffer) and the stage samplers it
-/// is given (`DepthBoundsSampler`; `Coeff0` and `Coeff1` in the accumulate stage).
+/// is given (`DepthBoundsSampler`; `Bins0` and `Bins1` in the accumulate stage).
 const FSH: &str = "#version 330\nuniform sampler2D Sampler0;\nuniform sampler2D Sampler2;\n\
     #if defined(OIT_TRANSMITTANCE) || defined(OIT_ACCUMULATE)\nuniform sampler2D DepthBoundsSampler;\n#endif\n\
-    #ifdef OIT_ACCUMULATE\nuniform sampler2D Coeff0;\nuniform sampler2D Coeff1;\n#endif\n\
+    #ifdef OIT_ACCUMULATE\nuniform sampler2D Bins0;\nuniform sampler2D Bins1;\n#endif\n\
     #ifdef OIT_DEPTH_BOUNDS\nlayout(std140) uniform Bounds {\n    float value;\n};\n\
     #elif defined(OIT_TRANSMITTANCE)\nlayout(std140) uniform Trans {\n    float value;\n};\n\
     #elif defined(OIT_ACCUMULATE)\nlayout(std140) uniform Acc {\n    float value;\n};\n#endif\n\
@@ -28,8 +28,8 @@ const FSH: &str = "#version 330\nuniform sampler2D Sampler0;\nuniform sampler2D 
     #elif defined(OIT_TRANSMITTANCE)\n    vec4 bounds = texture(DepthBoundsSampler, vec2(0.5));\n\
         fragColor = vec4(glyph, light, value, bounds.x);\n    second = vec4(bounds.y, 0.0, 0.0, 0.0);\n\
     #else\n    vec4 bounds = texture(DepthBoundsSampler, vec2(0.5));\n\
-        fragColor = vec4(value + glyph, bounds.z + light, texture(Coeff0, vec2(0.5)).x, \
-    texture(Coeff1, vec2(0.5)).y);\n#endif\n#endif\n}\n";
+        fragColor = vec4(value + glyph, bounds.z + light, texture(Bins0, vec2(0.5)).x, \
+    texture(Bins1, vec2(0.5)).y);\n#endif\n#endif\n}\n";
 
 /// The text shader's file: each stage's value, exact in a half float.
 const MODIFIERS: &str = r#"{"Bounds": "0.125 * 2", "Trans": "0.25 * 2", "Acc": "0.25 * 3"}"#;
@@ -259,8 +259,8 @@ fn part(
 /// - bounds: glyph 1, light 1, `Bounds` 0.25, over the bounds' clear by MAX;
 /// - transmittance: glyph 1, light 1, `Trans` 0.5, the depth bounds' 0.125, and its 0.375 into the
 ///   second target;
-/// - accumulate: `Acc` 0.75 + glyph 1, the bounds' 0.625 + light 1, `Coeff0`'s 0.875 and
-///   `Coeff1`'s 0.0625.
+/// - accumulate: `Acc` 0.75 + glyph 1, the bounds' 0.625 + light 1, `Bins0`'s 0.875 and
+///   `Bins1`'s 0.0625.
 #[test]
 #[ignore = "daily"]
 fn each_improved_transparency_stage_reads_its_own_inputs() {

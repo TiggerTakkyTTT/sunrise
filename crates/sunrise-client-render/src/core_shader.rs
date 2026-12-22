@@ -108,7 +108,7 @@ pub fn translate_core_at(
     glue: &Glue,
     provided: &dyn Fn(&str) -> bool,
 ) -> Result<Translated, Vec<Error>> {
-    let read = with_polytone_globals(read);
+    let read = with_core_includes(read);
     let defines = program_defines(defines);
     let inputs = Inputs {
         blocks: &BLOCKS,
@@ -203,7 +203,7 @@ pub(crate) fn expand_imports(
     dir: &str,
     read: &dyn Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<Expanded, ImportError> {
-    let read = with_polytone_globals(read);
+    let read = with_core_includes(read);
     sunrise_glsl::expand_includes(text, file, dir, &includes(&read), None)
 }
 
@@ -216,7 +216,7 @@ pub(crate) fn expand_core_imports(
     defines: &[&str],
     read: &dyn Fn(&str) -> Result<Option<String>, String>,
 ) -> Result<Expanded, ImportError> {
-    let read = with_polytone_globals(read);
+    let read = with_core_includes(read);
     let defines = program_defines(defines);
     sunrise_glsl::expand_includes(text, file, dir, &includes(&read), Some(&defines))
 }
@@ -247,12 +247,13 @@ fn includes<'a>(read: &'a dyn Fn(&str) -> Result<Option<String>, String>) -> Inc
     }
 }
 
-/// `read`, with Polytone's built-in `polytone_globals.glsl` where the packs have none.
-fn with_polytone_globals(
+/// Resolve Polytone's fallback and lower OIT attachment reads to the engine's separate passes.
+fn with_core_includes(
     read: &dyn Fn(&str) -> Result<Option<String>, String>,
 ) -> impl Fn(&str) -> Result<Option<String>, String> {
     move |id| {
-        Ok(read(id)?.or_else(|| {
+        let source = read(id)?.map(|text| sunrise_mod_pipeline::prepare_vanilla_include(id, text));
+        Ok(source.or_else(|| {
             sunrise_polytone::globals::is_include(id)
                 .then(|| sunrise_polytone::globals::GLSL.to_owned())
         }))

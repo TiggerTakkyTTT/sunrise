@@ -920,7 +920,7 @@ impl WorldPrimitives {
         true
     }
 
-    /// Refresh OIT mod-pipeline bind groups (`DepthBoundsSampler`, `Coeff0`, `Coeff1`) when OIT
+    /// Refresh OIT mod-pipeline bind groups (`DepthBoundsSampler`, `Bins0`, `Bins1`) when OIT
     /// targets change generation.
     pub(super) fn prepare_oit_mod_pipelines(
         &mut self,

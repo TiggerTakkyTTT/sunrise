@@ -191,7 +191,7 @@ pub struct ModPipelines {
     linear_light: bool,
     /// Shared nearest/default sampler for `Sampler0`.
     sampler: wgpu::Sampler,
-    /// Non-filtering nearest sampler for OIT float textures (`DepthBoundsSampler`, `Coeff0`, `Coeff1`).
+    /// Non-filtering nearest sampler for OIT float textures (`DepthBoundsSampler`, `Bins0`, `Bins1`).
     non_filtering_sampler: wgpu::Sampler,
     /// Shared 1024-byte vanilla uniform buffer (`Globals`, `Projection`, `DynamicTransforms`, `Fog`).
     vanilla: wgpu::Buffer,
