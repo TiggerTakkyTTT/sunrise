@@ -606,6 +606,79 @@ fn brewing_recipes_decode_once_by_type_preserving_potions_and_result_components(
 }
 
 #[test]
+#[ignore = "daily"]
+fn freezing_potions_brew_with_vanilla_variants_and_effects() {
+    let root = crate::prepared_test_root::prepared_root(&[&[
+        "facts.json",
+        "data/minecraft/recipe/brewing/potion_awkward_ice_ball.json",
+    ]]);
+    let assets = crate::assets::Assets::load(&root).unwrap();
+    let facts = crate::blocks::BlockFacts::load(&root, assets.registry).unwrap();
+    let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+    let items = Items::load(
+        &root,
+        assets.registry,
+        &facts,
+        &PackOverlay::NONE,
+        &defaults,
+    )
+    .unwrap();
+    let load = crate::test_resources::server_load();
+    let sources = ResolvedSources::load(&root, &items, &PackOverlay::NONE, &load).unwrap();
+    let brewing =
+        crate::brewing::Brewing::from_recipes(sources.brewing_recipes().cloned().collect());
+    let brew = |bottle: &str, potion: &str, reagent: &str, result: (&str, &str, i32)| {
+        let input = ItemStack::new(&format!("minecraft:{bottle}"), 1)
+            .with_potion(&format!("minecraft:{potion}"));
+        let reagent = ItemStack::new(&format!("minecraft:{reagent}"), 1);
+        let output = &brewing.find(&input, &reagent).unwrap().output;
+        let (bottle, potion, duration) = result;
+        assert_eq!(&*output.item, format!("minecraft:{bottle}"));
+        let brewed = output.potion().unwrap();
+        assert_eq!(brewed, format!("minecraft:{potion}"));
+        let definition = crate::brewing::potion(brewed).unwrap();
+        assert_eq!(definition.name, "freezing");
+        assert_eq!(definition.effects, &[("freezing", duration, 0)]);
+    };
+    for bottle in ["potion", "splash_potion", "lingering_potion"] {
+        brew(bottle, "awkward", "ice_ball", (bottle, "freezing", 900));
+        brew(
+            bottle,
+            "freezing",
+            "redstone",
+            (bottle, "long_freezing", 1800),
+        );
+    }
+    for (potion, duration) in [("freezing", 900), ("long_freezing", 1800)] {
+        brew(
+            "potion",
+            potion,
+            "gunpowder",
+            ("splash_potion", potion, duration),
+        );
+        brew(
+            "splash_potion",
+            potion,
+            "dragon_breath",
+            ("lingering_potion", potion, duration),
+        );
+    }
+    let ice_ball = ItemStack::new("minecraft:ice_ball", 1);
+    for bottle in [
+        "minecraft:potion",
+        "minecraft:splash_potion",
+        "minecraft:lingering_potion",
+    ] {
+        let water = ItemStack::new(bottle, 1).with_potion("minecraft:water");
+        let output = &brewing.find(&water, &ice_ball).unwrap().output;
+        assert_eq!(&*output.item, bottle);
+        assert_eq!(output.potion(), Some("minecraft:mundane"));
+    }
+    let wrong_input = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:thick");
+    assert!(brewing.find(&wrong_input, &ice_ball).is_none());
+}
+
+#[test]
 fn recipe_rule_views_share_station_and_crafting_parses() {
     mod_platform::testing::with_recipe_types(&["example:machine"], || {
         let named = |name: &str, json: &str| {

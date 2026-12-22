@@ -901,7 +901,20 @@ mod tests {
         let poison = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:strong_poison");
         let t = tooltip(&poison, 1.0, &|_| None);
         assert_eq!(t[0].0, "poison II (00:21)");
-        assert_eq!(POTIONS.len(), 46);
+        assert_eq!(POTIONS.len(), 48);
+        for (index, id, duration) in [(46, "freezing", "00:45"), (47, "long_freezing", "01:30")] {
+            assert_eq!(POTIONS[index].id, id);
+            let bottle =
+                ItemStack::new("minecraft:potion", 1).with_potion(&format!("minecraft:{id}"));
+            assert_eq!(
+                contents_name_key(&bottle).as_deref(),
+                Some("item.minecraft.potion.effect.freezing")
+            );
+            assert_eq!(
+                tooltip(&bottle, 1.0, &|_| None)[0].0,
+                format!("freezing ({duration})")
+            );
+        }
     }
 
     #[test]

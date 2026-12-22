@@ -489,6 +489,8 @@ pub const POTIONS: &[PotionDef] = &[
     p("weaving", "weaving", &[("weaving", 3600, 0)]),
     p("oozing", "oozing", &[("oozing", 3600, 0)]),
     p("infested", "infested", &[("infested", 3600, 0)]),
+    p("freezing", "freezing", &[("freezing", 900, 0)]),
+    p("long_freezing", "freezing", &[("freezing", 1800, 0)]),
 ];
 pub fn potion(id: &str) -> Option<&'static PotionDef> {
     let id = id.trim_start_matches("minecraft:");
