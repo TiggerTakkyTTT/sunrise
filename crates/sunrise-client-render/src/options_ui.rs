@@ -766,7 +766,7 @@ impl Opt {
             ][s.file.int("textureFiltering").clamp(0, 2) as usize]),
             Opt::GraphicsBackend => tr(match s.sunrise.api {
                 crate::graphics::GraphicsApi::OpenGl => "options.graphicsApi.opengl",
-                crate::graphics::GraphicsApi::Vulkan => "options.graphicsApi.vulkan",
+                crate::graphics::GraphicsApi::Vulkan => "options.graphicsApi.vulkanNonExperimental",
                 _ => "options.graphicsApi.default",
             }),
             Opt::SmoothLighting => on_off(s.smooth_lighting),
@@ -1232,7 +1232,7 @@ fn set_filtering(s: &mut Settings, anisotropy_bit: i32, filtering: i32) {
 }
 
 /// `Options.preferredGraphicsBackend`'s tooltip: the restart note once the choice differs from
-/// the startup one, the description, and Vulkan's warning.
+/// the startup one, and the description.
 fn graphics_api_tooltip(s: &Settings) -> Text {
     let line = |key: &str| lang::get_or(key, key);
     let mut lines = Vec::new();
@@ -1241,10 +1241,6 @@ fn graphics_api_tooltip(s: &Settings) -> Text {
         lines.push(String::new());
     }
     lines.push(line("options.graphicsApi.tooltip"));
-    if s.sunrise.api == crate::graphics::GraphicsApi::Vulkan {
-        lines.push(String::new());
-        lines.push(line("options.graphicsApi.tooltip.vulkan"));
-    }
     Text::literal(lines.join("\n"))
 }
 
@@ -7052,7 +7048,7 @@ mod tests {
             s.sunrise.api = GraphicsApi::Vulkan;
             assert_eq!(
                 Opt::GraphicsBackend.label(&s).plain(),
-                "Graphics API: Prefer Vulkan (Experimental)"
+                "Graphics API: Prefer Vulkan"
             );
             assert!(
                 graphics_api_tooltip(&s)

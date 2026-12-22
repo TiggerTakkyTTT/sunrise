@@ -691,49 +691,27 @@ fn software_adapters_are_last_resort() {
     assert!(!is_software(wgpu::DeviceType::VirtualGpu));
 }
 #[test]
-fn auto_uses_directx_12_first_on_windows_arm64() {
+fn auto_prefers_vulkan_and_preserves_explicit_backend_choices() {
     use super::{GraphicsApi, backend_order};
     use wgpu::Backends;
-    let order = |api, os, arch| backend_order(api, os, arch, false);
+    let order = |api, os| backend_order(api, os, false);
     assert_eq!(
-        order(GraphicsApi::Auto, "windows", "x86_64"),
+        order(GraphicsApi::Auto, "windows"),
         [Backends::VULKAN, Backends::DX12, Backends::GL]
     );
+    assert_eq!(order(GraphicsApi::Vulkan, "windows"), [Backends::VULKAN]);
+    assert_eq!(order(GraphicsApi::Dx12, "windows"), [Backends::DX12]);
+    assert_eq!(order(GraphicsApi::OpenGl, "windows"), [Backends::GL]);
     assert_eq!(
-        order(GraphicsApi::Auto, "windows", "aarch64"),
-        [Backends::DX12, Backends::VULKAN, Backends::GL]
-    );
-    assert_eq!(
-        order(GraphicsApi::Vulkan, "windows", "aarch64"),
-        [Backends::VULKAN]
-    );
-    assert_eq!(
-        order(GraphicsApi::Dx12, "windows", "aarch64"),
-        [Backends::DX12]
-    );
-    assert_eq!(
-        order(GraphicsApi::OpenGl, "windows", "aarch64"),
-        [Backends::GL]
-    );
-    assert_eq!(
-        order(GraphicsApi::Auto, "linux", "x86_64"),
+        order(GraphicsApi::Auto, "linux"),
         [Backends::VULKAN, Backends::GL]
     );
-    assert_eq!(
-        order(GraphicsApi::Dx12, "linux", "x86_64"),
-        [Backends::VULKAN]
-    );
-    assert_eq!(
-        order(GraphicsApi::OpenGl, "linux", "x86_64"),
-        [Backends::GL]
-    );
+    assert_eq!(order(GraphicsApi::Dx12, "linux"), [Backends::VULKAN]);
+    assert_eq!(order(GraphicsApi::OpenGl, "linux"), [Backends::GL]);
     // WGPU_BACKEND picks the backends itself; macOS has Metal only.
     for api in GraphicsApi::ALL {
-        assert_eq!(
-            backend_order(api, "windows", "aarch64", true),
-            [Backends::default()]
-        );
-        assert_eq!(order(api, "macos", "aarch64"), [Backends::default()]);
+        assert_eq!(backend_order(api, "windows", true), [Backends::default()]);
+        assert_eq!(order(api, "macos"), [Backends::default()]);
     }
 }
 #[test]
@@ -741,33 +719,29 @@ fn a_chosen_api_without_a_gpu_tries_the_others_before_software() {
     use super::{GraphicsApi, device_search};
     use wgpu::Backends;
     let (v, d, g) = (Backends::VULKAN, Backends::DX12, Backends::GL);
-    let search = |api, os, arch| device_search(api, os, arch, false);
+    let search = |api, os| device_search(api, os, false);
     // #5185: DirectX 12 chosen on an Intel HD 2500 (WARP only): OpenGL's GPU before WARP.
     assert_eq!(
-        search(GraphicsApi::Dx12, "windows", "x86_64"),
+        search(GraphicsApi::Dx12, "windows"),
         [(vec![d], false), (vec![g], false), (vec![d], true)]
     );
     assert_eq!(
-        search(GraphicsApi::Vulkan, "windows", "x86_64"),
+        search(GraphicsApi::Vulkan, "windows"),
         [(vec![v], false), (vec![d, g], false), (vec![v], true)]
     );
     assert_eq!(
-        search(GraphicsApi::Auto, "windows", "x86_64"),
+        search(GraphicsApi::Auto, "windows"),
         [(vec![v, d, g], false), (vec![v, d, g], true)]
     );
     assert_eq!(
-        search(GraphicsApi::Auto, "windows", "aarch64"),
-        [(vec![d, v, g], false), (vec![d, v, g], true)]
-    );
-    assert_eq!(
-        search(GraphicsApi::OpenGl, "linux", "x86_64"),
+        search(GraphicsApi::OpenGl, "linux"),
         [(vec![g], false), (vec![v], false), (vec![g], true)]
     );
     // WGPU_BACKEND and macOS: one set of backends, nothing else to try.
     let all = Backends::default();
     for (os, env) in [("windows", true), ("macos", false)] {
         assert_eq!(
-            device_search(GraphicsApi::Vulkan, os, "x86_64", env),
+            device_search(GraphicsApi::Vulkan, os, env),
             [(vec![all], false), (vec![all], true)]
         );
     }
