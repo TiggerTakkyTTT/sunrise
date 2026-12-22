@@ -78,6 +78,16 @@ fn path_tags_drive_defaults_reload_and_ground_flying_probes() {
                 assert_eq!(world.data.path_type(state("glass")), kind, "{tag}");
                 tags.clone_from(defaults);
             }
+            // WalkNodeEvaluator uses PathType declaration order when tags overlap.
+            for tag in ["rails", "damaging", "damage_cautious"] {
+                tags.insert(
+                    format!("minecraft:pathfinding/{tag}"),
+                    HashSet::from(["minecraft:glass".to_owned()]),
+                );
+            }
+            resolve(&tags);
+            assert_eq!(world.data.path_type(state("glass")), PathType::Rail);
+            tags.clone_from(defaults);
             tags.insert(
                 "minecraft:pathfinding/avoid_in_air".to_owned(),
                 HashSet::from(["minecraft:glass".to_owned()]),
