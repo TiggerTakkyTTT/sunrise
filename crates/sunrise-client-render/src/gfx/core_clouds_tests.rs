@@ -611,7 +611,9 @@ const BOUNDS_CLEAR: wgpu::Color = wgpu::Color {
 fn cloud_pack_draws_each_improved_transparency_stage_with_vanilla_includes() {
     use super::super::oit::Stage;
     let _gpu = crate::gfx::test_gpu::lock();
-    let root = crate::resource_source::ResourceSource::directory(resources());
+    let directory =
+        crate::prepared_test_root::prepared_root(&[&["assets/minecraft/shaders/include/oit.glsl"]]);
+    let root = crate::resource_source::ResourceSource::directory(directory);
     let fragment = r#"#version 330
 #include <minecraft:oit.glsl>
 layout(location = 0) in float vertexDistance;
