@@ -4354,4 +4354,191 @@ mod index_order_tests {
         }
         assert!(!index.contains(&pos));
     }
+
+    /// #8235 (MC-313346): breaking eligible entities (painting, item frame,
+    /// cushion, armor stand) as a survival player angers a nearby warden,
+    /// whereas breaking with no source or as a creative player does not.
+    #[test]
+    #[ignore = "daily"]
+    fn breaking_eligible_entities_angers_nearby_warden() {
+        use crate::game::native_entity_refs::tests::with_resident_game;
+        use sunrise_core::geometry::Vec3;
+        use sunrise_sim::motion::PlayerMotion;
+
+        enum Case {
+            PaintingPlayer,
+            ItemFramePlayer,
+            CushionPlayer,
+            ArmorStandPlayer,
+            PaintingNoSource,
+            PaintingCreative,
+        }
+
+        let run_case = |case: Case| -> i32 {
+            let mut final_anger = 0;
+            with_resident_game(|game| {
+                game.with_turn(|game, lp| {
+                    game.sculk_prepare(lp);
+                    let stone = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:stone")
+                        .unwrap();
+                    for x in 0..=12 {
+                        for z in 0..=12 {
+                            lp.common.lv.world.set(x, 63, z, stone).unwrap();
+                        }
+                    }
+                    // Wall at z = 3 for wall-attached entities (painting, item frame).
+                    for x in 3..=7 {
+                        for y in 64..=66 {
+                            lp.common.lv.world.set(x, y, 3, stone).unwrap();
+                        }
+                    }
+                    let console_body =
+                        Box::new(PlayerMotion::new(game.motion, Vec3::new(5.5, 64.0, 5.5)));
+                    game.with_console_body(lp, console_body, |game, lp| {
+                        crate::game::native_entity_refs::tests::bind_local_player(game, lp, 20, 1);
+                        lp.common.pl.creative = matches!(case, Case::PaintingCreative);
+
+                        let key_of_target =
+                            |game: &crate::game::ServerGame<'_>,
+                             lp: &crate::game::server_side::ServerTurn,
+                             target: crate::game::commands::Target| {
+                                let id = game
+                                    .network_entity_id(lp, target)
+                                    .expect("summoned target has entity id")
+                                    as u32;
+                                game.level_occupant(lp, id)
+                                    .and_then(|o| o.entity_key())
+                                    .expect("summoned target has entity key")
+                            };
+
+                        // Spawn a warden 4 blocks away from the target at (5.5, 64.0, 4.5).
+                        let warden_target = game
+                            .summon_with_nbt(lp, "minecraft:warden", [5.5, 64.0, 8.5], "{}")
+                            .unwrap()
+                            .expect("warden spawned");
+                        let warden_key = key_of_target(game, lp, warden_target);
+
+                        match case {
+                            Case::PaintingPlayer
+                            | Case::PaintingNoSource
+                            | Case::PaintingCreative => {
+                                let target = game
+                                    .summon_with_nbt(
+                                        lp,
+                                        "minecraft:painting",
+                                        [5.5, 65.5, 4.0],
+                                        "{facing:3b,variant:\"minecraft:kebab\"}",
+                                    )
+                                    .unwrap()
+                                    .expect("painting spawned");
+                                let key = key_of_target(game, lp, target);
+                                let source = match case {
+                                    Case::PaintingNoSource => None,
+                                    _ => Some(crate::game::commands::Target::Player),
+                                };
+                                assert!(game.break_painting_by(lp, key, source.is_some(), source));
+                            }
+                            Case::ItemFramePlayer => {
+                                let target = game
+                                    .summon_with_nbt(
+                                        lp,
+                                        "minecraft:item_frame",
+                                        [5.5, 65.5, 4.0],
+                                        "{Facing:3b}",
+                                    )
+                                    .unwrap()
+                                    .expect("item frame spawned");
+                                let key = key_of_target(game, lp, target);
+                                assert!(game.break_frame_by(
+                                    lp,
+                                    key,
+                                    Some(crate::game::commands::Target::Player)
+                                ));
+                            }
+                            Case::CushionPlayer => {
+                                let target = game
+                                    .summon_with_nbt(
+                                        lp,
+                                        "minecraft:cushion",
+                                        [5.5, 64.0, 4.5],
+                                        "{}",
+                                    )
+                                    .unwrap()
+                                    .expect("cushion spawned");
+                                let key = key_of_target(game, lp, target);
+                                game.break_cushion(lp, key, true);
+                            }
+                            Case::ArmorStandPlayer => {
+                                let target = game
+                                    .summon_with_nbt(
+                                        lp,
+                                        "minecraft:armor_stand",
+                                        [5.5, 64.0, 4.5],
+                                        "{}",
+                                    )
+                                    .unwrap()
+                                    .expect("armor stand spawned");
+                                let key = key_of_target(game, lp, target);
+                                assert!(game.break_armor_stand_by_hit(
+                                    lp,
+                                    key,
+                                    false,
+                                    true,
+                                    Some(crate::game::commands::Target::Player),
+                                    "minecraft:player_attack",
+                                    1,
+                                ));
+                            }
+                        }
+
+                        // Advance enough ticks for the 4-block vibration to arrive at the warden.
+                        for _ in 0..10 {
+                            game.common.level_data.game_time += 1;
+                            game.tick_world(lp, true).unwrap();
+                        }
+                        final_anger = lp
+                            .common
+                            .lv
+                            .bodies
+                            .mobs
+                            .get(warden_key)
+                            .and_then(|m| m.extra.warden.as_ref())
+                            .map_or(0, |st| st.anger.active_anger(Some(Who::Player)));
+                    });
+                });
+            });
+            final_anger
+        };
+
+        assert!(
+            run_case(Case::PaintingPlayer) >= 35,
+            "breaking a painting as a survival player must anger the warden"
+        );
+        assert!(
+            run_case(Case::ItemFramePlayer) >= 35,
+            "breaking an item frame as a survival player must anger the warden"
+        );
+        assert!(
+            run_case(Case::CushionPlayer) >= 35,
+            "breaking a cushion as a survival player must anger the warden"
+        );
+        assert!(
+            run_case(Case::ArmorStandPlayer) >= 35,
+            "breaking an armor stand as a survival player must anger the warden"
+        );
+        assert_eq!(
+            run_case(Case::PaintingNoSource),
+            0,
+            "breaking a painting without a player source must not anger the warden"
+        );
+        assert_eq!(
+            run_case(Case::PaintingCreative),
+            0,
+            "breaking a painting in creative mode must not anger the warden"
+        );
+    }
 }

@@ -864,8 +864,7 @@ impl crate::game::ServerGame<'_> {
         self.server_play_sound(&sound(&f, "break"), center(&f), 1.0, 1.0);
         self.drop_frame_items(lp, &f, (id, &mut random), true, false, false);
         // ItemFrame.dropItem(level, causedBy): BLOCK_CHANGE after the drops.
-        let ctx = self.who_context(lp, None, None);
-        self.post_game_event(lp, "minecraft:block_change", center(&f), ctx);
+        self.entity_event_by(lp, "minecraft:block_change", center(&f), source);
         lp.common
             .lv
             .world

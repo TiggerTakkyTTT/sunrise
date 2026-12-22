@@ -280,6 +280,12 @@ impl LivingFluidWorld for MotionWorld<'_, '_, '_> {
         Ok(self.player.fluid_jump_threshold())
     }
     fn is_free(&mut self, v: Vec3) -> Result<bool> {
+        // LivingEntity.jumpOutOfFluid (26.4): only jump out of fluid when
+        // jumping, swimming, or carrying a controlling passenger (a player
+        // never has one).
+        if !(self.player.jumping || self.player.swimming) {
+            return Ok(false);
+        }
         let b = self.player.bounds().move_by(v);
         Ok(self.no_player_collision(b)? && !self.has_liquid(b)?)
     }

@@ -6270,4 +6270,89 @@ mod freeze_fire_tests {
         assert!(super::entity_is_on_fire(1, false));
         assert!(!super::entity_is_on_fire(1, true));
     }
+
+    /// 26.4 `LivingEntity.jumpOutOfFluid` (#8187): a player in water or lava
+    /// pressed against a bank does not bounce upward unless jumping or swimming.
+    #[test]
+    #[ignore = "daily"]
+    fn player_fluid_exit_requires_jumping_or_swimming() {
+        use crate::motion::{MotionWorld, PlayerMotion};
+        use crate::world::World;
+        use sunrise_core::geometry::Vec3;
+
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            panic!("prepared vanilla resources must be available");
+        };
+        let (assets, binding, resources) = (&v.assets, &v.collision, &v.motion);
+        let stone = assets.registry.default_state("minecraft:stone").unwrap();
+
+        let run_case = |fluid_name: &str, jumping: bool, swimming: bool| -> f64 {
+            let fluid = assets.registry.default_state(fluid_name).unwrap();
+            let mut scene = World::test_scene_with_placements(assets, &[], 3).unwrap();
+            for x in 18..=22 {
+                for z in 18..=22 {
+                    scene.set(x, 3, z, stone).unwrap();
+                }
+                scene.set(x, 4, 20, fluid).unwrap();
+                scene.set(x, 4, 21, stone).unwrap();
+            }
+            let mut player = PlayerMotion::new(resources, Vec3::new(20.5, 4.5, 20.65));
+            player.fluids.first_tick = false;
+            player.jumping = jumping;
+            player.swimming = swimming;
+
+            let mut w = MotionWorld {
+                side: crate::motion::dry_side(),
+                tag_items: Some(&crate::motion::TEST_ITEMS),
+                block_registries: None,
+                loop_context: crate::test_resources::server_loop_context(),
+                damage_hooks: &crate::health::DamageHooks::NONE,
+                damage_tags: &crate::motion::TEST_DAMAGE_TAGS,
+                entities: &[],
+                player: &mut player,
+                scene: &mut scene,
+                game_time: 0,
+                health_rules: crate::world::HealthRules::default(),
+                assets,
+                collision_binding: binding,
+                resources,
+                health: &resources.health,
+            };
+            w.update_fluids().unwrap();
+            w.player.velocity = Vec3::new(0.0, 0.0, 0.25);
+            let mut gate = sunrise_world::move_gate::MoveGate::default();
+            w.living_travel(&mut gate, Vec3::new(0.0, 0.0, 1.0))
+                .unwrap();
+            assert!(
+                w.player.ground.horizontal_collision,
+                "player must collide with bank in {fluid_name}"
+            );
+            w.player.velocity.y
+        };
+
+        let boost = f64::from(0.3_f32);
+        assert!(
+            run_case("minecraft:water", false, false) < 0.0,
+            "passive player in water must not bounce"
+        );
+        assert!(
+            run_case("minecraft:lava", false, false) < 0.0,
+            "passive player in lava must not bounce"
+        );
+        assert_eq!(
+            run_case("minecraft:water", true, false),
+            boost,
+            "jumping player in water must get 0.3 boost"
+        );
+        assert_eq!(
+            run_case("minecraft:water", false, true),
+            boost,
+            "swimming player in water must get 0.3 boost"
+        );
+        assert_eq!(
+            run_case("minecraft:lava", true, false),
+            boost,
+            "jumping player in lava must get 0.3 boost"
+        );
+    }
 }

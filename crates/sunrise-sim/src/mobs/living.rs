@@ -2686,29 +2686,37 @@ impl Mob {
                 );
             }
         }
-        // jumpOutOfFluid: Entity.isFree wants the box dry and clear of the
-        // entities a mob collides with (canBeCollidedWith: living shulkers).
-        let m = base.velocity;
-        let ahead = self.bounds(base).move_by(Vec3::new(
-            m.x,
-            m.y + f64::from(0.6_f32) - base.position().y + old_y,
-            m.z,
-        ));
-        let wide = ahead.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
-        if self.ground.horizontal_collision
-            && w.no_collision(ahead)
-            && !w.contains_any_liquid(ahead)
-            && !w.others_near(wide).any(|s| {
-                s.id != base.id.get()
-                    && s.alive
-                    && s.species == super::Species::Shulker
-                    && s.bounds.intersects(wide)
-            })
-        {
-            self.set_velocity(
-                base,
-                base.velocity.with_component(Axis::Y, f64::from(0.3_f32)),
-            );
+        // jumpOutOfFluid (26.4): only jump out of fluid when jumping, swimming,
+        // or carrying a controlling passenger; Entity.isFree wants the box dry
+        // and clear of the entities a mob collides with (living shulkers).
+        let swimming = self.species() == super::Species::Drowned && self.extra.flag;
+        let has_controlling_passenger = super::equine::controlled(self)
+            || (!synced.no_ai()
+                && self.rider.is_none()
+                && w.rides.first_passenger(base.id.get()).is_some());
+        if self.ai.jumping || swimming || has_controlling_passenger {
+            let m = base.velocity;
+            let ahead = self.bounds(base).move_by(Vec3::new(
+                m.x,
+                m.y + f64::from(0.6_f32) - base.position().y + old_y,
+                m.z,
+            ));
+            let wide = ahead.inflate(Vec3::new(1.0e-7, 1.0e-7, 1.0e-7));
+            if self.ground.horizontal_collision
+                && w.no_collision(ahead)
+                && !w.contains_any_liquid(ahead)
+                && !w.others_near(wide).any(|s| {
+                    s.id != base.id.get()
+                        && s.alive
+                        && s.species == super::Species::Shulker
+                        && s.bounds.intersects(wide)
+                })
+            {
+                self.set_velocity(
+                    base,
+                    base.velocity.with_component(Axis::Y, f64::from(0.3_f32)),
+                );
+            }
         }
         // `LivingEntity.travelInFluid` ends with
         // `floatInLiquidWhileRidden(FluidTags.ENTITY_FLOATABLE)`: a mount with
@@ -5458,6 +5466,173 @@ mod farmland_event_tests {
         mob.set_velocity(&mut mob_base, Vec3::ZERO);
         mob.move_relative(&mut mob_base, 0.1, Vec3::new(2.0, 0.0, 0.0));
         assert_eq!(mob_base.velocity, Vec3::new(f64::from(0.1_f32), 0.0, 0.0));
+    }
+
+    /// 26.4 `LivingEntity.jumpOutOfFluid` (#8187): only jumping, swimming, or
+    /// carrying a controlling passenger triggers the 0.3 upward exit boost
+    /// against a bank in water or lava.
+    #[test]
+    #[ignore = "daily"]
+    fn jump_out_of_fluid_requires_jumping_swimming_or_controlling_passenger() {
+        let build = |fluid: &'static str| {
+            move |world: &mut crate::world::World,
+                  registry: &sunrise_world::registry::BlockRegistry| {
+                world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(crate::chunk::Chunk::empty(0, 0)),
+                );
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let liq = registry.default_state(fluid).unwrap();
+                for x in 0..=4 {
+                    for z in 0..=4 {
+                        world.set(x, 0, z, stone).unwrap();
+                    }
+                    world.set(x, 1, 0, liq).unwrap();
+                    world.set(x, 1, 1, liq).unwrap();
+                    world.set(x, 1, 2, stone).unwrap();
+                }
+            }
+        };
+
+        let run_case = |fluid: &'static str,
+                        species_id: &str,
+                        jumping: bool,
+                        swimming: bool,
+                        saddled: bool,
+                        has_rider: bool|
+         -> f64 {
+            let mut vy = None;
+            let ran = crate::mobs::world::with_built_test_world(&[], build(fluid), |w, types| {
+                let kind = std::sync::Arc::new(types.types[species_id].clone());
+                let half_w = f64::from(kind.width) * 0.5;
+                let mut m = Mob::new(kind, 0.0);
+                let mut base = test_base(&m, 1, Vec3::new(2.5, 1.5, 1.95 - half_w));
+                let mut synced = MobSyncedWork::for_mob(&m, None);
+                base.flags.insert(if fluid == "minecraft:water" {
+                    BaseFlags::IN_WATER
+                } else {
+                    BaseFlags::IN_LAVA
+                });
+                if fluid == "minecraft:water" {
+                    m.fluids.water = 0.5;
+                } else {
+                    m.fluids.lava = 0.5;
+                }
+                m.ai.jumping = jumping;
+                m.extra.flag = swimming;
+                if saddled {
+                    m.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
+                }
+                if has_rider {
+                    m.rider = Some(super::super::equine::Rider {
+                        forward: 1.0,
+                        ..Default::default()
+                    });
+                }
+                let mut test_level = crate::health::TestLevel::new(0);
+                let mut level = test_level.level();
+                let mut events = Vec::new();
+                base.velocity = Vec3::new(0.0, 0.0, 0.25);
+                let _ = m.travel_in_fluid(
+                    &mut base,
+                    &mut synced,
+                    w,
+                    &mut level,
+                    Vec3::new(0.0, 0.0, 1.0),
+                    &mut events,
+                    false,
+                    fluid == "minecraft:water",
+                );
+                assert!(
+                    m.ground.horizontal_collision,
+                    "mob must collide with bank for {species_id} in {fluid}"
+                );
+                vy = Some(base.velocity.y);
+            });
+            assert!(ran, "vanilla test resources must be available");
+            vy.unwrap()
+        };
+
+        let boost = f64::from(0.3_f32);
+        // Unridden horse pushed into bank without jumping: no bounce in water or lava.
+        let horse_water_passive = run_case(
+            "minecraft:water",
+            "minecraft:horse",
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(
+            horse_water_passive < 0.0,
+            "passive horse in water must not bounce: {horse_water_passive}"
+        );
+        let horse_lava_passive = run_case(
+            "minecraft:lava",
+            "minecraft:horse",
+            false,
+            false,
+            false,
+            false,
+        );
+        assert!(
+            horse_lava_passive < 0.0,
+            "passive horse in lava must not bounce: {horse_lava_passive}"
+        );
+
+        // Unsaddled horse with a rider is not controlled: gets only
+        // floatInLiquidWhileRidden (+0.04 over -0.005 = 0.035), NOT jumpOutOfFluid (0.3).
+        let horse_unsaddled_rider = run_case(
+            "minecraft:water",
+            "minecraft:horse",
+            false,
+            false,
+            false,
+            true,
+        );
+        assert!(
+            (horse_unsaddled_rider - (-0.005 + f64::from(0.04_f32))).abs() < 1e-6,
+            "unsaddled ridden horse must not get 0.3 jumpOutOfFluid boost: {horse_unsaddled_rider}"
+        );
+
+        // Saddled ridden horse (MC-312066): has controlling passenger -> climbs out!
+        let horse_saddled_rider = run_case(
+            "minecraft:water",
+            "minecraft:horse",
+            false,
+            false,
+            true,
+            true,
+        );
+        assert!(
+            horse_saddled_rider >= boost,
+            "ridden saddled horse must climb out of water: {horse_saddled_rider}"
+        );
+
+        // Jumping mob in water: climbs out.
+        let jumping_zombie = run_case(
+            "minecraft:water",
+            "minecraft:zombie",
+            true,
+            false,
+            false,
+            false,
+        );
+        assert_eq!(jumping_zombie, boost, "jumping mob must get 0.3 boost");
+
+        // Swimming drowned in water: climbs out even without ai.jumping.
+        let swimming_drowned = run_case(
+            "minecraft:water",
+            "minecraft:drowned",
+            false,
+            true,
+            false,
+            false,
+        );
+        assert_eq!(
+            swimming_drowned, boost,
+            "swimming drowned must get 0.3 boost"
+        );
     }
 }
 

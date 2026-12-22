@@ -95,3 +95,67 @@ impl Mob {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #8216: direct knockback applies the same horizontal and vertical launch
+    /// velocity (and `SyncBits::NEEDS`) to a ridden saddled mount as to a
+    /// riderless one.
+    #[test]
+    fn ridden_mount_retains_knockback_horizontal_and_vertical_motion() {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.species = Species::Horse;
+        kind.id = "minecraft:horse".into();
+        let kind = std::sync::Arc::new(kind);
+
+        let mut riderless = Mob::new(kind.clone(), 0.0);
+        let mut riderless_base = crate::mobs::living::test_base(&riderless, 1, Vec3::ZERO);
+        riderless_base.flags.insert(BaseFlags::ON_GROUND);
+        let mut riderless_synced = MobSyncedWork::for_mob(&riderless, None);
+
+        let mut ridden = Mob::new(kind, 0.0);
+        ridden.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
+        ridden.rider = Some(super::equine::Rider {
+            forward: 1.0,
+            ..Default::default()
+        });
+        let mut ridden_base = crate::mobs::living::test_base(&ridden, 2, Vec3::ZERO);
+        ridden_base.flags.insert(BaseFlags::ON_GROUND);
+        let mut ridden_synced = MobSyncedWork::for_mob(&ridden, None);
+
+        let mut test_level = crate::health::TestLevel::new(0);
+        let mut level = test_level.level();
+        let hit = Damage::of(DamageKind::MobAttack);
+
+        assert!(riderless.knockback(
+            &mut riderless_base,
+            &mut riderless_synced,
+            &mut level,
+            0.4,
+            1.0,
+            0.0,
+            &hit,
+            4.0,
+        ));
+        assert!(ridden.knockback(
+            &mut ridden_base,
+            &mut ridden_synced,
+            &mut level,
+            0.4,
+            1.0,
+            0.0,
+            &hit,
+            4.0,
+        ));
+
+        assert_eq!(ridden_base.velocity, riderless_base.velocity);
+        assert!(
+            (ridden_base.velocity.y - 0.4).abs() < 1e-12,
+            "grounded ridden mount must receive 0.4 upward knockback: {:?}",
+            ridden_base.velocity
+        );
+        assert!(ridden_synced.sync_requests().contains(SyncBits::NEEDS));
+    }
+}
