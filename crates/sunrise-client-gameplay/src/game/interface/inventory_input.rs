@@ -9,13 +9,14 @@ pub fn drop_whole_stack(modifiers: winit::keyboard::ModifiersState) -> bool {
 }
 
 impl crate::game::ClientGame<'_> {
-    /// The receiving container's `keyPressed` runs before the input Post hook.
-    /// `AbstractContainerScreen` reports inventory close as handled but still
-    /// performs swap, clone and throw before returning false for those actions.
-    pub(in crate::game::client_side) fn container_screen_key(
+    /// 26.4 `AbstractContainerScreen.keyPressed` with explicit `repeat` flag,
+    /// supporting keyboard slot selection, modifiers, quick-move, double-press,
+    /// and quick-craft drag distribution across focused slots.
+    pub(in crate::game::client_side) fn container_screen_key_with_repeat(
         &mut self,
         lp: &mut crate::game::ClientTurn,
         raw: KeyCode,
+        repeat: bool,
         shortcut: Option<sunrise_client::clipboard::EditShortcut>,
     ) -> Result<bool> {
         let creative = self.client.screen == Screen::Creative;
@@ -103,12 +104,189 @@ impl crate::game::ClientGame<'_> {
         if let Some(key) = self.client.settings.keys.container_hotbar_key(raw) {
             self.inventory_hotkey(lp, key);
         }
+        if matches!(raw, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
+            self.container_selection_key_press(lp, raw, repeat);
+        }
         if binding == Some(self.client.settings.keys.get("key.pickItem")) {
             self.inventory_pick_key(lp);
         } else if binding == Some(self.client.settings.keys.get("key.drop")) {
             self.inventory_hotkey(lp, KeyCode::KeyQ);
         }
         Ok(false)
+    }
+
+    /// 26.4 `AbstractContainerScreen.keyReleased` for keyboard slot actions.
+    pub(in crate::game::client_side) fn container_screen_key_release(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        raw: KeyCode,
+    ) -> Result<bool> {
+        if !matches!(raw, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
+            return Ok(false);
+        }
+        let ctx = self.container_slot_context(lp);
+        let mods = self.container_modifiers();
+        let action = self
+            .client
+            .menu_focus
+            .container_key
+            .on_selection_release(ctx, mods);
+        Ok(self.apply_slot_key_action(lp, action))
+    }
+
+    /// Called by `MenuFocus` when arrow/tab navigation lands on a new slot
+    /// while a keyboard quick-craft drag is active.
+    pub(in crate::game::client_side) fn container_focus_slot_changed(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+    ) {
+        if !self.client.menu_focus.container_key.is_quick_crafting() {
+            return;
+        }
+        let ctx = self.container_slot_context(lp);
+        let action = self
+            .client
+            .menu_focus
+            .container_key
+            .on_focus_slot_changed(ctx);
+        let _ = self.apply_slot_key_action(lp, action);
+    }
+
+    fn container_modifiers(&self) -> sunrise_client_input::inventory_focus::ContainerModifiers {
+        sunrise_client_input::inventory_focus::ContainerModifiers {
+            shift: self.has_shift_down(),
+            ctrl: self.has_control_down(),
+            alt: self.client.modifiers.alt_key(),
+        }
+    }
+
+    fn container_slot_context(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+    ) -> sunrise_client_input::inventory_focus::ContainerSlotContext {
+        let focused_slot = self.focused_inventory_slot(lp);
+        let hovered_slot = self.client.renderer.0.as_ref().and_then(|r| {
+            let frame = self.gui_frame_for([r.config.width, r.config.height]);
+            self.slot_at_in(lp, frame.size(), self.client.cursor.0, self.client.cursor.1)
+        });
+        let hovered_has_item = hovered_slot.is_some_and(|s| self.slot_view(lp, s).is_some());
+        let carried_count = lp
+            .common
+            .pl
+            .carried
+            .as_ref()
+            .map_or(0, |s| s.count as usize);
+        let ty = self.client.menu_focus.container_key.quick_crafting_type();
+        let drag_len = self
+            .client
+            .menu_focus
+            .container_key
+            .quick_craft_slots()
+            .len();
+        let can_drag_to_focused = focused_slot.is_some_and(|s| {
+            s != 200 && s < Creative::DISPLAY && self.quick_craft_accepts(lp, s, ty, drag_len)
+        });
+        let can_take_for_pick_all = focused_slot
+            .is_some_and(|s| s != 200 && s < Creative::DISPLAY && self.pick_all_allowed(lp, s));
+        sunrise_client_input::inventory_focus::ContainerSlotContext {
+            focused_slot,
+            hovered_slot,
+            hovered_has_item,
+            carried_count,
+            infinite_materials: lp.common.pl.creative,
+            can_drag_to_focused,
+            can_take_for_pick_all,
+        }
+    }
+
+    fn container_selection_key_press(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        raw: KeyCode,
+        repeat: bool,
+    ) {
+        let ctx = self.container_slot_context(lp);
+        let mods = self.container_modifiers();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let code = match raw {
+            KeyCode::Enter => 257,
+            KeyCode::NumpadEnter => 335,
+            KeyCode::Space => 32,
+            _ => 0,
+        };
+        let action = self
+            .client
+            .menu_focus
+            .container_key
+            .on_selection_press(ctx, code, repeat, now_ms, mods);
+        let _ = self.apply_slot_key_action(lp, action);
+    }
+
+    fn apply_slot_key_action(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        action: sunrise_client_input::inventory_focus::SlotKeyAction,
+    ) -> bool {
+        use sunrise_client_input::inventory_focus::{ContainerClickKind, SlotKeyAction};
+        use sunrise_sim::menu::Input;
+        match action {
+            SlotKeyAction::None => false,
+            SlotKeyAction::SlotClick { slot, button, kind } => {
+                let input = match kind {
+                    ContainerClickKind::Pickup => Input::Pickup,
+                    ContainerClickKind::QuickMove => {
+                        self.client.last_quick_moved = self.slot_view(lp, slot);
+                        Input::QuickMove
+                    }
+                    ContainerClickKind::Swap => Input::Swap,
+                    ContainerClickKind::Clone => Input::Clone,
+                    ContainerClickKind::Throw => Input::Throw,
+                    ContainerClickKind::QuickCraft => Input::QuickCraft,
+                    ContainerClickKind::PickupAll => Input::PickupAll,
+                };
+                self.click_open_inventory(lp, Some(slot), button, input)
+            }
+            SlotKeyAction::QuickCraftAdd { slot, craft_type } => {
+                match self.client.inv_drag.as_mut() {
+                    Some((ty, slots)) if *ty == craft_type => {
+                        if !slots.contains(&slot) {
+                            slots.push(slot);
+                        }
+                    }
+                    _ => self.client.inv_drag = Some((craft_type, vec![slot])),
+                }
+                true
+            }
+            SlotKeyAction::QuickCraftCommit { craft_type, slots } => {
+                self.client.inv_drag = Some((craft_type, slots));
+                self.inventory_release(lp);
+                true
+            }
+            SlotKeyAction::PickupAll { slot } => {
+                self.client.inv_drag = None;
+                self.click_open_inventory(lp, Some(slot), 0, Input::PickupAll)
+            }
+            SlotKeyAction::QuickMoveAll { slot } => {
+                self.client.inv_drag = None;
+                if let Some(moved) = self.client.last_quick_moved.clone() {
+                    if self.client.remote.is_some() && self.client.screen != Screen::Creative {
+                        self.remote_quick_move_all(lp, slot, &moved);
+                    } else {
+                        self.menu_session(lp, |menu, env, to_menu| {
+                            Some(menu.quick_move_all(env, to_menu(slot)?, &moved).is_ok())
+                        });
+                        if self.client.remote.is_some() {
+                            self.send_creative_slots(lp);
+                        }
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
+        }
     }
 
     /// Route a bound repeat action through the open merchant or recipe book.
@@ -189,19 +367,21 @@ impl crate::game::ClientGame<'_> {
     ) -> bool {
         use sunrise_client::container_screen::{HotbarKey, hotbar_swap};
         use sunrise_sim::menu::Input;
-        let Some(size) = self
-            .client
-            .renderer
-            .0
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
-            return false;
-        };
-        let frame = self.gui_frame_for(size);
-        let Some(slot) =
+        let hovered = self.client.renderer.0.as_ref().and_then(|r| {
+            let frame = self.gui_frame_for([r.config.width, r.config.height]);
             self.slot_at_in(lp, frame.size(), self.client.cursor.0, self.client.cursor.1)
-        else {
+        });
+        let focused = self.focused_inventory_slot(lp);
+        let slot = if key == KeyCode::KeyQ {
+            if hovered.is_some_and(|s| self.slot_view(lp, s).is_some()) {
+                hovered
+            } else {
+                focused.or(hovered)
+            }
+        } else {
+            hovered.or(focused)
+        };
+        let Some(slot) = slot else {
             return false;
         };
         let hotbar = HOTBAR_DIGITS
@@ -232,20 +412,17 @@ impl crate::game::ClientGame<'_> {
             || (self.client.screen == Screen::Creative
                 && !self.client.creative_screen.0.tab().search))
             && !self.dialog_open();
-        let Some(size) = self
-            .client
-            .renderer
-            .0
-            .as_ref()
-            .map(|r| [r.config.width, r.config.height])
-        else {
-            return;
+        let hovered = self.client.renderer.0.as_ref().and_then(|r| {
+            let frame = self.gui_frame_for([r.config.width, r.config.height]);
+            self.slot_at_in(lp, frame.size(), self.client.cursor.0, self.client.cursor.1)
+        });
+        let focused = self.focused_inventory_slot(lp);
+        let slot = if hovered.is_some_and(|s| self.slot_view(lp, s).is_some()) {
+            hovered
+        } else {
+            focused.or(hovered)
         };
-        let frame = self.gui_frame_for(size);
-        let Some(slot) = self
-            .slot_at_in(lp, frame.size(), self.client.cursor.0, self.client.cursor.1)
-            .filter(|_| menu)
-        else {
+        let Some(slot) = slot.filter(|_| menu) else {
             return;
         };
         let _ = self.click_open_inventory(lp, Some(slot), 0, sunrise_sim::menu::Input::Clone);

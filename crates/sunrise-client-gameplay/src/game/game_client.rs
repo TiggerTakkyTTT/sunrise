@@ -6269,6 +6269,7 @@ impl crate::game::ClientGame<'_> {
             return match self.client.screen {
                 Screen::Options => self.options_key_released(lp, key),
                 Screen::Win => self.win_key(lp, key, false),
+                Screen::Inventory | Screen::Creative => self.container_screen_key_release(lp, key),
                 _ => Ok(false),
             };
         }
@@ -6378,7 +6379,7 @@ impl crate::game::ClientGame<'_> {
             _ => {}
         }
         if container {
-            return self.container_screen_key(lp, key, shortcut);
+            return self.container_screen_key_with_repeat(lp, key, repeat, shortcut);
         }
         if key == KeyCode::Escape && self.client.screen != Screen::Playing {
             self.key_pressed(lp, key, key)?;

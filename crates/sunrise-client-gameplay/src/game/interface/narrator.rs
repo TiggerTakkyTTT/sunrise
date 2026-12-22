@@ -2,6 +2,8 @@
 //! opened with the client, closed with it, and kept in step with the options
 //! it reads (`Options.narrator`, `getFinalSoundSourceVolume(VOICE)`); and its
 //! `NARRATOR_TOGGLE` toast.
+#[path = "narrator/gameplay.rs"]
+pub(in crate::game) mod gameplay;
 use super::{Screen, toast_manager::SystemToastId};
 use sunrise_client::{
     clipboard,

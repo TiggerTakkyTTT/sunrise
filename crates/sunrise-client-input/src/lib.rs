@@ -8,6 +8,7 @@ pub mod focus_nav;
 pub mod held;
 pub mod input;
 pub mod interaction_input;
+pub mod inventory_focus;
 pub use sunrise_game_data::key_names;
 pub mod keybinds;
 pub mod keymapping;

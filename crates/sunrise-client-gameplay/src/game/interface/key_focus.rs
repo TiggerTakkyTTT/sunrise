@@ -133,7 +133,7 @@ pub(in crate::game) fn act_with_tab_groups(
         (Nav::Select, _) if ctx.typing => Act::Pass,
         (Nav::Select, None) => Act::Pass,
         (Nav::Select, Some(t)) => match t.kind {
-            Kind::Mounted { .. } => Act::Pass,
+            Kind::Mounted { .. } | Kind::Slot => Act::Pass,
             Kind::Row if ctx.rows_take_enter => Act::Pass,
             Kind::Slider { .. } => Act::ToggleSlider,
             _ => Act::Press,
@@ -184,8 +184,17 @@ fn grouped_tab_step(
     let mut stops: Vec<Vec<usize>> = Vec::new();
     for i in order {
         let row = targets[i].kind == Kind::Row;
+        let slot = targets[i].kind == Kind::Slot;
+        let tab_group = group(i, &targets[i]);
         match stops.last_mut() {
             Some(stop) if row && targets[stop[0]].kind == Kind::Row => stop.push(i),
+            Some(stop)
+                if slot
+                    && targets[stop[0]].kind == Kind::Slot
+                    && group(stop[0], &targets[stop[0]]) == tab_group =>
+            {
+                stop.push(i)
+            }
             _ => stops.push(vec![i]),
         }
     }
@@ -269,6 +278,10 @@ pub(in crate::game) fn field_click(rect: Rect) -> (f32, f32) {
     (x + w - 2.0, y + h / 2.0)
 }
 
+/// Vanilla 26.4 `AbstractSelectionList.extractSelection` grey outline for
+/// hovered list entries (`-8355712` = `0xFF808080`).
+pub(in crate::game) const HOVERED_ROW_OUTLINE: [u8; 4] = [128, 128, 128, 255];
+
 /// Vanilla's focus look for what has no highlighted sprite: the white
 /// one-pixel outline of a focused list's selection
 /// (`AbstractSelectionList`) and of a focused `EditBox`. Buttons, sliders
@@ -279,16 +292,59 @@ pub(in crate::game) fn draw_outline(atlas: &HudAtlas, batch: &mut HudBatch, focu
     }
 }
 
-pub(in crate::game) fn draw_white_outline(
+/// The hovered `Kind::Row` rectangle under `cursor` that is not already drawn
+/// with the white focus outline (`AbstractSelectionList.extractSelection`, 26.4).
+pub(in crate::game) fn hovered_row_rect(
+    targets: &[Target],
+    cursor: (f32, f32),
+    focus: Option<Target>,
+) -> Option<Rect> {
+    targets
+        .iter()
+        .find(|t| {
+            t.kind == Kind::Row
+                && !focus.is_some_and(|f| f.same_focus_target(**t))
+                && cursor.0 >= t.rect[0]
+                && cursor.1 >= t.rect[1]
+                && cursor.0 < t.rect[0] + t.rect[2]
+                && cursor.1 < t.rect[1] + t.rect[3]
+        })
+        .map(|t| t.rect)
+}
+
+/// Draw the 26.4 grey outline around a mouse-hovered selectable list row when
+/// mouse input is active (`AbstractSelectionList.extractSelection`).
+pub(in crate::game) fn draw_hovered_row_outline(
+    atlas: &HudAtlas,
+    batch: &mut HudBatch,
+    targets: &[Target],
+    cursor: (f32, f32),
+    focus: Option<Target>,
+    mouse_input: bool,
+) {
+    if !mouse_input {
+        return;
+    }
+    if let Some(rect) = hovered_row_rect(targets, cursor, focus) {
+        let [r, g, b, a] = HOVERED_ROW_OUTLINE;
+        draw_colored_outline(atlas, batch, rect, rgba(r, g, b, a));
+    }
+}
+
+pub(in crate::game) fn draw_white_outline(atlas: &HudAtlas, batch: &mut HudBatch, rect: Rect) {
+    draw_colored_outline(atlas, batch, rect, rgba(255, 255, 255, 255));
+}
+
+pub(in crate::game) fn draw_colored_outline(
     atlas: &HudAtlas,
     batch: &mut HudBatch,
     [x, y, w, h]: Rect,
+    color: u32,
 ) {
-    let white = rgba(255, 255, 255, 255);
-    batch.fill(atlas, x, y, w, 1.0, white);
-    batch.fill(atlas, x, y + h - 1.0, w, 1.0, white);
-    batch.fill(atlas, x, y, 1.0, h, white);
-    batch.fill(atlas, x + w - 1.0, y, 1.0, h, white);
+    batch.fill(atlas, x, y, w, 1.0, color);
+    batch.fill(atlas, x, y + h - 1.0, w, 1.0, color);
+    batch.fill(atlas, x, y, 1.0, h, color);
+    batch.fill(atlas, x + w - 1.0, y, 1.0, h, color);
 }
 
 #[cfg(test)]
@@ -597,5 +653,52 @@ mod tests {
     #[test]
     fn a_field_is_clicked_at_its_end() {
         assert_eq!(field_click([10.0, 20.0, 200.0, 20.0]), (208.0, 30.0));
+    }
+
+    #[test]
+    fn slot_groups_collapse_to_one_tab_stop_and_select_passes_to_container() {
+        let slot = |x: f32, y: f32| Target {
+            rect: [x, y, 16.0, 16.0],
+            kind: Kind::Slot,
+        };
+        let targets = [
+            slot(30.0, 17.0),
+            slot(48.0, 17.0),
+            slot(124.0, 35.0),
+            slot(8.0, 84.0),
+            slot(26.0, 84.0),
+        ];
+        let groups = [4, 4, 8, 10, 10];
+        let step = |from, forward| grouped_tab_step(&targets, from, forward, |i, _| groups[i]);
+        assert_eq!(step(None, true), Some(0));
+        assert_eq!(step(Some(targets[0]), true), Some(2));
+        assert_eq!(step(Some(targets[2]), true), Some(3));
+        assert_eq!(step(Some(targets[3]), true), Some(0));
+        assert_eq!(step(None, false), Some(4));
+        assert_eq!(step(Some(targets[3]), false), Some(2));
+        assert_eq!(step(Some(targets[2]), false), Some(1));
+        assert_eq!(act(Nav::Select, Some(targets[0]), &targets, CTX), Act::Pass);
+    }
+
+    #[test]
+    fn hovered_row_rect_highlights_only_unfocused_selectable_rows() {
+        let r0 = row(40.0);
+        let r1 = row(76.0);
+        let b = button(100.0, 140.0);
+        let targets = [r0, r1, b];
+        assert_eq!(
+            hovered_row_rect(&targets, (120.0, 50.0), None),
+            Some(r0.rect)
+        );
+        assert_eq!(
+            hovered_row_rect(&targets, (120.0, 50.0), Some(r0)),
+            None,
+            "focused row already gets white outline"
+        );
+        assert_eq!(
+            hovered_row_rect(&targets, (120.0, 80.0), Some(r0)),
+            Some(r1.rect)
+        );
+        assert_eq!(hovered_row_rect(&targets, (120.0, 145.0), None), None);
     }
 }

@@ -76,9 +76,9 @@ impl crate::game::ClientGame<'_> {
             self.client.cursor.1 - 8.0,
         );
     }
-    /// The highlight of the slot under the cursor, for the screens whose
-    /// slots all sit in `slot_at`'s grid. `Slot.isHighlightable` is false
-    /// for the crafter's result (`NonInteractiveResultSlot`).
+    /// The highlight of the slot under the cursor or keyboard focus, for the
+    /// screens whose slots all sit in `slot_at`'s grid. `Slot.isHighlightable`
+    /// is false for the crafter's result (`NonInteractiveResultSlot`).
     pub(in crate::game) fn draw_hovered_slot_highlight(
         &self,
         lp: &crate::game::ClientTurn,
@@ -87,19 +87,28 @@ impl crate::game::ClientGame<'_> {
         ox: f32,
         oy: f32,
     ) {
-        let Some(slot) = self.slot_at(lp, batch, self.client.cursor.0, self.client.cursor.1) else {
-            return;
-        };
-        if slot == 309
-            && matches!(
-                self.container_kind(&lp.common),
-                Some(BlockEntity::Crafter(_))
-            )
-        {
-            return;
+        let hovered = self.slot_at(lp, batch, self.client.cursor.0, self.client.cursor.1);
+        let focused = self
+            .client
+            .menu_focus
+            .active
+            .then(|| self.focused_inventory_slot(lp))
+            .flatten();
+        for slot in [hovered, focused].into_iter().flatten() {
+            if slot == 309
+                && matches!(
+                    self.container_kind(&lp.common),
+                    Some(BlockEntity::Crafter(_))
+                )
+            {
+                continue;
+            }
+            let (sx, sy) = self.slot_position(lp, slot);
+            self.draw_slot_highlight(batch, front, ox + sx, oy + sy);
+            if hovered == focused {
+                break;
+            }
         }
-        let (sx, sy) = self.slot_position(lp, slot);
-        self.draw_slot_highlight(batch, front, ox + sx, oy + sy);
     }
     /// True when the inventory painter ran, not a station without its side regions.
     pub(in crate::game) fn draw_inventory(

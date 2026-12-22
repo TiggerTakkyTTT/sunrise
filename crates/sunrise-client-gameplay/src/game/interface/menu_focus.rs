@@ -90,6 +90,10 @@ pub struct MenuFocus {
     /// Whether the current focus move came from Tab and opens a text field for editing.
     field_edit_on_focus: bool,
     pub(in crate::game) keyboard_hides_cursor: bool,
+    /// 26.4 grouped container keyboard slot-action & quick-craft drag state.
+    pub(in crate::game) container_key: sunrise_client_input::inventory_focus::ContainerKeyState,
+    /// Last spoken gameplay slot/choice narration to avoid repeating unchanged announcements.
+    last_gameplay_narration: Option<String>,
     /// What the last click landed on: vanilla focuses it, so the next Tab
     /// or arrow goes on from there (`ContainerEventHandler.mouseClicked`).
     pub(in crate::game) origin: Option<Rect>,
@@ -150,6 +154,8 @@ impl MenuFocus {
         self.pending = None;
         self.key_restart = None;
         self.focus_name = None;
+        self.container_key.reset();
+        self.last_gameplay_narration = None;
     }
 
     fn clear_for_screen_exit(&mut self) {
@@ -163,6 +169,9 @@ impl MenuFocus {
         self.revealed = None;
         self.key_restart = None;
         self.focus_name = None;
+        self.keyboard_hides_cursor = false;
+        self.container_key.reset();
+        self.last_gameplay_narration = None;
         self.remembered.clear();
     }
 }
@@ -253,19 +262,17 @@ impl crate::game::ClientGame<'_> {
             .map(|frame| HudBatch::for_frame(&frame))
     }
 
-    /// The targets the keyboard reaches: no slots, no inventory tabs, paired with
-    /// each target's collector identity and `tab_order_group`.
+    /// The targets the keyboard reaches, paired with each target's collector
+    /// identity and `tab_order_group`. In 26.4, container screens (`Inventory`
+    /// and `Creative`) include grouped `Kind::Slot` and creative/recipe tabs.
     pub(in crate::game::client_side) fn key_targets_with_meta(
         &self,
         lp: &crate::game::ClientTurn,
     ) -> Vec<(Target, widgets::TargetMeta)> {
-        // Advancements' tabs aren't widgets either: vanilla clicks them by hand. Statistics'
-        // stay out too until a parity check settles where its tab bar sits in the order.
-        let inventory = self.client.title.0.is_none()
-            && matches!(
-                self.client.screen,
-                Screen::Inventory | Screen::Creative | Screen::Advancements | Screen::Stats
-            );
+        let container_screen = self.client.title.0.is_none()
+            && matches!(self.client.screen, Screen::Inventory | Screen::Creative);
+        let skip_tabs = self.client.title.0.is_none()
+            && matches!(self.client.screen, Screen::Advancements | Screen::Stats);
         let mut entries = self.all_focus_targets_with_meta(lp);
         if let Some(frame) = self.renderer_gui_frame() {
             let (w, h) = frame.size();
@@ -276,11 +283,210 @@ impl crate::game::ClientGame<'_> {
             });
         }
         entries.retain(|(t, _)| match t.kind {
-            Kind::Slot => false,
-            Kind::Tab(_) => !inventory,
+            Kind::Slot => container_screen,
+            Kind::Tab(_) => !skip_tabs,
             _ => true,
         });
         entries
+    }
+
+    /// Map a Sunrise slot index to its Vanilla 26.4 `Slot.Section`.
+    pub(in crate::game::client_side) fn slot_section_for(
+        &self,
+        lp: &crate::game::ClientTurn,
+        slot: usize,
+    ) -> sunrise_client_input::inventory_focus::SlotSection {
+        use sunrise_client_input::inventory_focus::SlotSection;
+        use sunrise_level::containers::BlockEntity;
+        if self.client.screen == Screen::Creative {
+            if slot >= Creative::DISPLAY {
+                return SlotSection::Container;
+            }
+            if slot == 45 {
+                return SlotSection::Equipment;
+            }
+        }
+        match slot {
+            0..9 => SlotSection::Hotbar,
+            9..36 => SlotSection::Inventory,
+            500..=504 => SlotSection::Equipment,
+            100..=108 => SlotSection::Input,
+            200 => SlotSection::Result,
+            300..=302
+                if matches!(
+                    self.common.container_kind(&lp.common),
+                    Some(BlockEntity::Furnace(_))
+                ) =>
+            {
+                match slot {
+                    300 => SlotSection::Input,
+                    301 => SlotSection::Fuel,
+                    _ => SlotSection::Result,
+                }
+            }
+            300..=304
+                if matches!(
+                    self.common.container_kind(&lp.common),
+                    Some(BlockEntity::Brewing(_))
+                ) =>
+            {
+                match slot {
+                    300..=302 => SlotSection::Result,
+                    303 => SlotSection::Input,
+                    _ => SlotSection::Fuel,
+                }
+            }
+            300..=309
+                if matches!(
+                    self.common.container_kind(&lp.common),
+                    Some(BlockEntity::Crafter(_))
+                ) =>
+            {
+                if slot == 309 {
+                    SlotSection::Result
+                } else {
+                    SlotSection::Input
+                }
+            }
+            i if i >= sunrise_gameplay_common::game::inventory_slots::MOD_MENU_SLOT_BASE => {
+                SlotSection::Container
+            }
+            i if i >= sunrise_gameplay_common::mount_rules::SADDLE => SlotSection::Equipment,
+            i if i >= super::stations::INPUT => match i - super::stations::INPUT {
+                0 => SlotSection::Input,
+                1 => SlotSection::SecondInput,
+                2 => SlotSection::Result,
+                _ => SlotSection::Container,
+            },
+            300.. => SlotSection::Container,
+            _ => SlotSection::Inventory,
+        }
+    }
+
+    /// The Sunrise slot index currently focused by keyboard navigation, if any.
+    pub(in crate::game::client_side) fn focused_inventory_slot(
+        &self,
+        lp: &crate::game::ClientTurn,
+    ) -> Option<usize> {
+        let target = self.menu_focus_target()?;
+        if target.kind != Kind::Slot {
+            return None;
+        }
+        let frame = self.renderer_gui_frame()?;
+        let (cx, cy) = target.center();
+        self.slot_at_in(lp, frame.size(), cx, cy)
+    }
+
+    /// Compute the 26.4 `tab_order_group` for a target on a container screen.
+    fn container_tab_order_group(
+        &self,
+        lp: &crate::game::ClientTurn,
+        target: Target,
+    ) -> Option<i32> {
+        use sunrise_client_input::inventory_focus::tab_group;
+        use sunrise_level::containers::BlockEntity;
+        if self.client.title.0.is_some()
+            || !matches!(self.client.screen, Screen::Inventory | Screen::Creative)
+        {
+            return None;
+        }
+        if target.kind == Kind::Slot {
+            let frame = self.renderer_gui_frame()?;
+            let (cx, cy) = target.center();
+            let slot = self.slot_at_in(lp, frame.size(), cx, cy)?;
+            let brewing = matches!(
+                self.common.container_kind(&lp.common),
+                Some(BlockEntity::Brewing(_))
+            );
+            return Some(self.slot_section_for(lp, slot).tab_order_group(brewing));
+        }
+        if matches!(target.kind, Kind::Tab(_)) {
+            return Some(tab_group::RECIPE_BOOK);
+        }
+        None
+    }
+
+    /// Announce the currently keyboard-focused slot in a container screen using
+    /// Vanilla 26.4 `SlotGroup` + `SlotWidget` narration keys.
+    fn narrate_focused_container_slot(&mut self, lp: &crate::game::ClientTurn) {
+        use crate::game::client_side::narrator::gameplay::{
+            GroupNarration, SlotUsageInput, compose_slot_group_narration, narrates_screen_ui,
+            section_group_name,
+        };
+        use sunrise_game_data::text::Text;
+
+        if !narrates_screen_ui(self.client.settings.narrator()) {
+            return;
+        }
+        let Some(slot) = self.focused_inventory_slot(lp) else {
+            return;
+        };
+        let section = self.slot_section_for(lp, slot);
+        let group_slots: Vec<usize> = self
+            .slots(lp)
+            .into_iter()
+            .filter(|&s| self.slot_section_for(lp, s) == section)
+            .collect();
+        let Some(index) = group_slots.iter().position(|&s| s == slot) else {
+            return;
+        };
+        let positions: Vec<(i32, i32)> = group_slots
+            .iter()
+            .map(|&s| {
+                let (x, y) = self.slot_position(lp, s);
+                (x.round() as i32, y.round() as i32)
+            })
+            .collect();
+        let group_narration = GroupNarration::for_slot_positions(&positions);
+        let stack_text = |stack: &sunrise_items::items::ItemStack| {
+            let key = format!("item.{}", stack.item.replace(':', "."));
+            let name = Text::translate(&key, &[]);
+            (stack.count, name)
+        };
+        let slot_item = self.slot_view(lp, slot);
+        let slot_is_bundle = slot_item
+            .as_ref()
+            .is_some_and(|s| s.item.ends_with("bundle"));
+        let carried_is_bundle = lp
+            .common
+            .pl
+            .carried
+            .as_ref()
+            .is_some_and(|s| s.item.ends_with("bundle"));
+        let usage_input = SlotUsageInput {
+            focused: true,
+            spectator: self.common.spectator(&lp.common),
+            destroy_slot: section
+                == sunrise_client_input::inventory_focus::SlotSection::DestroyItem,
+            crafter_slot: matches!(
+                self.common.container_kind(&lp.common),
+                Some(sunrise_level::containers::BlockEntity::Crafter(_))
+            ) && (300..309).contains(&slot),
+            crafter_disabled: false,
+            slot_item: slot_item.as_ref().map(stack_text),
+            slot_is_bundle,
+            carried: lp.common.pl.carried.as_ref().map(stack_text),
+            carried_is_bundle,
+            may_pickup: slot_item.is_some(),
+            may_place: slot != 200 && slot != 309,
+        };
+        let group_name = section_group_name(section, self.remote_menu_title());
+        let narration = compose_slot_group_narration(
+            group_narration,
+            index,
+            group_slots.len(),
+            None,
+            group_name,
+            &usage_input,
+            Vec::new(),
+        );
+        let sentence = narration.plain_sentence();
+        if !sentence.is_empty()
+            && self.client.menu_focus.last_gameplay_narration.as_deref() != Some(sentence.as_str())
+        {
+            self.client.menu_focus.last_gameplay_narration = Some(sentence.clone());
+            self.say_system_now(&Text::literal(sentence));
+        }
     }
 
     /// The targets the keyboard reaches: no slots, no inventory tabs.
@@ -1279,6 +1485,11 @@ impl crate::game::ClientGame<'_> {
     ) {
         self.key_focus_frame(lp);
         if !self.key_focus_screen() {
+            if self.client.menu_focus.keyboard_hides_cursor
+                && let Some(window) = self.client.window.0.as_ref()
+            {
+                window.set_cursor_visible(!self.client.captured && !self.client.os_cursor_hidden);
+            }
             self.client.menu_focus.clear_for_screen_exit();
             return;
         }
@@ -1320,15 +1531,34 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// Draw vanilla's keyboard focus outline (white 1px border on focused list
-    /// rows and text fields) and publish the active screen key for widget hit
+    /// rows and text fields), 26.4 mouse-hovered selectable list row outlines
+    /// (grey 1px border), and publish the active screen key for widget hit
     /// testing, independent of controllers.
     pub(in crate::game::client_side) fn draw_menu_focus(&self, batch: &mut HudBatch) {
         widgets::set_action_screen(self.key_screen());
-        if !self.key_focus_screen() || !self.client.menu_focus.active {
+        if !self.key_focus_screen() {
             return;
         }
-        if let Some(focus) = self.client.menu_focus.focus {
+        let active_focus = self
+            .client
+            .menu_focus
+            .focus
+            .filter(|_| self.client.menu_focus.active);
+        if let Some(focus) = active_focus {
             key_focus::draw_outline(&self.client.gui.atlas, batch, focus);
+        }
+        let mouse_input = !self.client.menu_focus.keyboard_hides_cursor
+            && self.client.narration.input_type() == InputType::Mouse;
+        if mouse_input {
+            let targets = key_focus::drawn_targets();
+            key_focus::draw_hovered_row_outline(
+                &self.client.gui.atlas,
+                batch,
+                &targets,
+                self.client.cursor,
+                active_focus,
+                true,
+            );
         }
     }
 
@@ -1567,6 +1797,9 @@ impl crate::game::ClientGame<'_> {
         let act = if matches!(nav, Nav::Tab { .. }) {
             let warning = dialog.then(|| self.dialog_warning_icon()).flatten();
             key_focus::act_with_tab_groups(nav, focus, &targets, ctx, |idx, target| {
+                if let Some(container_group) = self.container_tab_order_group(lp, *target) {
+                    return container_group;
+                }
                 let group = self.tab_order_group_for_target(*target, &entries[idx].1);
                 if group != 0 {
                     group
@@ -1777,6 +2010,10 @@ impl crate::game::ClientGame<'_> {
                     title.focus_world_row(target.center(), size);
                 }
             }
+            Kind::Slot => {
+                self.container_focus_slot_changed(lp);
+                self.narrate_focused_container_slot(lp);
+            }
             _ => {}
         }
     }
@@ -1809,7 +2046,15 @@ impl crate::game::ClientGame<'_> {
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 ..
-            } => self.key_focus_to_mouse(lp, event_loop),
+            } => {
+                if std::mem::take(&mut self.client.menu_focus.keyboard_hides_cursor)
+                    && let Some(window) = self.client.window.0.as_ref()
+                {
+                    window
+                        .set_cursor_visible(!self.client.captured && !self.client.os_cursor_hidden);
+                }
+                self.key_focus_to_mouse(lp, event_loop);
+            }
             _ => {}
         }
     }
@@ -2028,5 +2273,83 @@ mod tests {
         assert!(menu.focus.is_none());
         assert!(menu.origin.is_none());
         assert!(!menu.slider_edit);
+    }
+
+    #[test]
+    fn screen_exit_resets_cursor_hide_container_key_and_narration() {
+        let mut menu = MenuFocus {
+            active: true,
+            keyboard_hides_cursor: true,
+            last_gameplay_narration: Some("Apple, Hotbar slot, 1 out of 9".to_owned()),
+            ..MenuFocus::default()
+        };
+        let _ = menu.container_key.on_selection_press(
+            sunrise_client_input::inventory_focus::ContainerSlotContext {
+                focused_slot: Some(0),
+                carried_count: 2,
+                can_drag_to_focused: true,
+                ..Default::default()
+            },
+            257,
+            false,
+            100,
+            sunrise_client_input::inventory_focus::ContainerModifiers::default(),
+        );
+        assert!(menu.container_key.is_quick_crafting());
+
+        menu.clear_for_screen_exit();
+        assert!(!menu.active);
+        assert!(!menu.keyboard_hides_cursor);
+        assert!(!menu.container_key.is_quick_crafting());
+        assert!(menu.last_gameplay_narration.is_none());
+    }
+
+    #[test]
+    fn narrow_viewport_tooltip_width_and_split_lines_default_honor_26_4() {
+        use crate::game::client_side::stations::tooltip::wrap_tooltip_width;
+        use sunrise_core::nbt::Tag;
+        use sunrise_items::properties::tooltip_display::TooltipDisplay;
+
+        // Narrow 200px viewport: wide 260px tooltip wraps to available space on the wider side.
+        let (left_w, left_wrap) = wrap_tooltip_width(260, 40, 200, 170);
+        assert!(left_wrap);
+        assert_eq!(left_w, 144);
+
+        let (right_w, right_wrap) = wrap_tooltip_width(260, 160, 200, 170);
+        assert!(right_wrap);
+        assert_eq!(right_w, 140);
+
+        // Vanilla 26.4 tooltip_display.split_lines defaults to true when omitted and honors false.
+        let omitted = Tag::Compound(Default::default());
+        assert!(TooltipDisplay::parse(&omitted).unwrap().split_lines);
+
+        let explicit_false = Tag::compound([("split_lines", Tag::Byte(0))]);
+        assert!(!TooltipDisplay::parse(&explicit_false).unwrap().split_lines);
+
+        let explicit_true = Tag::compound([("split_lines", Tag::Byte(1))]);
+        assert!(TooltipDisplay::parse(&explicit_true).unwrap().split_lines);
+    }
+
+    #[test]
+    fn recipe_book_narrow_viewport_and_alternatives_overlay_columns() {
+        use crate::game::client_side::narrator::gameplay::GroupNarration;
+        use crate::game::client_side::recipe_book::{NARROW, escape_closes_book};
+
+        assert!(escape_closes_book(NARROW - 1.0, true));
+        assert!(!escape_closes_book(NARROW, true));
+        assert!(!escape_closes_book(NARROW - 1.0, false));
+
+        assert_eq!(
+            GroupNarration::alternative_recipes(4),
+            GroupNarration::grid(4, "narration.group_navigation.usage.recipe")
+        );
+        assert_eq!(
+            GroupNarration::alternative_recipes(16),
+            GroupNarration::grid(4, "narration.group_navigation.usage.recipe")
+        );
+        assert_eq!(
+            GroupNarration::alternative_recipes(17),
+            GroupNarration::grid(5, "narration.group_navigation.usage.recipe")
+        );
     }
 }

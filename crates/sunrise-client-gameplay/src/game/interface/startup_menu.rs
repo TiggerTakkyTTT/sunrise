@@ -1018,6 +1018,11 @@ impl Loading {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                if std::mem::take(&mut self.menu.keyboard_hides_cursor)
+                    && let Some(window) = self.window.as_ref()
+                {
+                    window.set_cursor_visible(true);
+                }
                 if self.menu.key_focus_release() {
                     self.update_menu_cursor();
                 }
@@ -1636,11 +1641,24 @@ impl Loading {
                 &mut |_, _| {},
             );
         }
-        if let Some(focus) = self.menu.key_focus
-            && self.menu.pending.is_none()
-            && self.menu.win.is_none()
-        {
-            key_focus::draw_outline(&gui.atlas, batch, focus);
+        if self.menu.pending.is_none() && self.menu.win.is_none() {
+            if let Some(focus) = self.menu.key_focus {
+                key_focus::draw_outline(&gui.atlas, batch, focus);
+            }
+            let mouse_input = !self.menu.keyboard_hides_cursor
+                && self.menu.narration.input_type()
+                    == sunrise_client::screen_narrator::InputType::Mouse;
+            if mouse_input {
+                let targets = key_focus::drawn_targets();
+                key_focus::draw_hovered_row_outline(
+                    &gui.atlas,
+                    batch,
+                    &targets,
+                    self.menu.cursor,
+                    self.menu.key_focus,
+                    true,
+                );
+            }
         }
         // No ClientHost exists while resources load. Toast candidates are
         // admitted on handoff to Game, before their first animation or sound.
