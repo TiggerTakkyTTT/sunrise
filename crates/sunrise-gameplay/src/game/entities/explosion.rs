@@ -2174,9 +2174,11 @@ impl crate::game::ServerGame<'_> {
         lp.pl.combat.0.blast_turn = outer_turn;
         self.explosion_block_step(lp, &mut targets, radius, interaction, fire, &start)?;
         let effects = self.blast_effects(lp);
-        if !source.silent {
+        if !source.silent
+            && let Some(sound) = effects.sound.as_deref()
+        {
             let pitch = (1.0 + (client_float() - client_float()) * 0.2) * 0.7;
-            self.server_play_sound(&effects.sound, center, 4.0, pitch);
+            self.server_play_sound(sound, center, 4.0, pitch);
         }
         // ServerLevel.explode sends toBlow.size() whatever the interaction, and `ServerExplosion.isSmall` also covers an explosion that keeps blocks.
         let block_count = targets.len();

@@ -654,7 +654,7 @@ impl crate::game::ServerGame<'_> {
                 radius,
                 block_count,
                 effects.emitter(small),
-                &effects.sound,
+                effects.sound.as_deref(),
                 &effects.block_particles,
             )
         });
@@ -700,7 +700,15 @@ impl crate::game::ServerGame<'_> {
             ParticleType::GustEmitterLarge
         });
         let packet = self.server.lan.as_ref().and_then(|lan| {
-            explosion_packet(&lan.hub, center, radius, block_count, &emitter, sound, &[])
+            explosion_packet(
+                &lan.hub,
+                center,
+                radius,
+                block_count,
+                Some(&emitter),
+                Some(sound),
+                &[],
+            )
         });
         if let Some(packet) = packet {
             self.send_explosion(lp, packet, pushed);
@@ -765,8 +773,8 @@ pub(in crate::game::server_side) fn explosion_packet(
     center: [f64; 3],
     radius: f32,
     block_count: usize,
-    emitter: &ServerParticle,
-    _sound: &str,
+    emitter: Option<&ServerParticle>,
+    _sound: Option<&str>,
     block_particles: &[ServerExplosionParticle],
 ) -> Option<play::Explode> {
     let block_particles = block_particles
@@ -780,11 +788,15 @@ pub(in crate::game::server_side) fn explosion_packet(
             })
         })
         .collect::<Option<_>>()?;
+    let particle = match emitter {
+        Some(emitter) => Some(hub.server_particle(emitter)?),
+        None => None,
+    };
     Some(play::Explode {
         center,
         radius,
         block_count: block_count as i32,
-        particle: Some(hub.server_particle(emitter)?),
+        particle,
         sound: None,
         block_particles,
     })
@@ -981,8 +993,8 @@ pub mod tests {
             [1.0, 64.0, 2.0],
             5.0,
             7,
-            &flame,
-            "test:fuel_tank_burst",
+            Some(&flame),
+            Some("test:fuel_tank_burst"),
             &block_particles,
         )
         .unwrap();
@@ -1006,6 +1018,35 @@ pub mod tests {
         // sound is sent separately via `server_play_sound`, so the packet carries
         // no sound to avoid double-playing on clients.
         assert_eq!(packet.sound, None);
+    }
+
+    #[test]
+    fn explosion_packet_handles_all_four_optional_particle_and_sound_combinations() {
+        let names = vec!["minecraft:flame".into()];
+        let (hub, _near, _far) = test_hub("ExplosionOptionalEffectsTest", names, None);
+        let flame = ServerParticle::simple(ParticleType::Flame);
+
+        for (label, emitter, sound, expect_particle) in [
+            (
+                "both present",
+                Some(&flame),
+                Some("minecraft:entity.generic.explode"),
+                true,
+            ),
+            ("particles only", Some(&flame), None, true),
+            (
+                "sound only",
+                None,
+                Some("minecraft:entity.generic.explode"),
+                false,
+            ),
+            ("neither", None, None, false),
+        ] {
+            let packet =
+                explosion_packet(&hub, [0.0, 64.0, 0.0], 2.0, 0, emitter, sound, &[]).unwrap();
+            assert_eq!(packet.particle.is_some(), expect_particle, "{label}");
+            assert_eq!(packet.sound, None, "{label}");
+        }
     }
 
     /// The one `ClientboundLevelParticlesPacket` a guest receives.

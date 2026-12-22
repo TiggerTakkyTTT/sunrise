@@ -256,32 +256,51 @@ impl ServerExplosionParticle {
 }
 
 /// The particles and sound of `ServerLevel.explode`'s full overload.
+///
+/// Matches Vanilla 26.4: `small`, `large`, and `sound` are independently optional
+/// (`@Nullable ParticleOptions` / `@Nullable Holder<SoundEvent>`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct BlastEffects {
-    /// The centre particle of a small blast (`ServerExplosion.isSmall`).
-    pub small: ServerParticle,
-    pub large: ServerParticle,
+    /// The centre particle of a small blast (`ServerExplosion.isSmall`), or `None` for none.
+    pub small: Option<ServerParticle>,
+    /// The centre particle of a large blast, or `None` for none.
+    pub large: Option<ServerParticle>,
     pub block_particles: Vec<ServerExplosionParticle>,
-    pub sound: String,
+    /// The explosion sound event id, or `None` for a silent blast.
+    pub sound: Option<String>,
 }
 
 impl Default for BlastEffects {
     /// What `Level.explode`'s shorter forms pass.
     fn default() -> Self {
         Self {
-            small: ServerParticle::simple(ParticleType::Explosion),
-            large: ServerParticle::simple(ParticleType::ExplosionEmitter),
+            small: Some(ServerParticle::simple(ParticleType::Explosion)),
+            large: Some(ServerParticle::simple(ParticleType::ExplosionEmitter)),
             block_particles: ServerExplosionParticle::defaults(),
-            sound: "minecraft:entity.generic.explode".into(),
+            sound: Some("minecraft:entity.generic.explode".into()),
         }
     }
 }
 
 impl BlastEffects {
+    /// A completely silent, particle-free blast (all optional effects omitted).
+    pub fn silent() -> Self {
+        Self {
+            small: None,
+            large: None,
+            block_particles: Vec::new(),
+            sound: None,
+        }
+    }
+
     /// The centre particle: the small one for a radius under 2 or a blast
-    /// that keeps its blocks.
-    pub fn emitter(&self, small: bool) -> &ServerParticle {
-        if small { &self.small } else { &self.large }
+    /// that keeps its blocks, or `None` when omitted.
+    pub fn emitter(&self, small: bool) -> Option<&ServerParticle> {
+        if small {
+            self.small.as_ref()
+        } else {
+            self.large.as_ref()
+        }
     }
 }
 

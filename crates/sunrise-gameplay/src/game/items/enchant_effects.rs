@@ -1036,28 +1036,35 @@ impl ServerGame<'_> {
                     self.play_enchantment_sound(lp, effect, level, affected, at);
                 }
             }
-            Some("explode") if effect["block_interaction"] == "trigger" => {
-                let Some(feet) = target.and_then(|target| self.target_position(lp, target)) else {
+            Some("explode") => {
+                let Some(at) = target
+                    .and_then(|target| self.target_position(lp, target))
+                    .or(fallback_pos)
+                else {
                     return;
                 };
-                let knockback = if effect["knockback_multiplier"].is_null() {
-                    1.0
+                let Some(spec) = ExplodeEffectSpec::from_json(effect, level, |v, l| {
+                    self.eval_enchant_level_value(v, l)
+                }) else {
+                    return;
+                };
+                if spec.is_standard_wind_burst() {
+                    let knockback = spec.knockback_multiplier.unwrap_or(1.0);
+                    let attributed = holder.filter(|_| spec.attribute_to_user);
+                    let cause = super::wind::BurstCause {
+                        source: attributed,
+                        owner: attributed,
+                    };
+                    let _ = self.wind_burst(
+                        lp,
+                        at,
+                        spec.radius,
+                        knockback,
+                        super::wind::Source::WIND_BURST.with_cause(cause),
+                    );
                 } else {
-                    self.eval_enchant_level_value(&effect["knockback_multiplier"], level)
-                };
-                let radius = self.eval_enchant_level_value(&effect["radius"], level);
-                let attributed = holder.filter(|_| effect["attribute_to_user"] == true);
-                let cause = super::wind::BurstCause {
-                    source: attributed,
-                    owner: attributed,
-                };
-                let _ = self.wind_burst(
-                    lp,
-                    feet,
-                    radius,
-                    knockback,
-                    super::wind::Source::WIND_BURST.with_cause(cause),
-                );
+                    let _ = self.execute_explode_effect(lp, spec, at, holder);
+                }
             }
             Some("damage_entity") => {
                 let Some(target) = target else {
@@ -3117,6 +3124,399 @@ pub(in crate::game) mod impulse_rounding_tests {
             [v.x, v.y, v.z],
             [-0.6123724579811096, -0.4999999701976776, 0.6123723983764648]
         );
+    }
+}
+
+/// Vanilla 26.4 `ExplodeEffect.immuneBlocks` (`RegistryCodecs.holderSet(Registries.BLOCK)`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ImmuneBlocksSpec {
+    Tag(String),
+    Blocks(Vec<String>),
+}
+
+/// Decoded Vanilla 26.4 `net.minecraft.world.item.enchantment.effects.ExplodeEffect`
+/// with independently optional `small_particle`, `large_particle`, and `sound`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ExplodeEffectSpec {
+    pub attribute_to_user: bool,
+    pub damage_type: Option<String>,
+    pub knockback_multiplier: Option<f32>,
+    pub immune_blocks: Option<ImmuneBlocksSpec>,
+    pub offset: [f64; 3],
+    pub radius: f32,
+    pub create_fire: bool,
+    pub block_interaction: mod_api::ExplosionInteraction,
+    pub effects: sunrise_sim::lan::server_effects::BlastEffects,
+}
+
+fn canonical_mc_id(raw: &str) -> String {
+    if raw.contains(':') {
+        raw.to_owned()
+    } else {
+        format!("minecraft:{raw}")
+    }
+}
+
+fn decode_optional_explode_particle(
+    value: Option<&Value>,
+) -> Option<sunrise_sim::lan::server_effects::ServerParticle> {
+    let v = value?;
+    if v.is_null() {
+        return None;
+    }
+    let id = match v {
+        Value::String(s) => s.as_str(),
+        Value::Object(map) => map.get("type").and_then(Value::as_str)?,
+        _ => return None,
+    };
+    let ty = sunrise_level::particle_options::ParticleType::from_name(id)?;
+    let particle = sunrise_sim::lan::server_effects::ServerParticle::simple(ty);
+    sunrise_sim::lan::server_effects::server_particle_ok(&particle).then_some(particle)
+}
+
+fn decode_optional_explode_sound(value: Option<&Value>) -> Option<String> {
+    let v = value?;
+    if v.is_null() {
+        return None;
+    }
+    let raw = match v {
+        Value::String(s) => s.as_str(),
+        Value::Object(map) => map.get("sound_id").and_then(Value::as_str)?,
+        _ => return None,
+    };
+    (!raw.is_empty()).then(|| canonical_mc_id(raw))
+}
+
+fn decode_explode_block_particles(
+    value: Option<&Value>,
+) -> Vec<sunrise_sim::lan::server_effects::ServerExplosionParticle> {
+    let Some(entries) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let Some(weight) = entry.get("weight").and_then(Value::as_i64) else {
+            continue;
+        };
+        let Ok(weight) = i32::try_from(weight) else {
+            continue;
+        };
+        if weight <= 0 {
+            continue;
+        }
+        let data = entry.get("data").unwrap_or(entry);
+        let Some(particle) = decode_optional_explode_particle(data.get("particle")) else {
+            continue;
+        };
+        let scaling = data.get("scaling").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+        let speed = data.get("speed").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+        if scaling.is_finite() && speed.is_finite() {
+            out.push(sunrise_sim::lan::server_effects::ServerExplosionParticle {
+                particle,
+                scaling,
+                speed,
+                weight,
+            });
+        }
+    }
+    out
+}
+
+impl ExplodeEffectSpec {
+    /// Decodes a Vanilla 26.4 `minecraft:explode` enchantment entity effect at `level`.
+    pub(crate) fn from_json(
+        effect: &Value,
+        level: u32,
+        eval: impl Fn(&Value, u32) -> f32,
+    ) -> Option<Self> {
+        let block_interaction = match effect.get("block_interaction").and_then(Value::as_str)? {
+            "none" => mod_api::ExplosionInteraction::None,
+            "block" => mod_api::ExplosionInteraction::Block,
+            "mob" => mod_api::ExplosionInteraction::Mob,
+            "tnt" => mod_api::ExplosionInteraction::Tnt,
+            "trigger" => mod_api::ExplosionInteraction::Trigger,
+            _ => return None,
+        };
+        let radius = eval(&effect["radius"], level);
+        if !radius.is_finite() {
+            return None;
+        }
+        let radius = radius.max(0.0);
+        let attribute_to_user = effect
+            .get("attribute_to_user")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let damage_type = effect
+            .get("damage_type")
+            .and_then(Value::as_str)
+            .map(canonical_mc_id);
+        let knockback_multiplier = match effect.get("knockback_multiplier") {
+            None | Some(Value::Null) => None,
+            Some(v) => {
+                let k = eval(v, level);
+                k.is_finite().then_some(k)
+            }
+        };
+        let immune_blocks = match effect.get("immune_blocks") {
+            Some(Value::String(s)) => {
+                if let Some(tag) = s.strip_prefix('#') {
+                    Some(ImmuneBlocksSpec::Tag(canonical_mc_id(tag)))
+                } else {
+                    Some(ImmuneBlocksSpec::Blocks(vec![canonical_mc_id(s)]))
+                }
+            }
+            Some(Value::Array(arr)) => Some(ImmuneBlocksSpec::Blocks(
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(canonical_mc_id)
+                    .collect(),
+            )),
+            _ => None,
+        };
+        let offset = match effect.get("offset").and_then(Value::as_array) {
+            Some(arr) if arr.len() == 3 => [
+                arr[0].as_f64().unwrap_or(0.0),
+                arr[1].as_f64().unwrap_or(0.0),
+                arr[2].as_f64().unwrap_or(0.0),
+            ],
+            _ => [0.0, 0.0, 0.0],
+        };
+        let create_fire = effect
+            .get("create_fire")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let effects = sunrise_sim::lan::server_effects::BlastEffects {
+            small: decode_optional_explode_particle(effect.get("small_particle")),
+            large: decode_optional_explode_particle(effect.get("large_particle")),
+            block_particles: decode_explode_block_particles(effect.get("block_particles")),
+            sound: decode_optional_explode_sound(effect.get("sound")),
+        };
+        Some(Self {
+            attribute_to_user,
+            damage_type,
+            knockback_multiplier,
+            immune_blocks,
+            offset,
+            radius,
+            create_fire,
+            block_interaction,
+            effects,
+        })
+    }
+
+    /// Returns `true` when this effect matches vanilla `minecraft:wind_burst` exactly,
+    /// allowing it to use the dedicated wind-burst impulse path.
+    pub(crate) fn is_standard_wind_burst(&self) -> bool {
+        use sunrise_level::particle_options::ParticleType;
+        use sunrise_sim::lan::server_effects::ServerParticle;
+        self.block_interaction == mod_api::ExplosionInteraction::Trigger
+            && self.damage_type.is_none()
+            && !self.create_fire
+            && self.offset == [0.0, 0.0, 0.0]
+            && self.immune_blocks.as_ref().is_none_or(|b| {
+                matches!(
+                    b,
+                    ImmuneBlocksSpec::Tag(t) if t == "minecraft:blocks_wind_charge_explosions"
+                )
+            })
+            && self.effects.small == Some(ServerParticle::simple(ParticleType::GustEmitterSmall))
+            && self.effects.large == Some(ServerParticle::simple(ParticleType::GustEmitterLarge))
+            && self.effects.sound.as_deref() == Some(super::wind::WIND_CHARGE_BURST)
+            && self.effects.block_particles.is_empty()
+    }
+}
+
+impl ServerGame<'_> {
+    /// Server-side explosion action service for Vanilla 26.4 `ExplodeEffect`:
+    /// executes `ServerLevel.explode` with independently optional small/large particles
+    /// and explosion sound.
+    pub(crate) fn execute_explode_effect(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        spec: ExplodeEffectSpec,
+        base_pos: [f64; 3],
+        holder: Option<u32>,
+    ) -> sunrise_game_data::Result<()> {
+        if !self.common.is_logical_server() {
+            return Ok(());
+        }
+        let center = [
+            base_pos[0] + spec.offset[0],
+            base_pos[1] + spec.offset[1],
+            base_pos[2] + spec.offset[2],
+        ];
+        if !center.into_iter().all(f64::is_finite) {
+            return Ok(());
+        }
+        let source = if spec.attribute_to_user {
+            holder.and_then(|id| self.post_attack_target(lp, id).map(|t| (id, t)))
+        } else {
+            None
+        };
+        let id = source.map(|(id, _)| id);
+        let interaction = self.native_blast_interaction(lp, spec.block_interaction, id);
+        let damage = spec.damage_type.as_deref().and_then(|name| {
+            sunrise_sim::mobs::NamedDamage::registered(&self.common.health_resources.damage, name)
+        });
+        let immune = match spec.immune_blocks {
+            Some(ImmuneBlocksSpec::Tag(tag)) => {
+                self.common.res.items().block_tags.get(&tag).cloned()
+            }
+            Some(ImmuneBlocksSpec::Blocks(blocks)) => Some(blocks.into_iter().collect()),
+            None => None,
+        };
+        let settings = super::explosion_settings::BlastSettings {
+            damage,
+            calculator: Some(super::explosion_settings::BlastCalculator {
+                explodes_blocks: spec.block_interaction != mod_api::ExplosionInteraction::None,
+                damages_entities: spec.damage_type.is_some(),
+                knockback: spec.knockback_multiplier.unwrap_or(1.0),
+                immune,
+            }),
+            source_calculator: super::explosion_settings::SourceCalculator::Default,
+            effects: Some(Box::new(spec.effects)),
+        };
+
+        let outer = self.take_blast_state(lp);
+        lp.pl.combat.0.blast_settings = settings;
+        let blast = super::explosion::ExplosionSource::default()
+            .with_silence(id.is_some_and(|id| self.entity_silent(lp, id)));
+        let result = self.server_explode_from(
+            lp,
+            center,
+            spec.radius,
+            interaction,
+            spec.create_fire,
+            blast,
+        );
+        self.restore_blast_state(lp, outer);
+        result
+    }
+}
+
+#[cfg(test)]
+mod explode_effect_tests {
+    use super::*;
+    use serde_json::json;
+    use sunrise_level::particle_options::ParticleType;
+    use sunrise_sim::lan::server_effects::ServerParticle;
+
+    fn eval_const(v: &Value, _level: u32) -> f32 {
+        v.as_f64().unwrap_or(0.0) as f32
+    }
+
+    #[test]
+    fn explode_effect_supports_all_four_optional_particle_and_sound_combinations() {
+        // 1. Both particles and sound present
+        let both = ExplodeEffectSpec::from_json(
+            &json!({
+                "type": "minecraft:explode",
+                "block_interaction": "none",
+                "radius": 2.5,
+                "small_particle": { "type": "minecraft:explosion" },
+                "large_particle": { "type": "minecraft:explosion_emitter" },
+                "sound": "minecraft:entity.generic.explode"
+            }),
+            1,
+            eval_const,
+        )
+        .unwrap();
+        assert_eq!(
+            both.effects.emitter(true),
+            Some(&ServerParticle::simple(ParticleType::Explosion))
+        );
+        assert_eq!(
+            both.effects.emitter(false),
+            Some(&ServerParticle::simple(ParticleType::ExplosionEmitter))
+        );
+        assert_eq!(
+            both.effects.sound.as_deref(),
+            Some("minecraft:entity.generic.explode")
+        );
+
+        // 2. Particles only (sound omitted)
+        let particles_only = ExplodeEffectSpec::from_json(
+            &json!({
+                "type": "minecraft:explode",
+                "block_interaction": "none",
+                "radius": 1.5,
+                "small_particle": { "type": "minecraft:gust_emitter_small" },
+                "large_particle": { "type": "minecraft:gust_emitter_large" }
+            }),
+            1,
+            eval_const,
+        )
+        .unwrap();
+        assert_eq!(
+            particles_only.effects.emitter(true),
+            Some(&ServerParticle::simple(ParticleType::GustEmitterSmall))
+        );
+        assert_eq!(
+            particles_only.effects.emitter(false),
+            Some(&ServerParticle::simple(ParticleType::GustEmitterLarge))
+        );
+        assert_eq!(particles_only.effects.sound, None);
+
+        // 3. Sound only (small_particle and large_particle omitted)
+        let sound_only = ExplodeEffectSpec::from_json(
+            &json!({
+                "type": "minecraft:explode",
+                "block_interaction": "block",
+                "radius": 3.0,
+                "sound": { "sound_id": "minecraft:entity.wind_charge.wind_burst" }
+            }),
+            1,
+            eval_const,
+        )
+        .unwrap();
+        assert_eq!(sound_only.effects.emitter(true), None);
+        assert_eq!(sound_only.effects.emitter(false), None);
+        assert_eq!(
+            sound_only.effects.sound.as_deref(),
+            Some("minecraft:entity.wind_charge.wind_burst")
+        );
+
+        // 4. Neither particles nor sound (all three omitted)
+        let neither = ExplodeEffectSpec::from_json(
+            &json!({
+                "type": "minecraft:explode",
+                "block_interaction": "tnt",
+                "radius": 4.0,
+                "create_fire": true,
+                "offset": [0.5, 1.0, -0.5]
+            }),
+            1,
+            eval_const,
+        )
+        .unwrap();
+        assert_eq!(neither.effects.emitter(true), None);
+        assert_eq!(neither.effects.emitter(false), None);
+        assert_eq!(neither.effects.sound, None);
+        assert!(neither.create_fire);
+        assert_eq!(neither.offset, [0.5, 1.0, -0.5]);
+        assert!(!neither.is_standard_wind_burst());
+    }
+
+    #[test]
+    fn explode_effect_allows_independent_small_and_large_particles() {
+        let small_only = ExplodeEffectSpec::from_json(
+            &json!({
+                "type": "minecraft:explode",
+                "block_interaction": "trigger",
+                "radius": 3.5,
+                "small_particle": { "type": "minecraft:flame" }
+            }),
+            1,
+            eval_const,
+        )
+        .unwrap();
+        assert_eq!(
+            small_only.effects.emitter(true),
+            Some(&ServerParticle::simple(ParticleType::Flame))
+        );
+        assert_eq!(small_only.effects.emitter(false), None);
+        assert_eq!(small_only.effects.sound, None);
+        assert!(!small_only.is_standard_wind_burst());
     }
 }
 

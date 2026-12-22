@@ -183,10 +183,10 @@ impl crate::game::ServerGame<'_> {
         let effects = if given {
             let mut effects = BlastEffects::default();
             if let Some(id) = &settings.small_particle {
-                effects.small = blast_particle(id)?;
+                effects.small = Some(blast_particle(id)?);
             }
             if let Some(id) = &settings.large_particle {
-                effects.large = blast_particle(id)?;
+                effects.large = Some(blast_particle(id)?);
             }
             if let Some(list) = &settings.block_particles {
                 // The packet writes each weight as an `int` and `WeightedList`
@@ -218,7 +218,7 @@ impl crate::game::ServerGame<'_> {
                 if !sound_id(&sound) {
                     return Err(ExplodeError::UnknownSound);
                 }
-                effects.sound = sound;
+                effects.sound = Some(sound);
             }
             Some(Box::new(effects))
         } else {
