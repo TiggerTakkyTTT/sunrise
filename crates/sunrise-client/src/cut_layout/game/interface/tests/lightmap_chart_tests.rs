@@ -22,6 +22,7 @@ fn f3_and_4(
 fn the_lightmap_readback_is_asked_for_only_while_f3_charts_the_lightmap() {
     sunrise_client_gameplay::game::native_entity_refs::tests::with_client_game(|game| {
         game.with_here(|game, lp| {
+            game.client.debug_entries.0 = sunrise_client::debug_entries::DebugEntries::default();
             game.client.screen = Screen::Playing;
             assert!(!game.debug_shows_lightmap(), "F3 closed");
             f3_and_4(game, lp);
