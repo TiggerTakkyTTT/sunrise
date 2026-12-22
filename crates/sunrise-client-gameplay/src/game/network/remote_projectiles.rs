@@ -2108,6 +2108,68 @@ pub(in crate::game) mod nested_spawn_tests {
     }
     #[test]
     #[ignore = "daily"]
+    fn falling_block_outline_keeps_one_color_across_faces() {
+        if crate::game::native_entity_refs::tests::run_fresh_cases(
+            "game::client_side::remote_projectiles::nested_spawn_tests::falling_block_outline_keeps_one_color_across_faces",
+            "SUNRISE_FALLING_OUTLINE_CASE",
+            &["outline"],
+        ) {
+            return;
+        }
+        use sunrise_protocol::{
+            entity_data::{Value, serializer},
+            packets::play::{Clientbound, SetEntityData},
+        };
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.with_here(|game, lp| {
+                let _server =
+                    crate::game::client_side::native_client_session::tests::logged_client(game, lp);
+                let id = 48;
+                falling(game, lp, id);
+                let key = game.client.replicas.key_by_wire_i32(id as i32).unwrap();
+                let setup = crate::game::FallingSetup {
+                    view: None,
+                    forward: glam::Vec3::Z,
+                };
+                let camera = glam::DVec3::new(3.5, 80.0, 0.0);
+                let mut vertices = Vec::new();
+                game.falling_geometry(lp, camera, 0.0, &setup, &[key], &mut vertices);
+                assert!(!vertices.is_empty());
+                assert!(game.client.glowing_vertices.borrow().is_empty());
+
+                game.handle_packet(
+                    lp,
+                    Clientbound::SetEntityData(SetEntityData {
+                        id: id as i32,
+                        values: vec![(0, serializer::BYTE, Value::Byte(0x40))],
+                    }),
+                )
+                .unwrap();
+                vertices.clear();
+                game.falling_geometry(lp, camera, 0.0, &setup, &[key], &mut vertices);
+                let outline = game.client.glowing_vertices.borrow();
+                assert_eq!(outline.len(), vertices.len());
+                assert!(!outline.is_empty());
+                // Sand uses position-only lighting normals. Verify that the
+                // submitted geometry still spans the full block silhouette.
+                for axis in 0..3 {
+                    let (low, high) = vertices.iter().map(|vertex| vertex.pos[axis]).fold(
+                        (f32::INFINITY, f32::NEG_INFINITY),
+                        |(low, high), value| (low.min(value), high.max(value)),
+                    );
+                    assert_eq!(high - low, 1.0);
+                }
+                for (edge, model) in outline.iter().zip(&vertices) {
+                    assert_eq!(edge.pos, model.pos);
+                    assert_eq!(edge.uv, model.uv);
+                    assert_eq!(edge.color, 0xffff_ffff);
+                    assert_eq!(edge.normal, [0; 4]);
+                }
+            });
+        });
+    }
+    #[test]
+    #[ignore = "daily"]
     fn client_falling_block_keeps_collision_bounce_through_drag() {
         crate::game::native_entity_refs::tests::with_client_game(|game| {
             game.with_here(|game, lp| {

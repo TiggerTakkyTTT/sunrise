@@ -387,6 +387,11 @@ impl crate::game::ClientGame<'_> {
             for vertex in &mut out[start..] {
                 vertex.color = sunrise_client::hud_layout::multiply(vertex.color, tint);
             }
+            // MovingBlockFeatureRenderer supplies the team's plain color to
+            // the outline pass. Reuse the model silhouette without its face tint.
+            if let Some(color) = self.thing_outline(lp, id, "minecraft:falling_block") {
+                self.mark_outline(&out[start..], color);
+            }
         }
     }
     #[inline(always)]
@@ -4744,6 +4749,7 @@ impl crate::game::ClientGame<'_> {
         &mut self,
         lp: &mut crate::game::ClientTurn,
     ) -> Result<bool> {
+        self.update_chunk_section_status_visibility();
         if self.client.screenshot_sequence.0.is_some() {
             return self.render_sequence_frame(lp);
         }
@@ -6099,6 +6105,13 @@ impl crate::game::ClientGame<'_> {
             // Neither edge of a bound button is an ordinary slot click.
             return Ok(true);
         }
+        if pressed
+            && !self.is_redirecting_engine_click()
+            && self.repeat_container_choice(lp, Err(button))
+        {
+            self.client.inv_clicks.skip_release();
+            return Ok(true);
+        }
         // AbstractContainerScreen.mouseClicked (also Creative's fallback) handles
         // every press, even when no widget or slot accepts it. Releases answer separately.
         Ok(match self.client.screen {
@@ -6129,8 +6142,8 @@ impl crate::game::ClientGame<'_> {
                 self.click_creative(lp, !left) || !self.is_redirecting_engine_click()
             }
             Screen::Creative => {
-                self.inventory_mouse_release(lp, !left)
-                    || (left && self.client.creative_screen.0.release())
+                let released_scrollbar = left && self.client.creative_screen.0.release();
+                released_scrollbar || self.inventory_mouse_release(lp, !left)
             }
             Screen::Paused if left_press && self.client.pause_menu => self.pause_click(lp)?,
             Screen::WorldOptions if left_press => self.world_options_click(lp),

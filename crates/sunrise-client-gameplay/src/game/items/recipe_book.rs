@@ -34,6 +34,27 @@ use sunrise_sim::{
 
 pub(in crate::game) const WIDTH: f32 = 147.0;
 pub(in crate::game) const HEIGHT: f32 = 166.0;
+
+fn recipe_category_label(tab: Tab) -> String {
+    match tab {
+        Tab::Search => "gui.recipebook.tab.all".to_owned(),
+        Tab::Category(category) => format!("recipe_book_category.minecraft.{}", category.name()),
+    }
+}
+
+#[test]
+fn recipe_book_category_labels_use_vanilla_translation_keys() {
+    use sunrise_sim::recipe_book::Category;
+    assert_eq!(recipe_category_label(Tab::Search), "gui.recipebook.tab.all");
+    assert_eq!(
+        recipe_category_label(Tab::Category(Category::BlastBlocks)),
+        "recipe_book_category.minecraft.blast_furnace_blocks",
+    );
+    assert_eq!(
+        recipe_category_label(Tab::Category(Category::CraftingBuilding)),
+        "recipe_book_category.minecraft.crafting_building_blocks",
+    );
+}
 /// `RecipeBookComponent.TICKS_TO_SWAP_SLOT`.
 pub(in crate::game) const SWAP_TICKS: f32 = 30.0;
 /// Widest GUI at which the book sits next to the menu (`widthTooNarrow`).
@@ -116,9 +137,10 @@ pub struct RecipeUi {
     /// made with them over its own (`Book::use_server_entries`).
     pub(in crate::game) server_entries:
         std::collections::BTreeMap<i32, sunrise_protocol::packets::recipes::RecipeBookEntry>,
-    /// The display a click last placed (`lastRecipe`), which Enter and Space
-    /// place again; slot clicks keep it.
+    /// The display explicitly selected in this screen (`lastRecipe`).
     pub(in crate::game) last_clicked: Option<i32>,
+    /// A crafting-slot click clears the repeated uncraftable-recipe guard.
+    last_placed: Option<i32>,
     /// The server's checks of viewer transfers (`transfer_recipe_check`).
     pub checks: TransferChecks,
 }
@@ -248,6 +270,7 @@ impl RecipeUi {
         }
         self.view_key = 0;
         self.last_clicked = None;
+        self.last_placed = None;
         self.custom = mod_screen::ModRecipeUi::default();
     }
 }
@@ -578,6 +601,7 @@ impl crate::game::ClientGame<'_> {
         ui.client_version += 1;
         ui.server_entries.clear();
         ui.last_clicked = None;
+        ui.last_placed = None;
     }
     /// Resolves server recipe-display names from the connection's registries; a
     /// tag's items are the ones the client knows for it (the server's tags are
@@ -1263,6 +1287,7 @@ impl crate::game::ClientGame<'_> {
             && self.is_book_slot(book_type, slot)
         {
             self.client.recipe_ui.0.ghost.clear();
+            self.client.recipe_ui.0.last_placed = None;
         }
         let physical_click = |rect| RecipeBookClick {
             right,
@@ -1411,25 +1436,15 @@ impl crate::game::ClientGame<'_> {
             .and_then(|b| b.entries.get(entry))
             .map(|e| e.display_id);
     }
-    /// `RecipeBookComponent.keyPressed`: Enter or Space (`isSelection`) places
-    /// the recipe clicked last again, key repeats included, as many as fit
-    /// with Shift. The focused search box takes the key first.
-    pub(in crate::game::client_side) fn recipe_book_key(
+    /// Repeats the last selected recipe. Shift places as many items as fit.
+    pub(in crate::game::client_side) fn repeat_book_recipe(
         &mut self,
         lp: &mut crate::game::ClientTurn,
-        key: winit::keyboard::KeyCode,
     ) -> bool {
-        use winit::keyboard::KeyCode;
-        if !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
-            return false;
-        }
         let Some(book_type) = self.active_book(lp) else {
             return false;
         };
-        if !self.book_open(book_type)
-            || self.common.spectator(&lp.common)
-            || self.recipe_search_focused(lp)
-        {
+        if !self.book_open(book_type) || self.common.spectator(&lp.common) {
             return false;
         }
         let Some(display) = self.client.recipe_ui.0.last_clicked else {
@@ -1449,7 +1464,12 @@ impl crate::game::ClientGame<'_> {
         };
         self.play_audio(lp, "minecraft:ui.button.click", None, 0.25, 1.0);
         let shift = self.shift_down();
-        self.try_place(lp, entry, shift)
+        if self.try_place(lp, entry, shift)
+            && let Some(frame) = self.recipe_book_frame()
+        {
+            self.close_narrow_book_in(lp, book_type, frame.size());
+        }
+        true
     }
     /// `RecipeBookComponent.mouseDragged`: while the search box is focused a
     /// drag moves its selection end to the pointer (`EditBox.onDrag`).
@@ -1740,17 +1760,31 @@ impl crate::game::ClientGame<'_> {
         let Some(book_type) = self.active_book(lp) else {
             return false;
         };
-        if self
+        let Some(display_id) = self
             .client
             .recipe_ui
             .0
             .book
             .as_ref()
-            .and_then(|b| b.entries.get(entry_index))
-            .is_none()
-        {
+            .and_then(|book| book.entries.get(entry_index))
+            .map(|entry| entry.display_id)
+        else {
             return false;
+        };
+        if self.client.recipe_ui.0.last_placed == Some(display_id) {
+            let available = self.book_available(lp, book_type);
+            let book = self
+                .client
+                .recipe_ui
+                .0
+                .book
+                .as_ref()
+                .expect("active recipe book");
+            if !book.can_craft(&book.entries[entry_index], &available) {
+                return false;
+            }
         }
+        self.client.recipe_ui.0.last_placed = Some(display_id);
         self.client.recipe_ui.0.ghost.clear();
         self.place_book_recipe(lp, book_type, entry_index, use_max);
         true
@@ -2349,6 +2383,30 @@ impl crate::game::ClientGame<'_> {
         }
         let in_book = |n: Narratable, i: usize| n.key(key_of(&(group, i))).in_group(group);
         let ui = &self.client.recipe_ui.0;
+        let tr = |key: &str, args: &[&str]| sunrise_client::screen_narrator::translate(key, args);
+        if let Some(overlay) = &ui.overlay
+            && let Some(book) = ui.book.as_ref()
+        {
+            let columns = if overlay.entries.len() <= 16 { 4 } else { 5 };
+            for (i, &(entry, _)) in overlay.entries.iter().enumerate() {
+                let Some(recipe) = book.entries.get(entry) else {
+                    continue;
+                };
+                let x = overlay.x + 4.0 + 25.0 * (i % columns) as f32;
+                let y = overlay.y + 5.0 + 25.0 * (i / columns) as f32;
+                widgets::narratable(|| {
+                    Narratable::recipe(
+                        self.common.stack_hover_name(&recipe.result),
+                        false,
+                        [x, y, 24.0, 24.0],
+                    )
+                    .hint(tr("narration.recipe.usage.close", &[]))
+                    .key(key_of(&(group, "alternative", i)))
+                    .in_group(group)
+                });
+            }
+            return;
+        }
         let first = ui.page * 20;
         let shown = ui.view.buttons.iter().skip(first).take(20);
         if let Some(book) = ui.book.as_ref() {
@@ -2370,7 +2428,6 @@ impl crate::game::ClientGame<'_> {
                 });
             }
         }
-        let tr = |key: &str, args: &[&str]| sunrise_client::screen_narrator::translate(key, args);
         if let Some(search) = &ui.search {
             widgets::narratable(|| {
                 Narratable::edit_box(
@@ -2413,12 +2470,16 @@ impl crate::game::ClientGame<'_> {
             .key(key_of(&(group, "filter")))
             .in_group(group)
         });
-        for n in 0..ui.view.tabs.len() {
+        for (n, tab) in ui.view.tabs.iter().copied().enumerate() {
             let (x, y) = self.tab_pos(xo, yo, n);
             widgets::narratable(|| {
-                Narratable::button("", [x, y, 35.0, 27.0], true)
-                    .key(key_of(&(group, "tab", n)))
-                    .in_group(group)
+                Narratable::button(
+                    tr(&recipe_category_label(tab), &[]),
+                    [x, y, 35.0, 27.0],
+                    true,
+                )
+                .key(key_of(&(group, "tab", n)))
+                .in_group(group)
             });
         }
     }
@@ -2594,7 +2655,17 @@ impl crate::game::ClientGame<'_> {
             translate: &translate,
             text_width: &text_width,
         };
-        let drawn = screen::draw_grouped(&layout);
+        let mut drawn = screen::draw_grouped(&layout);
+        for (widget, tab) in drawn
+            .widgets
+            .iter_mut()
+            .filter(|widget| widget.explicit_key.starts_with("recipe_book/tab:"))
+            .zip(&ui.view.tabs)
+        {
+            let key = recipe_category_label(*tab);
+            widget.message = screen::BookWidgetMessage::Translate(key.clone());
+            widget.tooltip_key = Some(key);
+        }
         // Record the last-drawn hovered recipe entry from `extractRenderState` (`draw_grouped`).
         let swap = self.swap_index();
         self.client.recipe_ui.0.drawn_hovered_entry = drawn.hovered_entry.and_then(|entry| {
@@ -2732,8 +2803,29 @@ impl crate::game::ClientGame<'_> {
                     }
                 }
                 sunrise_client::widgets::ResolvedEngineWidget::Unchanged => {
-                    for d in &drawn.calls[widget.range.clone()] {
+                    let choice = matches!(
+                        native_action,
+                        Some(RecipeBookAction::Slot(_) | RecipeBookAction::OverlayRecipe(_))
+                    );
+                    let blocked = matches!(native_action, Some(RecipeBookAction::Slot(_)))
+                        && self.client.recipe_ui.0.overlay.is_some();
+                    let focused = self.screen_focus_rect() == Some(widget.rect);
+                    let highlight = choice && !blocked && (widget.hovered || focused);
+                    let [x, y, _, _] = widget.rect;
+                    for (i, d) in drawn.calls[widget.range.clone()].iter().enumerate() {
                         self.paint_book_call(lp, batch, d, &mut tooltip);
+                        if i == 0 && highlight {
+                            self.draw_slot_highlight(batch, false, x + 4.0, y + 4.0);
+                        }
+                    }
+                    if highlight {
+                        self.draw_slot_highlight(batch, true, x + 4.0, y + 4.0);
+                    }
+                    if widget.hovered
+                        && tooltip.is_none()
+                        && let Some(key) = widget.tooltip_key.as_deref()
+                    {
+                        tooltip = Some(vec![(Text::translate(key, &[]), u32::MAX)]);
                     }
                 }
                 sunrise_client::widgets::ResolvedEngineWidget::Draw(props) => {

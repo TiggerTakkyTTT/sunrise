@@ -406,6 +406,14 @@ impl Default for KeyBinds {
 
 impl KeyBinds {
     /// Lend the current binding name, including unbound and unsupported names.
+    pub fn repeat_recipe_or_trade_matches(&self, input: Result<KeyCode, MouseButton>) -> bool {
+        let binding = self.get("key.repeatRecipeOrTrade");
+        match input {
+            Ok(key) => key_name(key) == Some(binding),
+            Err(button) => mouse_name(button) == binding,
+        }
+    }
+
     pub fn binding_at(&self, slot: VanillaMappingSlot) -> &str {
         &self.bindings[slot.index()].name
     }
@@ -733,6 +741,19 @@ mod tests {
             keys.container_hotbar_key(KeyCode::KeyT),
             Some(KeyCode::Digit3)
         );
+    }
+
+    #[test]
+    fn repeat_recipe_or_trade_accepts_its_current_keyboard_or_mouse_binding() {
+        let mut keys = KeyBinds::default();
+        assert!(keys.repeat_recipe_or_trade_matches(Ok(KeyCode::KeyR)));
+        assert!(!keys.repeat_recipe_or_trade_matches(Ok(KeyCode::Enter)));
+        keys.set("key.repeatRecipeOrTrade", "key.keyboard.p");
+        assert!(!keys.repeat_recipe_or_trade_matches(Ok(KeyCode::KeyR)));
+        assert!(keys.repeat_recipe_or_trade_matches(Ok(KeyCode::KeyP)));
+        keys.set("key.repeatRecipeOrTrade", "key.mouse.middle");
+        assert!(keys.repeat_recipe_or_trade_matches(Err(MouseButton::Middle)));
+        assert!(!keys.repeat_recipe_or_trade_matches(Ok(KeyCode::KeyP)));
     }
 
     #[test]

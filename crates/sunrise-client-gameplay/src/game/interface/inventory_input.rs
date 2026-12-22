@@ -41,6 +41,16 @@ impl crate::game::ClientGame<'_> {
             self.key_pressed(lp, raw, raw)?;
             return Ok(true);
         }
+        if !creative
+            && !chat
+            && !self.mounted_widget_captures_input()
+            && !self.recipe_search_focused(lp)
+            && !self.mod_browser_typing()
+            && !self.station_typing(lp)
+            && self.repeat_container_choice(lp, Ok(raw))
+        {
+            return Ok(true);
+        }
         // A focused mounted child has already received the key. Do not type it
         // into an unrelated editor that happens to be focused behind it.
         if !self.client.screen_state.0.widgets.has_focus() {
@@ -79,9 +89,9 @@ impl crate::game::ClientGame<'_> {
                 }
                 return Ok(true);
             } else if !creative
-                && (self.merchant_key(lp, raw)
-                    || (chat && self.recipe_focus_search(lp))
-                    || self.recipe_book_key(lp, raw))
+                && ((chat && self.recipe_focus_search(lp))
+                    || (chat && self.repeat_container_choice(lp, Ok(raw)))
+                    || self.merchant_key(lp, raw))
             {
                 return Ok(true);
             }
@@ -99,6 +109,21 @@ impl crate::game::ClientGame<'_> {
             self.inventory_hotkey(lp, KeyCode::KeyQ);
         }
         Ok(false)
+    }
+
+    /// Route a bound repeat action through the open merchant or recipe book.
+    pub(in crate::game::client_side) fn repeat_container_choice(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        input: std::result::Result<KeyCode, MouseButton>,
+    ) -> bool {
+        self.client.screen == Screen::Inventory
+            && self
+                .client
+                .settings
+                .keys
+                .repeat_recipe_or_trade_matches(input)
+            && (self.repeat_trade(lp) || self.repeat_book_recipe(lp))
     }
 
     /// `AbstractContainerScreen.keyPressed`: the inventory binding closes the current menu.

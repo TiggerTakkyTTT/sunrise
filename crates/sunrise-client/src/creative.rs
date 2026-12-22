@@ -1020,6 +1020,20 @@ impl Creative {
         };
         (x, y)
     }
+    /// Tab navigation selects on a left press inside a visible tab button.
+    pub fn pressed_tab(&self, local: (f32, f32), left: bool) -> Option<usize> {
+        if !left {
+            return None;
+        }
+        self.tabs.iter().position(|tab| {
+            let (x, y) = Self::tab_position(tab);
+            self.on_page(tab)
+                && local.0 >= x
+                && local.0 < x + 26.0
+                && local.1 >= y
+                && local.1 < y + 32.0
+        })
+    }
     /// `CreativeModeInventoryScreen.checkTabHovering`: the tab whose icon
     /// rectangle, 3 pixels in from its 26x32 slot (`isHovering(x + 3, y + 3,
     /// 21, 27)`), holds the cursor, among the tabs of the page shown. The
@@ -2358,6 +2372,28 @@ mod tests {
         c.select(0);
         assert!(c.press_scrollbar(180.0, 60.0, &names));
         assert!(!c.scrolling);
+    }
+
+    #[test]
+    fn creative_tab_selection_belongs_to_the_left_press() {
+        let mut c = creative(90);
+        c.select(1);
+        let inventory = c.tabs.iter().position(|tab| tab.inventory).unwrap();
+        let (x, y) = Creative::tab_position(&c.tabs[inventory]);
+        let over_inventory = (x + 1.0, y + 1.0);
+        assert_eq!(c.pressed_tab((180.0, 60.0), true), None);
+        assert!(c.press_scrollbar(180.0, 60.0, &Names::default()));
+        assert!(c.drag_scrollbar(over_inventory.1));
+        assert!(c.release());
+        assert_eq!(c.selected_index(), 1);
+        assert_eq!(c.pressed_tab(over_inventory, false), None);
+        let pressed = c.pressed_tab(over_inventory, true).unwrap();
+        assert_eq!(pressed, inventory);
+        c.select(pressed);
+        assert!(c.tab().inventory);
+        assert!(!c.drag_scrollbar(60.0));
+        assert!(!c.release());
+        assert!(c.tab().inventory);
     }
 
     /// `CreativeModeInventoryScreen.selectTab`: the search box is focused on

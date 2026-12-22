@@ -89,17 +89,11 @@ impl crate::game::ClientGame<'_> {
             }
             return true;
         }
-        // Only the clicked tab's index is needed: cloning the tabs here copied
-        // every tab's items on each click, saved hotbars' stacks included.
-        let creative = &self.client.creative_screen.0;
-        let clicked = creative.tabs.iter().position(|t| {
-            let (tx, ty) = Creative::tab_position(t);
-            creative.on_page(t)
-                && cx >= ox + tx
-                && cx < ox + tx + 26.0
-                && cy >= oy + ty
-                && cy < oy + ty + 32.0
-        });
+        let clicked = self
+            .client
+            .creative_screen
+            .0
+            .pressed_tab((cx - ox, cy - oy), !right);
         if let Some(i) = clicked {
             select_creative_tab(
                 &mut self.client.creative_screen.0,
@@ -381,12 +375,14 @@ impl crate::game::ClientGame<'_> {
                 damage: 0,
                 extra: None,
             };
-            self.draw_item(
+            // ItemTabButton uses fakeItem: model properties have no owner.
+            self.draw_item_model_with_owner(
                 lp,
                 batch,
                 &stack,
                 ox + tx + 5.0,
                 oy + ty + if t.top { 9.0 } else { 7.0 },
+                None,
             );
         }
         let atlas = &self.client.gui.atlas;

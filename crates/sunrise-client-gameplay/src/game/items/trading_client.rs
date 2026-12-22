@@ -464,6 +464,29 @@ impl ClientGame<'_> {
         self.try_move_items(lp, index);
         true
     }
+    /// Repeats the selected offer even after its button moves off the visible list.
+    pub(in crate::game::client_side) fn repeat_trade(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+    ) -> bool {
+        let Some(index) = self.client.station_ui.as_ref().and_then(|ui| ui.last_trade) else {
+            return false;
+        };
+        if !lp
+            .common
+            .pl
+            .station
+            .as_ref()
+            .and_then(|station| station.merchant.as_ref())
+            .is_some_and(|merchant| index < merchant.session.offers.len())
+        {
+            return false;
+        }
+        self.play_audio_button_click(lp);
+        self.try_move_items(lp, index);
+        true
+    }
+
     /// The offer buttons a controller can focus (GUI origin relative).
     pub(in crate::game::client_side) fn merchant_targets(
         &self,
@@ -582,6 +605,9 @@ impl ClientGame<'_> {
     }
     /// `MerchantScreen.postButtonClick`: predict payment move locally and send SelectTrade.
     pub fn try_move_items(&mut self, lp: &mut crate::game::ClientTurn, index: usize) {
+        if let Some(ui) = self.client.station_ui.as_mut() {
+            ui.last_trade = Some(index);
+        }
         self.menu_session(lp, |menu, env, _| {
             menu.merchant_select(env, index);
             Some(true)
@@ -610,6 +636,63 @@ impl ClientGame<'_> {
 pub(in crate::game) const SHIFT: f32 = -50.0;
 
 pub(in crate::game) const GREY: u32 = 0xFF40_4040;
+
+#[test]
+#[ignore = "daily"]
+fn repeat_trade_keeps_last_selected_offer_across_scroll_and_needs_a_selection() {
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use sunrise_sim::merchant::ItemCost;
+
+    with_client_game(|game| {
+        game.with_here(|game, lp| {
+            let offer = MerchantOffer {
+                base_cost_a: ItemCost {
+                    stack: ItemStack::new("minecraft:emerald", 1),
+                },
+                cost_b: None,
+                result: ItemStack::new("minecraft:bread", 1),
+                uses: 0,
+                max_uses: 10,
+                reward_exp: false,
+                special_price_diff: 0,
+                demand: 0,
+                price_multiplier: 0.0,
+                xp: 0,
+            };
+            for awards_xp in [true, false] {
+                let session = merchant::Session::new(vec![offer.clone(); 12], awards_xp);
+                game.open_remote_merchant(lp, session, None);
+                assert!(!game.repeat_trade(lp));
+                game.try_move_items(lp, 9);
+                let screen = lp
+                    .common
+                    .pl
+                    .station
+                    .as_mut()
+                    .unwrap()
+                    .merchant
+                    .as_mut()
+                    .unwrap();
+                screen.focused = Some(0);
+                screen.scroll = 1;
+                lp.common.pl.inventory[9] = Some(ItemStack::new("minecraft:emerald", 8));
+                assert!(game.repeat_trade(lp));
+                let screen = lp
+                    .common
+                    .pl
+                    .station
+                    .as_ref()
+                    .unwrap()
+                    .merchant
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(screen.session.selection_hint, 9);
+                assert_eq!(screen.scroll, 1);
+                assert!(lp.common.pl.inventory[9].is_none());
+            }
+        });
+    });
+}
 
 /// `MerchantScreen.extractLabels`: a villager's title is `merchant.title` with
 /// the name and its level, so the name keeps the style it was given.
