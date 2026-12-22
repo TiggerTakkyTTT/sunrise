@@ -22,6 +22,16 @@ pub(super) struct ModTerrain {
 }
 
 impl ModTerrain {
+    #[cfg(test)]
+    pub(super) fn for_test(generator: Arc<dyn ModChunkGenerator>, stages: VanillaStages) -> Self {
+        Self {
+            id: "test:mod_terrain".to_owned(),
+            level: Box::from("minecraft:overworld"),
+            generator,
+            stages,
+        }
+    }
+
     /// The fill of `buildTerrain`: the mod's blocks in `chunk`, which is air, within the noise's
     /// `min_y` and `height` as the noise fill writes, and the worldgen heightmaps the noise fill
     /// keeps (`ChunkStatus.NOISE`'s), which the material rule and the carvers read. The

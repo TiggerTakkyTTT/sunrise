@@ -410,6 +410,7 @@ where
     )?;
     for repeat in 0..n(&f["repeats"]) {
         let inputs = SurfaceInputs::<R, _> {
+            noise_solid_markers: None,
             generation: WorldGenerationContext::new(min, height, n(&f["sea"])),
             noise_volume: volume,
             noise_density: Some(&mut density),

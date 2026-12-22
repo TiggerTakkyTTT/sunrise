@@ -190,6 +190,7 @@ fn density_context_survives_success_binding_failure_and_partial_chunk_failure() 
             &mut chunk,
             rule,
             SurfaceInputs::<XoroshiroRandom, _> {
+                noise_solid_markers: None,
                 generation: WorldGenerationContext::new(0, 16, 8),
                 noise_volume: DensityVolume::new([16; 3], [0; 3], [1; 3]).unwrap(),
                 noise_density: None,
@@ -295,4 +296,105 @@ fn top_material_retains_context_on_failure_and_ignores_possible_biome_shortcuts(
         assert_eq!(chunk.block(0, 5, 0), BlockStateId(2));
         assert!(chunk.postprocessing()[0].is_empty());
     }
+}
+
+#[test]
+fn build_surface_uses_solid_markers_for_top_and_surface_gradients() {
+    struct RecordingSurface {
+        column_top_ys: std::collections::BTreeMap<(i32, i32), Vec<i32>>,
+    }
+    impl MaterialSurfaceQueries for RecordingSurface {
+        fn surface_depth(&mut self, _: i32, _: i32) -> i32 {
+            1
+        }
+        fn surface_secondary(&mut self, _: i32, _: i32) -> f64 {
+            0.
+        }
+        fn biome(&mut self, position: BlockPos) -> Result<Option<Arc<str>>, MaterialRuleError> {
+            self.column_top_ys
+                .entry((position.x, position.z))
+                .or_default()
+                .push(position.y);
+            Ok(Some(Arc::from("minecraft:plains")))
+        }
+    }
+
+    let registry = registry();
+    let mut chunk = TerrainChunk::new(ChunkPos::new(0, 0), 0, 16, &registry, Properties).unwrap();
+    let volume = DensityVolume::new([16, 16, 16], [0, 0, 0], [1; 3]).unwrap();
+    let mut density = vec![-0.5; volume.size()];
+    let mut markers = vec![0u8; volume.size()];
+    let idx = |lx: usize, lz: usize, y: usize| (lx + lz * 16) * 16 + y;
+
+    // Column (2, 2): barrier at y=3, west neighbor (1, 2) barrier at y=9 -> gx = -10 (steep).
+    markers[idx(2, 2, 3)] = 1;
+    markers[idx(1, 2, 9)] = 1;
+    // Column (6, 6): barrier at y=3, south neighbor (6, 7) barrier at y=9 -> gz = 10 (steep).
+    markers[idx(6, 6, 3)] = 1;
+    markers[idx(6, 7, 9)] = 1;
+    // Column (10, 10): flat barriers at y=3 across all 4 neighbors -> gx = 0, gz = 0 (not steep).
+    for (lx, lz) in [(10, 10), (9, 10), (11, 10), (10, 9), (10, 11)] {
+        markers[idx(lx, lz, 3)] = 1;
+    }
+
+    let rule = MaterialRule::Sequence(vec![
+        MaterialRule::Condition {
+            if_true: MaterialCondition::Steep,
+            then_run: Box::new(MaterialRule::Block(BlockStateId(3))),
+        },
+        MaterialRule::Block(BlockStateId(2)),
+    ]);
+    let mut surface = RecordingSurface {
+        column_top_ys: Default::default(),
+    };
+    let mut context = SamplerContext::cached();
+    let root = XoroshiroRandom::new(0).fork_positional();
+    let extensions = MaterialExtensions::new(
+        root,
+        ExtensionBlocks {
+            water: BlockStateId(3),
+            packed_ice: BlockStateId(2),
+            snow: BlockStateId(2),
+        },
+        ExtensionNoises {
+            badlands_surface: Arc::new(Zero),
+            badlands_pillar: Arc::new(Zero),
+            badlands_roof: Arc::new(Zero),
+            iceberg_surface: Arc::new(Zero),
+            iceberg_pillar: Arc::new(Zero),
+            iceberg_roof: Arc::new(Zero),
+        },
+        8,
+    );
+    build_surface(
+        &mut chunk,
+        rule,
+        SurfaceInputs::<XoroshiroRandom, _> {
+            generation: WorldGenerationContext::new(0, 16, 8),
+            noise_volume: volume,
+            noise_density: Some(&mut density),
+            noise_solid_markers: Some(&mut markers),
+            root,
+            surface: &mut surface,
+            preliminary_surface: Arc::new(ConstantSampler(0.)),
+            density_context: &mut context,
+            write_min_y: 0,
+            write_max_y: 15,
+        },
+        &extensions,
+    )
+    .unwrap();
+
+    // `original_top` biome queries for (2, 2), (6, 6), and (10, 10) must see y = 4.
+    for col in [(2, 2), (6, 6), (10, 10)] {
+        assert_eq!(
+            surface.column_top_ys.get(&col).and_then(|ys| ys.first()),
+            Some(&4),
+            "original_top biome query for column {col:?}"
+        );
+    }
+    // `top` walk must reach y = 3, and `gx`/`gz` must trigger `Steep` on (2, 2) and (6, 6).
+    assert_eq!(chunk.block(2, 3, 2), BlockStateId(3));
+    assert_eq!(chunk.block(6, 3, 6), BlockStateId(3));
+    assert_eq!(chunk.block(10, 3, 10), BlockStateId(2));
 }

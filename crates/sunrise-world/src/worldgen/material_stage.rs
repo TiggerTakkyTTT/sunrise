@@ -28,6 +28,8 @@ pub struct SurfaceInputs<'a, R: RandomSource, S: MaterialSurfaceQueries> {
     /// vanilla's internal `NoiseColumn.SOLID` markers until this rule writes
     /// their actual block state.
     pub noise_density: Option<&'a mut [f32]>,
+    /// Explicit NoiseColumn.SOLID results from aquifer pressure barriers, parallel to density.
+    pub noise_solid_markers: Option<&'a mut [u8]>,
     pub root: R::Positional,
     pub surface: S,
     pub preliminary_surface: Arc<dyn DensitySampler>,
@@ -117,6 +119,7 @@ struct Column<'a, 'r, B: TerrainBlockStates> {
     min: i32,
     max: i32,
     noise_density: Option<&'a mut [f32]>,
+    noise_solid_markers: Option<&'a mut [u8]>,
     noise_min_y: i32,
     noise_height: usize,
     /// Blocks `low..=high`, updated by `set_block`. The surface walk reads a
@@ -138,6 +141,7 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
         max: i32,
         top: i32,
         noise_density: Option<&'a mut [f32]>,
+        noise_solid_markers: Option<&'a mut [u8]>,
         noise_min_y: i32,
         noise_height: usize,
         cache: &'a mut ColumnCache,
@@ -177,6 +181,7 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
             min,
             max,
             noise_density,
+            noise_solid_markers,
             noise_min_y,
             noise_height,
             cache,
@@ -205,9 +210,17 @@ impl<'a, 'r, B: TerrainBlockStates> Column<'a, 'r, B> {
         )
     }
     fn noise_solid(&self, y: i32) -> bool {
-        self.noise_index(y)
-            .and_then(|index| self.noise_density.as_deref()?.get(index))
-            .is_some_and(|density| *density > 0.0)
+        self.noise_index(y).is_some_and(|index| {
+            self.noise_solid_markers
+                .as_deref()
+                .and_then(|markers| markers.get(index))
+                .is_some_and(|marked| *marked != 0)
+                || self
+                    .noise_density
+                    .as_deref()
+                    .and_then(|density| density.get(index))
+                    .is_some_and(|density| *density > 0.0)
+        })
     }
     /// Whether `state` may be written at a whole run at once (`fill_opaque`):
     /// it is opaque for every heightmap the current stage keeps, and carries
@@ -302,6 +315,13 @@ impl<B: TerrainBlockStates> MaterialColumn for Column<'_, '_, B> {
                 .and_then(|v| v.get_mut(index))
         {
             *density = 1.0;
+            if let Some(marker) = self
+                .noise_solid_markers
+                .as_deref_mut()
+                .and_then(|v| v.get_mut(index))
+            {
+                *marker = 1;
+            }
             return Ok(());
         }
         Err(SurfaceError::InvalidVolume)
@@ -333,17 +353,21 @@ fn noise_first_available<B: TerrainBlockStates>(
     x: i32,
     z: i32,
     noise_density: Option<&[f32]>,
+    noise_solid_markers: Option<&[u8]>,
     noise_min_y: i32,
     noise_height: usize,
 ) -> Result<i32, SurfaceError> {
     let min = chunk.min_y();
     let max = min.wrapping_add(chunk.height());
-    let Some(noise_density) = noise_density else {
+    if noise_density.is_none() && noise_solid_markers.is_none() {
         return first_available(chunk, x, z);
-    };
-    if noise_density.len() != 16 * 16 * noise_height {
+    }
+    if noise_density.is_some_and(|density| density.len() != 16 * 16 * noise_height)
+        || noise_solid_markers.is_some_and(|markers| markers.len() != 16 * 16 * noise_height)
+    {
         return Err(SurfaceError::InvalidVolume);
     }
+    let col_base = ((x as usize & 15) + (z as usize & 15) * 16) * noise_height;
     for y in (min..max).rev() {
         let block = chunk.block(x, y, z);
         let dy = y.wrapping_sub(noise_min_y);
@@ -351,8 +375,13 @@ fn noise_first_available<B: TerrainBlockStates>(
             .ok()
             .filter(|&dy| dy < noise_height)
             .is_some_and(|dy| {
-                noise_density[((x as usize & 15) + (z as usize & 15) * 16) * noise_height + dy]
-                    > 0.0
+                let index = col_base + dy;
+                noise_solid_markers
+                    .and_then(|markers| markers.get(index))
+                    .is_some_and(|&marked| marked != 0)
+                    || noise_density
+                        .and_then(|density| density.get(index))
+                        .is_some_and(|&density| density > 0.0)
             });
         if solid || BlockKind::of(chunk, block) != BlockKind::Air {
             return Ok(y.wrapping_add(1));
@@ -380,7 +409,9 @@ pub(crate) fn top_material_cell<
     chunk: &mut TerrainChunk<'_, B>,
     rule: usize,
     position: BlockPos,
-    submerged: bool,
+    solid_above_depth: i32,
+    solid_below_depth: i32,
+    fluid_height: i32,
 ) -> Result<Option<BlockStateId>, SurfaceError> {
     let (lx, lz) = (position.x & 15, position.z & 15);
     let gx = first_available(chunk, (lx + 1).min(15), lz)?.wrapping_sub(first_available(
@@ -395,13 +426,9 @@ pub(crate) fn top_material_cell<
     )?);
     worker.update_xz(position.x, position.z, gx, gz);
     worker.update_y(
-        1,
-        1,
-        if submerged {
-            position.y.wrapping_add(1)
-        } else {
-            i32::MIN
-        },
+        solid_above_depth,
+        solid_below_depth,
+        fluid_height,
         position.y,
     );
     worker.try_apply(rule, position).map_err(SurfaceError::from)
@@ -436,7 +463,19 @@ pub fn top_material<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockS
     );
     let result = (|| {
         let rule = worker.add_rule(rule)?;
-        top_material_cell(&mut worker, chunk, rule, position, submerged)
+        top_material_cell(
+            &mut worker,
+            chunk,
+            rule,
+            position,
+            1,
+            1,
+            if submerged {
+                position.y.wrapping_add(1)
+            } else {
+                i32::MIN
+            },
+        )
     })();
     let (_, mut context) = worker.into_surface().into_parts();
     std::mem::swap(&mut context, inputs.density_context);
@@ -529,6 +568,7 @@ where
         noise_min_y,
         noise_height,
         inputs.noise_density,
+        inputs.noise_solid_markers,
     );
     // On failure too: `shared` keeps the lent rule and the density storage.
     let (_, mut context) = worker.finish_shared(shared);
@@ -546,6 +586,7 @@ fn build_columns<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStat
     noise_min_y: i32,
     noise_height: usize,
     mut noise_density: Option<&mut [f32]>,
+    mut noise_solid_markers: Option<&mut [u8]>,
 ) -> Result<(), SurfaceError>
 where
     R::Positional: Clone,
@@ -558,6 +599,9 @@ where
     if noise_density
         .as_deref()
         .is_some_and(|density| density.len() != 16 * 16 * noise_height)
+        || noise_solid_markers
+            .as_deref()
+            .is_some_and(|markers| markers.len() != 16 * 16 * noise_height)
     {
         return Err(SurfaceError::InvalidVolume);
     }
@@ -573,6 +617,7 @@ where
                 lx,
                 lz,
                 noise_density.as_deref(),
+                noise_solid_markers.as_deref(),
                 noise_min_y,
                 noise_height,
             )?;
@@ -589,6 +634,7 @@ where
                         write_max_y,
                         original_top,
                         noise_density.as_deref_mut(),
+                        noise_solid_markers.as_deref_mut(),
                         noise_min_y,
                         noise_height,
                         &mut cache,
@@ -604,6 +650,7 @@ where
                 lx,
                 lz,
                 noise_density.as_deref(),
+                noise_solid_markers.as_deref(),
                 noise_min_y,
                 noise_height,
             )?;
@@ -612,6 +659,7 @@ where
                 (lx + 1).min(15),
                 lz,
                 noise_density.as_deref(),
+                noise_solid_markers.as_deref(),
                 noise_min_y,
                 noise_height,
             )?
@@ -620,6 +668,7 @@ where
                 (lx - 1).max(0),
                 lz,
                 noise_density.as_deref(),
+                noise_solid_markers.as_deref(),
                 noise_min_y,
                 noise_height,
             )?);
@@ -628,6 +677,7 @@ where
                 lx,
                 (lz + 1).min(15),
                 noise_density.as_deref(),
+                noise_solid_markers.as_deref(),
                 noise_min_y,
                 noise_height,
             )?
@@ -636,6 +686,7 @@ where
                 lx,
                 (lz - 1).max(0),
                 noise_density.as_deref(),
+                noise_solid_markers.as_deref(),
                 noise_min_y,
                 noise_height,
             )?);
@@ -658,6 +709,7 @@ where
                 write_max_y,
                 top,
                 noise_density.as_deref_mut(),
+                noise_solid_markers.as_deref_mut(),
                 noise_min_y,
                 noise_height,
                 &mut cache,
@@ -918,9 +970,21 @@ mod tests {
                 }
                 write_per_block(&mut per_block, 3, 5, low, high, STONE);
                 let mut cache = ColumnCache::default();
-                Column::new(&mut filled, 3, 5, -64, 63, 63, None, -64, 0, &mut cache)
-                    .fill_opaque(low, high, STONE)
-                    .unwrap();
+                Column::new(
+                    &mut filled,
+                    3,
+                    5,
+                    -64,
+                    63,
+                    63,
+                    None,
+                    None,
+                    -64,
+                    0,
+                    &mut cache,
+                )
+                .fill_opaque(low, high, STONE)
+                .unwrap();
                 assert_same(&per_block, &filled);
             }
         }
@@ -929,11 +993,81 @@ mod tests {
         let (mut per_block, mut filled) = (chunk(&registry, 0), chunk(&registry, 0));
         write_per_block(&mut per_block, 0, 0, -70, -64, STONE);
         let mut cache = ColumnCache::default();
-        Column::new(&mut filled, 0, 0, -64, 0, 0, None, -64, 0, &mut cache)
+        Column::new(&mut filled, 0, 0, -64, 0, 0, None, None, -64, 0, &mut cache)
             .fill_opaque(-70, -64, STONE)
             .unwrap();
         assert_same(&per_block, &filled);
         // Below the chunk: the run stops at the write bounds.
         assert_ne!(filled.block(0, -70, 0), STONE);
+    }
+
+    #[test]
+    fn negative_density_respects_explicit_noise_solid_marker() {
+        let registry = registry();
+        let mut chunk = chunk(&registry, -1);
+        let mut density = vec![-0.5; 2];
+        let mut markers = [1, 0];
+        let mut cache = ColumnCache::default();
+        {
+            let mut column = Column::new(
+                &mut chunk,
+                0,
+                0,
+                0,
+                1,
+                1,
+                Some(&mut density),
+                Some(&mut markers),
+                0,
+                2,
+                &mut cache,
+            );
+            assert_eq!(column.cell(0).unwrap(), MaterialCell::Solid);
+            assert_eq!(
+                column.cell(1).unwrap(),
+                MaterialCell::Block(BlockStateId(0))
+            );
+            column.set_solid(1).unwrap();
+            assert_eq!(column.cell(1).unwrap(), MaterialCell::Solid);
+        }
+        assert_eq!(markers[1], 1);
+    }
+
+    #[test]
+    fn noise_first_available_respects_explicit_solid_markers_at_negative_density() {
+        let registry = registry();
+        let mut chunk = chunk(&registry, -65);
+        let height = 16usize;
+        let density = vec![-0.5; 16 * 16 * height];
+        let mut markers = vec![0u8; 16 * 16 * height];
+        let idx = |lx: usize, lz: usize, dy: usize| (lx + lz * 16) * height + dy;
+        // Center column (2, 2) has a negative-density aquifer SOLID barrier at y = 3.
+        markers[idx(2, 2, 3)] = 1;
+        // East neighbor (3, 2) has a barrier at y = 8 -> gx = 9 - (-64).
+        markers[idx(3, 2, 8)] = 1;
+        // South neighbor (2, 3) has a barrier at y = 6 -> gz = 7 - (-64).
+        markers[idx(2, 3, 6)] = 1;
+
+        assert_eq!(
+            noise_first_available(&mut chunk, 2, 2, Some(&density), Some(&markers), 0, height)
+                .unwrap(),
+            4
+        );
+        assert_eq!(
+            noise_first_available(&mut chunk, 3, 2, Some(&density), Some(&markers), 0, height)
+                .unwrap(),
+            9
+        );
+        assert_eq!(
+            noise_first_available(&mut chunk, 2, 3, Some(&density), Some(&markers), 0, height)
+                .unwrap(),
+            7
+        );
+        // Unmarked column remains at chunk min_y.
+        assert_eq!(
+            noise_first_available(&mut chunk, 1, 2, Some(&density), Some(&markers), 0, height)
+                .unwrap(),
+            -64
+        );
     }
 }

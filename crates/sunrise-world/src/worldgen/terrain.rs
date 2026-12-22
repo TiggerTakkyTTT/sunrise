@@ -810,6 +810,19 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
                 .push(((x & 15) | ((y & 15) << 4) | ((z & 15) << 8)) as u16);
         }
     }
+    /// Order generation-time marks like Vanilla 26.4's X/Z/top-down column walk.
+    /// Equal entries remain duplicated, as they are in `ProtoChunk`.
+    pub(crate) fn sort_postprocessing_vanilla_order(&mut self) {
+        for section in &mut self.postprocessing {
+            section.sort_by_key(|&position| {
+                (
+                    position & 0x0f,
+                    (position >> 8) & 0x0f,
+                    15 - ((position >> 4) & 0x0f),
+                )
+            });
+        }
+    }
 }
 
 /// Evaluate final density in bulk, then visit Z/X/descending Y; failures retain exactly the earlier writes and aquifer/cache state.
@@ -842,9 +855,36 @@ pub fn fill_noise_with_scratch<B: TerrainBlockStates>(
     solid_block: Option<BlockStateId>,
     scratch: &mut Vec<f32>,
 ) -> Result<(), TerrainError> {
+    fill_noise_with_scratch_and_solid_markers(
+        chunk,
+        volume,
+        final_density,
+        context,
+        aquifer,
+        solid_block,
+        scratch,
+        None,
+    )
+}
+
+/// Fill noise while preserving Vanilla `NoiseColumn.SOLID` results for the later material stage.
+pub fn fill_noise_with_scratch_and_solid_markers<B: TerrainBlockStates>(
+    chunk: &mut TerrainChunk<'_, B>,
+    volume: DensityVolume,
+    final_density: &dyn DensitySampler,
+    context: &mut SamplerContext,
+    aquifer: &mut (impl TerrainAquifer + ?Sized),
+    solid_block: Option<BlockStateId>,
+    scratch: &mut Vec<f32>,
+    mut solid_markers: Option<&mut Vec<u8>>,
+) -> Result<(), TerrainError> {
     // Zeroed: a sampler need not write every value of its buffer.
     scratch.clear();
     scratch.resize(volume.size(), 0.0);
+    if let Some(markers) = solid_markers.as_deref_mut() {
+        markers.clear();
+        markers.resize(volume.size(), 0);
+    }
     fill_noise_inner(
         chunk,
         volume,
@@ -854,6 +894,7 @@ pub fn fill_noise_with_scratch<B: TerrainBlockStates>(
         solid_block,
         scratch,
         true,
+        solid_markers.as_mut().map(|markers| markers.as_mut_slice()),
     )
 }
 
@@ -946,6 +987,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
     solid_block: Option<BlockStateId>,
     density: &mut [f32],
     whole_sections: bool,
+    mut solid_markers: Option<&mut [u8]>,
 ) -> Result<(), TerrainError> {
     let [sx, sy, sz] = volume.sizes();
     let [bx, by, bz] = volume.minimum();
@@ -1014,6 +1056,7 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                 y -= 1;
                 let world_y = by.wrapping_add(y as i32);
                 let value = col_density[y];
+                let marker_index = col_base + y;
                 // Low-level probes with an explicit solid material can write a
                 // positive-density run at once. The 26.4 generator passes no
                 // material here: its SOLID marker is materialized by the later
@@ -1022,6 +1065,9 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                     let mut run = 1usize;
                     while run <= y && col_density[y - run] > 0.0 {
                         run += 1;
+                    }
+                    if let Some(markers) = solid_markers.as_deref_mut() {
+                        markers[col_base + y + 1 - run..=marker_index].fill(1);
                     }
                     aquifer.note_skipped();
                     if let Err((error, top)) = chunk.fill_solid_run_except(
@@ -1063,6 +1109,9 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                 // an aquifer call. Both paths clear the same pending-update flag.
                 let solid = value > 0.0;
                 if solid {
+                    if let Some(markers) = solid_markers.as_deref_mut() {
+                        markers[marker_index] = 1;
+                    }
                     aquifer.note_skipped();
                 }
                 let state = if solid {
@@ -1089,7 +1138,15 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                         [world_x, world_y, world_z],
                         f64::from(value),
                     ) {
-                        Ok(state) => state.or(solid_block),
+                        // `None` is Vanilla's explicit NoiseColumn.SOLID marker. `Some(air)`
+                        // remains genuine air and must not be treated as solid.
+                        Ok(None) => {
+                            if let Some(markers) = solid_markers.as_deref_mut() {
+                                markers[marker_index] = 1;
+                            }
+                            solid_block
+                        }
+                        Ok(Some(state)) => Some(state),
                         Err(error) => {
                             stopped = stop(error.into(), world_y.wrapping_add(1));
                             break 'walk;
@@ -1208,6 +1265,7 @@ mod tests {
                     Tag::compound([("id", Tag::String("minecraft:void_air".into()))]),
                     Tag::compound([("id", Tag::String("minecraft:stone".into()))]),
                     Tag::compound([("id", Tag::String("minecraft:water".into()))]),
+                    Tag::compound([("id", Tag::String("minecraft:lava".into()))]),
                 ]),
             ),
             (
@@ -1217,6 +1275,7 @@ mod tests {
                     ("minecraft:void_air", Tag::Int(1)),
                     ("minecraft:stone", Tag::Int(2)),
                     ("minecraft:water", Tag::Int(3)),
+                    ("minecraft:lava", Tag::Int(4)),
                 ]),
             ),
         ]))
@@ -1358,6 +1417,99 @@ mod tests {
             self.pending = false;
         }
     }
+    #[derive(Default)]
+    struct SolidAirWaterLava;
+    impl TerrainAquifer for SolidAirWaterLava {
+        fn compute_substance(
+            &mut self,
+            _: &mut SamplerContext,
+            position: [i32; 3],
+            _: f64,
+        ) -> Result<Option<BlockStateId>, AquiferError> {
+            Ok(match position[0] {
+                0 => None,
+                1 => Some(BlockStateId(0)),
+                2 => Some(BlockStateId(3)),
+                3 => Some(BlockStateId(4)),
+                _ => Some(BlockStateId(0)),
+            })
+        }
+        fn should_schedule_fluid_update(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn explicit_solid_marker_does_not_reclassify_air_or_fluids() {
+        let registry = test_registry();
+        let volume = DensityVolume::new([16, 1, 16], [0, 0, 0], [1, 1, 1]).unwrap();
+        let mut chunk =
+            TerrainChunk::new(ChunkPos::new(0, 0), -64, 384, &registry, Properties).unwrap();
+        let mut markers = Vec::new();
+        fill_noise_with_scratch_and_solid_markers(
+            &mut chunk,
+            volume,
+            &ConstantSampler(-0.5),
+            &mut SamplerContext::sparse(),
+            &mut SolidAirWaterLava,
+            None,
+            &mut Vec::new(),
+            Some(&mut markers),
+        )
+        .unwrap();
+
+        let index = |x: usize| x;
+        assert_eq!(
+            markers[index(0)],
+            1,
+            "aquifer SOLID is preserved at negative density"
+        );
+        assert_eq!(chunk.block(0, 0, 0), BlockStateId(0));
+        assert_eq!(markers[index(1)], 0, "genuine aquifer air is not SOLID");
+        assert_eq!(chunk.block(1, 0, 0), BlockStateId(0));
+        assert_eq!(markers[index(2)], 0, "water remains a material state");
+        assert_eq!(chunk.block(2, 0, 0), BlockStateId(3));
+        assert_eq!(markers[index(3)], 0, "lava remains a material state");
+        assert_eq!(chunk.block(3, 0, 0), BlockStateId(4));
+    }
+
+    #[test]
+    fn positive_density_solid_runs_are_marked() {
+        let registry = test_registry();
+        let volume = DensityVolume::new([16, 1, 16], [0, 0, 0], [1, 1, 1]).unwrap();
+        let mut chunk =
+            TerrainChunk::new(ChunkPos::new(0, 0), -64, 384, &registry, Properties).unwrap();
+        let mut markers = Vec::new();
+        fill_noise_with_scratch_and_solid_markers(
+            &mut chunk,
+            volume,
+            &ConstantSampler(0.5),
+            &mut SamplerContext::sparse(),
+            &mut SolidAirWaterLava,
+            Some(BlockStateId(2)),
+            &mut Vec::new(),
+            Some(&mut markers),
+        )
+        .unwrap();
+        assert!(markers.iter().all(|marker| *marker == 1));
+        assert_eq!(chunk.block(0, 0, 0), BlockStateId(2));
+        assert_eq!(chunk.block(15, 0, 15), BlockStateId(2));
+    }
+
+    #[test]
+    fn postprocessing_marks_follow_vanilla_column_order_without_deduplicating() {
+        let registry = test_registry();
+        let mut chunk =
+            TerrainChunk::new(ChunkPos::new(0, 0), 0, 16, &registry, Properties).unwrap();
+        for (x, y, z) in [(1, 2, 0), (0, 1, 1), (1, 14, 0), (0, 15, 1), (1, 14, 0)] {
+            chunk.mark_postprocessing(x, y, z);
+        }
+
+        chunk.sort_postprocessing_vanilla_order();
+
+        assert_eq!(chunk.postprocessing()[0], [496, 272, 225, 225, 33]);
+    }
+
     /// Positive up to a surface at index 152..158, with a non-positive cave at indexes 20..30 in every fifth column.
     fn layered_cells() -> Vec<f32> {
         let mut cells = Vec::with_capacity(16 * 384 * 16);
@@ -1433,6 +1585,7 @@ mod tests {
                 Some(default_block),
                 &mut density,
                 whole_sections,
+                None,
             )
             .unwrap();
             let pending = aquifer.should_schedule_fluid_update();
@@ -1501,6 +1654,7 @@ mod tests {
                 Some(BlockStateId(2)),
                 &mut vec![0.0; volume.size()],
                 false,
+                None,
             );
             assert!(matches!(
                 refused,

@@ -41,7 +41,7 @@ use super::{
     tags::TagDefinitions,
     terrain::{
         PreLightChunkStage, TerrainAquifer, TerrainBlockStates, TerrainChunk,
-        fill_noise_with_scratch,
+        fill_noise_with_scratch_and_solid_markers,
     },
 };
 use crate::{
@@ -1156,6 +1156,7 @@ where
             context.set_lattice(lattice);
             // Masking off structures in WorldOptions does not change the terrain's range.
             let mut block_entities = Vec::new();
+            worker.noise_solid_markers.clear();
             let filled = match &self.mod_terrain {
                 Some(terrain) => terrain.fill(
                     &mut chunk,
@@ -1169,7 +1170,7 @@ where
                         self.settings.level_min_y + self.settings.level_height,
                     ],
                 ),
-                None => fill_noise_with_scratch(
+                None => fill_noise_with_scratch_and_solid_markers(
                     &mut chunk,
                     volume,
                     self.router.get(RouterField::FinalDensity).as_ref(),
@@ -1177,10 +1178,12 @@ where
                     &mut aquifer,
                     None,
                     &mut worker.fill_densities,
+                    Some(&mut worker.noise_solid_markers),
                 ),
             };
             context.clear_lattice();
             filled.map_err(stage("noise"))?;
+            chunk.sort_postprocessing_vanilla_order();
             let generation = self.generation();
             worker.timings.noise += lap(&mut clock);
             if stop_at == ProtoStage::Noise {
@@ -1220,7 +1223,14 @@ where
                     SurfaceInputs::<R, _> {
                         generation,
                         noise_volume: volume,
-                        noise_density: Some(&mut worker.fill_densities),
+                        noise_density: self
+                            .mod_terrain
+                            .is_none()
+                            .then_some(&mut worker.fill_densities),
+                        noise_solid_markers: self
+                            .mod_terrain
+                            .is_none()
+                            .then_some(&mut worker.noise_solid_markers),
                         root: self.root.clone(),
                         surface: SurfaceQueries {
                             pipeline: self,
@@ -1242,6 +1252,7 @@ where
                 )
                 .map_err(stage("surface"))?;
             }
+            chunk.sort_postprocessing_vanilla_order();
             worker.timings.surface += lap(&mut clock);
             if stop_at == ProtoStage::Surface {
                 worker.surface_rule = shared.map(|rule| Box::new(rule) as Box<dyn Any + Send>);
@@ -1305,10 +1316,14 @@ where
                     },
                     &mut aquifer,
                     &data.carving_blocks,
+                    self.mod_terrain
+                        .is_none()
+                        .then_some((volume, &worker.noise_solid_markers)),
                     |[x, y, z]| blender.carving_filter(x, y, z).unwrap_or(true),
                 )
                 .map_err(stage("carvers"))?;
             }
+            chunk.sort_postprocessing_vanilla_order();
             worker.carving_mask = Some(mask);
             worker.surface_rule = shared.map(|rule| Box::new(rule) as Box<dyn Any + Send>);
             worker.timings.carvers += lap(&mut clock);
@@ -1961,6 +1976,8 @@ pub(super) struct WorkerState {
     surface_rule: Option<Box<dyn Any + Send>>,
     /// A chunk's final densities, sampled into the last chunk's storage.
     fill_densities: Vec<f32>,
+    /// Vanilla `NoiseColumn.SOLID` results, parallel to the last chunk's densities.
+    noise_solid_markers: Vec<u8>,
     /// The surface stage's biome cells, kept between chunks.
     uniform_surface_biomes: UniformSurfaceBiomes,
     /// The last chunk's carving mask, reset in place for the next.
@@ -3417,6 +3434,7 @@ impl OverworldGenerator {
                 heights: FxHashMap::default(),
                 surface_rule: None,
                 fill_densities: Vec::new(),
+                noise_solid_markers: Vec::new(),
                 uniform_surface_biomes: UniformSurfaceBiomes::default(),
                 carving_mask: None,
                 aquifer_scratch: AquiferScratch::default(),
@@ -3469,22 +3487,16 @@ impl GeneratorWorker {
         let chunk = self.generate_proto_stage(pos, ProtoStage::Noise)?;
         let height = usize::try_from(chunk.terrain.height()).expect("positive chunk height");
         let expected = 16 * 16 * height;
-        if self.state.fill_densities.len() != expected {
+        if self.state.noise_solid_markers.len() != expected {
             return Err(GeneratorError::Stage(
                 "noise occupancy",
                 format!(
-                    "density buffer has {} cells, expected {expected}",
-                    self.state.fill_densities.len()
+                    "solid-marker buffer has {} cells, expected {expected}",
+                    self.state.noise_solid_markers.len()
                 ),
             ));
         }
-        let solid = self
-            .state
-            .fill_densities
-            .iter()
-            .map(|density| u8::from(*density > 0.0))
-            .collect();
-        Ok((chunk, solid))
+        Ok((chunk, self.state.noise_solid_markers.clone()))
     }
     /// Noise/aquifer surface and its material rule, without chunks, structures or features.
     pub fn surface_sample(&mut self, x: i32, z: i32) -> Option<SurfaceSample> {
@@ -3638,6 +3650,7 @@ impl GeneratorWorker {
         state.structure_biomes = FxHashMap::default();
         state.heights = FxHashMap::default();
         state.fill_densities = Vec::new();
+        state.noise_solid_markers = Vec::new();
         state.uniform_surface_biomes.release();
         state.carving_mask = None;
         state.aquifer_scratch.release();
@@ -5620,6 +5633,7 @@ mod tests {
             heights: FxHashMap::default(),
             surface_rule: None,
             fill_densities: Vec::new(),
+            noise_solid_markers: Vec::new(),
             uniform_surface_biomes: UniformSurfaceBiomes::default(),
             carving_mask: None,
             aquifer_scratch: AquiferScratch::default(),
@@ -5668,5 +5682,269 @@ mod tests {
             valid: BTreeSet::from([plains]),
         };
         assert!(!queries.column_has_valid_biome(0, 0, 0, 15));
+    }
+
+    #[test]
+    fn mod_terrain_carving_with_non_empty_mask_succeeds_without_noise_solid_markers() {
+        use crate::worldgen::{
+            biome_source::FixedBiomeSource,
+            mod_generators::{ChunkAccess, ModChunkGenerator, VanillaStages},
+        };
+        use sunrise_core::density::graph::DensityCompiler;
+
+        #[derive(Debug)]
+        struct ZeroNoise;
+        impl Noise for ZeroNoise {
+            fn range(&self) -> Result<[f32; 2], sunrise_core::noise::NanRange> {
+                Ok([0.0, 0.0])
+            }
+            fn get2(&self, _: f64, _: f64) -> f32 {
+                0.0
+            }
+            fn get3(&self, _: f64, _: f64, _: f64) -> f32 {
+                0.0
+            }
+        }
+
+        struct SolidSlab;
+        impl ModChunkGenerator for SolidSlab {
+            fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
+                let pos = chunk.pos();
+                let stone = chunk.state("stone");
+                for x in 0..16 {
+                    for z in 0..16 {
+                        for y in 0..16 {
+                            chunk.set_block([pos.x * 16 + x, y, pos.z * 16 + z], stone);
+                        }
+                    }
+                }
+            }
+            fn vanilla_stages(&self) -> VanillaStages {
+                VanillaStages {
+                    surface: true,
+                    carvers: true,
+                    ..Default::default()
+                }
+            }
+        }
+
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path().join("worldgen");
+        fs::create_dir(&dir).unwrap();
+        let (registry, flags) = BlockRegistry::from_facts_json_bytes(
+            br#"{"states":[
+                ["minecraft:air",true,false,"x","minecraft:air"],
+                ["minecraft:void_air",true,false,"x","minecraft:void_air"],
+                ["minecraft:cave_air",true,false,"x","minecraft:cave_air"],
+                ["minecraft:stone",false,false,"x","minecraft:stone"],
+                ["minecraft:grass_block",false,false,"x","minecraft:grass_block"],
+                ["minecraft:mycelium",false,false,"x","minecraft:mycelium"],
+                ["minecraft:dirt",false,false,"x","minecraft:dirt"]
+            ],"defaults":{"minecraft:air":0,"minecraft:void_air":1,"minecraft:cave_air":2,
+                "minecraft:stone":3,"minecraft:grass_block":4,"minecraft:mycelium":5,"minecraft:dirt":6}}"#,
+        )
+        .unwrap();
+        let registry = Box::leak(Box::new(registry));
+        let air = registry.default_state("minecraft:air").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        fs::write(
+            dir.join("block_flags.json"),
+            serde_json::to_vec(&flags).unwrap(),
+        )
+        .unwrap();
+        let carvers = BTreeMap::from([(
+            "minecraft:cave",
+            r#"{
+                "type": "minecraft:cave",
+                "probability": 1.0,
+                "count": 4,
+                "y": {"absolute": 8},
+                "thickness": 2.0,
+                "weird_thickness_bias": false,
+                "room_vertical_radius_multiplier": 1.0,
+                "horizontal_radius_multiplier": 1.5,
+                "vertical_radius_multiplier": 1.5,
+                "floor_level": -1.0
+            }"#,
+        )]);
+        fs::write(
+            dir.join("carvers.json"),
+            serde_json::to_vec(&carvers).unwrap(),
+        )
+        .unwrap();
+        let biomes = BTreeMap::from([(
+            "minecraft:plains",
+            r#"{"temperature":0.8,"downfall":0.4,"has_precipitation":true,"carvers":["minecraft:cave"]}"#,
+        )]);
+        fs::write(
+            dir.join("biomes.json"),
+            serde_json::to_vec(&biomes).unwrap(),
+        )
+        .unwrap();
+        for bundle in [
+            "biome_tags",
+            "block_tags",
+            "conditions",
+            "noises",
+            "densities",
+            "rules",
+            "settings",
+            "world_presets",
+            "features",
+            "placed_features",
+        ] {
+            fs::write(dir.join(format!("{bundle}.json")), "{}").unwrap();
+        }
+        let data = GeneratorData::load(&dir, registry).unwrap();
+
+        let mut density_registry =
+            DensityRegistry::from_json(&BTreeMap::new(), &BTreeMap::new()).unwrap();
+        let router_fields: BTreeMap<_, _> = RouterField::ALL
+            .iter()
+            .map(|field| (field.name(), 0.0f32))
+            .collect();
+        let noise_router = NoiseRouter::from_json(
+            &serde_json::to_string(&router_fields).unwrap(),
+            &mut density_registry,
+        )
+        .unwrap();
+        let mut compiler = DensityCompiler::new(density_registry.into_graph());
+        let router = noise_router.compile(&mut compiler).unwrap();
+        let zero_density = router.get(RouterField::Erosion).clone();
+        let climate = ClimateSampler::new([
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+            zero_density.clone(),
+        ]);
+        let source = Arc::new(ResolvedBiomeSource::Fixed(FixedBiomeSource {
+            biome: "minecraft:plains".to_owned(),
+        }));
+        let root = LegacyRandom::new(0).fork_positional();
+        let zero_noise: Arc<dyn Noise> = Arc::new(ZeroNoise);
+        let pipeline = Pipeline::<LegacyRandom> {
+            data,
+            seed: 12345,
+            settings: Settings {
+                noise_min_y: 0,
+                noise_height: 16,
+                level_min_y: 0,
+                level_height: 16,
+                sea_level: 0,
+                default_fluid: air,
+                disable_mob_generation: true,
+            },
+            aquifer_random: root,
+            surface: MaterialSurface::new(
+                root,
+                ClayBandBlocks {
+                    terracotta: stone,
+                    orange: stone,
+                    yellow: stone,
+                    brown: stone,
+                    red: stone,
+                    white: stone,
+                    light_gray: stone,
+                },
+                zero_noise.clone(),
+                zero_noise.clone(),
+                zero_noise.clone(),
+            ),
+            extensions: MaterialExtensions::new(
+                root,
+                ExtensionBlocks {
+                    water: air,
+                    packed_ice: stone,
+                    snow: stone,
+                },
+                ExtensionNoises {
+                    badlands_surface: zero_noise.clone(),
+                    badlands_pillar: zero_noise.clone(),
+                    badlands_roof: zero_noise.clone(),
+                    iceberg_surface: zero_noise.clone(),
+                    iceberg_pillar: zero_noise.clone(),
+                    iceberg_roof: zero_noise,
+                },
+                0,
+            ),
+            root,
+            router,
+            climate,
+            aquifer: None,
+            rule: MaterialRule::Block(stone),
+            preliminary: zero_density,
+            source,
+            noises: BTreeMap::new(),
+            picker: GlobalFluidPicker::new(0, air, air, air),
+            zoom: BiomeZoom::new(0),
+            biome_cache: Mutex::new(BiomeChunks::default()),
+            lattice_cache: Mutex::new(FxHashMap::default()),
+            biome_work: ChunkWork::new(),
+            carver_cache: Mutex::new(FxHashMap::default()),
+            decoration: None,
+            structures: None,
+            manual_structures: OnceLock::new(),
+            spawn_target: Vec::new(),
+            old_world: OnceLock::new(),
+            debug_density: Vec::new(),
+            spawn_position: OnceLock::new(),
+            flat: None,
+            mod_terrain: Some(mod_terrain::ModTerrain::for_test(
+                Arc::new(SolidSlab),
+                VanillaStages {
+                    surface: true,
+                    carvers: true,
+                    ..Default::default()
+                },
+            )),
+        };
+        let mut worker = WorkerState {
+            temperatures: Vec::new(),
+            terrain_context: SamplerContext::cached(),
+            biome_context: SamplerContext::cached(),
+            carver_context: SamplerContext::default(),
+            carver_biomes: FxHashMap::default(),
+            structure_biomes: FxHashMap::default(),
+            timings: StageTimings::default(),
+            structures_only: false,
+            structure_mobs: None,
+            mod_biome_keys: Default::default(),
+            monster_room_mobs: Default::default(),
+            level_key: None,
+            heights: FxHashMap::default(),
+            surface_rule: None,
+            fill_densities: Vec::new(),
+            noise_solid_markers: Vec::new(),
+            uniform_surface_biomes: UniformSurfaceBiomes::default(),
+            carving_mask: None,
+            aquifer_scratch: AquiferScratch::default(),
+            ore_scratch: Default::default(),
+        };
+
+        let mut context = SamplerContext::cached();
+        let chunk = pipeline
+            .generate_with_context(
+                &mut worker,
+                ChunkPos::new(0, 0),
+                &mut context,
+                ProtoStage::Carvers,
+            )
+            .unwrap();
+        assert!(
+            worker
+                .carving_mask
+                .as_ref()
+                .is_some_and(|mask| !mask.is_empty()),
+            "expected a non-empty carving mask on mod_terrain chunk"
+        );
+        let carved_any = (0..16)
+            .flat_map(|x| (0..16).flat_map(move |z| (0..16).map(move |y| (x, y, z))))
+            .any(|(x, y, z)| chunk.block(x, y, z) == air);
+        assert!(
+            carved_any,
+            "expected carver to carve at least one stone cell"
+        );
     }
 }

@@ -98,6 +98,20 @@ impl CarvingMask {
         self.used_words = self.used_words.max(word + 1);
         Ok(())
     }
+    /// Whether a valid local X/Z position and absolute Y is present in the mask.
+    pub fn is_carved(&self, x: i32, y: i32, z: i32) -> bool {
+        if !(0..16).contains(&x) || !(0..16).contains(&z) || !(self.min_y..=self.max_y).contains(&y)
+        {
+            return false;
+        }
+        let index = y
+            .wrapping_sub(self.min_y)
+            .wrapping_add(z.wrapping_add(x.wrapping_shl(4)).wrapping_mul(self.height))
+            as usize;
+        self.words
+            .get(index / 64)
+            .is_some_and(|word| word & (1 << (index & 63)) != 0)
+    }
     /// Traverse ascending packed runs, splitting each run at column boundaries.
     /// No per-cell or per-column allocation is required.
     pub fn columns(&self) -> impl Iterator<Item = CarvingColumn> + '_ {
@@ -219,5 +233,19 @@ mod tests {
         let before = reused.words.clone();
         assert_eq!(reused.reset(10, 9), Err(CarvingMaskError::InvalidBounds));
         assert_eq!(reused.words, before);
+    }
+
+    #[test]
+    fn is_carved_reads_only_valid_local_coordinates() {
+        let mut mask = CarvingMask::new(-4, 7).unwrap();
+        mask.carve(3, 2, 5).unwrap();
+        assert!(mask.is_carved(3, 2, 5));
+        assert!(!mask.is_carved(3, 1, 5));
+        assert!(!mask.is_carved(3, -5, 5));
+        assert!(!mask.is_carved(3, 8, 5));
+        assert!(!mask.is_carved(-1, 2, 5));
+        assert!(!mask.is_carved(16, 2, 5));
+        assert!(!mask.is_carved(3, 2, -1));
+        assert!(!mask.is_carved(3, 2, 16));
     }
 }
