@@ -320,7 +320,8 @@ def definition_cases(rows):
 import struct
 def float_bits(value):
     return struct.unpack('<I', struct.pack('<f', value))[0]
-THIN = (float_bits(7.5 / 16), float_bits(8.5 / 16))
+# The fifth generated layer extends its sides by 0.001 * 4 block-model units.
+THIN = (float_bits((7.5 - 0.004) / 16), float_bits((8.5 + 0.004) / 16))
 
 
 def canonical_quads(quads):

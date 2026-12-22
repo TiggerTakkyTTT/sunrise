@@ -292,12 +292,12 @@ impl Side {
 }
 
 /// `ItemModelGenerator.bakeExtrudedSprite` for one layer: the front and back
-/// faces and one thin face per opaque/transparent pixel edge. The native
+/// faces and one thin face per contiguous opaque/transparent edge span. The native
 /// client collects the sides in a hash set, so their order is unspecified;
 /// they are emitted sorted by pixel here.
 fn extrude_layer(mask: &SpriteMask, material: &Material, layer: i32) -> Result<Vec<ModelQuad>> {
-    let from = [0.0, 0.0, 7.5];
-    let to = [16.0, 16.0, 8.5];
+    let from = [0.0, 0.0, 7.51];
+    let to = [16.0, 16.0, 8.49];
     let mut quads = vec![
         bake_flat_face(
             from,
@@ -316,7 +316,7 @@ fn extrude_layer(mask: &SpriteMask, material: &Material, layer: i32) -> Result<V
             layer,
         )?,
     ];
-    quads.extend(side_faces(mask, material, layer)?);
+    quads.extend(side_faces(mask, material, Some(layer))?);
     Ok(quads)
 }
 
@@ -332,26 +332,48 @@ fn extrude_masked(
     mask_material: &Material,
     layer: i32,
 ) -> Result<Vec<ModelQuad>> {
-    let mut quads = side_faces(shape, mask_material, -1)?;
+    let mut quads = side_faces(shape, mask_material, None)?;
     quads.extend(mask_rect_faces(shape, material, layer)?);
     Ok(quads)
 }
 
-/// One thin face per opaque/transparent edge, over every animation frame.
-fn side_faces(mask: &SpriteMask, material: &Material, layer: i32) -> Result<Vec<ModelQuad>> {
+/// Vanilla groups contiguous edges within each frame and deduplicates exact
+/// spans across frames. NeoForge mask geometry retains its per-pixel sides.
+fn side_faces(
+    mask: &SpriteMask,
+    material: &Material,
+    generated_layer: Option<i32>,
+) -> Result<Vec<ModelQuad>> {
     let (width, height) = (mask.width as i64, mask.height as i64);
-    // Vanilla's HashSet<SideFace> order varies per launch through SideDirection's Enum identity hash.
+    // ORDER: Vanilla's HashSet order varies through SideDirection's identity hash.
     let mut faces = BTreeSet::new();
     for frame in 0..mask.frames.len() {
-        for y in 0..height {
-            for x in 0..width {
-                if mask.transparent(frame, x, y) {
-                    continue;
-                }
-                for side in [Side::Up, Side::Down, Side::Left, Side::Right] {
-                    let (sx, sy) = side.step();
-                    if mask.transparent(frame, x - sx, y - sy) {
-                        faces.insert((y, x, side));
+        for side in [Side::Up, Side::Down, Side::Left, Side::Right] {
+            let horizontal = matches!(side, Side::Up | Side::Down);
+            let (lines, length) = if horizontal {
+                (height, width)
+            } else {
+                (width, height)
+            };
+            let (sx, sy) = side.step();
+            for line in 0..lines {
+                let point = |i| if horizontal { (i, line) } else { (line, i) };
+                let mut start = None;
+                for i in 0..=length {
+                    let (x, y) = point(i);
+                    if i < length
+                        && !mask.transparent(frame, x, y)
+                        && mask.transparent(frame, x - sx, y - sy)
+                    {
+                        if generated_layer.is_some() {
+                            start.get_or_insert(i);
+                        } else {
+                            faces.insert((y, x, side, y, x));
+                        }
+                    } else if let Some(first) = start.take() {
+                        let (x0, y0) = point(first);
+                        let (x1, y1) = point(i - 1);
+                        faces.insert((y0, x0, side, y1, x1));
                     }
                 }
             }
@@ -359,17 +381,20 @@ fn side_faces(mask: &SpriteMask, material: &Material, layer: i32) -> Result<Vec<
     }
     let x_scale = 16.0 / mask.width as f32;
     let y_scale = 16.0 / mask.height as f32;
+    let layer_offset = 0.001 * generated_layer.unwrap_or(0) as f32;
+    let uv_inset = if generated_layer.is_some() { 0.01 } else { 0.1 };
+    let (min_z, max_z) = (7.5 - layer_offset, 8.5 + layer_offset);
     let mut quads = Vec::new();
-    for (y, x, side) in faces {
-        let (x, y) = (x as f32, y as f32);
-        let u0 = x + 0.1;
-        let u1 = x + 1.0 - 0.1;
+    for (y0, x0, side, y1, x1) in faces {
+        let (mut start_x, mut start_y, mut end_x, mut end_y) =
+            (x0 as f32, y0 as f32, x1 as f32, y1 as f32);
+        let u0 = start_x + uv_inset;
+        let u1 = end_x + 1.0 - uv_inset;
         let (v0, v1) = if matches!(side, Side::Up | Side::Down) {
-            (y + 0.1, y + 1.0 - 0.1)
+            (start_y + uv_inset, end_y + 1.0 - uv_inset)
         } else {
-            (y + 1.0 - 0.1, y + 0.1)
+            (end_y + 1.0 - uv_inset, start_y + uv_inset)
         };
-        let (mut start_x, mut start_y, mut end_x, mut end_y) = (x, y, x, y);
         match side {
             Side::Up => end_x += 1.0,
             Side::Down => {
@@ -388,13 +413,18 @@ fn side_faces(mask: &SpriteMask, material: &Material, layer: i32) -> Result<Vec<
         end_x *= x_scale;
         start_y *= y_scale;
         end_y *= y_scale;
+        let (sx, sy) = side.step();
+        start_x -= sx as f32 * layer_offset;
+        end_x -= sx as f32 * layer_offset;
+        start_y -= sy as f32 * layer_offset;
+        end_y -= sy as f32 * layer_offset;
         start_y = 16.0 - start_y;
         end_y = 16.0 - end_y;
         let (from, to) = match side {
-            Side::Up => ([start_x, start_y, 7.5], [end_x, start_y, 8.5]),
-            Side::Down => ([start_x, end_y, 7.5], [end_x, end_y, 8.5]),
-            Side::Left => ([start_x, start_y, 7.5], [start_x, end_y, 8.5]),
-            Side::Right => ([end_x, start_y, 7.5], [end_x, end_y, 8.5]),
+            Side::Up => ([start_x, start_y, min_z], [end_x, start_y, max_z]),
+            Side::Down => ([start_x, end_y, min_z], [end_x, end_y, max_z]),
+            Side::Left => ([start_x, start_y, min_z], [start_x, end_y, max_z]),
+            Side::Right => ([end_x, start_y, min_z], [end_x, end_y, max_z]),
         };
         quads.push(bake_flat_face(
             from,
@@ -402,7 +432,7 @@ fn side_faces(mask: &SpriteMask, material: &Material, layer: i32) -> Result<Vec<
             [u0 * x_scale, v0 * y_scale, u1 * x_scale, v1 * y_scale],
             side.direction(),
             material.clone(),
-            layer,
+            generated_layer.unwrap_or(-1),
         )?);
     }
     Ok(quads)
@@ -581,9 +611,9 @@ mod tests {
     #[test]
     fn baking_by_name_falls_back_to_the_missing_model() {
         let library = library();
-        // Front, back, and the 8 unit edges around the L of 3 opaque pixels.
+        // Front, back, and the 6 edge spans around the L of 3 opaque pixels.
         let stick = bake_item_model(&library, &Sprites, "item/stick").unwrap();
-        assert_eq!(stick.quads.len(), 10);
+        assert_eq!(stick.quads.len(), 8);
         // An unknown sprite bakes as the missing sprite.
         let slab = bake_item_model(&library, &Sprites, "block/slab").unwrap();
         assert_eq!(slab.quads.len(), 2);
@@ -662,11 +692,42 @@ mod tests {
     }
 
     #[test]
+    fn generated_layers_inset_planes_and_merge_offset_side_spans() {
+        let material = Material {
+            sprite: "minecraft:item/test".into(),
+            force_translucent: false,
+        };
+        let mask = SpriteMask {
+            width: 2,
+            height: 2,
+            frames: vec![vec![false, false, true, true]],
+        };
+        let first = extrude_layer(&mask, &material, 0).unwrap();
+        let later = extrude_layer(&mask, &material, 2).unwrap();
+        for (layer, quads) in [(0, first), (2, later)] {
+            assert_eq!(quads.len(), 6);
+            assert_eq!(extent(&quads[0]).0[2], 8.49 / 16.0);
+            assert_eq!(extent(&quads[1]).0[2], 7.51 / 16.0);
+            let top = quads.iter().find(|q| q.facing == Direction::Up).unwrap();
+            let offset = 0.001 * layer as f32;
+            let height = (16.0 + offset) / 16.0;
+            assert_face(
+                top,
+                Direction::Up,
+                [0.0, height, (7.5 - offset) / 16.0],
+                [1.0, height, (8.5 + offset) / 16.0],
+                [[0, 0], [0, 8], [16, 0], [16, 8]],
+            );
+            assert_eq!(top.tint_index, layer);
+        }
+    }
+
+    #[test]
     fn a_sprite_layer_is_extruded_through_its_mask() {
         let library = library();
-        // The fluid sprite is four opaque pixels: front, back and 8 edges.
+        // The fluid sprite is four opaque pixels: front, back and 4 edge spans.
         let fluid = bake_sprite_layer(&library, &Sprites, "mod:item/fluid", None).unwrap();
-        assert_eq!(fluid.quads.len(), 10);
+        assert_eq!(fluid.quads.len(), 6);
         assert_eq!(fluid.particle.sprite, "mod:item/fluid");
         // The mask keeps the bottom-right pixel: its 4 edges, and front and back over
         // that pixel only (NeoForge's mask quads), both drawn with the fluid sprite.
