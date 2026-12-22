@@ -1,0 +1,6 @@
+sunrise-sim motion::fluids::fluid_clip_tests::player_swimming_follows_swimmable_fluid_tag lib daily resources
+sunrise-sim mobs::nav::supplied_path_tests::repeated_same_unreachable_path_triggers_stuck_detection_and_new_path_resumes lib daily resources
+sunrise-gameplay game::server_side::lan_actions_server::mining::tests::delayed_destroy_advances_progress_completes_on_landing_and_preserves_target_switch lib daily resources
+sunrise-gameplay game::server_side::lan_particles::tests::send_explosion_forwards_add_entity_motion_to_controlled_vehicle lib daily resources
+sunrise-gameplay game::server_side::dispenser::sulfur_cube_dispenser_tests::dispenser_does_not_remove_tnt_from_primed_sulfur_cube lib daily resources
+sunrise-client-lib animate_tick::tests::ice_ambient_sound_checks_water_air_and_four_cardinal_eight_block_rays lib daily resources
