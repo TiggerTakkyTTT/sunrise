@@ -245,6 +245,7 @@ mod tests {
     fn full_equippable_and_unit_survive_parent_patch_change() {
         let mut wire = Writer::new();
         wire.varint(3); // chest
+        wire.bool(true); // equip sound is present
         wire.varint(1); // reference equip sound 0
         wire.bool(true);
         wire.string("minecraft:equipment/test");
@@ -256,6 +257,7 @@ mod tests {
         for flag in [false, false, false, true, true] {
             wire.bool(flag);
         }
+        wire.bool(true); // shearing sound is present
         wire.varint(2); // reference shearing sound 1
         let mut stack = Stack::new(1, 1);
         stack.added.push((32, Component::Raw(wire.data)));
