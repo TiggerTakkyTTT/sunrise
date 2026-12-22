@@ -318,7 +318,7 @@ impl crate::game::ClientGame<'_> {
             // measured to the entity: copy the name only for a mob the frame
             // can show it on.
             let at = glam::DVec3::new(t.now.x, t.now.y, t.now.z);
-            let max = m.name_tag_distance();
+            let max = m.name_tag_distance().max(m.below_name_distance());
             (at.distance_squared(camera) < max * max).then_some((t, name, false))
         });
         let own = self.own_name_tag(lp);
@@ -374,7 +374,7 @@ impl crate::game::ClientGame<'_> {
                 distance_sqr,
                 (lo - camera - inflate).as_vec3(),
                 (hi - camera + inflate).as_vec3(),
-                m.name_tag_distance(),
+                m.name_tag_distance().max(m.below_name_distance()),
             ) {
                 continue;
             }
@@ -411,19 +411,17 @@ impl crate::game::ClientGame<'_> {
             // `ClientMannequin.belowNameDisplay`: the description is `scoreText`, drawn
             // within the below-name distance (10 by default) whether the name
             // shows or not.
-            let description = (m.species() == sunrise_sim::mobs::Species::Mannequin
-                && distance_sqr < m.below_name_distance().powi(2))
-            .then(|| synced.description().and_then(|d| d.component()))
-            .flatten()
-            .map(|tag| sunrise_sim::entity_nbt::name_text(&tag).resolve_legacy());
+
             let is_own = own_key == Some(key);
             let name_shown = sb::name_shown(team, viewer, view)
                 && (!is_own || !view.is_vehicle)
                 && (player || synced.name_visible() || Some(wire) == target)
                 && (player || synced.custom_name().is_some());
-            let mut visible = name_shown;
+            let (name_in_range, score_in_range) =
+                label_ranges(distance_sqr, m.name_tag_distance(), m.below_name_distance());
+            let mut visible = name_in_range && name_shown;
             let mut text = None;
-            if hooks {
+            if hooks && name_in_range {
                 self.native_render_name_tag_can_render(
                     lp,
                     wire,
@@ -437,8 +435,19 @@ impl crate::game::ClientGame<'_> {
                     &mut text,
                 );
             }
+            let score = if score_in_range && m.species() == sunrise_sim::mobs::Species::Mannequin {
+                synced
+                    .description()
+                    .and_then(|d| d.component())
+                    .map(|tag| sunrise_sim::entity_nbt::name_text(&tag))
+            } else if score_in_range && (visible || (!name_in_range && name_shown)) {
+                holder.and_then(|h| self.below_name_text(&h))
+            } else {
+                None
+            }
+            .map(|text| text.resolve_legacy());
             if !visible {
-                if let Some(text) = description {
+                if let Some(text) = score {
                     let l = lp.common.lv.world.light(
                         now.x.floor() as i32,
                         (now.y + f64::from(m.height())).floor() as i32,
@@ -487,15 +496,8 @@ impl crate::game::ClientGame<'_> {
             // EntityRenderer.extractNameTags: the score shows within the
             // per-entity below-name distance (10 by default), under the name.
             let mut lift = 0.0;
-            if m.species() == sunrise_sim::mobs::Species::Mannequin {
-                if let Some(text) = description {
-                    lines.push((text, 0.0));
-                    lift = f64::from(9.0f32 * 1.15 * 0.025);
-                }
-            } else if distance_sqr < m.below_name_distance().powi(2)
-                && let Some(score) = holder.and_then(|h| self.below_name_text(&h))
-            {
-                lines.push((score.resolve_legacy(), 0.0));
+            if let Some(score) = score {
+                lines.push((score, 0.0));
                 lift = f64::from(9.0f32 * 1.15 * 0.025);
             }
             lines.push((shown, lift));
@@ -560,7 +562,7 @@ impl crate::game::ClientGame<'_> {
                 distance_sqr,
                 (origin - half).as_vec3(),
                 (origin + glam::DVec3::new(half.x, height + grow, half.z)).as_vec3(),
-                a.name_tag_distance(),
+                a.name_tag_distance().max(a.below_name_distance()),
             ) {
                 continue;
             }
@@ -569,9 +571,11 @@ impl crate::game::ClientGame<'_> {
             // entity's rule with `isCustomNameVisible` alone: no team
             // visibility, no F1, no invisibility.
             let name_shown = a.custom_name.is_some() && a.name_visible;
-            let mut visible = name_shown;
+            let (name_in_range, score_in_range) =
+                label_ranges(distance_sqr, a.name_tag_distance(), a.below_name_distance());
+            let mut visible = name_shown && name_in_range;
             let mut text = None;
-            if hooks {
+            if hooks && name_in_range {
                 self.native_render_name_tag_can_render(
                     lp,
                     wire,
@@ -581,28 +585,34 @@ impl crate::game::ClientGame<'_> {
                     &mut text,
                 );
             }
-            if !visible {
-                continue;
-            }
-            let name = a.custom_name.clone().unwrap_or_else(Text::empty);
-            let shown = match team {
-                Some(t) => t.formatted_name(name.clone()),
-                None => name.clone(),
-            }
-            .resolve_legacy();
-            let shown = text
-                .map(|text| Text::untrusted(text).resolve_legacy())
-                .unwrap_or(shown);
             let mut lines = SmallVec::new();
             let mut lift = 0.0;
-            let holder = self.client_entity_uuid(wire).map(uuid_text);
-            if distance_sqr < a.below_name_distance().powi(2)
-                && let Some(score) = holder.and_then(|h| self.below_name_text(&h))
+            if (visible || (!name_in_range && name_shown))
+                && score_in_range
+                && let Some(score) = self
+                    .client_entity_uuid(wire)
+                    .map(uuid_text)
+                    .and_then(|holder| self.below_name_text(&holder))
             {
                 lines.push((score.resolve_legacy(), 0.0));
                 lift = f64::from(9.0f32 * 1.15 * 0.025);
             }
-            lines.push((shown, lift));
+            let score = !lines.is_empty();
+            if visible {
+                let name = a.custom_name.clone().unwrap_or_else(Text::empty);
+                let shown = match team {
+                    Some(t) => t.formatted_name(name),
+                    None => name,
+                }
+                .resolve_legacy();
+                let shown = text
+                    .map(|text| Text::untrusted(text).resolve_legacy())
+                    .unwrap_or(shown);
+                lines.push((shown, lift));
+            }
+            if lines.is_empty() {
+                continue;
+            }
             // The tag rides with the body, between last tick's position and this one's.
             let at = a.render_position(now, alpha);
             let l = lp.common.lv.world.light(
@@ -610,7 +620,6 @@ impl crate::game::ClientGame<'_> {
                 (at.y + height).floor() as i32,
                 at.z.floor() as i32,
             );
-            let score = lines.len() == 2;
             tags.push(NameTag {
                 at: glam::DVec3::new(at.x, at.y + height + 0.5, at.z),
                 lines,
@@ -1079,6 +1088,15 @@ pub(in crate::game) fn name_tag_layer(pack_text: bool, text_alpha: u32, backgrou
     }
 }
 
+/// Vanilla's name and score tests use strict bounds even when the other line
+/// is outside its own range.
+fn label_ranges(distance_sqr: f64, name_range: f64, score_range: f64) -> (bool, bool) {
+    (
+        distance_sqr < name_range * name_range,
+        distance_sqr < score_range * score_range,
+    )
+}
+
 /// Use the renderer's camera-relative clip test before measuring or emitting text.
 pub(in crate::game::client_side) fn name_tag_in_view(
     frustum: Option<&impl sunrise_client::gfx::Cull>,
@@ -1355,6 +1373,15 @@ pub(in crate::game) mod tests {
         sprite.u0 += 0.1;
         atlas.sprites.insert("item/probe".into(), sprite);
         assert_ne!(tag_bytes(&mut cache, &atlas, &text, 255, false), first);
+    }
+
+    #[test]
+    fn name_and_score_have_independent_strict_visibility_ranges() {
+        assert_eq!(label_ranges(100.0, 10.0, 11.0), (false, true));
+        assert_eq!(label_ranges(100.0, 11.0, 10.0), (true, false));
+        assert_eq!(label_ranges(0.0, 0.0, 11.0), (false, true));
+        assert_eq!(label_ranges(121.0, 11.0, 11.0), (false, false));
+        assert_eq!(label_ranges(99.0, 10.0, 10.0), (true, true));
     }
 
     #[test]
