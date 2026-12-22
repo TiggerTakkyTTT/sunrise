@@ -1318,6 +1318,51 @@ fn stairs_form_corners() {
 
 #[test]
 #[ignore = "daily"]
+fn ice_crystals_attach_to_all_six_faces_and_drop_on_support_loss() {
+    for (face, facing) in [
+        (Direction::Down, "down"),
+        (Direction::Up, "up"),
+        (Direction::North, "north"),
+        (Direction::South, "south"),
+        (Direction::West, "west"),
+        (Direction::East, "east"),
+    ] {
+        let support = BlockPos::new(0, 2, 0);
+        let [x, y, z] = face.normal();
+        let pos = support.offset(x, y, z);
+        for (water_level, waterlogged) in
+            [(None, "false"), (Some("0"), "true"), (Some("1"), "false")]
+        {
+            let mut w = world!();
+            let glass = w.id("glass", &[]);
+            w.put(support, glass);
+            if let Some(level) = water_level {
+                let water = w.id("water", &[("level", level)]);
+                w.put(pos, water);
+            }
+            let expected = w.id(
+                "ice_crystal",
+                &[("facing", facing), ("waterlogged", waterlogged)],
+            );
+            assert!(matches!(
+                w.place("ice_crystal", support, face, 0.0, 0.0, 0.0),
+                PlaceOutcome::Placed { pos: at, state } if at == pos && state == expected
+            ));
+            assert_eq!(w.get(pos), expected);
+
+            let air = w.b().air();
+            w.set(support, air);
+            assert_ne!(w.get(pos), expected);
+            assert!(w.level.events.iter().any(|event| matches!(
+                event,
+                LevelEvent::DropResources { pos: at, state } if *at == pos && *state == expected
+            )));
+        }
+    }
+}
+
+#[test]
+#[ignore = "daily"]
 fn torch_and_door_halves_break_with_support() {
     let mut w = world!();
     w.floor(0, 3, "stone");

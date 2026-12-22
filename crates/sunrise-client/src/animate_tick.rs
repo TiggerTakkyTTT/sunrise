@@ -114,6 +114,7 @@ enum Animate {
     CreakingHeart,
     /// `IceBlock.animateTick` (`ice`, `frosted_ice`, `brittle_ice`): ambient ice sounds (26.4).
     Ice,
+    IceCrystal,
 }
 fn step(facing: &str) -> [i32; 3] {
     match facing {
@@ -267,6 +268,7 @@ fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Animate {
         "dead_bush" => Animate::DeadBush,
         "short_dry_grass" | "tall_dry_grass" => Animate::DryGrass,
         "ice" | "frosted_ice" | "brittle_ice" => Animate::Ice,
+        "ice_crystal" => Animate::IceCrystal,
         "sculk_sensor" | "calibrated_sculk_sensor"
             if prop("sculk_sensor_phase").as_deref() == Some("active") =>
         {
@@ -344,6 +346,7 @@ pub struct AnimateTables {
     desert_dry_vegetation_sounds: Vec<bool>,
     /// `#triggers_ambient_ice_block_sounds` (ice).
     ice_block_sounds: Vec<bool>,
+    ice_crystal_sounds: Vec<bool>,
     terracotta: Vec<bool>,
     pale_oak_logs: Vec<bool>,
     /// `FireBlock.canBurn`: states with ignite odds above zero (none waterlogged).
@@ -420,6 +423,7 @@ impl AnimateTables {
                 "minecraft:triggers_ambient_desert_dry_vegetation_block_sounds",
             ),
             ice_block_sounds: by_state("minecraft:triggers_ambient_ice_block_sounds"),
+            ice_crystal_sounds: by_state("minecraft:triggers_ambient_ice_crystal_sounds"),
             terracotta: by_state("minecraft:terracotta"),
             pale_oak_logs: by_state("minecraft:pale_oak_logs"),
             burnable,
@@ -1872,6 +1876,24 @@ fn block_animate_tick(
                 );
             }
         }
+        Animate::IceCrystal => {
+            if next_int(engine.random(), 250) == 0
+                && tables
+                    .ice_crystal_sounds
+                    .get(ctx.state([pos[0], pos[1] - 1, pos[2]]).0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+            {
+                engine.sounds.push((
+                    "minecraft:block.ice_crystal.ambient",
+                    [fx, fy, fz],
+                    1.0,
+                    1.0,
+                    false,
+                    Some(mod_api::SoundSource::Ambient.index()),
+                ));
+            }
+        }
         Animate::Beehive => {
             // BeehiveBlock.animateTick: `for (i = 0; i < random.nextInt(1) + 1; i++)`
             // re-reads its bound on every trip, so the level random is asked
@@ -3056,6 +3078,28 @@ mod tests {
 
         // Miss seed emits nothing.
         assert!(run(&eligible, miss_seed).is_empty());
+
+        let crystal = registry.default_state("minecraft:ice_crystal").unwrap();
+        // Seeds 61 and 0 hit and miss, respectively, in Vanilla's animateTick.
+        let crystal_seed = 61;
+        let mut crystal_world = make_eligible_world();
+        crystal_world.set(0, 64, 0, crystal).unwrap();
+        crystal_world.set(0, 63, 0, packed_ice).unwrap();
+        assert_eq!(
+            run(&crystal_world, crystal_seed),
+            [(
+                "minecraft:block.ice_crystal.ambient",
+                [0.0, 64.0, 0.0],
+                1.0,
+                1.0,
+                false,
+                Some(mod_api::SoundSource::Ambient.index()),
+            )]
+        );
+        assert!(run(&crystal_world, 0).is_empty());
+        crystal_world.set(0, 63, 0, stone).unwrap();
+        crystal_world.set(1, 64, 0, packed_ice).unwrap();
+        assert!(run(&crystal_world, crystal_seed).is_empty());
 
         // Non-IceBlock variants at center never emit.
         for variant in [packed_ice, blue_ice] {

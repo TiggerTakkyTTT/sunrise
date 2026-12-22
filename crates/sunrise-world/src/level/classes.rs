@@ -29,6 +29,7 @@ classes! {
     Block = "Block" => "sunrise:class/block",
     Air = "AirBlock" => "sunrise:class/air",
     AmethystCluster = "AmethystClusterBlock" => "sunrise:class/amethyst_cluster",
+    AbstractCrystalCluster = "AbstractCrystalClusterBlock" => "sunrise:class/abstract_crystal_cluster",
     Anvil = "AnvilBlock" => "sunrise:class/anvil",
     AttachedStem = "AttachedStemBlock" => "sunrise:class/attached_stem",
     Azalea = "AzaleaBlock" => "sunrise:class/azalea",
