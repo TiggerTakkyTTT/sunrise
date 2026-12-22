@@ -61,6 +61,8 @@ pub struct Archetype {
     pub explosion: Option<(i32, f32, bool)>,
     /// `contact_damage`.
     pub contact_damage: Option<ContactDamage>,
+    /// Conditional location effects, evaluated by the server at block changes.
+    pub location_effects: Vec<serde_json::Value>,
     /// The knockback resistance attribute with the modifiers applied to a base of 0 (the
     /// attribute range is -2..1; negative values add knockback).
     pub knockback_resistance: f64,
@@ -294,12 +296,23 @@ impl Decoded {
             }
             total
         };
+        let location_effects = fields
+            .get("location_based_effects")
+            .map(|value| {
+                value
+                    .as_array()
+                    .cloned()
+                    .ok_or("location_based_effects: not a list")
+            })
+            .transpose()?
+            .unwrap_or_default();
         let archetype = Archetype {
             id: id.to_owned(),
             items: Default::default(),
             buoyant,
             explosion,
             contact_damage,
+            location_effects,
             knockback_resistance: applied("minecraft:knockback_resistance", 0.0),
             explosion_knockback_resistance: applied("minecraft:explosion_knockback_resistance", 0.0)
                 as f32,
@@ -416,6 +429,13 @@ fn test_archetype_items() {
     };
     let table = [
         archetype(
+            "cold",
+            json!({"location_based_effects": [{"effect": {"type": "minecraft:replace_disk"}}]}),
+            [0.5, 0.5, 0.1, 0.05, 0.01, 0.0],
+            [0.6625, 0.09],
+            [0.05, 1.0],
+        ),
+        archetype(
             "explosive",
             json!({"explosion": {"power": 3, "causes_fire": false, "fuse": 120}}),
             [-1.0, -1.0, 0.5, 0.3, 0.3, 1.0],
@@ -449,6 +469,10 @@ fn test_archetype_items() {
         .map(|(id, value)| (id.clone(), value))
         .collect();
     let tags = HashMap::from([
+        (
+            "minecraft:sulfur_cube_archetype/cold".to_owned(),
+            HashSet::from(["minecraft:blue_ice".to_owned()]),
+        ),
         (
             "minecraft:sulfur_cube_archetype/explosive".to_owned(),
             HashSet::from(["minecraft:tnt".to_owned()]),
@@ -783,6 +807,62 @@ pub(crate) mod adopt_body_tests {
 }
 pub fn archetype(m: &Mob) -> Option<Arc<Archetype>> {
     m.extra.body_id().and_then(archetype_of)
+}
+
+/// The block and body last examined by the sulfur cube's server tick.
+#[derive(Clone, Debug, Default)]
+pub struct LocationEffects {
+    block: Option<[i32; 3]>,
+    archetype: Option<Arc<Archetype>>,
+}
+
+impl LocationEffects {
+    /// A changed block or a newly adopted archetype runs its location effects.
+    /// Landing with fall distance is a separate invocation of onChangedBlock.
+    pub fn observe(
+        &mut self,
+        block: [i32; 3],
+        archetype: Option<Arc<Archetype>>,
+        landed: bool,
+    ) -> Option<Arc<Archetype>> {
+        if landed {
+            return archetype.filter(|a| !a.location_effects.is_empty());
+        }
+        let moved = self.block.replace(block) != Some(block);
+        let changed = self.archetype.as_ref().map(|a| &a.id) != archetype.as_ref().map(|a| &a.id);
+        self.archetype = archetype;
+        if !(moved || changed) {
+            return None;
+        }
+        self.archetype
+            .clone()
+            .filter(|a| !a.location_effects.is_empty())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cold_location_effects_follow_movement_landing_and_body_swaps() {
+    test_archetype_items();
+    let cold = archetype_of("minecraft:blue_ice").unwrap();
+    let hot = archetype_of("minecraft:magma_block").unwrap();
+    assert!(!cold.buoyant);
+    assert_eq!(
+        cold.location_effects[0]["effect"]["type"],
+        "minecraft:replace_disk"
+    );
+
+    let mut state = LocationEffects::default();
+    let first = [0, 64, 0];
+    let next = [1, 64, 0];
+    assert!(state.observe(first, None, false).is_none());
+    assert!(state.observe(first, Some(cold.clone()), false).is_some());
+    assert!(state.observe(first, Some(cold.clone()), false).is_none());
+    assert!(state.observe(next, Some(cold.clone()), true).is_some());
+    assert!(state.observe(next, Some(cold.clone()), false).is_some());
+    assert!(state.observe(next, Some(hot), false).is_none());
+    assert!(state.observe(next, Some(cold.clone()), false).is_some());
+    assert!(state.observe(next, None, false).is_none());
 }
 /// The explosion data `SulfurCube.explosionData` caches: the adopted body's,
 /// as `collectEquipmentChanges` last took it.

@@ -33,7 +33,7 @@ use sunrise_sim::{
     mobs::{Mob, MobSyncedRef, MobSyncedWork, Seen, mob_synced_ref},
     motion::PlayerMotion,
     store::{
-        base::{DEFAULT_MAX_AIR, EntityBase},
+        base::{BaseFlags, DEFAULT_MAX_AIR, EntityBase},
         cold::ColdBase,
         column::SlotColumn,
         entity_store::FamilyBody,
@@ -1700,6 +1700,61 @@ fn falling_stand(game: &mut ServerGame<'_>, lp: &mut Turn, stand: u32) {
     let (mut actor, _) = edit.turn_view(key).expect("a live stand");
     actor.set_velocity(Vec3::new(0.0, -0.25, 0.0));
     actor.set_fall_distance(1.0);
+}
+
+#[test]
+#[ignore = "daily"]
+fn cold_sulfur_cube_freezes_only_open_source_water_on_grounded_movement() {
+    run_with_game_stack(|| {
+        mod_platform::testing::with_mods(Arc::from([]), || {
+            with_level(|game, lp| {
+                for command in [
+                    "fill 2 98 2 8 98 8 minecraft:stone",
+                    "fill 2 99 2 8 99 8 minecraft:water",
+                    "setblock 5 99 5 minecraft:stone",
+                    "setblock 6 100 5 minecraft:stone",
+                    "setblock 5 99 6 minecraft:water[level=1]",
+                ] {
+                    assert!(
+                        game.as_console(lp, |g, lp| g.run_command(lp, command)),
+                        "{command}"
+                    );
+                }
+                let cube = summon(
+                    game,
+                    lp,
+                    "minecraft:sulfur_cube",
+                    4.5,
+                    5.5,
+                    r#"{NoAI:1b,equipment:{body:{id:"minecraft:blue_ice",count:1}}}"#,
+                );
+                let key = key_of(lp, id(cube));
+                let registry = game.pack.assets.registry;
+                let water = registry.default_state("minecraft:water").unwrap();
+                let frosted = registry.default_state("minecraft:frosted_ice").unwrap();
+                let mut base = *base_of(lp, key);
+                base.flags.remove(BaseFlags::ON_GROUND);
+                game.commit_base(lp, key, &base);
+                assert_eq!(lp.common.lv.world.block(4, 99, 5), water);
+                game.sulfur_location_effects(lp, key, false);
+                assert_eq!(lp.common.lv.world.block(4, 99, 5), water);
+
+                base.flags.insert(BaseFlags::ON_GROUND);
+                game.commit_base(lp, key, &base);
+                game.sulfur_location_effects(lp, key, false);
+                assert_eq!(lp.common.lv.world.block(4, 99, 5), water);
+
+                base = base.with_position(Vec3::new(5.5, 100.0, 5.5));
+                game.commit_base(lp, key, &base);
+                game.sulfur_location_effects(lp, key, false);
+                assert_eq!(lp.common.lv.world.block(4, 99, 5), frosted);
+                assert_eq!(lp.common.lv.world.block(6, 99, 5), water);
+                let flowing = lp.common.lv.world.block(5, 99, 6);
+                assert_eq!(registry.state(flowing).unwrap().properties["level"], "1");
+                assert_eq!(lp.common.lv.world.block(8, 99, 5), water);
+            });
+        });
+    });
 }
 
 #[test]

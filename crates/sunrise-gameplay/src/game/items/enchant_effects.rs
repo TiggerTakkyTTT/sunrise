@@ -2473,7 +2473,7 @@ impl ServerGame<'_> {
     }
 }
 
-fn requirement_holds(
+pub(in crate::game::server_side) fn requirement_holds(
     enchantments: &Enchantments,
     req: &Value,
     level: u32,

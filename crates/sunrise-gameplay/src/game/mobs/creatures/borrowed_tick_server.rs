@@ -1768,6 +1768,21 @@ impl crate::game::ServerGame<'_> {
         }
         let level_id = lp.common.lv.dim().id();
         let entries = self.common.is_logical_server();
+        let sulfur = entries
+            && lp
+                .common
+                .lv
+                .bodies
+                .mobs
+                .get(key)
+                .is_some_and(|mob| mob.species() == sunrise_sim::mobs::Species::SulfurCube);
+        let sulfur_falling = sulfur
+            && lp.common.lv.store.base(key).is_some_and(|base| {
+                base.fall_distance > 0.0 && !base.flags.contains(BaseFlags::ON_GROUND)
+            });
+        if sulfur {
+            self.sulfur_location_effects(lp, key, false);
+        }
         if entries && self.mob_has_tick_enchantments(lp, key) {
             self.tick_equipment_enchantments(lp, crate::game::commands::Target::Mob(id), id);
             self.server.ordered.invalidate_all();
@@ -1898,6 +1913,9 @@ impl crate::game::ServerGame<'_> {
         }
         if let Some(payload) = driven? {
             std::panic::resume_unwind(payload);
+        }
+        if sulfur_falling {
+            self.sulfur_location_effects(lp, key, true);
         }
         Ok(())
     }

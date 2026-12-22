@@ -867,6 +867,8 @@ pub struct Extra {
     pub live: crate::living_attributes::LivingAttributes,
     /// A sulfur cube's fuse countdown and synced `MAX_FUSE`.
     pub sulfur_fuse: sulfur_cube::Fuse,
+    /// Server-side location-effect observations for sulfur cubes.
+    pub sulfur_location: Option<Box<sulfur_cube::LocationEffects>>,
     /// Whether `live` already holds the `oxygen_bonus` instance that
     /// `LivingEntity.decreaseAirSupply` makes (`ai::make_oxygen_bonus`).
     pub oxygen_bonus_made: bool,

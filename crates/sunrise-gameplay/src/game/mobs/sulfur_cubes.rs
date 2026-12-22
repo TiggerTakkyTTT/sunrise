@@ -9,11 +9,81 @@ use sunrise_core::geometry::Vec3;
 use sunrise_core::position::BlockPos;
 use sunrise_game_data::text::Text;
 use sunrise_gameplay_common::game::item_abilities::ability;
+use sunrise_gameplay_common::game::tables::GameItems as _;
 use sunrise_items::items::ItemStack;
 use sunrise_sim::mobs::{Species, Who, mob_synced_ref, sulfur_cube};
-use sunrise_sim::store::key::EntityKey;
+use sunrise_sim::store::{base::BaseFlags, key::EntityKey, occupant::ServerOccupant};
 
 impl ServerGame<'_> {
+    /// SulfurCube.onChangedBlock and newly adopted location effects.
+    pub(in crate::game) fn sulfur_location_effects(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        landed: bool,
+    ) {
+        let lv = &mut lp.common.lv;
+        let Some(base) = lv.store.base(key).filter(|base| !base.is_removed()) else {
+            return;
+        };
+        let grounded = base.flags.contains(BaseFlags::ON_GROUND);
+        if landed && !grounded {
+            return;
+        }
+        let at = base.position().components();
+        let who = Who::Mob(base.id.get());
+        let riding = lv
+            .store
+            .riding()
+            .vehicle_of(ServerOccupant::Entity(key))
+            .is_some();
+        let Some(mob) = lv.bodies.mobs.get_mut(key) else {
+            return;
+        };
+        let archetype = sulfur_cube::archetype(mob);
+        let Some(archetype) = mob
+            .extra
+            .sulfur_location
+            .get_or_insert_with(Default::default)
+            .observe(at.map(|value| value.floor() as i32), archetype, landed)
+        else {
+            return;
+        };
+        if !self
+            .common
+            .ui
+            .rules
+            .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
+        {
+            return;
+        }
+        let context = sunrise_items::enchant::EffectContext {
+            this: Some("minecraft:sulfur_cube"),
+            grounded: Some(grounded),
+            riding,
+            ..Default::default()
+        };
+        for entry in &archetype.location_effects {
+            let effect = &entry["effect"];
+            if effect["type"] == "minecraft:replace_disk"
+                && entry.get("requirements").is_none_or(|requirements| {
+                    let Some(mob) = lp.common.lv.bodies.mobs.get_mut(key) else {
+                        return false;
+                    };
+                    super::enchant_effects::requirement_holds(
+                        &self.stations().enchantments,
+                        requirements,
+                        1,
+                        &context,
+                        &mut mob.random,
+                    )
+                })
+            {
+                self.replace_disk(lp, effect, 1, at, who);
+            }
+        }
+    }
+
     /// Spit the swallowed block out on top (`EntityAttachment.PASSENGER`).
     pub(in crate::game::server_side) fn eject_sulfur_block(
         &mut self,
