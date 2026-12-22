@@ -311,6 +311,7 @@ mod tests {
             projection,
             waterlogging: None,
             enhanced_terrain: own.map(Arc::new),
+            corner_constraint: None,
         })
     }
 

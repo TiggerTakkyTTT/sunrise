@@ -606,13 +606,12 @@ where
         return Err(SurfaceError::InvalidVolume);
     }
     let air = chunk.air();
-    // One block buffer, refilled per column and kept across columns.
-    let mut cache = ColumnCache::default();
+    // Precompute pre-extension column tops so steep surface gradients are
+    // independent of eroded badlands surface extension order (Vanilla 26.4).
+    let mut initial_tops = [[0i32; 16]; 16];
     for lx in 0..16 {
         for lz in 0..16 {
-            let x = cx.wrapping_add(lx);
-            let z = cz.wrapping_add(lz);
-            let original_top = noise_first_available(
+            initial_tops[lx as usize][lz as usize] = noise_first_available(
                 chunk,
                 lx,
                 lz,
@@ -621,10 +620,19 @@ where
                 noise_min_y,
                 noise_height,
             )?;
+        }
+    }
+    // One block buffer, refilled per column and kept across columns.
+    let mut cache = ColumnCache::default();
+    for lx in 0..16 {
+        for lz in 0..16 {
+            let x = cx.wrapping_add(lx);
+            let z = cz.wrapping_add(lz);
+            let original_top = initial_tops[lx as usize][lz as usize];
             let biome = worker
                 .biome_at(BlockPos::new(x, original_top, z))?
                 .ok_or(MaterialRuleError::MissingBiome)?;
-            if biome.as_ref() == "minecraft:eroded_badlands" {
+            let top = if biome.as_ref() == "minecraft:eroded_badlands" {
                 extensions.eroded_badlands(
                     &mut Column::new(
                         chunk,
@@ -644,52 +652,22 @@ where
                     original_top,
                     min,
                 )?;
-            }
-            let top = noise_first_available(
-                chunk,
-                lx,
-                lz,
-                noise_density.as_deref(),
-                noise_solid_markers.as_deref(),
-                noise_min_y,
-                noise_height,
-            )?;
-            let gx = noise_first_available(
-                chunk,
-                (lx + 1).min(15),
-                lz,
-                noise_density.as_deref(),
-                noise_solid_markers.as_deref(),
-                noise_min_y,
-                noise_height,
-            )?
-            .wrapping_sub(noise_first_available(
-                chunk,
-                (lx - 1).max(0),
-                lz,
-                noise_density.as_deref(),
-                noise_solid_markers.as_deref(),
-                noise_min_y,
-                noise_height,
-            )?);
-            let gz = noise_first_available(
-                chunk,
-                lx,
-                (lz + 1).min(15),
-                noise_density.as_deref(),
-                noise_solid_markers.as_deref(),
-                noise_min_y,
-                noise_height,
-            )?
-            .wrapping_sub(noise_first_available(
-                chunk,
-                lx,
-                (lz - 1).max(0),
-                noise_density.as_deref(),
-                noise_solid_markers.as_deref(),
-                noise_min_y,
-                noise_height,
-            )?);
+                noise_first_available(
+                    chunk,
+                    lx,
+                    lz,
+                    noise_density.as_deref(),
+                    noise_solid_markers.as_deref(),
+                    noise_min_y,
+                    noise_height,
+                )?
+            } else {
+                original_top
+            };
+            let gx = initial_tops[(lx + 1).min(15) as usize][lz as usize]
+                .wrapping_sub(initial_tops[(lx - 1).max(0) as usize][lz as usize]);
+            let gz = initial_tops[lx as usize][(lz + 1).min(15) as usize]
+                .wrapping_sub(initial_tops[lx as usize][(lz - 1).max(0) as usize]);
             worker.update_xz(x, z, gx, gz);
             let mut above = 0i32;
             let mut water = i32::MIN;
@@ -1069,5 +1047,179 @@ mod tests {
                 .unwrap(),
             -64
         );
+    }
+
+    #[test]
+    fn steep_surface_rule_ignores_eroded_badlands_extension_order() {
+        use crate::worldgen::{
+            material_condition::{MaterialCondition, MaterialRule},
+            material_extensions::{ExtensionBlocks, ExtensionNoises},
+        };
+        use sunrise_core::{
+            density::{DensitySampler, SampleError},
+            noise::Noise,
+            random::{LegacyRandom, RandomSource},
+        };
+
+        #[derive(Debug)]
+        struct ConstNoise(f32);
+        impl Noise for ConstNoise {
+            fn range(&self) -> Result<[f32; 2], sunrise_core::noise::NanRange> {
+                Ok([self.0, self.0])
+            }
+            fn get2(&self, _x: f64, _z: f64) -> f32 {
+                self.0
+            }
+            fn get3(&self, _x: f64, _y: f64, _z: f64) -> f32 {
+                self.0
+            }
+        }
+        #[derive(Debug)]
+        struct ZeroDensity;
+        impl DensitySampler for ZeroDensity {
+            fn sample_value(
+                &self,
+                _context: &mut SamplerContext,
+                _position: [i32; 3],
+            ) -> Result<f32, SampleError> {
+                Ok(0.0)
+            }
+            fn sample_volume(
+                &self,
+                _context: &mut SamplerContext,
+                buffer: &mut [f32],
+                volume: DensityVolume,
+            ) -> Result<(), SampleError> {
+                buffer[..volume.size()].fill(0.0);
+                Ok(())
+            }
+        }
+        struct BorderQueries {
+            badlands_x: i32,
+        }
+        impl MaterialSurfaceQueries for BorderQueries {
+            fn surface_depth(&mut self, _x: i32, _z: i32) -> i32 {
+                3
+            }
+            fn surface_secondary(&mut self, _x: i32, _z: i32) -> f64 {
+                0.0
+            }
+            fn band(&mut self, _position: BlockPos) -> Result<BlockStateId, MaterialRuleError> {
+                Ok(STONE)
+            }
+            fn biome(&mut self, position: BlockPos) -> Result<Option<Arc<str>>, MaterialRuleError> {
+                Ok(Some(if position.x == self.badlands_x {
+                    Arc::from("minecraft:eroded_badlands")
+                } else {
+                    Arc::from("minecraft:plains")
+                }))
+            }
+        }
+
+        // Registry with air(0), void_air(1), stone(2), water(3), steep_marker(4), flat_marker(5).
+        let names = [
+            "minecraft:air",
+            "minecraft:void_air",
+            "minecraft:stone",
+            "minecraft:water",
+            "minecraft:red_sandstone",
+            "minecraft:sandstone",
+        ];
+        let states = names.map(|name| Tag::compound([("id", Tag::String(name.into()))]));
+        let defaults = names
+            .iter()
+            .enumerate()
+            .map(|(id, name)| ((*name).into(), Tag::Int(id as i32)))
+            .collect();
+        let reg = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("states", Tag::List(states.to_vec())),
+            ("defaults", Tag::Compound(defaults)),
+        ]))
+        .unwrap();
+        let steep_state = BlockStateId(4);
+        let flat_state = BlockStateId(5);
+        let water_state = BlockStateId(3);
+
+        // Rule: if steep -> steep_state, else -> flat_state.
+        let rule = MaterialRule::Sequence(vec![
+            MaterialRule::Condition {
+                if_true: MaterialCondition::Steep,
+                then_run: Box::new(MaterialRule::Block(steep_state)),
+            },
+            MaterialRule::Block(flat_state),
+        ]);
+
+        // Flat terrain at y = 60 across the whole chunk, EXCEPT a real cliff at x = 10..11
+        // (y = 70 at x = 10, y = 60 at x = 11 -> gx at x=11 is 60 - 70 = -10 <= -4 -> steep).
+        // Column x = 4 is eroded_badlands and extends upward to ~88 when visited BEFORE x = 5!
+        // Under the 26.3 bug, x = 5 would read x = 4's extended height (~88) and get gx = 60 - 88 = -28 (false steep).
+        // Under 26.4, x = 5 reads pre-extension heights (60 - 60 = 0) and stays flat!
+        let height = 128usize;
+        let mut density = vec![-1.0f32; 16 * 16 * height];
+        let mut markers = vec![0u8; 16 * 16 * height];
+        let idx = |lx: usize, lz: usize, dy: usize| (lx + lz * 16) * height + dy;
+        for lx in 0..16 {
+            for lz in 0..16 {
+                let top = if lx == 10 { 70 } else { 60 };
+                for y in 0..=top {
+                    density[idx(lx, lz, y)] = 1.0;
+                    markers[idx(lx, lz, y)] = 1;
+                }
+            }
+        }
+        let mut chunk = TerrainChunk::new(ChunkPos::new(0, 0), 0, 128, &reg, Properties).unwrap();
+        chunk.set_generation_stage(PreLightChunkStage::Biomes);
+        let root = LegacyRandom::new(1).fork_positional();
+        let extensions = MaterialExtensions::new(
+            root.clone(),
+            ExtensionBlocks {
+                water: water_state,
+                packed_ice: STONE,
+                snow: STONE,
+            },
+            ExtensionNoises {
+                badlands_surface: Arc::new(ConstNoise(0.35)),
+                badlands_pillar: Arc::new(ConstNoise(0.35)),
+                badlands_roof: Arc::new(ConstNoise(0.35)),
+                iceberg_surface: Arc::new(ConstNoise(0.0)),
+                iceberg_pillar: Arc::new(ConstNoise(0.0)),
+                iceberg_roof: Arc::new(ConstNoise(0.0)),
+            },
+            63,
+        );
+        let volume = DensityVolume::new([16, 128, 16], [0, 0, 0], [1, 1, 1]).unwrap();
+        let mut ctx = SamplerContext::default();
+        build_surface::<LegacyRandom, _, _>(
+            &mut chunk,
+            rule,
+            SurfaceInputs {
+                generation: WorldGenerationContext::new(0, 128, 63),
+                noise_volume: volume,
+                noise_density: Some(&mut density),
+                noise_solid_markers: Some(&mut markers),
+                root,
+                surface: BorderQueries { badlands_x: 4 },
+                preliminary_surface: Arc::new(ZeroDensity),
+                density_context: &mut ctx,
+                write_min_y: 0,
+                write_max_y: 127,
+            },
+            &extensions,
+        )
+        .unwrap();
+
+        // Eroded badlands column (x = 4) actually extended above y = 60.
+        assert_eq!(chunk.block(4, 75, 4), flat_state);
+        // Border column (x = 5, visited AFTER x = 4) must NOT become steep from x = 4's extension!
+        assert_eq!(
+            chunk.block(5, 60, 4),
+            flat_state,
+            "border column x=5 must not see eroded badlands extension at x=4"
+        );
+        // Border column (x = 3, visited BEFORE x = 4) also stays flat.
+        assert_eq!(chunk.block(3, 60, 4), flat_state);
+        // Genuine pre-extension cliff at x = 11 (next to x = 10 at y = 70) still triggers steep!
+        assert_eq!(chunk.block(11, 60, 4), steep_state);
     }
 }

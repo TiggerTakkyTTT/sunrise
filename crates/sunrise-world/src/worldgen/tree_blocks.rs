@@ -286,6 +286,38 @@ impl TreeBlocks {
                 .collect(),
         }
     }
+    #[cfg(test)]
+    pub(crate) fn for_leaf_test(registry: &BlockRegistry) -> Self {
+        let properties =
+            Arc::new(StateProperties::build(registry, &std::collections::BTreeSet::new()).unwrap());
+        let len = registry.len();
+        let mut flags = vec![0u32; len];
+        let mut distance = vec![0u8; len];
+        let block = (0..len as u32).collect();
+        for i in 0..len {
+            let entry = registry.state(BlockStateId(i as u32)).unwrap();
+            if entry.name == "minecraft:oak_log" {
+                flags[i] |= PREVENTS_LEAF_DECAY | LOGS;
+            }
+            if entry.name == "minecraft:oak_leaves" {
+                flags[i] |= LEAVES;
+                if let Some(d) = entry
+                    .properties
+                    .get("distance")
+                    .and_then(|v| v.parse().ok())
+                {
+                    distance[i] = d;
+                }
+            }
+        }
+        Self {
+            flags,
+            distance,
+            block,
+            properties,
+            defaults: BTreeMap::new(),
+        }
+    }
     /// TreeFeature.validTreePos: air or replaceable by trees.
     pub(crate) fn valid_tree_pos(&self, state: BlockStateId) -> bool {
         self.has(state, AIR | REPLACEABLE_BY_TREES)
@@ -448,6 +480,7 @@ impl PosSet {
         self.0.entries().map(|(k, _)| k.0).collect()
     }
     /// iterator().next() followed by iterator.remove().
+    #[cfg(test)]
     pub(crate) fn pop_first(&mut self) -> Option<[i32; 3]> {
         let mut cursor = self.0.cursor();
         let first = self.0.next_entry(&mut cursor).ok().flatten()?.0.0;

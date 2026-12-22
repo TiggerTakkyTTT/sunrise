@@ -5,6 +5,7 @@ pub(super) struct DecodedNoiseSettings {
     pub(super) settings: Settings,
     pub(super) router: RouterSamplers,
     pub(super) debug_density: Vec<(String, Arc<dyn DensitySampler>)>,
+    pub(super) named_densities: BTreeMap<String, Arc<dyn DensitySampler>>, // LOOKUP
     pub(super) aquifer: Option<[Arc<dyn DensitySampler>; 6]>,
     pub(super) rule: MaterialRule,
     pub(super) spawn_target: Vec<SpawnTargetPoint>,
@@ -126,6 +127,13 @@ impl GeneratorData {
             .into_iter()
             .map(|(label, id)| Ok((label, library.function_sampler(id)?)))
             .collect::<Result<Vec<_>, GeneratorError>>()?;
+        let mut named_densities = BTreeMap::new(); // LOOKUP
+        // ORDER-FREE: sorted keys into BTreeMap
+        for name in data.densities.keys() {
+            if let Ok(sampler) = library.named_density(name) {
+                named_densities.insert(name.clone(), sampler);
+            }
+        }
         let aquifer = aquifers
             .map(|config| library.compile_aquifer(config))
             .transpose()?
@@ -168,6 +176,7 @@ impl GeneratorData {
             settings,
             router,
             debug_density,
+            named_densities,
             aquifer,
             rule,
             spawn_target,

@@ -314,4 +314,105 @@ mod tests {
             Some(BiomeRegionError::InvalidChunks)
         );
     }
+
+    #[test]
+    fn below_zero_retrogen_biomes_follow_default_and_overridden_tag() {
+        use crate::worldgen::{generator::GeneratorData, tags::TagDefinitions};
+
+        let valid_biomes = [
+            "minecraft:plains",
+            "minecraft:lush_caves",
+            "minecraft:dripstone_caves",
+            "minecraft:deep_dark",
+            "minecraft:sulfur_caves",
+            "minecraft:desert",
+        ];
+        let is_valid = |id: &str| valid_biomes.contains(&id);
+
+        // Default 26.4 tag: generated_in_below_zero_retrogen -> #minecraft:is_cave (includes sulfur_caves).
+        let mut default_defs = TagDefinitions::default();
+        default_defs
+            .apply_json(
+                "minecraft:is_cave",
+                "vanilla",
+                r#"{"values":["minecraft:lush_caves","minecraft:dripstone_caves","minecraft:deep_dark","minecraft:sulfur_caves"]}"#,
+            )
+            .unwrap();
+        default_defs
+            .apply_json(
+                GeneratorData::GENERATED_IN_BELOW_ZERO_RETROGEN_TAG,
+                "vanilla",
+                r##"{"values":["#minecraft:is_cave"]}"##,
+            )
+            .unwrap();
+        let default_tags = default_defs
+            .bind(|id, _| is_valid(id).then(|| id.to_owned()))
+            .tags;
+        let default_members = &default_tags[GeneratorData::GENERATED_IN_BELOW_ZERO_RETROGEN_TAG];
+        assert!(
+            default_members
+                .iter()
+                .any(|b| b == "minecraft:sulfur_caves")
+        );
+
+        let mut legacy =
+            BiomeChunk::new(ChunkPos::new(0, 0), -64, 128, "minecraft:plains").unwrap();
+        legacy
+            .fill_with_retrogen(
+                -64,
+                -1,
+                true,
+                |[x, _, _]| {
+                    Ok::<_, ()>(match x & 3 {
+                        0 => "minecraft:sulfur_caves",
+                        1 => "minecraft:desert",
+                        _ => "minecraft:lush_caves",
+                    })
+                },
+                |b| Some(*b),
+                |name| default_members.iter().any(|m| m == name),
+            )
+            .unwrap();
+        // Sulfur Caves is selected by the default tag; Desert falls back to the legacy column biome (Plains).
+        assert_eq!(*legacy.noise_biome([0, -16, 0]), "minecraft:sulfur_caves");
+        assert_eq!(*legacy.noise_biome([1, -16, 0]), "minecraft:plains");
+        assert_eq!(*legacy.noise_biome([2, -16, 0]), "minecraft:lush_caves");
+
+        // Custom data pack replaces #minecraft:generated_in_below_zero_retrogen with only minecraft:desert.
+        let mut custom_defs = default_defs;
+        custom_defs
+            .apply_json(
+                GeneratorData::GENERATED_IN_BELOW_ZERO_RETROGEN_TAG,
+                "pack:override",
+                r#"{"replace":true,"values":["minecraft:desert"]}"#,
+            )
+            .unwrap();
+        let custom_tags = custom_defs
+            .bind(|id, _| is_valid(id).then(|| id.to_owned()))
+            .tags;
+        let custom_members = &custom_tags[GeneratorData::GENERATED_IN_BELOW_ZERO_RETROGEN_TAG];
+
+        let mut overridden =
+            BiomeChunk::new(ChunkPos::new(0, 0), -64, 128, "minecraft:plains").unwrap();
+        overridden
+            .fill_with_retrogen(
+                -64,
+                -1,
+                true,
+                |[x, _, _]| {
+                    Ok::<_, ()>(match x & 3 {
+                        0 => "minecraft:sulfur_caves",
+                        1 => "minecraft:desert",
+                        _ => "minecraft:lush_caves",
+                    })
+                },
+                |b| Some(*b),
+                |name| custom_members.iter().any(|m| m == name),
+            )
+            .unwrap();
+        // With the custom tag, Desert is now generated below zero while Sulfur Caves falls back to Plains.
+        assert_eq!(*overridden.noise_biome([0, -16, 0]), "minecraft:plains");
+        assert_eq!(*overridden.noise_biome([1, -16, 0]), "minecraft:desert");
+        assert_eq!(*overridden.noise_biome([2, -16, 0]), "minecraft:plains");
+    }
 }

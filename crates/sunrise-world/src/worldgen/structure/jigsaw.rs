@@ -54,6 +54,283 @@ impl Projection {
         }
     }
 }
+/// Which corners of a pool element's (padded) bounding box a
+/// [`CornerDensityPredicate`] samples (`CornersToCheck`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CornersToCheck {
+    Top,
+    Bottom,
+    All,
+}
+impl CornersToCheck {
+    fn decode(value: &Value) -> Result<Self, DecodeError> {
+        match value.as_str() {
+            Some("top") => Ok(Self::Top),
+            Some("bottom") => Ok(Self::Bottom),
+            Some("all") => Ok(Self::All),
+            _ => Err(DecodeError::Field("corner_constraint corners")),
+        }
+    }
+    pub fn saved_name(self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::All => "all",
+        }
+    }
+}
+
+/// Inclusive floating-point range (`InclusiveRange<Double>`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DensityRange {
+    pub min_inclusive: f64,
+    pub max_inclusive: f64,
+}
+impl DensityRange {
+    fn decode(value: &Value) -> Result<Self, DecodeError> {
+        let num = |v: &Value| {
+            v.as_f64()
+                .filter(|x| x.is_finite())
+                .ok_or(DecodeError::Field("corner_constraint acceptable_density"))
+        };
+        let (min_inclusive, max_inclusive) = match value {
+            Value::Number(_) => {
+                let v = num(value)?;
+                (v, v)
+            }
+            Value::Array(items) if items.len() == 2 => (num(&items[0])?, num(&items[1])?),
+            Value::Object(map) => (
+                num(map
+                    .get("min_inclusive")
+                    .ok_or(DecodeError::Field("corner_constraint acceptable_density"))?)?,
+                num(map
+                    .get("max_inclusive")
+                    .ok_or(DecodeError::Field("corner_constraint acceptable_density"))?)?,
+            ),
+            _ => return Err(DecodeError::Field("corner_constraint acceptable_density")),
+        };
+        if min_inclusive > max_inclusive {
+            return Err(DecodeError::Field("corner_constraint acceptable_density"));
+        }
+        Ok(Self {
+            min_inclusive,
+            max_inclusive,
+        })
+    }
+    pub fn contains(self, value: f64) -> bool {
+        value >= self.min_inclusive && value <= self.max_inclusive
+    }
+    fn save(self) -> Tag {
+        if self.min_inclusive == self.max_inclusive {
+            Tag::Double(self.min_inclusive.to_bits())
+        } else {
+            Tag::List(vec![
+                Tag::Double(self.min_inclusive.to_bits()),
+                Tag::Double(self.max_inclusive.to_bits()),
+            ])
+        }
+    }
+}
+
+/// Inclusive integer range for required corner counts (`InclusiveRange<Integer>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CornerCountRange {
+    pub min_inclusive: i32,
+    pub max_inclusive: i32,
+}
+impl CornerCountRange {
+    fn decode(value: &Value) -> Result<Self, DecodeError> {
+        let int = |v: &Value| {
+            v.as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .filter(|&n| (1..=8).contains(&n))
+                .ok_or(DecodeError::Field("corner_constraint required_corners"))
+        };
+        let (min_inclusive, max_inclusive) = match value {
+            Value::Number(_) => {
+                let v = int(value)?;
+                (v, v)
+            }
+            Value::Array(items) if items.len() == 2 => (int(&items[0])?, int(&items[1])?),
+            Value::Object(map) => (
+                int(map
+                    .get("min_inclusive")
+                    .ok_or(DecodeError::Field("corner_constraint required_corners"))?)?,
+                int(map
+                    .get("max_inclusive")
+                    .ok_or(DecodeError::Field("corner_constraint required_corners"))?)?,
+            ),
+            _ => return Err(DecodeError::Field("corner_constraint required_corners")),
+        };
+        if min_inclusive > max_inclusive {
+            return Err(DecodeError::Field("corner_constraint required_corners"));
+        }
+        Ok(Self {
+            min_inclusive,
+            max_inclusive,
+        })
+    }
+    fn save(self) -> Tag {
+        if self.min_inclusive == self.max_inclusive {
+            Tag::Int(self.min_inclusive)
+        } else {
+            Tag::List(vec![
+                Tag::Int(self.min_inclusive),
+                Tag::Int(self.max_inclusive),
+            ])
+        }
+    }
+}
+
+/// One density predicate inside a [`CornerConstraint`]
+/// (`CornerConstraint.DensityPredicate`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CornerDensityPredicate {
+    pub density_function: String,
+    pub acceptable_density: DensityRange,
+    pub padding: i32,
+    pub corners: CornersToCheck,
+    pub required_corners: CornerCountRange,
+}
+impl CornerDensityPredicate {
+    pub fn decode(value: &Value) -> Result<Self, DecodeError> {
+        let map = value
+            .as_object()
+            .ok_or(DecodeError::Field("corner_constraint predicate"))?;
+        let raw_fn = map
+            .get("density_function")
+            .and_then(Value::as_str)
+            .ok_or(DecodeError::Field("corner_constraint density_function"))?;
+        let density_function = super::super::density::identifier(raw_fn)?;
+        let acceptable_density = DensityRange::decode(
+            map.get("acceptable_density")
+                .ok_or(DecodeError::Field("corner_constraint acceptable_density"))?,
+        )?;
+        let padding = match map.get("padding") {
+            None => 0,
+            Some(v) => v
+                .as_i64()
+                .and_then(|n| i32::try_from(n).ok())
+                .filter(|&n| (0..=8).contains(&n))
+                .ok_or(DecodeError::Field("corner_constraint padding"))?,
+        };
+        let corners = match map.get("corners") {
+            None => CornersToCheck::All,
+            Some(v) => CornersToCheck::decode(v)?,
+        };
+        let required_corners = CornerCountRange::decode(
+            map.get("required_corners")
+                .ok_or(DecodeError::Field("corner_constraint required_corners"))?,
+        )?;
+        if corners != CornersToCheck::All && required_corners.max_inclusive > 4 {
+            return Err(DecodeError::Field("corner_constraint required_corners"));
+        }
+        Ok(Self {
+            density_function,
+            acceptable_density,
+            padding,
+            corners,
+            required_corners,
+        })
+    }
+    pub fn test(&self, bounding_box: BoundingBox, context: &mut impl JigsawContext) -> bool {
+        let padded = bounding_box.inflated(self.padding, self.padding);
+        let [min_x, min_y, min_z] = padded.min;
+        let [max_x, max_y, max_z] = padded.max;
+        let top = [
+            [max_x, max_y, max_z],
+            [min_x, max_y, max_z],
+            [max_x, max_y, min_z],
+            [min_x, max_y, min_z],
+        ];
+        let bottom = [
+            [max_x, min_y, max_z],
+            [min_x, min_y, max_z],
+            [max_x, min_y, min_z],
+            [min_x, min_y, min_z],
+        ];
+        let corners: &[[i32; 3]] = match self.corners {
+            CornersToCheck::Top => &top,
+            CornersToCheck::Bottom => &bottom,
+            CornersToCheck::All => &[
+                top[0], top[1], top[2], top[3], bottom[0], bottom[1], bottom[2], bottom[3],
+            ],
+        };
+        let total = corners.len() as i32;
+        let mut checked = 0i32;
+        let mut accepted = 0i32;
+        for &[x, y, z] in corners {
+            let Some(density) = context.sample_density(&self.density_function, x, y, z) else {
+                return false;
+            };
+            checked += 1;
+            if self.acceptable_density.contains(density) {
+                accepted += 1;
+                if accepted > self.required_corners.max_inclusive {
+                    return false;
+                }
+            }
+            let remaining = total - checked;
+            if accepted + remaining < self.required_corners.min_inclusive {
+                return false;
+            }
+        }
+        true
+    }
+    fn save(&self) -> Tag {
+        let mut entries = vec![
+            (
+                "density_function",
+                Tag::String(self.density_function.as_str().into()),
+            ),
+            ("acceptable_density", self.acceptable_density.save()),
+            ("required_corners", self.required_corners.save()),
+        ];
+        if self.padding != 0 {
+            entries.push(("padding", Tag::Int(self.padding)));
+        }
+        if self.corners != CornersToCheck::All {
+            entries.push(("corners", Tag::String(self.corners.saved_name().into())));
+        }
+        Tag::compound(entries)
+    }
+}
+
+/// Optional density constraint checked at a template pool element's bounding-box
+/// corners (`CornerConstraint`, MC 26.4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CornerConstraint {
+    pub density_predicates: Vec<CornerDensityPredicate>,
+}
+impl CornerConstraint {
+    pub fn decode(value: &Value) -> Result<Self, DecodeError> {
+        let items = value
+            .as_array()
+            .ok_or(DecodeError::Field("corner_constraint"))?;
+        if items.is_empty() || items.len() > 10 {
+            return Err(DecodeError::Field("corner_constraint"));
+        }
+        let density_predicates = items
+            .iter()
+            .map(CornerDensityPredicate::decode)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { density_predicates })
+    }
+    pub fn test(&self, bounding_box: BoundingBox, context: &mut impl JigsawContext) -> bool {
+        self.density_predicates
+            .iter()
+            .all(|predicate| predicate.test(bounding_box, context))
+    }
+    fn save(&self) -> Tag {
+        Tag::List(
+            self.density_predicates
+                .iter()
+                .map(CornerDensityPredicate::save)
+                .collect(),
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum PoolElement {
     Empty,
@@ -69,14 +346,18 @@ pub enum PoolElement {
         /// The piece's own terrain kernel in a structure that has one
         /// (`"sunrise:enhanced_terrain_adaptation"`).
         enhanced_terrain: Option<Arc<super::enhanced_terrain::Adaptation>>,
+        /// Optional bounding-box corner density constraint (`corner_constraint`).
+        corner_constraint: Option<CornerConstraint>,
     },
     Feature {
         feature: String,
         projection: Projection,
+        corner_constraint: Option<CornerConstraint>,
     },
     List {
         elements: Vec<PoolElement>,
         projection: Projection,
+        corner_constraint: Option<CornerConstraint>,
     },
     /// An element of a type a mod registered (`StructurePoolElementType`),
     /// with its registered id (`element_type`).
@@ -173,6 +454,11 @@ impl PoolElement {
             Some(p) => Ok(p),
             None => projection(value),
         };
+        let corner_constraint = value
+            .get("corner_constraint")
+            .filter(|v| !v.is_null())
+            .map(CornerConstraint::decode)
+            .transpose()?;
         Ok(match kind {
             "minecraft:empty_pool_element" => Self::Empty,
             // Lithostitched's elements place what their `delegate` places;
@@ -206,6 +492,7 @@ impl PoolElement {
                         .get("sunrise:enhanced_terrain_adaptation")
                         .map(|a| super::enhanced_terrain::Adaptation::decode(a).map(Arc::new))
                         .transpose()?,
+                    corner_constraint,
                 }
             }
             "minecraft:feature_pool_element" => Self::Feature {
@@ -214,6 +501,7 @@ impl PoolElement {
                     .ok_or(DecodeError::Field("feature"))?
                     .to_owned(),
                 projection: projection()?,
+                corner_constraint,
             },
             "minecraft:list_pool_element" => {
                 let p = projection()?;
@@ -225,6 +513,7 @@ impl PoolElement {
                         .map(|e| Self::decode(e, resources, bindings, Some(p)))
                         .collect::<Result<_, _>>()?,
                     projection: p,
+                    corner_constraint,
                 }
             }
             _ => {
@@ -262,6 +551,7 @@ impl PoolElement {
                 legacy,
                 projection,
                 waterlogging,
+                corner_constraint,
                 ..
             } => {
                 let kind = if *legacy {
@@ -286,32 +576,63 @@ impl PoolElement {
                     };
                     entries.push(("override_liquid_settings", text(settings)));
                 }
+                if let Some(constraint) = corner_constraint {
+                    entries.push(("corner_constraint", constraint.save()));
+                }
                 Tag::compound(entries)
             }
             Self::Feature {
                 feature,
                 projection,
-            } => Tag::compound([
-                ("element_type", text("minecraft:feature_pool_element")),
-                ("feature", text(feature)),
-                ("projection", text(projection.saved_name())),
-            ]),
+                corner_constraint,
+            } => {
+                let mut entries = vec![
+                    ("element_type", text("minecraft:feature_pool_element")),
+                    ("feature", text(feature)),
+                    ("projection", text(projection.saved_name())),
+                ];
+                if let Some(constraint) = corner_constraint {
+                    entries.push(("corner_constraint", constraint.save()));
+                }
+                Tag::compound(entries)
+            }
             Self::List {
                 elements,
                 projection,
-            } => Tag::compound([
-                ("element_type", text("minecraft:list_pool_element")),
-                (
-                    "elements",
-                    Tag::List(elements.iter().map(Self::save).collect()),
-                ),
-                ("projection", text(projection.saved_name())),
-            ]),
+                corner_constraint,
+            } => {
+                let mut entries = vec![
+                    ("element_type", text("minecraft:list_pool_element")),
+                    (
+                        "elements",
+                        Tag::List(elements.iter().map(Self::save).collect()),
+                    ),
+                    ("projection", text(projection.saved_name())),
+                ];
+                if let Some(constraint) = corner_constraint {
+                    entries.push(("corner_constraint", constraint.save()));
+                }
+                Tag::compound(entries)
+            }
             Self::Mod { id, element, .. } => {
                 let mut fields = element.save();
                 fields.insert("element_type".into(), text(id));
                 Tag::Compound(fields)
             }
+        }
+    }
+    pub fn corner_constraint(&self) -> Option<&CornerConstraint> {
+        match self {
+            Self::Single {
+                corner_constraint, ..
+            }
+            | Self::Feature {
+                corner_constraint, ..
+            }
+            | Self::List {
+                corner_constraint, ..
+            } => corner_constraint.as_ref(),
+            Self::Empty | Self::Mod { .. } => None,
         }
     }
     pub fn projection(&self) -> Projection {
@@ -1059,6 +1380,12 @@ pub trait JigsawContext {
     fn base_height(&mut self, x: i32, z: i32, kind: HeightmapType) -> i32;
     /// couldStructureExistInColumn over inclusive block Y bounds.
     fn column_has_valid_biome(&mut self, x: i32, z: i32, min_y: i32, max_y: i32) -> bool;
+    /// Sample a registered density function at `(x, y, z)` with an uncached
+    /// context (`CornerConstraint.DensityPredicate.test`).
+    fn sample_density(&mut self, function: &str, x: i32, y: i32, z: i32) -> Option<f64> {
+        let _ = (function, x, y, z);
+        None
+    }
 }
 /// A borrowed context, so a `&mut dyn` start context (a mod structure type's) reaches the
 /// generic assembly.
@@ -1074,6 +1401,9 @@ impl<T: JigsawContext + ?Sized> JigsawContext for &mut T {
     }
     fn column_has_valid_biome(&mut self, x: i32, z: i32, min_y: i32, max_y: i32) -> bool {
         (**self).column_has_valid_biome(x, z, min_y, max_y)
+    }
+    fn sample_density(&mut self, function: &str, x: i32, y: i32, z: i32) -> Option<f64> {
+        (**self).sample_density(function, x, y, z)
     }
 }
 /// The elements a jigsaw tries, in order: the target pool's weight-expanded entries, then the
@@ -1251,6 +1581,11 @@ pub fn place_start(
     {
         return None;
     }
+    if let Some(constraint) = element.corner_constraint()
+        && !constraint.test(b, context)
+    {
+        return None;
+    }
     let cy = bottom.wrapping_add(local[1]);
     Some(PlacedStart {
         position: [cx, cy, cz],
@@ -1412,6 +1747,11 @@ pub fn attach<C: JigsawContext>(
                 target_box.max[1] = target_box.max[1].max(target_box.min[1].wrapping_add(size));
             }
             if !space.fits(&target_box) {
+                continue;
+            }
+            if let Some(constraint) = target.corner_constraint()
+                && !constraint.test(target_box, context)
+            {
                 continue;
             }
             space.remove(target_box);
@@ -1976,6 +2316,7 @@ mod tests {
             projection: Projection::Rigid,
             waterlogging: None,
             enhanced_terrain: None,
+            corner_constraint: None,
         };
         let mut random = LegacyRandom::new(23);
         let placed = element.shuffled_jigsaws(&resources, [0; 3], Rotation::None, &mut random);
@@ -2063,5 +2404,201 @@ mod tests {
             [(North, Up); 4],
             "a state outside the registry"
         );
+    }
+
+    struct DensityCtx<F: FnMut(&str, i32, i32, i32) -> Option<f64>>(F);
+    impl<F: FnMut(&str, i32, i32, i32) -> Option<f64>> JigsawContext for DensityCtx<F> {
+        fn min_y(&self) -> i32 {
+            -64
+        }
+        fn max_y(&self) -> i32 {
+            319
+        }
+        fn base_height(&mut self, _x: i32, _z: i32, _kind: HeightmapType) -> i32 {
+            64
+        }
+        fn column_has_valid_biome(&mut self, _x: i32, _z: i32, _min_y: i32, _max_y: i32) -> bool {
+            true
+        }
+        fn sample_density(&mut self, function: &str, x: i32, y: i32, z: i32) -> Option<f64> {
+            (self.0)(function, x, y, z)
+        }
+    }
+
+    #[test]
+    fn corner_constraint_codec_validation_and_bounds() {
+        // Valid: array, object, and scalar inclusive ranges; defaults padding=0, corners=all.
+        let valid = CornerConstraint::decode(&json!([
+            {
+                "density_function": "overworld/continents",
+                "acceptable_density": [-0.5, 0.5],
+                "required_corners": 4
+            },
+            {
+                "density_function": "minecraft:overworld/depth",
+                "acceptable_density": { "min_inclusive": 0.0, "max_inclusive": 1.0 },
+                "padding": 8,
+                "corners": "top",
+                "required_corners": { "min_inclusive": 1, "max_inclusive": 4 }
+            },
+            {
+                "density_function": "minecraft:overworld/ridges",
+                "acceptable_density": 0.25,
+                "padding": 0,
+                "corners": "bottom",
+                "required_corners": [2, 4]
+            }
+        ]))
+        .unwrap();
+        assert_eq!(valid.density_predicates.len(), 3);
+        assert_eq!(
+            valid.density_predicates[0].density_function,
+            "minecraft:overworld/continents"
+        );
+        assert_eq!(valid.density_predicates[0].padding, 0);
+        assert_eq!(valid.density_predicates[0].corners, CornersToCheck::All);
+        assert_eq!(
+            valid.density_predicates[0].required_corners,
+            CornerCountRange {
+                min_inclusive: 4,
+                max_inclusive: 4
+            }
+        );
+
+        // Invalid: empty list, >10 predicates, padding out of 0..=8, required_corners > 4 on top/bottom, min > max.
+        assert!(CornerConstraint::decode(&json!([])).is_err());
+        let eleven: Vec<_> = (0..11)
+            .map(|_| {
+                json!({
+                    "density_function": "minecraft:a",
+                    "acceptable_density": [0.0, 1.0],
+                    "required_corners": 1
+                })
+            })
+            .collect();
+        assert!(CornerConstraint::decode(&Value::Array(eleven)).is_err());
+        assert!(
+            CornerConstraint::decode(&json!([{
+                "density_function": "minecraft:a",
+                "acceptable_density": [0.0, 1.0],
+                "padding": 9,
+                "required_corners": 1
+            }]))
+            .is_err()
+        );
+        assert!(
+            CornerConstraint::decode(&json!([{
+                "density_function": "minecraft:a",
+                "acceptable_density": [0.0, 1.0],
+                "corners": "top",
+                "required_corners": [1, 5]
+            }]))
+            .is_err()
+        );
+        assert!(
+            CornerConstraint::decode(&json!([{
+                "density_function": "minecraft:a",
+                "acceptable_density": [1.0, 0.0],
+                "required_corners": 1
+            }]))
+            .is_err()
+        );
+        assert!(
+            CornerConstraint::decode(&json!([{
+                "density_function": "minecraft:a",
+                "acceptable_density": [0.0, 1.0],
+                "required_corners": [0, 4]
+            }]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn corner_constraint_evaluates_top_bottom_all_padding_and_compound() {
+        let bb = BoundingBox::new([10, 20, 30], [14, 24, 34]);
+
+        // Top corners with padding=2 -> min=[8, 18, 28], max=[16, 26, 36]; top y=26.
+        let top_only = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:y_fn",
+            "acceptable_density": [26.0, 26.0],
+            "padding": 2,
+            "corners": "top",
+            "required_corners": [4, 4]
+        }]))
+        .unwrap();
+        let mut sampled = Vec::new();
+        let mut ctx = DensityCtx(|_, x, y, z| {
+            sampled.push([x, y, z]);
+            Some(f64::from(y))
+        });
+        assert!(top_only.test(bb, &mut ctx));
+        assert_eq!(
+            sampled,
+            vec![[16, 26, 36], [8, 26, 36], [16, 26, 28], [8, 26, 28],]
+        );
+
+        // Bottom corners with padding=1 -> bottom y=19.
+        let bottom_only = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:y_fn",
+            "acceptable_density": [19.0, 19.0],
+            "padding": 1,
+            "corners": "bottom",
+            "required_corners": [4, 4]
+        }]))
+        .unwrap();
+        let mut ctx = DensityCtx(|_, _, y, _| Some(f64::from(y)));
+        assert!(bottom_only.test(bb, &mut ctx));
+
+        // Inclusive range limits on required_corners: exactly 4 of 8 corners have y == 24.
+        let all_exact = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:y_fn",
+            "acceptable_density": [24.0, 24.0],
+            "corners": "all",
+            "required_corners": [4, 4]
+        }]))
+        .unwrap();
+        assert!(all_exact.test(bb, &mut ctx));
+
+        let all_too_many = CornerConstraint::decode(&json!([{
+            "density_function": "minecraft:y_fn",
+            "acceptable_density": [24.0, 24.0],
+            "corners": "all",
+            "required_corners": [1, 3]
+        }]))
+        .unwrap();
+        assert!(!all_too_many.test(bb, &mut ctx));
+
+        // Compound constraint: both predicates must pass; failing second rejects whole constraint.
+        let compound = CornerConstraint::decode(&json!([
+            {
+                "density_function": "minecraft:first",
+                "acceptable_density": [0.0, 1.0],
+                "corners": "top",
+                "required_corners": [4, 4]
+            },
+            {
+                "density_function": "minecraft:second",
+                "acceptable_density": [5.0, 10.0],
+                "corners": "bottom",
+                "required_corners": [2, 4]
+            }
+        ]))
+        .unwrap();
+        let mut passing = DensityCtx(|f, x, _, _| {
+            if f == "minecraft:first" {
+                Some(0.5)
+            } else {
+                Some(if x == 14 { 5.0 } else { 0.0 })
+            }
+        });
+        assert!(compound.test(bb, &mut passing));
+        let mut failing = DensityCtx(|f, _, _, _| {
+            if f == "minecraft:first" {
+                Some(0.5)
+            } else {
+                Some(4.999)
+            }
+        });
+        assert!(!compound.test(bb, &mut failing));
     }
 }

@@ -1190,6 +1190,7 @@ mod tests {
                     element: Arc::new(PoolElement::Feature {
                         feature: "test:tree".into(),
                         projection: Projection::TerrainMatching,
+                        corner_constraint: None,
                     }),
                     position: [-32 + i as i32, 60, 48],
                     ground_level_delta: i as i32 - 2,

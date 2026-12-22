@@ -606,7 +606,15 @@ impl TreeFeature {
         let Some((low, high)) = bounds else {
             return Ok(false);
         };
-        let shape = update_leaves(&mut run, &self.blocks, low, high)?;
+        let mut shape = update_leaves(&mut run, &self.blocks, low, high)?;
+        for p in run.sets.foliage.to_vec() {
+            if inside(low, high, p) {
+                let local = std::array::from_fn(|i| p[i].wrapping_sub(low[i]));
+                if !shape.full(local) {
+                    shape.fill(local);
+                }
+            }
+        }
         update_shape_at_edge(run.world, &shape, low, 3)?;
         Ok(true)
     }
@@ -743,7 +751,7 @@ fn inside(low: [i32; 3], high: [i32; 3], p: [i32; 3]) -> bool {
     (0..3).all(|i| p[i] >= low[i] && p[i] <= high[i])
 }
 
-/// TreeFeature.updateLeaves: native bucketed breadth-first distance pass.
+/// TreeFeature.updateLeaves: vanilla 26.4 wave-based breadth-first distance pass.
 fn update_leaves<W: FeatureWorld, R>(
     run: &mut Run<'_, W, R>,
     blocks: &TreeBlocks,
@@ -756,54 +764,50 @@ fn update_leaves<W: FeatureWorld, R>(
     }
     let mut shape = Shape::new(span.map(|v| v as i32));
     let local = |p: [i32; 3]| -> [i32; 3] { std::array::from_fn(|i| p[i].wrapping_sub(low[i])) };
-    let mut fixed = run.sets.decorations.to_vec();
-    fixed.extend(run.sets.roots.to_vec());
-    for p in fixed {
-        if inside(low, high, p) {
-            shape.fill(local(p));
+    for set in [&run.sets.trunks, &run.sets.decorations, &run.sets.roots] {
+        for p in set.to_vec() {
+            if inside(low, high, p) {
+                shape.fill(local(p));
+            }
         }
     }
-    let mut to_check: [PosSet; 7] = Default::default();
-    for p in run.sets.trunks.to_vec() {
-        to_check[0].insert(p);
-    }
-    let mut smallest = 0usize;
-    loop {
-        while smallest >= 7 || !to_check[smallest].is_empty() {
-            if smallest >= 7 {
-                return Ok(shape);
-            }
-            let pos = to_check[smallest]
-                .pop_first()
-                .ok_or(FeatureExecutionError::InvalidState)?;
-            if !inside(low, high, pos) {
+    let mut distance = 0i32;
+    let mut blocks_to_check: Vec<[i32; 3]> = run.sets.trunks.to_vec();
+    let mut next_blocks_to_check: Vec<[i32; 3]> = Vec::new();
+    while !blocks_to_check.is_empty() || !next_blocks_to_check.is_empty() {
+        if blocks_to_check.is_empty() {
+            blocks_to_check.append(&mut next_blocks_to_check);
+            distance += 1;
+        }
+        let pos = blocks_to_check
+            .pop()
+            .ok_or(FeatureExecutionError::InvalidState)?;
+        let neighbor_distance = distance + 1;
+        for direction in Direction::ALL {
+            let neighbor = tb::relative(pos, direction, 1);
+            if !inside(low, high, neighbor) {
                 continue;
             }
-            if smallest != 0 {
-                let state = read(run.world, pos)?;
-                let updated = blocks
-                    .with(state, "distance", &smallest.to_string())
-                    .ok_or(FeatureExecutionError::InvalidState)?;
-                write(run.world, pos, updated, 19)?;
+            let neighbor_local = local(neighbor);
+            if shape.full(neighbor_local) {
+                continue;
             }
-            shape.fill(local(pos));
-            for direction in Direction::ALL {
-                let neighbor = tb::relative(pos, direction, 1);
-                if !inside(low, high, neighbor) || shape.full(local(neighbor)) {
-                    continue;
-                }
-                let state = read(run.world, neighbor)?;
-                if let Some(distance) = blocks.leaf_distance(state) {
-                    let next = distance.min(smallest as i32 + 1);
-                    if next < 7 {
-                        to_check[next as usize].insert(neighbor);
-                        smallest = smallest.min(next as usize);
-                    }
+            let state = read(run.world, neighbor)?;
+            if let Some(existing) = blocks.leaf_distance(state)
+                && existing >= neighbor_distance
+            {
+                let updated = blocks
+                    .with(state, "distance", &neighbor_distance.to_string())
+                    .ok_or(FeatureExecutionError::InvalidState)?;
+                write(run.world, neighbor, updated, 19)?;
+                shape.fill(neighbor_local);
+                if neighbor_distance + 1 < 7 {
+                    next_blocks_to_check.push(neighbor);
                 }
             }
         }
-        smallest += 1;
     }
+    Ok(shape)
 }
 
 /// StructureTemplate.updateShapeAtEdge face traversal (DiscreteVoxelShape.forAllFaces).
@@ -852,4 +856,166 @@ pub(crate) fn update_shape_at_edge<W: FeatureWorld + PlacementContext>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DATA_VERSION;
+    use crate::registry::BlockRegistry;
+    use crate::worldgen::placement::PlacementQueryError;
+    use std::collections::BTreeMap;
+    use sunrise_core::nbt::Tag;
+    use sunrise_core::random::LegacyRandom;
+
+    struct TestWorld {
+        blocks: BTreeMap<[i32; 3], BlockStateId>, // LOOKUP
+        air: BlockStateId,
+        edge_updates: Vec<([i32; 3], Direction)>,
+    }
+    impl FeatureWorld for TestWorld {
+        type Error = ();
+        fn block(&mut self, position: [i32; 3]) -> Result<BlockStateId, ()> {
+            Ok(self.blocks.get(&position).copied().unwrap_or(self.air))
+        }
+        fn set_block(
+            &mut self,
+            position: [i32; 3],
+            state: BlockStateId,
+            _flags: i32,
+        ) -> Result<bool, ()> {
+            self.blocks.insert(position, state);
+            Ok(true)
+        }
+    }
+    impl PlacementContext for TestWorld {
+        fn generation(&self) -> super::super::anchor::WorldGenerationContext {
+            super::super::anchor::WorldGenerationContext::new(0, 64, 0)
+        }
+        fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(0)
+        }
+        fn height(
+            &mut self,
+            _kind: crate::heightmap::HeightmapType,
+            _x: i32,
+            _z: i32,
+        ) -> Result<i32, PlacementQueryError> {
+            Ok(0)
+        }
+        fn update_shape_at_face(
+            &mut self,
+            position: [i32; 3],
+            direction: Direction,
+            _flags: i32,
+        ) -> Result<(), PlacementQueryError> {
+            self.edge_updates.push((position, direction));
+            Ok(())
+        }
+    }
+
+    fn tree_test_registry() -> (
+        BlockRegistry,
+        TreeBlocks,
+        BlockStateId,
+        BlockStateId,
+        [BlockStateId; 7],
+    ) {
+        let mut states = vec![
+            Tag::compound([("id", Tag::String("minecraft:air".into()))]),
+            Tag::compound([("id", Tag::String("minecraft:oak_log".into()))]),
+        ];
+        for d in 1..=7 {
+            let dist = d.to_string();
+            states.push(Tag::compound([
+                ("id", Tag::String("minecraft:oak_leaves".into())),
+                (
+                    "properties",
+                    Tag::compound([("distance", Tag::String(dist.as_str().into()))]),
+                ),
+            ]));
+        }
+        let defaults = [
+            ("minecraft:air", Tag::Int(0)),
+            ("minecraft:oak_log", Tag::Int(1)),
+            ("minecraft:oak_leaves", Tag::Int(8)), // default distance = 7
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("states", Tag::List(states)),
+            ("defaults", Tag::compound(defaults)),
+        ]))
+        .unwrap();
+        let tree_blocks = TreeBlocks::for_leaf_test(&registry);
+        let air = BlockStateId(0);
+        let log = BlockStateId(1);
+        let leaves = std::array::from_fn(|i| BlockStateId((i + 2) as u32)); // index 0 = dist 1 .. index 6 = dist 7
+        (registry, tree_blocks, air, log, leaves)
+    }
+
+    #[test]
+    fn update_leaves_preserves_unrelated_logs_and_fires_edge_updates_for_new_foliage() {
+        let (_registry, blocks, air, log, leaves) = tree_test_registry();
+        // New tree trunk at (0, 10, 0).
+        // New foliage chain at x = 1, 2, 3, 4, 5, 6, 7 (x=7 is distance 7 from new trunk!).
+        // Unrelated existing log at (8, 10, 0) and existing leaf at (3, 10, 1) with distance = 1 (attached to another log at (3, 10, 2)).
+        let mut world = TestWorld {
+            blocks: BTreeMap::new(),
+            air,
+            edge_updates: Vec::new(),
+        };
+        world.blocks.insert([0, 10, 0], log);
+        for x in 1..=7 {
+            world.blocks.insert([x, 10, 0], leaves[6]); // distance 7
+        }
+        world.blocks.insert([8, 10, 0], log); // unrelated log right next to x=7
+        world.blocks.insert([3, 10, 1], leaves[0]); // existing leaf with distance 1
+        world.blocks.insert([3, 10, 2], log); // unrelated log supporting (3, 10, 1)
+
+        let mut random = LegacyRandom::new(1);
+        let mut run = Run {
+            world: &mut world,
+            random: &mut random,
+            sets: Sets::default(),
+            track: true,
+        };
+        run.sets.trunks.insert([0, 10, 0]);
+        for x in 1..=7 {
+            run.sets.foliage.insert([x, 10, 0]);
+        }
+        let low = [0, 10, 0];
+        let high = [8, 10, 2];
+
+        let mut shape = update_leaves(&mut run, &blocks, low, high).unwrap();
+        for p in run.sets.foliage.to_vec() {
+            if inside(low, high, p) {
+                let local = std::array::from_fn(|i| p[i].wrapping_sub(low[i]));
+                if !shape.full(local) {
+                    shape.fill(local);
+                }
+            }
+        }
+        update_shape_at_edge(run.world, &shape, low, 3).unwrap();
+
+        // Distances 1..=6 along the new tree's leaves match the new trunk.
+        for d in 1..=6 {
+            assert_eq!(
+                world.blocks[&[d as i32, 10, 0]],
+                leaves[d - 1],
+                "leaf at x={d} should have distance {d}"
+            );
+        }
+        // Existing leaf at (3, 10, 1) had distance 1 < neighbor_distance (4), so it is untouched!
+        assert_eq!(world.blocks[&[3, 10, 1]], leaves[0]);
+        // Unrelated logs at (8, 10, 0) and (3, 10, 2) are NOT in `shape`!
+        assert!(!shape.full([8, 0, 0]));
+        assert!(!shape.full([3, 0, 2]));
+        // New leaf at (7, 10, 0) (unreachable at dist < 7 from new trunk) IS filled into `shape`
+        // so update_shape_at_edge fires on its East face toward the unrelated log at (8, 10, 0)!
+        assert!(shape.full([7, 0, 0]));
+        assert!(
+            world.edge_updates.contains(&([7, 10, 0], Direction::East)),
+            "new leaf at (7, 10, 0) must receive East edge update toward unrelated log at (8, 10, 0)"
+        );
+    }
 }

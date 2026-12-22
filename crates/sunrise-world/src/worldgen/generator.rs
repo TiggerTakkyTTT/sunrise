@@ -21,7 +21,7 @@ use super::{
         BiomeSourceCatalog, BiomeSourceDefinition, ResolvedBiomeSource, regions::RegionLayout,
     },
     biome_temperature::{BiomeTemperature, BiomeTemperatureSettings},
-    carver::{CarverCatalog, WorldCarver, generate_carving_mask_into},
+    carver::{CarverCatalog, WorldCarver, generate_carving_mask_into_for_height},
     carving::{CarvingBlocks, apply_carving_mask_shared},
     climate::{ClimateSampler, decode_parameter, quantize},
     decode_noise,
@@ -439,6 +439,8 @@ struct Pipeline<R: RandomSource> {
     old_world: std::sync::OnceLock<Arc<dyn super::blending::OldWorld>>,
     /// The noise settings' `debug_functions`: label and sampler.
     debug_density: Vec<(String, Arc<dyn DensitySampler>)>,
+    /// Compiled named density functions for corner-constrained jigsaw elements.
+    named_densities: BTreeMap<String, Arc<dyn DensitySampler>>, // LOOKUP
     spawn_position: std::sync::OnceLock<[i32; 2]>,
     /// A superflat world: its layers stand where the noise terrain would.
     flat: Option<FlatLayers>,
@@ -531,6 +533,7 @@ where
             settings,
             router,
             debug_density,
+            named_densities,
             aquifer,
             rule,
             spawn_target,
@@ -642,6 +645,7 @@ where
             spawn_target,
             old_world: std::sync::OnceLock::new(),
             debug_density,
+            named_densities,
             spawn_position: std::sync::OnceLock::new(),
             flat: None,
             mod_terrain: None,
@@ -1280,13 +1284,22 @@ where
             let carvers = &data.biome_carvers;
             let carves = stages.is_none_or(|stages| stages.carvers);
             let mut mask = worker.carving_mask.take();
-            generate_carving_mask_into(&mut mask, self.seed, pos, generation, false, |origin| {
-                if !carves {
-                    return Ok(&[][..]);
-                }
-                self.carver_biome(worker, origin)
-                    .map(|id| carvers[id.0 as usize].as_slice())
-            })
+            generate_carving_mask_into_for_height(
+                &mut mask,
+                self.seed,
+                pos,
+                generation,
+                self.settings.level_min_y,
+                self.settings.level_height,
+                false,
+                |origin| {
+                    if !carves {
+                        return Ok(&[][..]);
+                    }
+                    self.carver_biome(worker, origin)
+                        .map(|id| carvers[id.0 as usize].as_slice())
+                },
+            )
             .map_err(stage("carvers"))?;
             let mask = mask.expect("generated into");
             worker.timings.carvers += lap(&mut clock);
@@ -1610,6 +1623,14 @@ where
                 .unwrap_or(BiomeId(0));
             self.valid.contains(&id)
         })
+    }
+    fn sample_density(&mut self, function: &str, x: i32, y: i32, z: i32) -> Option<f64> {
+        let sampler = self.pipeline.named_densities.get(function)?;
+        let mut ctx = SamplerContext::default();
+        sampler
+            .sample_value(&mut ctx, [x, y, z])
+            .ok()
+            .map(f64::from)
     }
 }
 impl<R: RandomSource + 'static> super::structure::start::StartContext for StructureQueries<'_, R>
@@ -5613,6 +5634,7 @@ mod tests {
             spawn_target: Vec::new(),
             old_world: OnceLock::new(),
             debug_density: Vec::new(),
+            named_densities: BTreeMap::new(),
             spawn_position: OnceLock::new(),
             flat: None,
             mod_terrain: None,
@@ -5889,6 +5911,7 @@ mod tests {
             spawn_target: Vec::new(),
             old_world: OnceLock::new(),
             debug_density: Vec::new(),
+            named_densities: BTreeMap::new(),
             spawn_position: OnceLock::new(),
             flat: None,
             mod_terrain: Some(mod_terrain::ModTerrain::for_test(
