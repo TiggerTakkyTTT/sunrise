@@ -55,6 +55,7 @@ const CLASS_RULES: &[(&str, &str)] = &[
     ("LanternBlock", "Lantern"),
     ("HangingRootsBlock", "FullAbove"),
     ("LadderBlock", "FullBehind"),
+    ("AbstractCrystalClusterBlock", "FullBehind"),
     ("AmethystClusterBlock", "FullBehind"),
     ("TripWireHookBlock", "FullBehind"),
     ("BaseCoralWallFanBlock", "FullBehind"),

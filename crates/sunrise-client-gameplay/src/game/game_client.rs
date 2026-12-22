@@ -6099,15 +6099,15 @@ impl crate::game::ClientGame<'_> {
         {
             // Only buttons routed to the inventory release path need to
             // swallow a release through the container's click state.
-            if matches!(button, MouseButton::Left | MouseButton::Right)
-                || (self.client.settings.keys.get("key.pickItem")
-                    == sunrise_client::keybinds::mouse_name(button)
-                    && self
-                        .client
-                        .settings
-                        .keys
-                        .container_mouse_key(button, lp.common.pl.creative)
-                        .is_none())
+            if self
+                .client
+                .settings
+                .keys
+                .container_mouse_key(button, lp.common.pl.creative)
+                .is_none()
+                && (matches!(button, MouseButton::Left | MouseButton::Right)
+                    || self.client.settings.keys.get("key.pickItem")
+                        == sunrise_client::keybinds::mouse_name(button))
             {
                 self.client.inv_clicks.skip_release();
             }
