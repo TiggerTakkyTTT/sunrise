@@ -422,7 +422,8 @@ impl Mob {
             self.ai.nav.path = None;
             return false;
         };
-        if !path.same_as(self.ai.nav.path.as_ref()) {
+        let path_changed = !path.same_as(self.ai.nav.path.as_ref());
+        if path_changed {
             self.ai.nav.path = Some(path);
         }
         if self.ai.nav.is_done() {
@@ -433,11 +434,24 @@ impl Mob {
             return false;
         }
         self.ai.nav.speed_modifier = speed;
-        self.ai.nav.last_stuck_check = self.ai.nav.tick;
-        // getTempMobPos needs the world for ground navigation; position is close enough
-        // for the first stuck sample and is refreshed 100 ticks later.
-        self.ai.nav.last_stuck_pos = self.navigation_position(base);
+        if path_changed {
+            self.reset_stuck_check(base, w);
+        }
         true
+    }
+    /// `PathNavigation.resetStuckCheck`.
+    fn reset_stuck_check(&mut self, base: &EntityBase, w: &MobWorld) {
+        let mob_pos = self.temp_mob_pos(base, w);
+        self.ai.nav.last_stuck_check = self.ai.nav.tick;
+        self.ai.nav.last_stuck_pos = mob_pos;
+    }
+    /// `PathNavigation.advancePath`: step to the next waypoint and reset the
+    /// stuck-detection window so a mob making progress is not dropped.
+    fn advance_path(&mut self, base: &EntityBase, w: &MobWorld) {
+        if let Some(p) = &mut self.ai.nav.path {
+            p.advance();
+            self.reset_stuck_check(base, w);
+        }
     }
     /// `PathNavigation.moveTo(Path, speed)` for a path a mod computed
     /// (`MobRef::move_to_path`): each position is floored to its block and
@@ -673,8 +687,8 @@ impl Mob {
                         && mob.z.floor() == pos.z.floor()
                 }
             };
-            if advance && let Some(p) = &mut self.ai.nav.path {
-                p.advance();
+            if advance {
+                self.advance_path(base, w);
             }
         }
         if let Some(path) = &self.ai.nav.path
@@ -721,11 +735,10 @@ impl Mob {
         let zd = (base.position().z - (f64::from(n.z) + 0.5)).abs();
         let max = f64::from(self.ai.nav.max_distance_to_waypoint);
         let close = xd < max && zd < max && yd < vertical;
-        if (close
-            || Navigation::can_cut_corner(n.kind) && self.should_target_next_node(base, w, mob_pos))
-            && let Some(p) = &mut self.ai.nav.path
+        if close
+            || Navigation::can_cut_corner(n.kind) && self.should_target_next_node(base, w, mob_pos)
         {
-            p.advance();
+            self.advance_path(base, w);
         }
         self.do_stuck_detection(w, mob_pos);
     }
@@ -1486,6 +1499,53 @@ mod supplied_path_tests {
             m.mob.nav_tick(&m.base, m.synced.read(), w);
             assert!(m.ai.nav.path.is_some(), "the path survives its follow tick");
             assert!(!m.ai.nav.is_done(), "the node is still to reach");
+        });
+    }
+
+    /// #8210 (MC-311883): re-issuing the same unreachable path in `moveTo` must not reset the
+    /// stuck-detection window, so a crowded mob that cannot advance drops the path after 100
+    /// ticks; advancing a waypoint or receiving a new path after dislodging an obstruction resets
+    /// the window and resumes pursuit.
+    #[test]
+    #[ignore = "daily"]
+    fn repeated_same_unreachable_path_triggers_stuck_detection_and_new_path_resumes() {
+        with_test_world(&[], |w, types| {
+            let mut m = crate::mobs::TestMob::new(1, cow(types), Vec3::new(0.5, 64.0, 0.5), 0.0);
+            m.base.flags.insert(BaseFlags::ON_GROUND);
+            m.ai.speed = 0.25;
+            let blocked_route = &[[0.5, 64.0, 0.5], [2.5, 64.0, 0.5], [4.5, 64.0, 0.5]];
+            assert!(
+                m.mob
+                    .nav_move_to_supplied(&m.base, m.synced.read(), w, blocked_route, 1.0)
+            );
+            // Advance past node 0 on tick 1, then hold the mob stationary while periodically
+            // re-applying the exact same path (as MeleeAttackGoal does every ~10 ticks).
+            for t in 0..=105 {
+                if t > 0 && t % 10 == 0 && m.ai.nav.path.is_some() {
+                    let _ =
+                        m.mob
+                            .nav_move_to_supplied(&m.base, m.synced.read(), w, blocked_route, 1.0);
+                }
+                m.mob.nav_tick(&m.base, m.synced.read(), w);
+            }
+            assert!(
+                m.ai.nav.stuck,
+                "stuck detection must fire when the same path is re-applied without movement"
+            );
+            assert!(
+                m.ai.nav.path.is_none(),
+                "stuck mob drops its unreachable path instead of jittering indefinitely"
+            );
+
+            // Once the obstruction is dislodged and a different path is found, navigation resumes
+            // with a fresh stuck-check window.
+            let cleared_route = &[[0.5, 64.0, 0.5], [0.5, 64.0, 2.5], [0.5, 64.0, 4.5]];
+            assert!(
+                m.mob
+                    .nav_move_to_supplied(&m.base, m.synced.read(), w, cleared_route, 1.0)
+            );
+            assert!(m.ai.nav.path.is_some(), "new path resumes pursuit");
+            assert_eq!(m.ai.nav.last_stuck_check, m.ai.nav.tick);
         });
     }
 }

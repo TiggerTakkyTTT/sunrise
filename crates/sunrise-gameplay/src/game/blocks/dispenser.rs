@@ -1537,15 +1537,27 @@ impl crate::game::ServerGame<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Dispensed {
-        let Some((wood, chest)) = sunrise_gameplay_common::game::boats_common::registered_boat_item(
+        if sunrise_gameplay_common::game::boats_common::registered_boat_item(
             &stack.item,
             self.common.res.items(),
-        ) else {
+        )
+        .is_none()
+        {
             return (
                 self.dispense_default_in_level(lp, pos, facing, stack),
                 CLICK,
             );
+        }
+        let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(&stack) else {
+            return (Some(stack), FAIL);
         };
+        let Some((wood, chest)) = sunrise_gameplay_common::game::boats_common::registered_boat(
+            &entity_type,
+            &self.common.res.items().component_registry,
+        ) else {
+            return (Some(stack), FAIL);
+        };
+        let wood = wood.to_owned();
         let front = offset(pos, facing);
         let s = step(facing);
         let c = Self::center(pos);
@@ -1605,11 +1617,19 @@ impl crate::game::ServerGame<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Dispensed {
-        let Some(kind) = super::minecarts::CartKind::from_id(&stack.item) else {
+        if super::minecarts::CartKind::from_id(&stack.item)
+            .is_none_or(|k| k == super::minecarts::CartKind::Spawner)
+        {
             return (
                 self.dispense_default_in_level(lp, pos, facing, stack),
                 CLICK,
             );
+        }
+        let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(&stack) else {
+            return (Some(stack), FAIL);
+        };
+        let Some(kind) = super::minecarts::CartKind::from_id(&entity_type) else {
+            return (Some(stack), FAIL);
         };
         let s = step(facing);
         let c = Self::center(pos);
@@ -3008,7 +3028,7 @@ impl crate::game::ServerGame<'_> {
                         continue;
                     }
                 }
-                Species::SulfurCube if sulfur_cube::has_body(m) => {
+                Species::SulfurCube if sulfur_cube::has_body(m) && !sulfur_cube::primed(m) => {
                     // SulfurCube.shear: the swallowed block comes out at the
                     // passenger attachment, and nothing is swallowed for 5 s.
                     let height = f64::from(m.height());
@@ -3279,7 +3299,7 @@ impl crate::game::ServerGame<'_> {
             let Some(m) = lp.common.lv.bodies.mobs.get(key) else {
                 continue;
             };
-            if m.is_baby() || m.extra.body_id() == Some(&*stack.item) {
+            if m.is_baby() || sulfur_cube::primed(m) || m.extra.body_id() == Some(&*stack.item) {
                 continue;
             }
             let height = f64::from(m.height());
@@ -3343,3 +3363,111 @@ use sunrise_gameplay_common::game::native_hooks::ModGameExt1 as _;
 use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt2 as _;
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
+
+#[cfg(test)]
+mod sulfur_cube_dispenser_tests {
+    use super::*;
+
+    /// #8232 (MC-311681): dispensers must neither shear TNT out of a primed sulfur cube nor
+    /// swap its TNT for another swallowable block; unprimed cubes still shear and swap normally.
+    #[test]
+    #[ignore = "daily"]
+    fn dispenser_does_not_remove_tnt_from_primed_sulfur_cube() {
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            crate::game::native_entity_refs::tests::fixture_resident_column(
+                &mut lp.common.lv.world,
+                (0, 0),
+            );
+            let spawn_tnt_cube = |game: &mut crate::game::ServerGame<'_>,
+                                  lp: &mut crate::game::server_side::ServerTurn,
+                                  x: i32,
+                                  primed: bool| {
+                let id = game
+                    .spawn_mob_raw(
+                        lp,
+                        "minecraft:sulfur_cube",
+                        [f64::from(x) + 0.5, 64.0, 0.5],
+                        false,
+                    )
+                    .unwrap();
+                let key = game.mob_key_by_id(lp, id).unwrap();
+                if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
+                    m.extra.size = 2;
+                    m.extra
+                        .set_body_stack(Some(ItemStack::new("minecraft:tnt", 1)));
+                }
+                if primed {
+                    let synced =
+                        sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key).unwrap();
+                    let mut base = lp.common.lv.store.base(key).unwrap().clone();
+                    let m = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                    assert!(
+                        sulfur_cube::prime_with_fuse(m, &mut base, synced, false, 80),
+                        "sulfur cube with TNT must prime"
+                    );
+                }
+                key
+            };
+
+            let primed_key = spawn_tnt_cube(game, lp, 0, true);
+            let unprimed_key = spawn_tnt_cube(game, lp, 4, false);
+
+            let shears = ItemStack::new("minecraft:shears", 1);
+            let slime = ItemStack::new("minecraft:slime_block", 1);
+
+            // Primed cube: neither shearing nor dispensing another swallowable item removes TNT.
+            assert!(
+                !game.shear_entity(lp, (0, 64, 0), &shears).unwrap(),
+                "shears dispenser must not shear a primed sulfur cube"
+            );
+            assert!(
+                !game.sulfur_cube_swallow(lp, (0, 64, 0), &slime),
+                "swallow dispenser must not swap TNT out of a primed sulfur cube"
+            );
+            let primed_mob = lp.common.lv.bodies.mobs.get(primed_key).unwrap();
+            assert_eq!(primed_mob.extra.body_id(), Some("minecraft:tnt"));
+            assert!(sulfur_cube::primed(primed_mob));
+            assert!(
+                lp.common.lv.bodies.items.is_empty(),
+                "primed sulfur cube must not drop TNT"
+            );
+
+            // Unprimed cube: swapping drops TNT and installs slime block; shearing then ejects it.
+            assert!(
+                game.sulfur_cube_swallow(lp, (4, 64, 0), &slime),
+                "unprimed sulfur cube still swallows dispensed blocks"
+            );
+            assert_eq!(
+                lp.common
+                    .lv
+                    .bodies
+                    .mobs
+                    .get(unprimed_key)
+                    .unwrap()
+                    .extra
+                    .body_id(),
+                Some("minecraft:slime_block")
+            );
+            assert!(
+                lp.common
+                    .lv
+                    .bodies
+                    .items
+                    .iter()
+                    .any(|(_, d)| &*d.stack.item == "minecraft:tnt"),
+                "swapping an unprimed cube drops its old TNT"
+            );
+            assert!(
+                game.shear_entity(lp, (4, 64, 0), &shears).unwrap(),
+                "unprimed sulfur cube can still be sheared"
+            );
+            assert!(
+                !sulfur_cube::has_body(lp.common.lv.bodies.mobs.get(unprimed_key).unwrap()),
+                "shearing removes the unprimed cube's body block"
+            );
+        });
+    }
+}

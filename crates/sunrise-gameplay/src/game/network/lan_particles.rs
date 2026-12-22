@@ -738,6 +738,14 @@ impl crate::game::ServerGame<'_> {
                     id: g.entity_id,
                     impulse: *push,
                 }));
+                if let Some(vehicle_id) = self.server_player_vehicle_id(lp, g.player)
+                    && self.guest_controls_vehicle(lp, g.conn, vehicle_id)
+                {
+                    g.send(&C::AddEntityMotion(play::AddEntityMotion {
+                        id: vehicle_id as i32,
+                        impulse: *push,
+                    }));
+                }
             }
         }
     }
@@ -1622,5 +1630,106 @@ pub mod tests {
             particle_idx < end_phase_idx,
             "level-phase particle ({particle_idx}) must precede end-phase packet ({end_phase_idx})"
         );
+    }
+
+    /// #8216: `send_explosion` forwards `AddEntityMotion` for a guest's controlled vehicle in
+    /// addition to the guest itself, and omits the vehicle packet when the guest is not mounted.
+    #[cfg(test)]
+    #[test]
+    #[ignore = "daily"]
+    fn send_explosion_forwards_add_entity_motion_to_controlled_vehicle() {
+        use sunrise_protocol::buf::Reader;
+
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            let rx = crate::game::lan::world_spawn_sync_tests::host_for(game, lp);
+            game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.dimension = "minecraft:overworld".into();
+            });
+            let (conn, guest_id, player_key) = {
+                let g = &game.server.lan.as_ref().unwrap().hub.guests[0];
+                (g.conn, g.entity_id, g.player)
+            };
+            game.server
+                .players
+                .get_mut(player_key)
+                .unwrap()
+                .body_parts()
+                .body
+                .set_position([0.5, 64.0, 0.5]);
+
+            let packet = play::Explode {
+                center: [0.5, 64.0, 0.5],
+                radius: 2.0,
+                block_count: 0,
+                particle: None,
+                sound: None,
+                block_particles: Vec::new(),
+            };
+            let impulse = [0.25, 0.75, -0.5];
+
+            let drain_motions = || -> Vec<(i32, [f64; 3])> {
+                let mut out = Vec::new();
+                let mut inspect = |body: &[u8]| {
+                    let mut r = Reader::new(body);
+                    let id = r.varint().unwrap();
+                    if let Ok(C::AddEntityMotion(m)) = C::decode(id, r.rest()) {
+                        out.push((m.id, m.impulse));
+                    }
+                };
+                while let Ok(item) = rx.try_recv() {
+                    match item {
+                        Out::Packet(body) => inspect(&body),
+                        Out::Packets(bodies) => {
+                            for body in bodies {
+                                inspect(&body);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                out
+            };
+
+            // Unmounted: only the guest's own entity ID receives AddEntityMotion.
+            let _ = drain_motions();
+            game.send_explosion(lp, packet.clone(), &[(conn, impulse)]);
+            let unmounted = drain_motions();
+            assert_eq!(unmounted.len(), 1);
+            assert_eq!(unmounted[0].0, guest_id);
+            for (got, want) in unmounted[0].1.into_iter().zip(impulse) {
+                assert!((got - want).abs() < 1e-3, "got {got}, want {want}");
+            }
+
+            // Mounted on a controlled horse (tamed + saddled): both guest and mount receive it.
+            let horse_id = game
+                .spawn_mob_raw(lp, "minecraft:horse", [0.5, 64.0, 0.5], false)
+                .unwrap();
+            let horse_key = game.mob_key_by_id(lp, horse_id).unwrap();
+            if let Some(m) = lp.common.lv.bodies.mobs.get_mut(horse_key) {
+                m.extra.tame = true;
+                m.set_saddle(Some(sunrise_items::items::ItemStack::new(
+                    "minecraft:saddle",
+                    1,
+                )));
+            }
+            let _ = game.as_player(lp, conn, |g, lp| {
+                g.start_riding(lp, horse_id);
+            });
+            assert_eq!(
+                game.server_player_vehicle_id(lp, player_key),
+                Some(horse_id)
+            );
+            assert!(game.guest_controls_vehicle(lp, conn, horse_id));
+
+            let _ = drain_motions();
+            game.send_explosion(lp, packet, &[(conn, impulse)]);
+            let mounted = drain_motions();
+            assert_eq!(mounted.len(), 2);
+            assert_eq!(mounted[0], unmounted[0]);
+            assert_eq!(mounted[1], (horse_id as i32, unmounted[0].1));
+        });
     }
 }

@@ -16,9 +16,10 @@ use sunrise_world::{
     world_ray::{RayBlockMode, RayError, RayFluidMode, RayResult, RayWorld, clip_world},
 };
 
-/// `FluidTags.WATER` and `FluidTags.LAVA`, the fluids with a current.
+/// `FluidTags.WATER`, `FluidTags.LAVA`, and `FluidTags.SWIMMABLE`.
 pub const WATER: FluidTagId = FluidTagId(0);
 pub const LAVA: FluidTagId = FluidTagId(1);
+pub const SWIMMABLE: FluidTagId = FluidTagId(2);
 
 /// Per-state fluid facts the player's immersion and fall-reset rays read.
 pub struct FluidResources {
@@ -319,7 +320,7 @@ impl Default for PlayerFluids {
     }
 }
 fn is_tagged(kind: FluidKind, tag: FluidTagId) -> bool {
-    if tag == WATER {
+    if tag == WATER || tag == SWIMMABLE {
         matches!(kind, FluidKind::Water | FluidKind::FlowingWater)
     } else {
         matches!(kind, FluidKind::Lava | FluidKind::FlowingLava)
@@ -511,9 +512,41 @@ impl MotionWorld<'_, '_, '_> {
             feet_fluid: self.fluid_at(BlockPos::containing(p.position)).kind(),
         })
     }
+    /// `FluidTags.SWIMMABLE` membership for `kind`, honoring data-pack overrides when
+    /// `#minecraft:swimmable` is loaded and defaulting to water otherwise.
+    pub fn is_swimmable_fluid(&self, kind: FluidKind) -> bool {
+        if kind == FluidKind::Empty {
+            return false;
+        }
+        if let Some(items) = self.tag_items
+            && items.fluid_tags.contains_key("minecraft:swimmable")
+        {
+            return items.fluid_in_tag("minecraft:swimmable", kind.name())
+                || match kind {
+                    FluidKind::FlowingWater => {
+                        items.fluid_in_tag("minecraft:swimmable", "minecraft:water")
+                    }
+                    FluidKind::FlowingLava => {
+                        items.fluid_in_tag("minecraft:swimmable", "minecraft:lava")
+                    }
+                    _ => false,
+                };
+        }
+        matches!(kind, FluidKind::Water | FluidKind::FlowingWater)
+    }
+    /// `Entity.isInSwimmableLiquid`.
+    pub fn is_in_swimmable_liquid(&self) -> bool {
+        self.player.fluids.interaction.is_in_fluid(self, SWIMMABLE)
+    }
+    /// `Entity.isEyeInFluid(FluidTags.SWIMMABLE)`.
+    pub fn is_eye_in_swimmable_fluid(&self) -> bool {
+        self.player
+            .fluids
+            .interaction
+            .is_eye_in_fluid(self, SWIMMABLE)
+    }
     fn swim_entry_underwater(&self) -> bool {
-        self.player.is_under_water()
-            && (self.player.client_side || self.player.fluids.was_touching_water)
+        self.is_eye_in_swimmable_fluid()
     }
     pub fn apply_swim_entry(&mut self, answer: Option<(SwimEntry, bool)>) {
         if let Some((entry, answer)) = answer {
@@ -526,12 +559,11 @@ impl MotionWorld<'_, '_, '_> {
                 && !p.is_passenger
                 && p.sprinting
                 && if p.swimming {
-                    p.fluids.was_touching_water
+                    self.is_in_swimmable_liquid()
                 } else {
-                    self.swim_entry_underwater()
-                        && is_tagged(
+                    self.is_eye_in_swimmable_fluid()
+                        && self.is_swimmable_fluid(
                             self.fluid_at(BlockPos::containing(p.position)).kind(),
-                            WATER,
                         )
                 };
         }
@@ -588,7 +620,11 @@ impl MotionWorld<'_, '_, '_> {
 }
 impl FluidMembership for MotionWorld<'_, '_, '_> {
     fn fluid_in_tag(&self, kind: FluidKind, tag: FluidTagId) -> bool {
-        is_tagged(kind, tag)
+        if tag == SWIMMABLE {
+            self.is_swimmable_fluid(kind)
+        } else {
+            is_tagged(kind, tag)
+        }
     }
 }
 impl CurrentTarget for MotionWorld<'_, '_, '_> {
@@ -1292,5 +1328,68 @@ mod fluid_clip_tests {
             .is_err()
         );
         assert_eq!(world.chunks.len(), loaded_before);
+    }
+
+    /// #8165: `Entity.updateSwimming` resolves swimmable fluids through `#minecraft:swimmable`,
+    /// honoring data-pack removals of water and additions of lava.
+    #[test]
+    #[ignore = "daily"]
+    fn player_swimming_follows_swimmable_fluid_tag() {
+        let Some(v) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let (assets, binding, resources) = (&v.assets, &v.collision, &v.motion);
+        let water = assets.registry.default_state("minecraft:water").unwrap();
+        let lava = assets.registry.default_state("minecraft:lava").unwrap();
+
+        let run_case = |block: BlockStateId, swimmable: Option<HashSet<String>>| -> (bool, bool) {
+            let mut scene = World::test_scene_with_placements(assets, &[], 3).unwrap();
+            for y in 4..=6 {
+                scene.set(20, y, 20, block).unwrap();
+            }
+            let mut items = Items::for_tests(Default::default());
+            if let Some(tag) = swimmable {
+                items.fluid_tags.insert("minecraft:swimmable".into(), tag);
+            }
+            let mut player = PlayerMotion::new(resources, Vec3::new(20.5, 4.0, 20.5));
+            player.sprinting = true;
+            let mut w = MotionWorld {
+                side: crate::motion::dry_side(),
+                tag_items: Some(&items),
+                block_registries: None,
+                loop_context: crate::test_resources::server_loop_context(),
+                damage_hooks: &crate::health::DamageHooks::NONE,
+                damage_tags: &crate::motion::TEST_DAMAGE_TAGS,
+                entities: &[],
+                player: &mut player,
+                scene: &mut scene,
+                game_time: 0,
+                health_rules: crate::world::HealthRules::default(),
+                assets,
+                collision_binding: binding,
+                resources,
+                health: &resources.health,
+            };
+            w.fluid_base_tick().unwrap();
+            let started = w.player.swimming;
+            // Verify continuation check also honors `#minecraft:swimmable`.
+            w.player.swimming = true;
+            w.fluid_base_tick().unwrap();
+            let continued = w.player.swimming;
+            (started, continued)
+        };
+
+        // Default tag (unloaded/default -> water is swimmable, lava is not).
+        assert_eq!(run_case(water, None), (true, true));
+        assert_eq!(run_case(lava, None), (false, false));
+
+        // Pack removes water from `#minecraft:swimmable`: player cannot start or continue swimming in water.
+        assert_eq!(run_case(water, Some(HashSet::new())), (false, false));
+
+        // Pack adds lava to `#minecraft:swimmable`: player can start and continue swimming in lava.
+        assert_eq!(
+            run_case(lava, Some(HashSet::from(["minecraft:lava".into()]))),
+            (true, true)
+        );
     }
 }

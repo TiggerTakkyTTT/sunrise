@@ -850,46 +850,49 @@ impl crate::game::ServerGame<'_> {
                         play.server.digging = None;
                         play.common.mining = None;
                     }
-                    let (digging, busy) =
-                        self.server
-                            .players
-                            .by_conn(host, conn)
+                    let had_delayed = self.guest_delayed_destroy(lp, conn);
+                    if !had_delayed {
+                        let (digging, busy) = self
+                            .server
+                            .lan
+                            .as_ref()
+                            .and_then(|host| self.server.players.by_conn(host, conn))
                             .map_or((None, false), |play| {
                                 (
                                     play.server.digging,
                                     play.common.mining.is_some() || play.server.destroy_delay > 0,
                                 )
                             });
-                    if digging.is_some() || busy {
-                        let _ = self.as_player_at(lp, gi, conn, |g, lp| {
-                            if let Some((pos, face)) = digging {
-                                g.server.forced_hit = Some(Hit {
-                                    pos,
-                                    face,
-                                    point: [
-                                        f64::from(pos[0]) + 0.5,
-                                        f64::from(pos[1]) + 0.5,
-                                        f64::from(pos[2]) + 0.5,
-                                    ],
-                                    inside: false,
-                                });
+                        if digging.is_some() || busy {
+                            let _ = self.as_player_at(lp, gi, conn, |g, lp| {
+                                if let Some((pos, face)) = digging {
+                                    g.server.forced_hit = Some(Hit {
+                                        pos,
+                                        face,
+                                        point: [
+                                            f64::from(pos[0]) + 0.5,
+                                            f64::from(pos[1]) + 0.5,
+                                            f64::from(pos[2]) + 0.5,
+                                        ],
+                                        inside: false,
+                                    });
+                                }
+                                let _ = g.tick_mining(lp);
+                                g.server.forced_hit = None;
+                            });
+                            // A dig whose mining ended has nothing left to tick. A guest who
+                            // turned creative keeps its begun dig: `ServerPlayerGameMode.tick`
+                            // goes on advancing its feedback whatever the mode (#7119).
+                            if digging.is_some()
+                                && let Some(host) = self.server.lan.as_ref()
+                                && let Some(play) = self.server.players.by_conn_mut(host, conn)
+                                && play.common.mining.is_none()
+                            {
+                                play.server.digging = None;
                             }
-                            let _ = g.tick_mining(lp);
-                            g.server.forced_hit = None;
-                        });
-                        // A dig whose mining ended has nothing left to tick. A guest who
-                        // turned creative keeps its begun dig: `ServerPlayerGameMode.tick`
-                        // goes on advancing its feedback whatever the mode (#7119).
-                        if digging.is_some()
-                            && let Some(host) = self.server.lan.as_ref()
-                            && let Some(play) = self.server.players.by_conn_mut(host, conn)
-                            && play.common.mining.is_none()
-                        {
-                            play.server.digging = None;
                         }
+                        self.guest_dig_feedback(lp, conn);
                     }
-                    self.guest_delayed_destroy(lp, conn);
-                    self.guest_dig_feedback(lp, conn);
                     let _ = self.as_player(lp, conn, |g, lp| {
                         if let Some(player) = lp.common.pl.player.as_mut() {
                             player.health.advance_damage_cooldown();
