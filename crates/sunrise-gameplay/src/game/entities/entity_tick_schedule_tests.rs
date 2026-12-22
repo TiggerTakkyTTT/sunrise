@@ -1751,6 +1751,28 @@ fn cold_sulfur_cube_freezes_only_open_source_water_on_grounded_movement() {
                 assert_eq!(lp.common.lv.world.block(6, 99, 5), water);
                 let flowing = lp.common.lv.world.block(5, 99, 6);
                 assert_eq!(registry.state(flowing).unwrap().properties["level"], "1");
+                // At a block centre the radius-three Vanilla disk covers a 5×5
+                // square, excluding the stone, covered water and flowing water.
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for x in 2..=8 {
+                    for z in 2..=8 {
+                        let expected = match (x, z) {
+                            (5, 5) => stone,
+                            (5, 6) => flowing,
+                            (6, 5) => water,
+                            (3..=7, 3..=7) => frosted,
+                            _ => water,
+                        };
+                        assert_eq!(lp.common.lv.world.block(x, 99, z), expected, "{x},{z}");
+                    }
+                }
+
+                assert!(
+                    game.as_console(lp, |g, lp| g.run_command(lp, "gamerule mob_griefing false"))
+                );
+                base = base.with_position(Vec3::new(6.5, 100.0, 5.5));
+                game.commit_base(lp, key, &base);
+                game.sulfur_location_effects(lp, key, false);
                 assert_eq!(lp.common.lv.world.block(8, 99, 5), water);
             });
         });
