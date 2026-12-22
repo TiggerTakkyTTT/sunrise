@@ -198,7 +198,9 @@ impl ClientGame<'_> {
         if !self.internal_grab()
             && let Some(window) = &self.client.window.0
         {
-            window.set_cursor_visible(!self.client.captured && !hidden);
+            window.set_cursor_visible(
+                !self.client.captured && !hidden && !self.client.menu_focus.keyboard_hides_cursor,
+            );
         }
         true
     }

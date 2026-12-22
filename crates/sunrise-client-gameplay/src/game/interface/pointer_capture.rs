@@ -310,7 +310,11 @@ impl crate::game::ClientGame<'_> {
         // a screen opened from gameplay starts with the cursor in the middle
         // and the game starts with it away from the screen's last spot.
         if !self.internal_grab() {
-            window.set_cursor_visible(!self.client.captured && !self.client.os_cursor_hidden);
+            window.set_cursor_visible(
+                !self.client.captured
+                    && !self.client.os_cursor_hidden
+                    && !self.client.menu_focus.keyboard_hides_cursor,
+            );
         }
         if let Some(pos) = projection
             .window
@@ -584,7 +588,11 @@ impl crate::game::ClientGame<'_> {
                 None
             };
             self.client.captured = self.client.capture_mode.is_some();
-            window.set_cursor_visible(!self.client.captured && !self.client.os_cursor_hidden);
+            window.set_cursor_visible(
+                !self.client.captured
+                    && !self.client.os_cursor_hidden
+                    && !self.client.menu_focus.keyboard_hides_cursor,
+            );
         }
     }
     /// `GuiGraphicsExtractor.applyCursor` -> `Window.selectCursor` at the end

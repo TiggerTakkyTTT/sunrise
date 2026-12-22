@@ -4,7 +4,7 @@ use super::event_loop::EventLoopCtl;
 use super::*;
 use crate::game::client_side::key_codes::glfw_modifiers;
 use crate::game::client_side::{
-    key_focus::{self, Act},
+    key_focus::{self, Act, Nav},
     pack_discovery_client::{data_packs_with_icons, into_resource_pack, selection_with_icon},
 };
 use sunrise_client::{
@@ -53,6 +53,7 @@ pub struct StartupMenu {
     key_nudge: Option<([f32; 4], f32)>,
     /// A click the keyboard sends is being handled.
     key_synthetic: bool,
+    keyboard_hides_cursor: bool,
     /// The screen the keyboard's focus is on (`key_screen`).
     key_screen: u64,
     /// The screen (`Self::key_screen`) the title's click focus belongs to:
@@ -1010,7 +1011,11 @@ impl Loading {
     fn menu_key_focus_mouse(&mut self, event: &WindowEvent) {
         match event {
             WindowEvent::CursorMoved { .. } => {
-                self.menu.key_focus_release();
+                if std::mem::take(&mut self.menu.keyboard_hides_cursor)
+                    && let Some(window) = self.window.as_ref()
+                {
+                    window.set_cursor_visible(true);
+                }
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if self.menu.key_focus_release() {
@@ -1027,9 +1032,6 @@ impl Loading {
                         })
                         .map(|t| t.rect);
                 }
-            }
-            WindowEvent::MouseWheel { .. } if self.menu.key_focus_release() => {
-                self.update_menu_cursor();
             }
             _ => {}
         }
@@ -1109,6 +1111,12 @@ impl Loading {
         if act == Act::Pass {
             return false;
         }
+        if !self.menu.keyboard_hides_cursor {
+            self.menu.keyboard_hides_cursor = true;
+            if let Some(window) = self.window.as_ref() {
+                window.set_cursor_visible(false);
+            }
+        }
         if self.menu.key_focus.is_none() {
             self.menu.key_screen = self.menu.key_screen();
         }
@@ -1117,17 +1125,24 @@ impl Loading {
         self.menu.key_slider_edit = slider_edit;
         match (act, focus) {
             (Act::Focus(i), _) => {
-                self.menu_key_focus_on(event_loop, targets[i]);
+                self.menu_key_focus_on(event_loop, targets[i], matches!(nav, Nav::Tab { .. }));
                 self.menu.key_slider_edit = key_focus::slider_edit_on_focus(nav);
             }
             (Act::Step(dir), Some(focus)) => {
                 let rects: Vec<[f32; 4]> = targets.iter().map(|t| t.rect).collect();
                 if let Some(i) = sunrise_client::focus_nav::focus_step_rect(focus.rect, dir, &rects)
                 {
-                    self.menu_key_focus_on(event_loop, targets[i]);
+                    self.menu_key_focus_on(event_loop, targets[i], false);
                 }
             }
-            (Act::Press, Some(focus)) => self.menu_key_click(event_loop, focus.center()),
+            (Act::Press, Some(focus)) => {
+                let at = if focus.kind == Kind::Field {
+                    key_focus::field_click(focus.rect)
+                } else {
+                    focus.center()
+                };
+                self.menu_key_click(event_loop, at);
+            }
             (Act::ToggleSlider, _) => self.menu.key_slider_edit = !slider_edit,
             (
                 Act::Nudge(sign),
@@ -1165,7 +1180,12 @@ impl Loading {
 
     /// The keyboard's focus lands on `target`, the pointer with it (see
     /// `Game::key_focus_landed`).
-    fn menu_key_focus_on(&mut self, event_loop: &dyn EventLoopCtl, target: Target) {
+    fn menu_key_focus_on(
+        &mut self,
+        event_loop: &dyn EventLoopCtl,
+        target: Target,
+        edit_field: bool,
+    ) {
         let left = self.menu.key_focus.replace(target);
         self.menu.key_nudge = None;
         self.menu.key_slider_edit = false;
@@ -1174,14 +1194,16 @@ impl Loading {
             return;
         }
         if left.is_some_and(|l| l.kind == Kind::Field)
-            && target.kind != Kind::Field
+            && left.is_some_and(|l| !l.same_focus_target(target))
             && !self.menu.options_open
             && let Some(title) = &mut self.menu.title
         {
             title.blur_field();
         }
         match target.kind {
-            Kind::Field => self.menu_key_click(event_loop, key_focus::field_click(target.rect)),
+            Kind::Field if edit_field => {
+                self.menu_key_click(event_loop, key_focus::field_click(target.rect))
+            }
             Kind::Row if !self.menu.options_open => {
                 let frame = self.gui_frame();
                 if let Some(title) = &mut self.menu.title {

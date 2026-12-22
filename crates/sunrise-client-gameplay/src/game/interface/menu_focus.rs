@@ -87,6 +87,9 @@ pub struct MenuFocus {
     pub(in crate::game) pointer: Option<(f32, f32)>,
     /// The focused slider's arrows change its value (`AbstractSliderButton.canChangeValue`).
     slider_edit: bool,
+    /// Whether the current focus move came from Tab and opens a text field for editing.
+    field_edit_on_focus: bool,
+    pub(in crate::game) keyboard_hides_cursor: bool,
     /// What the last click landed on: vanilla focuses it, so the next Tab
     /// or arrow goes on from there (`ContainerEventHandler.mouseClicked`).
     pub(in crate::game) origin: Option<Rect>,
@@ -1581,6 +1584,12 @@ impl crate::game::ClientGame<'_> {
         if act == Act::Pass {
             return None;
         }
+        if !self.client.menu_focus.keyboard_hides_cursor {
+            self.client.menu_focus.keyboard_hides_cursor = true;
+            if let Some(window) = self.client.window.0.as_ref() {
+                window.set_cursor_visible(false);
+            }
+        }
         let screen = self.key_screen();
         if !self.client.menu_focus.active {
             self.client.menu_focus.key_screen = screen;
@@ -1595,6 +1604,7 @@ impl crate::game::ClientGame<'_> {
         menu.origin = None;
         menu.focus = focus;
         menu.slider_edit = slider_edit;
+        menu.field_edit_on_focus = matches!(nav, Nav::Tab { .. });
         if menu.pointer.is_none() {
             menu.pointer = Some(self.client.cursor);
         }
@@ -1616,7 +1626,12 @@ impl crate::game::ClientGame<'_> {
                 self.client.menu_focus.focus = Some(focus);
                 // AbstractButton.keyPressed: activate the selected child by widget identity.
                 if !self.press_focused_target(lp, focus) {
-                    self.menu_click_at(lp, event_loop, focus.center(), false);
+                    let at = if focus.kind == Kind::Field {
+                        key_focus::field_click(focus.rect)
+                    } else {
+                        focus.center()
+                    };
+                    self.menu_click_at(lp, event_loop, at, false);
                 }
             }
             (Act::ToggleSlider, _) => self.client.menu_focus.slider_edit = !slider_edit,
@@ -1742,7 +1757,8 @@ impl crate::game::ClientGame<'_> {
             self.set_dialog_navigation_focus(target);
             return;
         }
-        if target.kind != Kind::Field {
+        let edit_field = target.kind == Kind::Field && self.client.menu_focus.field_edit_on_focus;
+        if !edit_field {
             if let Some(title) = self.client.title.0.as_mut() {
                 title.blur_field();
             }
@@ -1752,7 +1768,7 @@ impl crate::game::ClientGame<'_> {
             }
         }
         match target.kind {
-            Kind::Field => {
+            Kind::Field if edit_field => {
                 self.menu_click_at(lp, event_loop, key_focus::field_click(target.rect), false);
             }
             Kind::Row => {
@@ -1781,6 +1797,12 @@ impl crate::game::ClientGame<'_> {
         }
         match event {
             WindowEvent::CursorMoved { .. } => {
+                if std::mem::take(&mut self.client.menu_focus.keyboard_hides_cursor)
+                    && let Some(window) = self.client.window.0.as_ref()
+                {
+                    window
+                        .set_cursor_visible(!self.client.captured && !self.client.os_cursor_hidden);
+                }
                 self.client.menu_focus.real_pointer = sample;
                 self.client.menu_focus.pointer = None;
             }

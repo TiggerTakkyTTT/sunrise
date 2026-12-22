@@ -108,7 +108,7 @@ pub(in crate::game) fn act_with_tab_groups(
             Some(Target {
                 kind: Kind::Field, ..
             }),
-        ) if horizontal(b) => Act::Pass,
+        ) if horizontal(b) && ctx.typing => Act::Pass,
         (Nav::Arrow(b), None) if horizontal(b) && ctx.typing => Act::Pass,
         (
             Nav::Arrow(b),
@@ -133,7 +133,7 @@ pub(in crate::game) fn act_with_tab_groups(
         (Nav::Select, _) if ctx.typing => Act::Pass,
         (Nav::Select, None) => Act::Pass,
         (Nav::Select, Some(t)) => match t.kind {
-            Kind::Field | Kind::Mounted { .. } => Act::Pass,
+            Kind::Mounted { .. } => Act::Pass,
             Kind::Row if ctx.rows_take_enter => Act::Pass,
             Kind::Slider { .. } => Act::ToggleSlider,
             _ => Act::Press,
@@ -464,7 +464,7 @@ mod tests {
         // Nothing focused: the screen's own Enter (a world list joins).
         assert_eq!(act(Nav::Select, None, &[b], CTX), Act::Pass);
         let f = field();
-        assert_eq!(act(Nav::Select, Some(f), &[f], CTX), Act::Pass);
+        assert_eq!(act(Nav::Select, Some(f), &[f], CTX), Act::Press);
         let r = row(40.0);
         assert_eq!(act(Nav::Select, Some(r), &[r], CTX), Act::Press);
         let joins = Context {
@@ -526,7 +526,12 @@ mod tests {
         let b = button(0.0, 40.0);
         let targets = [f, b];
         for b in [FocusDir::Left, FocusDir::Right] {
-            assert_eq!(act(Nav::Arrow(b), Some(f), &targets, CTX), Act::Pass);
+            let typing = Context {
+                typing: true,
+                ..CTX
+            };
+            assert_eq!(act(Nav::Arrow(b), Some(f), &targets, typing), Act::Pass);
+            assert_eq!(act(Nav::Arrow(b), Some(f), &targets, CTX), Act::Step(b));
         }
         assert_eq!(
             act(Nav::Arrow(FocusDir::Down), Some(f), &targets, CTX),
