@@ -4,6 +4,14 @@ use sunrise_gameplay_common::game::inventory_slots::MOD_MENU_SLOT_BASE;
 use sunrise_gameplay_common::game::inventory_slots::SLOT_POSITIONS;
 use sunrise_gameplay_common::game::inventory_slots::container_slot_index;
 
+/// `SlotWidget.extractWidgetRenderState` (26.4, MC-80859): returns the quick-craft
+/// preview `(count, capped)` only when the slot has an active multi-slot compatible
+/// override; single-slot drags and incompatible slots return `None` so the slot keeps
+/// rendering its current stack.
+fn slot_drag_override(drag: Option<&DragView>, slot: usize) -> Option<(u32, bool)> {
+    drag.and_then(|d| d.slots.get(&slot)).copied().flatten()
+}
+
 fn open_container_entity(lp: &crate::game::ClientTurn) -> Option<&BlockEntity> {
     lp.common
         .pl
@@ -36,9 +44,10 @@ impl crate::game::ClientGame<'_> {
                         left: Some(left),
                     }
                 }
-                // A single dragged slot is hidden.
+                // Vanilla 26.4 (MC-80859): a single-slot drag does not override
+                // or hide the slot's existing stack until a second slot joins.
                 None => DragView {
-                    slots: slots.iter().map(|&g| (g, None)).collect(),
+                    slots: Default::default(),
                     left: None,
                 },
             };
@@ -453,10 +462,11 @@ impl crate::game::ClientGame<'_> {
             u32::MAX,
         );
     }
-    /// `extractSlot` of slot `slot` holding `stack` at (x, y): during a quick
-    /// craft drag a dragged slot shows what it would hold over a white
-    /// highlight (its count yellow when the slot caps it), and hides while
-    /// it is the drag's only slot.
+    /// `extractSlot` / `SlotWidget.extractWidgetRenderState` of slot `slot`
+    /// holding `stack` at (x, y): during a quick craft drag over multiple
+    /// slots, a compatible dragged slot shows what it would hold over a white
+    /// highlight (its count yellow when the slot caps it); single-slot drags
+    /// and incompatible slots keep their current stack visible (26.4, MC-80859).
     pub(in crate::game) fn draw_slot_item(
         &self,
         lp: &mut crate::game::ClientTurn,
@@ -468,9 +478,8 @@ impl crate::game::ClientGame<'_> {
         y: f32,
     ) {
         let carried;
-        let (stack, capped) = match drag.and_then(|d| d.slots.get(&slot)) {
-            Some(None) => return,
-            Some(Some((count, capped))) => {
+        let (stack, capped) = match slot_drag_override(drag, slot) {
+            Some((count, capped)) => {
                 batch.fill(
                     &self.client.gui.atlas,
                     x,
@@ -484,8 +493,8 @@ impl crate::game::ClientGame<'_> {
                     .pl
                     .carried
                     .clone()
-                    .map(|c| ItemStack { count: *count, ..c });
-                (carried.as_ref(), *capped)
+                    .map(|c| ItemStack { count, ..c });
+                (carried.as_ref(), capped)
             }
             None => (stack.as_ref(), false),
         };
@@ -1506,5 +1515,35 @@ mod plain_stack_decorations_tests {
             );
         })
         });
+    }
+
+    #[test]
+    fn quick_craft_drag_keeps_existing_stacks_visible_until_preview_overrides() {
+        use super::slot_drag_override;
+
+        // Single-slot drag: DragView has no per-slot overrides, so existing stacks stay visible.
+        let single = DragView {
+            slots: Default::default(),
+            left: None,
+        };
+        assert_eq!(slot_drag_override(Some(&single), 0), None);
+
+        // Multi-slot drag: compatible slots show preview count, full slots show capped count,
+        // incompatible slots (Some(None)) keep their existing stack visible instead of hiding it.
+        let mut slots = sunrise_level::fast_hash::FxHashMap::default(); // LOOKUP
+        slots.insert(0, Some((12, false)));
+        slots.insert(1, Some((64, true)));
+        slots.insert(2, None);
+        let multi = DragView {
+            slots,
+            left: Some(20),
+        };
+        assert_eq!(slot_drag_override(Some(&multi), 0), Some((12, false)));
+        assert_eq!(slot_drag_override(Some(&multi), 1), Some((64, true)));
+        assert_eq!(slot_drag_override(Some(&multi), 2), None);
+        assert_eq!(slot_drag_override(Some(&multi), 3), None);
+
+        // Cancelled drag: no overrides.
+        assert_eq!(slot_drag_override(None, 0), None);
     }
 }

@@ -113,3 +113,27 @@ fn an_entry_past_the_quads_uploaded_isnt_drawn() {
     let drawn: Vec<_> = vanilla_bodies(SUN_AND_MOON, 1, ALL_ON).collect();
     assert_eq!(drawn, [(0, Sun)]);
 }
+
+#[test]
+fn sky_occluder_alpha_smoothsteps_across_horizon_angles() {
+    use super::sky_occluder_alpha;
+    let dir_y = |deg: f32| deg.to_radians().sin();
+
+    // Default Overworld horizon (-1° to -8°): visible above, smooth across, opaque below.
+    assert_eq!(sky_occluder_alpha(dir_y(10.0), -1.0, -8.0), 0.0);
+    assert_eq!(sky_occluder_alpha(dir_y(0.0), -1.0, -8.0), 0.0);
+    assert_eq!(sky_occluder_alpha(dir_y(-1.0), -1.0, -8.0), 0.0);
+    let mid = sky_occluder_alpha(dir_y(-4.5), -1.0, -8.0);
+    assert!(
+        (mid - 0.5).abs() < 1e-4,
+        "expected 0.5 at midpoint, got {mid}"
+    );
+    assert_eq!(sky_occluder_alpha(dir_y(-8.0), -1.0, -8.0), 1.0);
+    assert_eq!(sky_occluder_alpha(dir_y(-45.0), -1.0, -8.0), 1.0);
+
+    // Below min Y (15° to 10°) and underwater (40° to 20°).
+    assert_eq!(sky_occluder_alpha(dir_y(16.0), 15.0, 10.0), 0.0);
+    assert_eq!(sky_occluder_alpha(dir_y(9.0), 15.0, 10.0), 1.0);
+    assert_eq!(sky_occluder_alpha(dir_y(41.0), 40.0, 20.0), 0.0);
+    assert_eq!(sky_occluder_alpha(dir_y(19.0), 40.0, 20.0), 1.0);
+}

@@ -689,6 +689,34 @@ impl crate::game::ClientGame<'_> {
     pub fn remote_continue_attack(&mut self, lp: &mut crate::game::ClientTurn, down: bool) {
         self.with_interaction_swing_scope(|game| game.remote_continue_attack_inner(lp, down));
     }
+    /// `LocalPlayer.cancelUsingItem` (26.4, MC-226684 / MC-310341): sends
+    /// `CANCEL_USE_ITEM` (action 7) and stops item use locally without firing
+    /// `releaseUsing`. Called when pausing the game so the bow draw neither
+    /// fires an arrow nor advances while paused or in a multiplayer menu.
+    pub fn cancel_remote_use(&mut self, lp: &mut crate::game::ClientTurn) {
+        self.end_client_item_use(lp, false);
+        let hand = self.common.used_hand(&lp.common);
+        let Some((slot, ticks)) = lp.common.pl.using.take() else {
+            return;
+        };
+        self.send_action(lp, 7);
+        if let Some(hand) = hand
+            && let Some(stack) = self.common.stack_in(&lp.common, slot).cloned()
+        {
+            self.with_hand(lp, hand, |g, lp| {
+                g.stopped_using(
+                    lp,
+                    &stack,
+                    Some(g.own_entity_id(lp)),
+                    hand,
+                    sunrise_gameplay_common::game::item_use_common::ticks_left(
+                        lp.common.pl.use_duration,
+                        ticks,
+                    ),
+                );
+            });
+        }
+    }
     /// `MultiPlayerGameMode.releaseUsingItem`: sends `RELEASE_USE_ITEM` and
     /// runs the client half of `Item.releaseUsing` (a Riptide launch moves the
     /// player itself). Vanilla reaches it both when the use key is let go and,

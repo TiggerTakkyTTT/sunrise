@@ -5173,18 +5173,24 @@ impl crate::game::ClientGame<'_> {
                 |remote| remote.named_clock_time(clock),
             )
         };
-        let mut sky = environment.sample_with_clock(
-            &sunrise_level::environment::Sample {
-                day_time: self.common.day_time(&lp.common.lv),
-                rain,
-                thunder,
-                blend: Some(&blend),
-                biome: Some(attributes_of(biome)),
-                post_blend: Some(&post_blend),
-                post_biome: Some(post_of(biome)),
-            },
-            &sample_clock,
-        );
+        let env_sample = sunrise_level::environment::Sample {
+            day_time: self.common.day_time(&lp.common.lv),
+            rain,
+            thunder,
+            blend: Some(&blend),
+            biome: Some(attributes_of(biome)),
+            post_blend: Some(&post_blend),
+            post_biome: Some(post_of(biome)),
+        };
+        let mut sky = environment.sample_with_clock(&env_sample, &sample_clock);
+        let has_sky_occluder =
+            sunrise_world::environment_attributes::attribute("minecraft:visual/has_sky_occluder")
+                .is_some_and(|attr| {
+                    matches!(
+                        environment.value_at(attr, &env_sample, &sample_clock),
+                        Some(sunrise_world::environment_attributes::Value::Bool(true))
+                    )
+                });
         self.end_flash_sky(lp, &mut sky, alpha);
         let lightning =
             self.common.flash > 0 && !self.client.settings.file.bool("hideLightningFlashes");
@@ -5679,6 +5685,7 @@ impl crate::game::ClientGame<'_> {
         let boss_world_fog = self.client.boss_overlay.should_create_world_fog();
         let fast_clouds = self.effective_clouds() == "fast";
         let game_time = self.common.level_data.game_time;
+        let sky_occluder = self.sky_occluder(lp, has_sky_occluder, skybox, camera_fog);
         let mut frame = Frame {
             weather: &weather,
             weather_time: sunrise_client::weather::Time::new(game_time, alpha as f32),
@@ -5729,7 +5736,8 @@ impl crate::game::ClientGame<'_> {
             cave_culling,
             water_fog,
             fog: Some(fog),
-            dark_disc: self.dark_disc(lp, camera),
+            dark_disc: sky_occluder.is_none() && self.dark_disc(lp, camera),
+            sky_occluder,
             outline,
             outline_after_terrain,
             outline_high_contrast: self.client.settings.file.bool("highContrastBlockOutline"),

@@ -321,6 +321,9 @@ impl Renderer {
             hdr_gains,
             view_origin: [0.0; 4],
             world_view: [0.0; 4],
+            sky_occluder: frame
+                .sky_occluder
+                .map_or([0.0; 4], |[start, end]| [start, end, 0.0, 0.0]),
         };
         self.uploads
             .buffer(&mut encoder, &self.globals, 0, bytemuck::bytes_of(&globals));

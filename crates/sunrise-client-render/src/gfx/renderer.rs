@@ -99,6 +99,7 @@ pub struct Renderer {
     pub(crate) sunrise_pipeline: wgpu::RenderPipeline,
     pub(crate) sunrise_buffer: wgpu::Buffer,
     pub(crate) dark_disc: wgpu::RenderPipeline,
+    pub(crate) sky_occluder: wgpu::RenderPipeline,
     /// Clears the world pass's depth to the far plane so the first-person hand draws in the
     /// same pass (`hand_in_world`), as the hand's own pass would clear it.
     pub(crate) depth_reset: wgpu::RenderPipeline,

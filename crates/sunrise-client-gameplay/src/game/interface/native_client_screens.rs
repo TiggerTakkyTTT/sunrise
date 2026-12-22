@@ -45,20 +45,15 @@ impl ClientGame<'_> {
         self.client.screen != before
     }
     /// Escape on a screen opened in front of the others, in the order `window_event` gives
-    /// it the key: the death-exit confirmation answers no after its delay, a command's or
-    /// link's confirmation answers no, `CodeOfConductScreen` stays, `PackConfirmScreen`
-    /// declines (disconnecting for a required pack), and a dialog runs its own Escape.
+    /// it the key: the death-exit confirmation returns to the death screen without
+    /// respawning, a command's or link's confirmation answers no, `CodeOfConductScreen`
+    /// stays, `PackConfirmScreen` declines (disconnecting for a required pack), and a
+    /// dialog runs its own Escape.
     /// Returns whether it closed, or `None` when no such screen is open.
     fn close_foreground(&mut self, lp: &mut crate::game::ClientTurn) -> Option<bool> {
-        if self.client.screen == Screen::Dead
-            && let Some(shown) = self.client.chat_ui.death_confirm
-        {
-            if shown.elapsed().as_millis() >= 1000
-                && let Err(e) = self.death_confirm_answer(lp, false)
-            {
-                log::warn!("Sunrise: closing the death-exit confirmation: {e:#}");
-            }
-            return Some(self.client.chat_ui.death_confirm.is_none());
+        if self.client.screen == Screen::Dead && self.client.chat_ui.death_confirm.is_some() {
+            self.dismiss_death_confirm();
+            return Some(true);
         }
         if self.client.command_prompt.0.is_some() {
             self.command_prompt_key(lp, KeyCode::Escape);

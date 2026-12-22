@@ -240,6 +240,45 @@ fn pause_icons(
     ]
 }
 /// DeathScreen.init: a hardcore player can only spectate.
+/// Key action on `DeathScreen.TitleConfirmScreen` (26.4, MC-254668).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DeathConfirmKeyAction {
+    DismissToDeathScreen,
+    Focus(u8),
+    Confirm { yes: bool },
+    Ignored,
+}
+
+fn death_confirm_key_action(
+    key: KeyCode,
+    delay_elapsed: bool,
+    focus: Option<u8>,
+    shift: bool,
+) -> DeathConfirmKeyAction {
+    // DeathScreen.TitleConfirmScreen.keyPressed (26.4, MC-254668):
+    // Escape returns to the death screen immediately without respawning.
+    if key == KeyCode::Escape {
+        return DeathConfirmKeyAction::DismissToDeathScreen;
+    }
+    if !delay_elapsed {
+        return DeathConfirmKeyAction::Ignored;
+    }
+    match key {
+        KeyCode::Tab => DeathConfirmKeyAction::Focus(match focus {
+            Some(0) => 1,
+            Some(1) => 0,
+            _ if shift => 1,
+            _ => 0,
+        }),
+        KeyCode::ArrowLeft => DeathConfirmKeyAction::Focus(0),
+        KeyCode::ArrowRight => DeathConfirmKeyAction::Focus(1),
+        KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => DeathConfirmKeyAction::Confirm {
+            yes: focus != Some(1),
+        },
+        _ => DeathConfirmKeyAction::Ignored,
+    }
+}
+
 /// `DeathScreen.TitleConfirmScreen`: its title and the yes and no labels.
 fn death_confirm_texts() -> (Text, [Text; 2]) {
     let t = |key: &str| Text::translate(key, &[]);
@@ -1116,6 +1155,29 @@ impl crate::game::ClientGame<'_> {
         lp: &mut crate::game::ClientTurn,
         key: KeyCode,
     ) -> Result<bool> {
+        if let Some(opened) = self.client.chat_ui.death_confirm {
+            return match death_confirm_key_action(
+                key,
+                opened.elapsed().as_millis() >= 1000,
+                self.client.death_focus,
+                self.has_shift_down(),
+            ) {
+                DeathConfirmKeyAction::DismissToDeathScreen => {
+                    self.dismiss_death_confirm();
+                    Ok(true)
+                }
+                DeathConfirmKeyAction::Focus(idx) => {
+                    self.client.death_focus = Some(idx);
+                    Ok(true)
+                }
+                DeathConfirmKeyAction::Confirm { yes } => {
+                    self.play_audio_button_click(lp);
+                    self.death_confirm_answer(lp, yes)?;
+                    Ok(true)
+                }
+                DeathConfirmKeyAction::Ignored => Ok(false),
+            };
+        }
         if self
             .client
             .chat_ui
@@ -1123,48 +1185,6 @@ impl crate::game::ClientGame<'_> {
             .is_some_and(|t| t.elapsed().as_millis() < 1000)
         {
             return Ok(false);
-        }
-        if let Some(opened) = self.client.chat_ui.death_confirm {
-            if opened.elapsed().as_millis() < 1000 {
-                return Ok(false);
-            }
-            return match key {
-                KeyCode::Escape => {
-                    self.play_audio_button_click(lp);
-                    self.death_confirm_answer(lp, false)?;
-                    Ok(true)
-                }
-                KeyCode::Tab => {
-                    let reverse = self.has_shift_down();
-                    self.client.death_focus = match self.client.death_focus {
-                        Some(0) => Some(1),
-                        Some(1) => Some(0),
-                        _ => {
-                            if reverse {
-                                Some(1)
-                            } else {
-                                Some(0)
-                            }
-                        }
-                    };
-                    Ok(true)
-                }
-                KeyCode::ArrowLeft => {
-                    self.client.death_focus = Some(0);
-                    Ok(true)
-                }
-                KeyCode::ArrowRight => {
-                    self.client.death_focus = Some(1);
-                    Ok(true)
-                }
-                KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
-                    let yes = self.client.death_focus != Some(1);
-                    self.play_audio_button_click(lp);
-                    self.death_confirm_answer(lp, yes)?;
-                    Ok(true)
-                }
-                _ => Ok(false),
-            };
         }
         match key {
             KeyCode::Tab => {
@@ -1205,6 +1225,12 @@ impl crate::game::ClientGame<'_> {
             }
             _ => Ok(false),
         }
+    }
+    /// Dismisses `DeathScreen.TitleConfirmScreen` back to `DeathScreen` without
+    /// respawning (`TitleConfirmScreen.keyPressed` on Escape in 26.4, MC-254668).
+    pub(in crate::game::client_side) fn dismiss_death_confirm(&mut self) {
+        self.client.chat_ui.death_confirm = None;
+        self.client.death_focus = None;
     }
     /// The confirm screen's answer: yes leaves the world, no respawns
     /// (`DeathScreen.handleExitToTitleScreen`'s callback).
@@ -1510,5 +1536,42 @@ mod tests {
         );
         assert_eq!(at(227.0, 86.0), None);
         assert_eq!(at(215.0, 84.0), None);
+    }
+
+    #[test]
+    fn death_confirm_escape_dismisses_without_respawning_while_explicit_buttons_confirm() {
+        use super::{DeathConfirmKeyAction, death_confirm_key_action};
+        use winit::keyboard::KeyCode;
+
+        // Escape dismisses back to DeathScreen immediately (even during the 1s button delay)
+        // and never triggers the No/Respawn callback.
+        assert_eq!(
+            death_confirm_key_action(KeyCode::Escape, false, Some(1), false),
+            DeathConfirmKeyAction::DismissToDeathScreen
+        );
+        assert_eq!(
+            death_confirm_key_action(KeyCode::Escape, true, Some(0), false),
+            DeathConfirmKeyAction::DismissToDeathScreen
+        );
+
+        // During the 1s delay, confirm keys are ignored.
+        assert_eq!(
+            death_confirm_key_action(KeyCode::Enter, false, Some(0), false),
+            DeathConfirmKeyAction::Ignored
+        );
+
+        // After the delay, explicit Yes (Title Screen) and No (Respawn) actions still fire.
+        assert_eq!(
+            death_confirm_key_action(KeyCode::Enter, true, Some(0), false),
+            DeathConfirmKeyAction::Confirm { yes: true }
+        );
+        assert_eq!(
+            death_confirm_key_action(KeyCode::Space, true, Some(1), false),
+            DeathConfirmKeyAction::Confirm { yes: false }
+        );
+        assert_eq!(
+            death_confirm_key_action(KeyCode::ArrowRight, true, Some(0), false),
+            DeathConfirmKeyAction::Focus(1)
+        );
     }
 }

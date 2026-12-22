@@ -252,6 +252,7 @@ pub(in crate::game) fn loading_frame(hud: &HudBatch) -> Frame<'_> {
         water_fog: [0.0; 3],
         fog: None,
         dark_disc: false,
+        sky_occluder: None,
         outline: Vec::new(),
         outline_after_terrain: false,
         outline_high_contrast: false,

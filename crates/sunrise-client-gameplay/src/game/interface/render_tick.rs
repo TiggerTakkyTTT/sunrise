@@ -383,6 +383,29 @@ impl crate::game::ClientGame<'_> {
         let eye_y = p.position.y + f64::from(p.dimensions.eye_height);
         self.overworld_skybox(lp) && eye_y < sunrise && !p.is_under_water()
     }
+    /// `SkyRenderer.extractRenderState` (26.4): computes `[start_angle, end_angle]` in degrees
+    /// for the Overworld horizon sky occluder when `visual/has_sky_occluder` is active.
+    pub fn sky_occluder(
+        &self,
+        lp: &crate::game::ClientTurn,
+        has_sky_occluder: bool,
+        skybox: sunrise_world::dimension_type::Skybox,
+        camera_fog: sunrise_client::fog::FogType,
+    ) -> Option<[f32; 2]> {
+        let eye_y = lp
+            .common
+            .pl
+            .player
+            .as_ref()
+            .map(|p| p.position.y + f64::from(p.dimensions.eye_height))?;
+        sky_occluder_angles(
+            has_sky_occluder,
+            skybox,
+            eye_y,
+            self.level_min_y(lp),
+            camera_fog,
+        )
+    }
     /// `ScreenEffectRenderer` + `Hud` camera overlays for this frame.
     /// `scale` is the player's `LivingEntity.getScale`.
     /// `hand_projection` is the frame's `camera::hand_projection`, which mods draw under.
@@ -1403,6 +1426,27 @@ use sunrise_gameplay_common::game::GameGameExt1 as _;
 use sunrise_gameplay_common::game::game_mode_common::GameModeCommonGameExt1 as _;
 
 #[cfg(feature = "client")]
+/// `SkyRenderer.extractRenderState` (26.4): occlusion start/end angles in degrees for the
+/// Overworld horizon occluder (`visual/has_sky_occluder`).
+pub(crate) fn sky_occluder_angles(
+    has_sky_occluder: bool,
+    skybox: sunrise_world::dimension_type::Skybox,
+    eye_y: f64,
+    level_min_y: i32,
+    camera_fog: sunrise_client::fog::FogType,
+) -> Option<[f32; 2]> {
+    if !has_sky_occluder || skybox != sunrise_world::dimension_type::Skybox::Overworld {
+        return None;
+    }
+    if eye_y < f64::from(level_min_y) {
+        Some([15.0, 10.0])
+    } else if camera_fog == sunrise_client::fog::FogType::Water {
+        Some([40.0, 20.0])
+    } else {
+        Some([-1.0, -8.0])
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Properties, World, splash_height};
@@ -1574,6 +1618,38 @@ mod night_vision_tests {
         assert!(
             shared(-2, 0.0) < 0.7,
             "a negative duration other than -1 still flickers"
+        );
+    }
+
+    #[test]
+    fn sky_occluder_angles_match_vanilla_26_4_conditions() {
+        use super::sky_occluder_angles;
+        use sunrise_client::fog::FogType;
+        use sunrise_world::dimension_type::Skybox;
+
+        assert_eq!(
+            sky_occluder_angles(false, Skybox::Overworld, 64.0, -64, FogType::Atmospheric),
+            None
+        );
+        assert_eq!(
+            sky_occluder_angles(true, Skybox::None, 64.0, 0, FogType::Atmospheric),
+            None
+        );
+        assert_eq!(
+            sky_occluder_angles(true, Skybox::End, 64.0, 0, FogType::Atmospheric),
+            None
+        );
+        assert_eq!(
+            sky_occluder_angles(true, Skybox::Overworld, 64.0, -64, FogType::Atmospheric),
+            Some([-1.0, -8.0])
+        );
+        assert_eq!(
+            sky_occluder_angles(true, Skybox::Overworld, 62.0, -64, FogType::Water),
+            Some([40.0, 20.0])
+        );
+        assert_eq!(
+            sky_occluder_angles(true, Skybox::Overworld, -64.5, -64, FogType::Water),
+            Some([15.0, 10.0])
         );
     }
 }

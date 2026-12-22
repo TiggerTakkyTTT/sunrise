@@ -109,10 +109,7 @@ impl crate::game::ClientGame<'_> {
                     self.options_key(lp, KeyCode::Escape, None)?;
                 }
                 Screen::Playing => {
-                    self.client.pause_focus = None;
-                    self.set_screen(lp, Screen::Paused);
-                    self.client.pause_menu = true;
-                    self.capture(lp, false);
+                    self.pause_game(lp, false);
                 }
                 Screen::Creative => {
                     self.clear_screen_focus();
@@ -143,7 +140,7 @@ impl crate::game::ClientGame<'_> {
                 Screen::GameModeSwitcher => self.close_gamemode_switcher(lp, false),
                 Screen::Dead => {
                     if self.client.chat_ui.death_confirm.is_some() {
-                        self.death_confirm_answer(lp, false)?;
+                        self.dismiss_death_confirm();
                     }
                 }
                 Screen::Stats | Screen::Friends => self.set_screen(lp, Screen::Paused),

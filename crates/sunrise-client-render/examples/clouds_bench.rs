@@ -145,6 +145,7 @@ fn make_frame<'a>(
             cloud_end: range as f32 * 16.0,
         }),
         dark_disc: false,
+        sky_occluder: None,
         outline: Vec::new(),
         outline_after_terrain: false,
         outline_high_contrast: false,

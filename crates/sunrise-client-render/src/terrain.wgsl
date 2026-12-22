@@ -50,6 +50,8 @@ struct Globals {
     // mirrored (its screen runs right to left), else 1; y the clip-space depth its clip plane's
     // entities come forward (`fs_entity_clipped`), 0 without one; z 1 with a clip plane.
     world_view: vec4<f32>,
+    // SkyRenderer.renderSkyOccluder (26.4): x start angle, y end angle (degrees); zw unused.
+    sky_occluder: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var sprites: texture_2d_array<f32>;
@@ -907,6 +909,17 @@ struct SunriseOut {
     let dist = disc_distance(d, -4.0);
     if dist.x < 0.0 { discard; }
     return frame_stored(vec4(sky_fog(vec3(0.0), dist), 1.0));
+}
+// SkyRenderer.renderSkyOccluder (26.4, core/sky_occluder.fsh):
+// occludes celestial bodies below the Overworld horizon with fog colour.
+@fragment fn fs_sky_occluder(in: SkyOut) -> @location(0) vec4<f32> {
+    let d = view_ray(in.ndc);
+    let fragment_angle = degrees(asin(clamp(d.y, -1.0, 1.0)));
+    let start_angle = globals.sky_occluder.x;
+    let end_angle = globals.sky_occluder.y;
+    let t = clamp((fragment_angle - start_angle) / (end_angle - start_angle), 0.0, 1.0);
+    let alpha = t * t * (3.0 - 2.0 * t);
+    return vec4(sky_finished(globals.fog_color.rgb).rgb, alpha);
 }
 
 // rendertype_lines.vsh: screen-space stroke and camera-space depth separation.

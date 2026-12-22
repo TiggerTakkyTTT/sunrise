@@ -112,9 +112,27 @@ impl crate::game::ClientGame<'_> {
             && self.client.server_packs.0.prompt.is_none()
             && !self.dialog_open()
         {
-            self.client.pause_focus = None;
-            self.set_screen(lp, Screen::Paused);
+            self.pause_game(lp, false);
         }
+    }
+    /// `Minecraft.pauseGame` (26.4, MC-226684 / MC-310341): opens the pause
+    /// screen (suppressing its menu only when the game really pauses in
+    /// unpublished single-player) and cancels any active item use without
+    /// releasing it.
+    pub(in crate::game::client_side) fn pause_game(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        suppress_pause_menu: bool,
+    ) {
+        self.client.pause_menu = pause_shows_menu(
+            suppress_pause_menu,
+            self.has_singleplayer_server(),
+            self.is_published(),
+        );
+        self.client.pause_focus = None;
+        self.set_screen(lp, Screen::Paused);
+        self.capture(lp, false);
+        self.cancel_remote_use(lp);
     }
     /// `KeyMapping.setAll`: every key physically held is held again, as the
     /// mapping it is bound to, so a key pressed or kept down behind a screen
@@ -637,9 +655,32 @@ use sunrise_gameplay_common::game::integrated_common::IntegratedCommonGameExt1 a
 
 use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 
+/// `Gui.setPauseScreen` (26.4): suppresses the pause menu only when
+/// `suppress_pause_menu` is requested AND the game can really pause
+/// (unpublished single-player).
+pub(crate) fn pause_shows_menu(
+    suppress_pause_menu: bool,
+    has_singleplayer_server: bool,
+    is_published: bool,
+) -> bool {
+    let can_really_pause = has_singleplayer_server && !is_published;
+    !suppress_pause_menu || !can_really_pause
+}
+
 #[cfg(test)]
 mod tests {
-    use super::top_screen_pauses;
+    use super::{pause_shows_menu, top_screen_pauses};
+
+    #[test]
+    fn pause_distinguishes_singleplayer_pause_from_multiplayer_and_published_menus() {
+        // Unpublished single-player can suppress the pause menu (F3+Esc).
+        assert!(!pause_shows_menu(true, true, false));
+        assert!(pause_shows_menu(false, true, false));
+        // Published LAN world and dedicated multiplayer always show the menu.
+        assert!(pause_shows_menu(true, true, true));
+        assert!(pause_shows_menu(true, false, false));
+        assert!(pause_shows_menu(false, false, false));
+    }
 
     /// `Minecraft.pause` asks the screen Minecraft set, and each of a dialog,
     /// a book and the win screen is a screen of its own that replaces what

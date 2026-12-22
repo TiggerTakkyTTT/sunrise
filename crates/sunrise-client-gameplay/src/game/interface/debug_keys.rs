@@ -61,10 +61,7 @@ impl DebugHost for Host<'_, '_> {
         // the menu as it always has (key_pressed).
         let g = &mut *self.game;
         if without_menu && g.client.screen == Screen::Playing {
-            g.client.pause_menu = !g.has_singleplayer_server() || g.is_published();
-            g.client.pause_focus = None;
-            g.set_screen(self.lp, Screen::Paused);
-            g.capture(self.lp, false);
+            g.pause_game(self.lp, true);
             g.set_client_mining(self.lp, None);
         }
     }

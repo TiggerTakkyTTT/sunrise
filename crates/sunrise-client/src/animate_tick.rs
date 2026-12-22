@@ -112,6 +112,8 @@ enum Animate {
     DryGrass,
     /// A creaking heart that is not uprooted (`CreakingHeartBlock.animateTick`).
     CreakingHeart,
+    /// `IceBlock.animateTick` (`ice`, `frosted_ice`, `brittle_ice`): ambient ice sounds (26.4).
+    Ice,
 }
 fn step(facing: &str) -> [i32; 3] {
     match facing {
@@ -264,6 +266,7 @@ fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Animate {
         }
         "dead_bush" => Animate::DeadBush,
         "short_dry_grass" | "tall_dry_grass" => Animate::DryGrass,
+        "ice" | "frosted_ice" | "brittle_ice" => Animate::Ice,
         "sculk_sensor" | "calibrated_sculk_sensor"
             if prop("sculk_sensor_phase").as_deref() == Some("active") =>
         {
@@ -339,6 +342,8 @@ pub struct AnimateTables {
     poplar_leaf_logs: Vec<bool>,
     /// `#triggers_ambient_desert_dry_vegetation_block_sounds`.
     desert_dry_vegetation_sounds: Vec<bool>,
+    /// `#triggers_ambient_ice_block_sounds` (ice).
+    ice_block_sounds: Vec<bool>,
     terracotta: Vec<bool>,
     pale_oak_logs: Vec<bool>,
     /// `FireBlock.canBurn`: states with ignite odds above zero (none waterlogged).
@@ -414,6 +419,7 @@ impl AnimateTables {
             desert_dry_vegetation_sounds: by_state(
                 "minecraft:triggers_ambient_desert_dry_vegetation_block_sounds",
             ),
+            ice_block_sounds: by_state("minecraft:triggers_ambient_ice_block_sounds"),
             terracotta: by_state("minecraft:terracotta"),
             pale_oak_logs: by_state("minecraft:pale_oak_logs"),
             burnable,
@@ -1853,6 +1859,19 @@ fn block_animate_tick(
                 sound(engine, "minecraft:block.sand.idle", [fx, fy, fz], 1.0, 1.0);
             }
         }
+        Animate::Ice => {
+            // AmbientIceBlockSoundsPlayer.playAmbientIceSounds (26.4):
+            // random.nextInt(10000) == 0 && shouldPlayAmbientIceSound(level, pos).
+            if next_int(engine.random(), 10_000) == 0 && ice_sound_nearby(tables, ctx, pos) {
+                sound(
+                    engine,
+                    "minecraft:block.ice.ambient",
+                    [fx, fy, fz],
+                    1.0,
+                    1.0,
+                );
+            }
+        }
         Animate::Beehive => {
             // BeehiveBlock.animateTick: `for (i = 0; i < random.nextInt(1) + 1; i++)`
             // re-reads its bound on every trip, so the level random is asked
@@ -2213,6 +2232,36 @@ fn dripstone_drip(
         f64::from(pos[2]) + 0.5 + offset[2],
     ];
     add(engine, ty, p, [0.0; 3]);
+}
+/// `AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound` (26.4):
+/// water directly below, air directly above, and 8 blocks along each horizontal
+/// cardinal ray matching `#triggers_ambient_ice_block_sounds`.
+fn ice_sound_nearby(tables: &AnimateTables, ctx: &AnimateContext, pos: [i32; 3]) -> bool {
+    let below = ctx.state([pos[0], pos[1] - 1, pos[2]]);
+    if ctx
+        .registry
+        .state(below)
+        .is_none_or(|s| s.name != "minecraft:water")
+    {
+        return false;
+    }
+    if !ctx.is_air([pos[0], pos[1] + 1, pos[2]]) {
+        return false;
+    }
+    for [dx, dz] in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
+        for dist in 1..=8 {
+            let neighbor = ctx.state([pos[0] + dx * dist, pos[1], pos[2] + dz * dist]);
+            if !tables
+                .ice_block_sounds
+                .get(neighbor.0 as usize)
+                .copied()
+                .unwrap_or(false)
+            {
+                return false;
+            }
+        }
+    }
+    true
 }
 /// `AmbientDesertBlockSoundsPlayer.shouldPlayAmbientSandSound`: sand in the
 /// surface column eight blocks away on all four sides.
@@ -2899,6 +2948,148 @@ mod tests {
         }
         assert!(saw_low_roll_drip);
         assert!(saw_mid_roll_difference);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn ice_ambient_sound_checks_water_air_and_four_cardinal_eight_block_rays() {
+        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/sunrise-client")
+                    .join(sunrise_core::VANILLA_VERSION)
+            });
+        if !root.join("block-behaviours.json").exists() {
+            return;
+        }
+        let assets = crate::assets::Assets::load(&root).unwrap();
+        let registry = assets.registry;
+        let facts = BlockFacts::load(&root, registry).unwrap();
+        let biomes = Biomes::load(&crate::resource_source::ResourceRoot::directory(
+            root.clone(),
+        ))
+        .unwrap();
+        let collision = crate::collisions::load(&root, registry).unwrap();
+        let tables = AnimateTables::load(&root, registry).unwrap();
+        let air = facts.air;
+        let ice = registry.default_state("minecraft:ice").unwrap();
+        let water = registry.default_state("minecraft:water").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let packed_ice = registry.default_state("minecraft:packed_ice").unwrap();
+        let blue_ice = registry.default_state("minecraft:blue_ice").unwrap();
+        let frosted_ice = registry.default_state("minecraft:frosted_ice").unwrap();
+
+        // Find deterministic seeds: one where nextInt(10000) == 0, one where != 0.
+        let hit_seed = (1..200_000_i64)
+            .find(|&s| next_int(&mut LegacyRandom::new(s), 10_000) == 0)
+            .expect("seed hitting 1-in-10000 roll");
+        let miss_seed = (1..100_i64)
+            .find(|&s| next_int(&mut LegacyRandom::new(s), 10_000) != 0)
+            .expect("seed missing 1-in-10000 roll");
+
+        let make_eligible_world = || {
+            let mut world = World::new(air, 0);
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    world.chunks.insert(
+                        (cx, cz),
+                        Arc::new(sunrise_level::chunk::Chunk::empty(cx, cz)),
+                    );
+                }
+            }
+            world.set(0, 64, 0, ice).unwrap();
+            world.set(0, 63, 0, water).unwrap();
+            world.set(0, 65, 0, air).unwrap();
+            for [dx, dz] in [[0, -1], [1, 0], [0, 1], [-1, 0]] {
+                for dist in 1..=8 {
+                    world.set(dx * dist, 64, dz * dist, ice).unwrap();
+                }
+            }
+            world
+        };
+
+        let run = |world: &World, seed: i64| {
+            let raining_at = |_: [i32; 3]| false;
+            let height = |_: [i32; 3]| 0;
+            let no_offset = |_: BlockStateId, _: i32, _: i32| -> Option<[f64; 3]> { None };
+            let no_gateway = |_: BlockStateId, _: [i32; 3]| 0;
+            let ctx = AnimateContext {
+                world,
+                facts: &facts,
+                collision: &collision,
+                biomes: &biomes,
+                registry,
+                raining_at: &raining_at,
+                height_no_leaves: &height,
+                firefly_bush_sounds: false,
+                creaking_active: false,
+                sky_darken: 0,
+                marker: None,
+                ambient_particles: None,
+                model_offset: &no_offset,
+                gateway_particles: &no_gateway,
+                thundering: false,
+                game_time: 0,
+                ultrawarm: false,
+                enchant_power: &EnchantPower::default(),
+                block_parts: None,
+            };
+            let mut engine = ParticleEngine::new(
+                &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
+                &std::collections::HashMap::new(),
+                &std::collections::HashSet::new(),
+            );
+            engine.seed_randoms(seed, 9, 0);
+            animate_block(&tables, &mut engine, &ctx, [0, 64, 0], [0, 64, 0], false);
+            engine.sounds.drain(..).collect::<Vec<_>>()
+        };
+
+        // Eligible regular Ice layout on hit seed emits block.ice.ambient at block origin.
+        let eligible = make_eligible_world();
+        let sounds = run(&eligible, hit_seed);
+        assert_eq!(sounds.len(), 1);
+        assert_eq!(sounds[0].0, "minecraft:block.ice.ambient");
+        assert_eq!(sounds[0].1, [0.0, 64.0, 0.0]);
+        assert_eq!(sounds[0].2, 1.0);
+        assert_eq!(sounds[0].3, 1.0);
+
+        // Miss seed emits nothing.
+        assert!(run(&eligible, miss_seed).is_empty());
+
+        // Non-IceBlock variants at center never emit.
+        for variant in [packed_ice, blue_ice] {
+            let mut w = make_eligible_world();
+            w.set(0, 64, 0, variant).unwrap();
+            assert!(run(&w, hit_seed).is_empty());
+        }
+
+        // Obstruction above prevents sound.
+        let mut obstructed = make_eligible_world();
+        obstructed.set(0, 65, 0, stone).unwrap();
+        assert!(run(&obstructed, hit_seed).is_empty());
+
+        // Non-water below prevents sound.
+        for below in [air, stone] {
+            let mut no_water = make_eligible_world();
+            no_water.set(0, 63, 0, below).unwrap();
+            assert!(run(&no_water, hit_seed).is_empty());
+        }
+
+        // Interrupted horizontal ray in each cardinal direction (including other ice variants).
+        for ([dx, dz], dist, blocker) in [
+            ([0, -1], 8, stone),
+            ([1, 0], 4, packed_ice),
+            ([0, 1], 1, blue_ice),
+            ([-1, 0], 8, frosted_ice),
+        ] {
+            let mut broken = make_eligible_world();
+            broken.set(dx * dist, 64, dz * dist, blocker).unwrap();
+            assert!(
+                run(&broken, hit_seed).is_empty(),
+                "interrupted ray ({dx}, {dz}) at dist {dist} must not emit"
+            );
+        }
     }
 }
 

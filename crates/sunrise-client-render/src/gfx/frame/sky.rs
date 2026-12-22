@@ -79,6 +79,10 @@ impl Renderer {
                 }
                 pass.set_bind_group(0, &self.group, &[]);
             }
+            if !frame.title && frame.sky_occluder.is_some() && !pack_draws_sky && sky_switches.sky {
+                pass.set_pipeline(&self.sky_occluder);
+                pass.draw(0..3, 0..1);
+            }
             if !frame.title && frame.dark_disc && !pack_draws_sky && sky_switches.sky {
                 match self.core_sky.as_ref().filter(|c| c.draws_disc()) {
                     Some(core) => {
@@ -112,6 +116,15 @@ fn vanilla_bodies(
     (0u32..)
         .zip(bodies.iter().copied().take(quads))
         .filter(move |&(_, body)| drawn(body))
+}
+
+/// `core/sky_occluder.fsh` (26.4): opacity of the Overworld horizon occluder along a
+/// normalized world-space view ray with vertical component `world_dir_y`.
+#[cfg(test)]
+pub(crate) fn sky_occluder_alpha(world_dir_y: f32, start_deg: f32, end_deg: f32) -> f32 {
+    let angle = world_dir_y.clamp(-1.0, 1.0).asin().to_degrees();
+    let t = ((angle - start_deg) / (end_deg - start_deg)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]

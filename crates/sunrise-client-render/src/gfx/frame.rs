@@ -50,6 +50,8 @@ pub(super) struct Globals {
     /// A mod's world view's own (`world_views::ViewCamera`), zero outside one: x -1 when it is
     /// mirrored, else 1; y the clip-space depth its entities come forward; z 1 with a clip plane.
     pub(super) world_view: [f32; 4],
+    /// `SkyRenderer.renderSkyOccluder` (26.4): x start angle, y end angle (degrees).
+    pub(super) sky_occluder: [f32; 4],
 }
 
 /// What a section's mesh brings with it besides its quads (`Renderer::upload`): placed with
@@ -165,6 +167,9 @@ pub struct Frame<'a> {
     pub fog: Option<crate::fog::FogData>,
     /// Camera eye below the horizon height and not under water (`shouldRenderDarkDisc`).
     pub dark_disc: bool,
+    /// `SkyRenderer.renderSkyOccluder` (26.4): `[start_angle, end_angle]` in degrees when
+    /// `visual/has_sky_occluder` is active, occluding celestial bodies below the horizon.
+    pub sky_occluder: Option<[f32; 2]>,
     /// The hit block outline as line segments (from, to) in world space.
     pub outline: Vec<[f64; 6]>,
     /// `BlockOutlineRenderState.isTranslucent`: draw after translucent terrain.

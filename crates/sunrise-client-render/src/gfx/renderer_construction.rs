@@ -589,6 +589,17 @@ impl Renderer {
             false,
             Some(alpha_blend),
         );
+        let sky_occluder = pipeline(
+            "Sky occluder",
+            "vs_sky",
+            "fs_sky_occluder",
+            &[],
+            tri,
+            None,
+            false,
+            false,
+            Some(alpha_blend),
+        );
         let depth_reset = kept.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Hand depth reset"),
             layout: Some(&layout),
@@ -2343,6 +2354,7 @@ impl Renderer {
             sunrise_pipeline,
             sunrise_buffer,
             dark_disc,
+            sky_occluder,
             depth_reset,
             lines,
             lines_secondary,
