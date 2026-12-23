@@ -698,6 +698,9 @@ pub struct Shared {
     /// `DedicatedServer.setAcceptsTransfers`: whether a login by transfer from another server
     /// is accepted (`accepts-transfers`), live.
     accepts_transfers: AtomicBool,
+    /// `DedicatedServerProperties.allowedConnectionIds`: comma-separated allowed `_id` values
+    /// (`allowed-connection-ids`). Empty allows every connection.
+    allowed_connection_ids: Mutex<String>,
     admission: Mutex<admission::Admission>,
     next: AtomicU32,
     stop: AtomicBool,
@@ -832,6 +835,23 @@ impl Shared {
     /// away from now on.
     pub fn set_accepts_transfers(&self, accept: bool) {
         self.accepts_transfers.store(accept, Ordering::Relaxed);
+    }
+    /// Current `allowed-connection-ids` value.
+    pub fn allowed_connection_ids(&self) -> String {
+        self.allowed_connection_ids.lock().unwrap().clone()
+    }
+    /// Update `allowed-connection-ids` for subsequent handshakes.
+    pub fn set_allowed_connection_ids(&self, allowed: String) {
+        *self.allowed_connection_ids.lock().unwrap() = allowed;
+    }
+    /// `DedicatedServer.acceptsConnection`: check `details.connection_id()` against
+    /// `allowed-connection-ids`.
+    pub fn accepts_connection(
+        &self,
+        details: &sunrise_protocol::connection_properties::ServerConnectionDetails,
+    ) -> bool {
+        let allowed = self.allowed_connection_ids.lock().unwrap();
+        sunrise_server_files::properties::accepts_connection_ids(&allowed, details.connection_id())
     }
     fn next_random(&self, bound: usize) -> usize {
         let mut r = self.random.lock().unwrap();
@@ -1090,6 +1110,7 @@ impl Lan {
             enable_status: AtomicBool::new(enable_status),
             enable_legacy_status: AtomicBool::new(enable_legacy_status),
             accepts_transfers: AtomicBool::new(config.accepts_transfers),
+            allowed_connection_ids: Mutex::new(String::new()),
             admission: Mutex::default(),
             next: AtomicU32::new(1),
             stop: AtomicBool::new(false),

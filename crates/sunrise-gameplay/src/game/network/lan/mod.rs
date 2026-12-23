@@ -4703,7 +4703,7 @@ pub(in crate::game) mod tests {
                     let (mut c, _stream) = tcp();
                     intention(
                         &mut c,
-                        &"a".repeat(256),
+                        &"a".repeat(1025),
                         25565,
                         PROTOCOL_VERSION,
                         handshake::LOGIN,

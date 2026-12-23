@@ -512,20 +512,13 @@ impl ServerProperties {
     /// `DedicatedServerProperties.acceptsConnectionId`: split `allowed-connection-ids`
     /// on `,`, trim each token, omit empties, and match `id` exactly.
     pub fn accepts_connection_id(&self, id: Option<&str>) -> bool {
-        let Some(id) = id else {
-            return false;
-        };
-        self.allowed_connection_ids
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .any(|allowed| allowed == id)
+        accepts_connection_id_list(&self.allowed_connection_ids, id)
     }
 
     /// `DedicatedServer.acceptsConnection`: an empty `allowed-connection-ids`
     /// allows every connection; otherwise `_id` must match an allowed entry.
     pub fn accepts_connection(&self, id: Option<&str>) -> bool {
-        self.allowed_connection_ids.is_empty() || self.accepts_connection_id(id)
+        accepts_connection_ids(&self.allowed_connection_ids, id)
     }
 
     /// MutableValue.update: change one key and re-read everything (the
@@ -536,6 +529,25 @@ impl ServerProperties {
         p.put(key, value);
         Self::new(p, &mut SystemEntropy::default())
     }
+}
+
+/// `DedicatedServerProperties.acceptsConnectionId`: split `allowed-connection-ids`
+/// on `,`, trim each token, omit empties, and match `id` exactly.
+pub fn accepts_connection_id_list(allowed_connection_ids: &str, id: Option<&str>) -> bool {
+    let Some(id) = id else {
+        return false;
+    };
+    allowed_connection_ids
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .any(|allowed| allowed == id)
+}
+
+/// `DedicatedServer.acceptsConnection`: an empty `allowed-connection-ids`
+/// allows every connection; otherwise `_id` must match an allowed entry.
+pub fn accepts_connection_ids(allowed_connection_ids: &str, id: Option<&str>) -> bool {
+    allowed_connection_ids.is_empty() || accepts_connection_id_list(allowed_connection_ids, id)
 }
 
 fn server_pack_info(

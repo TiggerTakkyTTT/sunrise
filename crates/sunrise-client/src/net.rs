@@ -104,11 +104,11 @@ use sunrise_protocol::{
     PROTOCOL_VERSION,
     buf::Reader,
     connection::{ConnReader, Connection, Counters},
+    connection_properties::{QueryProperties, ServerAddress, ServerConnectionDetails},
     crypto::offline_uuid,
     item::{Names, NoNames},
     packets::{Empty, configuration as cfg, handshake, login, play},
     registry::Dynamic,
-    servers::parse_address,
     text::{Language, plain, plain_with, translatable},
 };
 use {
@@ -348,7 +348,17 @@ impl Event {
             Self::ShowDialog { dialog, registries } => dialog
                 .owned_heap_bytes()
                 .saturating_add(dynamic(registries)),
-            Self::Transfer(task) => size_of::<TransferTask>() + task.packet.host.capacity(),
+            Self::Transfer(task) => {
+                size_of::<TransferTask>()
+                    + task.packet.host.capacity()
+                    + task.packet.properties.capacity() * size_of::<cfg::TransferProperty>()
+                    + task
+                        .packet
+                        .properties
+                        .iter()
+                        .map(|p| p.key.capacity() + p.value.capacity())
+                        .sum::<usize>()
+            }
             Self::ServerLinks(links) => links.owned_heap_bytes(),
             Self::Disconnected {
                 reason,
@@ -532,6 +542,7 @@ struct StartRequest<'a> {
     lang: Arc<Language>,
     local: Option<sunrise_protocol::connection::Pipe>,
     transfer_from: Option<Cookies>,
+    transfer_properties: Option<Vec<cfg::TransferProperty>>,
     resources: Arc<ItemData>,
     reports: Arc<crate::chunk_io::Reports>,
     inventory: LocalInventory,
@@ -563,6 +574,7 @@ impl Session {
             lang,
             local: None,
             transfer_from: None,
+            transfer_properties: None,
             resources,
             reports,
             inventory,
@@ -590,6 +602,7 @@ impl Session {
             lang,
             local: None,
             transfer_from: None,
+            transfer_properties: None,
             resources,
             reports,
             inventory,
@@ -617,6 +630,37 @@ impl Session {
             lang,
             local: None,
             transfer_from: Some(cookies),
+            transfer_properties: None,
+            resources,
+            reports,
+            inventory,
+            lan: false,
+        })
+    }
+    /// `ClientCommonPacketListenerImpl.handleTransfer` (26.4): forward both
+    /// stored cookies and `ClientboundTransferPacket.properties` to the target
+    /// server's handshake intent packet.
+    pub fn connect_transferred_with_properties(
+        address: &str,
+        name: &str,
+        auth: Option<Arc<AuthSession>>,
+        info: cfg::ClientInformation,
+        lang: Arc<Language>,
+        cookies: Cookies,
+        properties: Vec<cfg::TransferProperty>,
+        resources: Arc<ItemData>,
+        reports: Arc<crate::chunk_io::Reports>,
+        inventory: LocalInventory,
+    ) -> Self {
+        Self::start(StartRequest {
+            address,
+            name,
+            auth,
+            info,
+            lang,
+            local: None,
+            transfer_from: Some(cookies),
+            transfer_properties: Some(properties),
             resources,
             reports,
             inventory,
@@ -645,6 +689,7 @@ impl Session {
             lang,
             local: Some(pipe),
             transfer_from: None,
+            transfer_properties: None,
             resources,
             reports,
             inventory,
@@ -681,6 +726,7 @@ impl Session {
             lang,
             local,
             transfer_from,
+            transfer_properties,
             resources,
             reports,
             inventory,
@@ -730,6 +776,7 @@ impl Session {
                         &thread_counters,
                         &thread_cookies,
                         transfer_from,
+                        transfer_properties,
                         &resources,
                         lan,
                         &thread_recorder,
@@ -1259,23 +1306,32 @@ const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// `ConnectScreen.startConnecting`: the socket to a server, with `read_timeout`
 /// ([`READ_TIMEOUT`]) on every read. The friends relay supplies a concrete
 /// endpoint, not a Minecraft hostname, so it skips the SRV lookup. Returns the
-/// resolved host and port for `ConnectScreen`'s login handshake.
-fn connect_tcp(
-    host: &str,
-    port: u16,
+/// `ServerConnectionDetails` (preserving query properties and `_o` across SRV
+/// redirects) for the handshake intent packet.
+fn connect_tcp_with_details(
+    address: &ServerAddress,
     relayed: bool,
     read_timeout: Duration,
-) -> Result<(Connection, String, u16), String> {
-    let (c, host, port) = if relayed {
-        Connection::connect(host, port, Duration::from_secs(10)).map(|c| (c, host.to_owned(), port))
+) -> Result<(Connection, ServerConnectionDetails), String> {
+    let (c, details) = if relayed {
+        Connection::connect(&address.host, address.port, Duration::from_secs(10)).map(|c| {
+            let details = ServerConnectionDetails::remote_connection(
+                &address.host,
+                address.port,
+                &address.host,
+                address.port,
+                &address.properties,
+            );
+            (c, details)
+        })
     } else {
-        Connection::connect_server_with_address(host, port, Duration::from_secs(10))
+        Connection::connect_server_with_details(address, Duration::from_secs(10))
     }
     .map_err(|e| e.to_string())?;
     c.reader
         .set_read_timeout(Some(read_timeout))
         .map_err(|e| e.to_string())?;
-    Ok((c, host, port))
+    Ok((c, details))
 }
 
 /// `Connection.exceptionCaught`: a read that timed out ends with
@@ -1551,6 +1607,7 @@ fn run(
     shared_counters: &Mutex<Option<Arc<Counters>>>,
     cookies: &Cookies,
     transfer_from: Option<Cookies>,
+    transfer_properties: Option<Vec<cfg::TransferProperty>>,
     resources: &ItemData,
     lan: bool,
     recorder: &RecorderSlot,
@@ -1561,26 +1618,44 @@ fn run(
     after_login: &mut bool,
 ) -> Result<Reason, Reason> {
     let singleplayer = local.is_some();
-    let (host, port, mut c) = if let Some(pipe) = local {
-        (address.to_owned(), 0, Connection::local(pipe))
+    let (details, mut c) = if let Some(pipe) = local {
+        (
+            ServerConnectionDetails::plain(address, 0),
+            Connection::local(pipe),
+        )
     } else {
-        let (host, port, token) = match address.strip_prefix(FRIEND) {
-            Some(code) => join_friend(code, lang, send)?,
+        let (target, token) = match address.strip_prefix(FRIEND) {
+            Some(code) => {
+                let (host, port, token) = join_friend(code, lang, send)?;
+                (
+                    ServerAddress::new(host, port, QueryProperties::empty()),
+                    token,
+                )
+            }
             None => {
-                let Some(target) = parse_address(address) else {
+                let Some(mut target) = ServerAddress::parse(address) else {
                     return Err(Reason::keyed_arg(
                         "sunrise.multiplayer.invalid_address",
                         lang,
                         address,
                     ));
                 };
+                if let Some(props) = transfer_properties
+                    && !props.is_empty()
+                {
+                    let mut merged: Vec<(String, String)> = target.properties.entries().to_vec();
+                    for prop in props {
+                        merged.push((prop.key, prop.value));
+                    }
+                    target.properties = QueryProperties::from_pairs(merged);
+                }
                 status(send, &tr(lang, "connect.connecting"));
-                log_connecting(&target.0, target.1);
-                (target.0, target.1, Vec::new())
+                log_connecting(&target.host, target.port);
+                (target, Vec::new())
             }
         };
-        let (mut c, host, port) =
-            connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
+        let (mut c, details) =
+            connect_tcp_with_details(&target, address.starts_with(FRIEND), READ_TIMEOUT)
                 .map_err(Reason::plain)?;
         // The tunnel's port takes only the client that sends its token first.
         if !token.is_empty() {
@@ -1588,7 +1663,7 @@ fn run(
                 .write_raw(&token)
                 .map_err(|e| Reason::plain(e.to_string()))?;
         }
-        (host, port, c)
+        (details, c)
     };
     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
     let e = |e: sunrise_protocol::Error| connection_lost(e, lang);
@@ -1602,8 +1677,8 @@ fn run(
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
             protocol: PROTOCOL_VERSION,
-            host: host.clone(),
-            port,
+            host: details.host_for_intent_packet(),
+            port: details.port,
             intent: if transferred {
                 handshake::TRANSFER
             } else {
@@ -2045,6 +2120,24 @@ impl TransferTask {
     pub fn is_eligible(&self) -> bool {
         self.io.may_handle(true)
     }
+
+    /// Format the transfer destination as a `ServerAddress` string preserving
+    /// `ClientboundTransferPacket.properties`.
+    pub fn target_address(&self) -> String {
+        transfer_target_address(&self.packet)
+    }
+}
+
+/// Format a `ClientboundTransferPacket` into a `ServerAddress` string preserving
+/// `host`, `port`, and query `properties` (`ClientCommonPacketListenerImpl.handleTransfer`).
+pub fn transfer_target_address(packet: &cfg::Transfer) -> String {
+    let port = u16::try_from(packet.port).unwrap_or(25565);
+    ServerAddress::new(
+        packet.host.clone(),
+        port,
+        QueryProperties::from_transfer_properties(&packet.properties),
+    )
+    .format_address()
 }
 
 pub struct CookieTask {
@@ -2911,8 +3004,9 @@ pub use sunrise_sim::lang_load::load_language;
 /// round trip time in milliseconds.
 pub fn ping(address: &str, timeout: Duration) -> Result<(serde_json::Value, u128), String> {
     use sunrise_protocol::packets::status;
-    let (host, port) = parse_address(address).ok_or("Invalid address")?;
-    let mut c = Connection::connect_server(&host, port, timeout).map_err(|e| e.to_string())?;
+    let target = ServerAddress::parse(address).ok_or("Invalid address")?;
+    let (mut c, details) =
+        Connection::connect_server_with_details(&target, timeout).map_err(|e| e.to_string())?;
     c.reader
         .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
@@ -2920,8 +3014,8 @@ pub fn ping(address: &str, timeout: Duration) -> Result<(serde_json::Value, u128
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
             protocol: PROTOCOL_VERSION,
-            host: host.clone(),
-            port,
+            host: details.host_for_intent_packet(),
+            port: details.port,
             intent: handshake::STATUS,
         })
         .encode(),
@@ -2999,14 +3093,18 @@ fn legacy_ping_request(host: &str, port: u16) -> Vec<u8> {
 /// `ServerStatusPinger.pingLegacyServer`: ask a server that does not answer
 /// the status handshake with the pre-1.7 ping.
 pub fn ping_legacy(address: &str, timeout: Duration) -> Result<LegacyStatus, String> {
-    let (host, port) = parse_address(address).ok_or("Invalid address")?;
-    let mut c = Connection::connect_server(&host, port, timeout).map_err(|e| e.to_string())?;
+    let target = ServerAddress::parse(address).ok_or("Invalid address")?;
+    let (mut c, details) =
+        Connection::connect_server_with_details(&target, timeout).map_err(|e| e.to_string())?;
     c.reader
         .set_read_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
     let e = |e: sunrise_protocol::Error| e.to_string();
     c.writer
-        .write_raw(&legacy_ping_request(&host, port))
+        .write_raw(&legacy_ping_request(
+            &details.host_for_intent_packet(),
+            details.port,
+        ))
         .map_err(e)?;
     let head = c.reader.read_raw(3).map_err(e)?;
     if head[0] != 255 {
@@ -3866,7 +3964,7 @@ mod tests {
     #[test]
     fn the_connecting_line_is_vanillas() {
         let line = |address: &str| {
-            let (host, port) = parse_address(address).unwrap();
+            let (host, port) = sunrise_protocol::servers::parse_address(address).unwrap();
             connecting_line(&host, port)
         };
         assert_eq!(
@@ -4118,7 +4216,12 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let held = std::thread::spawn(move || listener.accept().map(|(stream, _)| stream));
-        let (c, _, _) = connect_tcp("127.0.0.1", port, true, Duration::from_millis(300)).unwrap();
+        let (c, _) = connect_tcp_with_details(
+            &ServerAddress::new("127.0.0.1", port, QueryProperties::empty()),
+            true,
+            Duration::from_millis(300),
+        )
+        .unwrap();
         let _server = held.join().unwrap().unwrap();
         let (mut reader, writer) = c.split();
         let (root, data) = empty_item_data("timeout");
@@ -7257,5 +7360,126 @@ mod tests {
                 .unwrap(),
             bad_particle["unregistered_128_disconnect_text"].as_str(),
         );
+    }
+
+    #[test]
+    fn transfer_target_address_and_srv_origin_preserve_connection_properties() {
+        let packet = cfg::Transfer {
+            host: "backend.example.org".into(),
+            port: 25570,
+            properties: vec![
+                cfg::TransferProperty {
+                    key: "_id".into(),
+                    value: "arena-2".into(),
+                },
+                cfg::TransferProperty {
+                    key: "mode".into(),
+                    value: "ranked 1v1".into(),
+                },
+            ],
+        };
+        let formatted = transfer_target_address(&packet);
+        let parsed = ServerAddress::parse(&formatted).expect("formatted transfer address parses");
+        assert_eq!(parsed.host, "backend.example.org");
+        assert_eq!(parsed.port, 25570);
+        assert_eq!(parsed.properties.get("_id"), Some("arena-2"));
+        assert_eq!(parsed.properties.get("mode"), Some("ranked 1v1"));
+
+        // SRV rewrite preserves `_id` and `mode` and records `_o=<original_host>:<original_port>`.
+        let redirected = parsed.connection_details("node-04.example.org", 25581);
+        let intent_host = redirected.host_for_intent_packet();
+        let decoded = ServerConnectionDetails::from_intent_packet(&intent_host, redirected.port)
+            .expect("intent host decodes");
+        assert_eq!(decoded.host, "node-04.example.org");
+        assert_eq!(decoded.port, 25581);
+        assert_eq!(decoded.connection_id(), Some("arena-2"));
+        assert_eq!(decoded.properties.get("mode"), Some("ranked 1v1"));
+        assert_eq!(decoded.origin_address(), Some("backend.example.org:25570"));
+    }
+
+    #[test]
+    fn connect_and_transfer_send_connection_properties_in_intent_packet() {
+        use sunrise_protocol::packets::handshake;
+
+        // 1. Direct connect with `id@host:port?props` sends `host_for_intent_packet()`.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accept = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut conn = Connection::from_stream(stream).unwrap();
+            let (id, payload) = conn.recv().unwrap();
+            let handshake::Serverbound::Intention(intent) =
+                handshake::Serverbound::decode(id, &payload).unwrap()
+            else {
+                panic!("expected handshake intention");
+            };
+            intent
+        });
+        let (_dir, data) = empty_item_data("intent-connect-props");
+        let _session = Session::connect(
+            &format!("lobby-1@127.0.0.1:{port}?region=eu"),
+            "Alex",
+            None,
+            cfg::ClientInformation::new(8),
+            Arc::new(Language::new()),
+            data.clone(),
+            Arc::default(),
+            LocalInventory::default(),
+        );
+        let intent = accept.join().unwrap();
+        assert_eq!(intent.intent, handshake::LOGIN);
+        assert_eq!(intent.port, port);
+        let details = ServerConnectionDetails::from_intent_packet(&intent.host, intent.port)
+            .expect("valid intent host");
+        assert_eq!(details.host, "127.0.0.1");
+        assert_eq!(details.connection_id(), Some("lobby-1"));
+        assert_eq!(details.properties.get("region"), Some("eu"));
+
+        // 2. Transferred connect forwards `ClientboundTransferPacket.properties` with TRANSFER intent.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accept = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut conn = Connection::from_stream(stream).unwrap();
+            let (id, payload) = conn.recv().unwrap();
+            let handshake::Serverbound::Intention(intent) =
+                handshake::Serverbound::decode(id, &payload).unwrap()
+            else {
+                panic!("expected transfer handshake intention");
+            };
+            intent
+        });
+        let _transferred = Session::connect_transferred_with_properties(
+            &format!("127.0.0.1:{port}"),
+            "Alex",
+            None,
+            cfg::ClientInformation::new(8),
+            Arc::new(Language::new()),
+            Cookies::default(),
+            vec![
+                cfg::TransferProperty {
+                    key: "_id".into(),
+                    value: "arena-2".into(),
+                },
+                cfg::TransferProperty {
+                    key: "match".into(),
+                    value: "42".into(),
+                },
+            ],
+            data,
+            Arc::default(),
+            LocalInventory::default(),
+        );
+        let transfer_intent = accept.join().unwrap();
+        assert_eq!(transfer_intent.intent, handshake::TRANSFER);
+        assert_eq!(transfer_intent.port, port);
+        let transfer_details = ServerConnectionDetails::from_intent_packet(
+            &transfer_intent.host,
+            transfer_intent.port,
+        )
+        .expect("valid transfer intent host");
+        assert_eq!(transfer_details.host, "127.0.0.1");
+        assert_eq!(transfer_details.connection_id(), Some("arena-2"));
+        assert_eq!(transfer_details.properties.get("match"), Some("42"));
     }
 }

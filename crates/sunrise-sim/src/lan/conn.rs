@@ -1436,15 +1436,20 @@ fn serve_legacy(mut stream: TcpStream, shared: &Shared) -> Result<(), String> {
     let motd = shared.motd();
     let (online, max) = (shared.online(), shared.max_players());
     let body = if data.len() == 1 {
+        let details =
+            sunrise_protocol::connection_properties::ServerConnectionDetails::plain("unknown", 0);
+        if !shared.accepts_connection(&details) {
+            return Ok(());
+        }
         format!("{motd}\u{a7}{online}\u{a7}{max}")
     } else {
         if data.get(1) != Some(&1) {
             return Ok(());
         }
-        if data.len() > 2 {
+        let details = if data.len() > 2 {
             // readCustomPayloadPacket.
             let mut at = 3;
-            let valid = data[2] == 0xFA
+            let host_valid = data[2] == 0xFA
                 && in_string(&data, &mut at).as_deref() == Some("MC|PingHost")
                 && data
                     .get(at..at + 2)
@@ -1453,17 +1458,35 @@ fn serve_legacy(mut stream: TcpStream, shared: &Shared) -> Result<(), String> {
                 && {
                     at += 2;
                     data.get(at).is_some_and(|v| *v >= 73)
-                }
-                && {
-                    at += 1;
-                    in_string(&data, &mut at).is_some()
-                }
-                && data
-                    .get(at..at + 4)
-                    .is_some_and(|b| i32::from_be_bytes([b[0], b[1], b[2], b[3]]) <= 65535);
-            if !valid {
+                };
+            if !host_valid {
                 return Ok(());
             }
+            at += 1;
+            let Some(host) = in_string(&data, &mut at) else {
+                return Ok(());
+            };
+            let Some(port) = data
+                .get(at..at + 4)
+                .map(|b| i32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+                .filter(|p| (0..=65535).contains(p))
+            else {
+                return Ok(());
+            };
+            let Ok(details) =
+                sunrise_protocol::connection_properties::ServerConnectionDetails::from_intent_packet(
+                    &host,
+                    port as u16,
+                )
+            else {
+                return Ok(());
+            };
+            details
+        } else {
+            sunrise_protocol::connection_properties::ServerConnectionDetails::plain("unknown", 0)
+        };
+        if !shared.accepts_connection(&details) {
+            return Ok(());
         }
         format!(
             "\u{a7}1\0127\0{}\0{motd}\0{online}\0{max}",
@@ -1537,6 +1560,21 @@ fn serve_connection(
         handshake::Serverbound::Intention(i) => i,
         _ => return Err("expected a handshake".into()),
     };
+    let details =
+        sunrise_protocol::connection_properties::ServerConnectionDetails::from_intent_packet(
+            &intention.host,
+            intention.port,
+        )
+        .map_err(e)?;
+    if !shared.accepts_connection(&details) {
+        if matches!(intention.intent, handshake::LOGIN | handshake::TRANSFER) {
+            login_disconnect(
+                &mut c,
+                &translatable("multiplayer.disconnect.rejected", &[]),
+            );
+        }
+        return Ok(());
+    }
     match intention.intent {
         // ServerHandshakePacketListenerImpl: a server that does not reply
         // to status requests closes the connection.
@@ -3928,6 +3966,128 @@ mod tests {
             again.contains("multiplayer.disconnect.transfers_disabled"),
             "{again}"
         );
+    }
+
+    /// `ServerHandshakePacketListenerImpl.handleIntention` + `DedicatedServer.acceptsConnection`:
+    /// status, login, and transfer handshakes are gated by `allowed-connection-ids` (`_id` query
+    /// property) before any intent-specific handling runs.
+    #[test]
+    fn allowed_connection_ids_gates_status_login_and_transfer_handshakes() {
+        let config = crate::lan::NetConfig {
+            announce: false,
+            listen: false,
+            accepts_transfers: false,
+            ..crate::lan::NetConfig::loopback(0, "Gated".into(), 8)
+        };
+        let lan =
+            crate::lan::Lan::start_with(Arc::new(crate::lan::data::SyncData::empty()), config)
+                .unwrap();
+        lan.shared
+            .set_allowed_connection_ids("lobby-1, arena-2".into());
+
+        // Helper: send status handshake + status request, return whether a response arrived.
+        let try_status = |host: &str| -> bool {
+            let mut c = Connection::local(lan.connect_local().unwrap());
+            c.send(
+                &handshake::Serverbound::Intention(handshake::Intention {
+                    protocol: PROTOCOL_VERSION,
+                    host: host.into(),
+                    port: 25565,
+                    intent: handshake::STATUS,
+                })
+                .encode(),
+            )
+            .unwrap();
+            let _ = c.send(&status::Serverbound::StatusRequest(Empty).encode());
+            match c.recv() {
+                Ok((id, payload)) => matches!(
+                    status::Clientbound::decode(id, &payload),
+                    Ok(status::Clientbound::StatusResponse(_))
+                ),
+                Err(_) => false,
+            }
+        };
+
+        // Helper: send login or transfer handshake + hello, return Ok(()) on LoginFinished or Err(disconnect_json).
+        let try_handshake = |host: &str, intent: i32, name: &str| -> Result<(), String> {
+            let mut c = Connection::local(lan.connect_local().unwrap());
+            c.send(
+                &handshake::Serverbound::Intention(handshake::Intention {
+                    protocol: PROTOCOL_VERSION,
+                    host: host.into(),
+                    port: 25565,
+                    intent,
+                })
+                .encode(),
+            )
+            .unwrap();
+            let _ = c.send(
+                &login::Serverbound::Hello(login::ServerHello {
+                    name: name.into(),
+                    uuid: offline_uuid(name),
+                })
+                .encode(),
+            );
+            loop {
+                let (id, payload) = c.recv().map_err(|e| e.to_string())?;
+                match login::Clientbound::decode(id, &payload).unwrap() {
+                    login::Clientbound::Compression(_) => {}
+                    login::Clientbound::ApplyOptions(p) => {
+                        c.send(&login::Serverbound::OptionsApplied(Empty).encode())
+                            .unwrap();
+                        if (p.options & login::FLAG_COMPRESSION) != 0 {
+                            c.set_compression(256);
+                        }
+                    }
+                    login::Clientbound::LoginFinished(_) => return Ok(()),
+                    login::Clientbound::Disconnect(d) => return Err(d.reason_json),
+                    other => panic!("unexpected login packet {other:?}"),
+                }
+            }
+        };
+
+        // Status: missing or disallowed _id is rejected; allowed _id gets status JSON.
+        assert!(!try_status("play.example.org"));
+        assert!(!try_status("play.example.org?_id=other"));
+        assert!(try_status("play.example.org?_id=lobby-1"));
+        assert!(try_status(
+            "play.example.org?_o=orig.example.org:25565&_id=arena-2"
+        ));
+
+        // Login: missing or disallowed _id disconnects with multiplayer.disconnect.rejected.
+        let missing = try_handshake("play.example.org", handshake::LOGIN, "Alex")
+            .expect_err("missing _id rejected on login");
+        assert!(
+            missing.contains("multiplayer.disconnect.rejected"),
+            "{missing}"
+        );
+        let wrong = try_handshake("play.example.org?_id=wrong", handshake::LOGIN, "Alex")
+            .expect_err("disallowed _id rejected on login");
+        assert!(wrong.contains("multiplayer.disconnect.rejected"), "{wrong}");
+        try_handshake("play.example.org?_id=lobby-1", handshake::LOGIN, "Alex")
+            .expect("allowed _id accepted on login");
+
+        // Transfer: disallowed _id gets multiplayer.disconnect.rejected even while transfers are off
+        // (acceptsConnection runs before intent dispatch).
+        let transfer_rejected =
+            try_handshake("play.example.org?_id=wrong", handshake::TRANSFER, "Steve")
+                .expect_err("disallowed _id rejected on transfer");
+        assert!(
+            transfer_rejected.contains("multiplayer.disconnect.rejected"),
+            "{transfer_rejected}"
+        );
+
+        // Allowed _id on transfer reaches the transfers_disabled check when off, and succeeds when on.
+        let transfer_disabled =
+            try_handshake("play.example.org?_id=arena-2", handshake::TRANSFER, "Steve")
+                .expect_err("allowed _id still respects accepts_transfers=false");
+        assert!(
+            transfer_disabled.contains("multiplayer.disconnect.transfers_disabled"),
+            "{transfer_disabled}"
+        );
+        lan.shared.set_accepts_transfers(true);
+        try_handshake("play.example.org?_id=arena-2", handshake::TRANSFER, "Steve")
+            .expect("allowed _id accepted on transfer when transfers enabled");
     }
 
     #[test]

@@ -1273,6 +1273,10 @@ impl crate::game::ServerGame<'_> {
         }
         self.with_turn(|g, lp| g.lan_host(lp, settings, net, config))?;
         if let Some(host) = self.server.lan.as_mut() {
+            host.hub
+                .lan
+                .shared
+                .set_allowed_connection_ids(props.allowed_connection_ids.clone());
             host.settings.port = host.hub.lan.listen_on(listener, false)?;
         }
         if let Some(transfers) = transfers

@@ -1106,7 +1106,7 @@ impl crate::game::ClientGame<'_> {
         if remote.session.address == "local" {
             return Ok(None);
         }
-        let address = format!("{}:{}", transfer.host, transfer.port);
+        let address = sunrise_client::net::transfer_target_address(&transfer);
         let name = remote.session.name.clone();
         let cookies = remote.session.cookies.clone();
         self.open_remote_session(&address, &name, None, Some(cookies), false, false, None)
