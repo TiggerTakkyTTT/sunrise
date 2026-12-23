@@ -356,7 +356,7 @@ impl crate::game::ServerGame<'_> {
         let (Some(base), Some(c)) = (lv.store.base(key), lv.bodies.cushions.get(key)) else {
             return;
         };
-        let (id, p) = (base.id.get(), base.position());
+        let (id, p, silent) = (base.id.get(), base.position(), base.synced().silent());
         let at = c.dismount_at(p);
         if self.server_acting_vehicle_id(lp) == Some(id)
             && self.stop_acting_riding(lp, false) == Err(RideRefusal::Vetoed)
@@ -369,7 +369,9 @@ impl crate::game::ServerGame<'_> {
             player.velocity = Vec3::ZERO;
             player.fall_distance = 0.0;
         }
-        self.server_play_sound("minecraft:entity.cushion.get_up", [p.x, p.y, p.z], 1.0, 1.0);
+        if !silent {
+            self.server_play_sound("minecraft:entity.cushion.get_up", [p.x, p.y, p.z], 1.0, 1.0);
+        }
     }
 
     /// `Cushion.interact`: sit down unless sneaking or already occupied. The
@@ -436,10 +438,18 @@ impl crate::game::ServerGame<'_> {
             return true;
         };
         self.start_riding(lp, id);
-        let Some(p) = lp.common.lv.store.base(key).map(|b| b.position()) else {
+        let Some((p, silent)) = lp
+            .common
+            .lv
+            .store
+            .base(key)
+            .map(|b| (b.position(), b.synced().silent()))
+        else {
             return true;
         };
-        self.server_play_sound("minecraft:entity.cushion.sit", [p.x, p.y, p.z], 1.0, 1.0);
+        if !silent {
+            self.server_play_sound("minecraft:entity.cushion.sit", [p.x, p.y, p.z], 1.0, 1.0);
+        }
         self.swing_arm(lp);
         true
     }
@@ -453,12 +463,12 @@ impl crate::game::ServerGame<'_> {
         source: Option<super::commands::Target>,
         killed: bool,
     ) -> bool {
-        let Some((id, p)) = lp
+        let Some((id, p, silent)) = lp
             .common
             .lv
             .store
             .base(key)
-            .map(|b| (b.id.get(), b.position()))
+            .map(|b| (b.id.get(), b.position(), b.synced().silent()))
         else {
             return false;
         };
@@ -477,7 +487,9 @@ impl crate::game::ServerGame<'_> {
             // BlockAttachedEntity.kill, before dropItem.
             self.entity_killed_event_by(lp, [p.x, p.y, p.z], source);
         }
-        self.server_play_sound("minecraft:entity.cushion.break", [p.x, p.y, p.z], 1.0, 1.0);
+        if !silent {
+            self.server_play_sound("minecraft:entity.cushion.break", [p.x, p.y, p.z], 1.0, 1.0);
+        }
         self.cushion_break_particles(&c, p);
         // `Cushion.dropItem`: the item unless drops are off or the cause is a
         // player with infinite materials (the TNT's owner for a blast).

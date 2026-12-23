@@ -146,6 +146,7 @@ impl<'de> Deserialize<'de> for Entries<'de> {
 object!(Gameplay<'a> { states: Entries<'a> = Entries::default() => typed });
 object!(SoundId<'a> { id: Option<String> = None => value(text) });
 object!(Sound<'a> {
+    sound_set: Option<String> = None => value(text),
     identity: Option<String> = None => value(text),
     volume: f64 = 1.0 => value(|v: Value| v.as_f64().unwrap_or(1.0)),
     pitch: f64 = 1.0 => value(|v: Value| v.as_f64().unwrap_or(1.0)),

@@ -450,13 +450,21 @@ impl crate::game::ServerGame<'_> {
             {
                 return true;
             }
+            let silent = lp
+                .common
+                .lv
+                .store
+                .base(key)
+                .is_some_and(|b| b.synced().silent());
             let Some(f) = lp.common.lv.bodies.item_frames.get_mut(key) else {
                 return true;
             };
             f.set_item(Some(held));
             let (at, p) = (center(f), f.pos);
             let name = sound(f, "add_item");
-            self.server_play_sound(&name, at, 1.0, 1.0);
+            if !silent {
+                self.server_play_sound(&name, at, 1.0, 1.0);
+            }
             ("put", at, p)
         } else {
             let framed = frame_row(lp, key)
@@ -469,12 +477,20 @@ impl crate::game::ServerGame<'_> {
             }) {
                 return true;
             }
+            let silent = lp
+                .common
+                .lv
+                .store
+                .base(key)
+                .is_some_and(|b| b.synced().silent());
             let Some(f) = lp.common.lv.bodies.item_frames.get_mut(key) else {
                 return true;
             };
             let (at, p) = (center(f), f.pos);
             let name = sound(f, "rotate_item");
-            self.server_play_sound(&name, at, 1.0, 1.0);
+            if !silent {
+                self.server_play_sound(&name, at, 1.0, 1.0);
+            }
             f.rotation = (f.rotation + 1) % 8;
             ("rotate", at, p)
         };
@@ -621,9 +637,10 @@ impl crate::game::ServerGame<'_> {
         {
             return;
         }
-        let Some((_, now)) = frame_row(lp, key) else {
+        let Some((base, now)) = frame_row(lp, key) else {
             return;
         };
+        let silent = self.entity_silent(lp, base);
         let at = center(now);
         let (f, mut random) = if with_frame {
             let Some((f, _, random)) = self.take_frame(lp, key, true) else {
@@ -645,7 +662,9 @@ impl crate::game::ServerGame<'_> {
         if with_frame {
             // BlockAttachedEntity.kill precedes ItemFrame.dropItem's break sound.
             self.entity_killed_event_by(lp, at, source);
-            self.server_play_sound(&sound(&f, "break"), at, 1.0, 1.0);
+            if !silent {
+                self.server_play_sound(&sound(&f, "break"), at, 1.0, 1.0);
+            }
         }
         // ItemFrame.dropItem clears the item (updating comparators) before drops.
         if f.item.is_some() {
@@ -685,7 +704,7 @@ impl crate::game::ServerGame<'_> {
             }
         };
         self.post_game_event(lp, "minecraft:block_change", at, ctx);
-        if !with_frame {
+        if !with_frame && !silent {
             // ItemFrame.hurtServer plays this after the event.
             self.server_play_sound(&sound(&f, "remove_item"), at, 1.0, 1.0);
         }
@@ -854,14 +873,18 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         // Found again after the listener: gone, or empty before and filled now, nothing breaks.
-        if frame_row(lp, key).is_none_or(|(_, f)| was_empty && f.item.is_some()) {
+        let Some((base, _)) = frame_row(lp, key).filter(|(_, f)| !(was_empty && f.item.is_some()))
+        else {
             return false;
-        }
+        };
+        let silent = self.entity_silent(lp, base);
         let Some((f, id, mut random)) = self.take_frame(lp, key, true) else {
             return false;
         };
         self.entity_killed_event_by(lp, center(&f), source);
-        self.server_play_sound(&sound(&f, "break"), center(&f), 1.0, 1.0);
+        if !silent {
+            self.server_play_sound(&sound(&f, "break"), center(&f), 1.0, 1.0);
+        }
         self.drop_frame_items(lp, &f, (id, &mut random), true, false, false);
         // ItemFrame.dropItem(level, causedBy): BLOCK_CHANGE after the drops.
         self.entity_event_by(lp, "minecraft:block_change", center(&f), source);
@@ -890,12 +913,14 @@ impl crate::game::ServerGame<'_> {
         let (pos, filled) = (f.pos, f.item.is_some());
         self.sync_frame_slots(lp, key);
         if filled {
-            let Some((name, at)) =
-                frame_row(lp, key).map(|(_, f)| (sound(f, "add_item"), center(f)))
+            let Some((base, name, at)) =
+                frame_row(lp, key).map(|(base, f)| (base, sound(f, "add_item"), center(f)))
             else {
                 return;
             };
-            self.server_play_sound(&name, at, 1.0, 1.0);
+            if !self.entity_silent(lp, base) {
+                self.server_play_sound(&name, at, 1.0, 1.0);
+            }
         }
         self.frame_output_changed(lp, pos);
     }
@@ -922,14 +947,19 @@ impl crate::game::ServerGame<'_> {
             return Ok(());
         }
         // Found again after the listener: gone, nothing is removed; empty before and filled now, it stays.
-        if frame_row(lp, key).is_none_or(|(_, now)| f.item.is_none() && now.item.is_some()) {
+        let Some((base, _)) =
+            frame_row(lp, key).filter(|(_, now)| !(f.item.is_none() && now.item.is_some()))
+        else {
             return Ok(());
-        }
+        };
+        let silent = self.entity_silent(lp, base);
         let Some((f, id, mut random)) = self.take_frame(lp, key, false) else {
             return Ok(());
         };
         // BlockAttachedEntity.tick discards without a death event.
-        self.server_play_sound(&sound(&f, "break"), center(&f), 1.0, 1.0);
+        if !silent {
+            self.server_play_sound(&sound(&f, "break"), center(&f), 1.0, 1.0);
+        }
         if f.item.is_some() {
             self.frame_output_changed(lp, f.pos);
         }

@@ -250,6 +250,7 @@ pub struct GameplayProjection {
     hardness: f64,
     push: Arc<str>,
     placement_sound: BlockSound,
+    outline: Arc<[[f64; 6]]>,
 }
 
 impl GameplayProjection {
@@ -288,6 +289,7 @@ impl GameplayProjection {
             hardness: entry.hardness.as_f64().unwrap_or(0.0),
             push: intern(strings, entry.push.as_deref().unwrap_or("")),
             placement_sound: BlockSound::from_type(&state.sounds, BlockSoundCause::Place),
+            outline: Arc::clone(&state.outline),
         }
     }
 }
@@ -334,6 +336,9 @@ impl GameplayStateSource for GameplayProjection {
         _: &mut dyn FnMut(&str) -> io::Result<SoundEventKey>,
     ) -> io::Result<BlockSound> {
         Ok(self.placement_sound.clone())
+    }
+    fn outline_boxes(&self) -> Option<std::borrow::Cow<'_, [[f64; 6]]>> {
+        Some(std::borrow::Cow::Borrowed(&self.outline))
     }
 }
 
@@ -723,6 +728,183 @@ impl BlockFacts {
             return Ok(sunrise_game_data::block_sound_set::BlockSoundSetRegistry::default());
         }
         sunrise_game_data::block_sound_set::BlockSoundSetRegistry::load_data_root(&data)
+    }
+}
+
+/// Runtime data-driven `minecraft:block_sound_set` lookup table combining the loaded
+/// `BlockSoundSetRegistry` with per-block-state `sound_set` IDs from `gameplay-facts.json`.
+#[derive(Clone, Debug, Default)]
+pub struct BlockSoundSets {
+    pub registry: sunrise_game_data::block_sound_set::BlockSoundSetRegistry,
+    state_sound_sets: Vec<Option<Arc<str>>>,
+}
+
+impl BlockSoundSets {
+    /// Creates a table wrapping `registry` with no explicit per-state overrides yet.
+    pub fn from_registry(
+        registry: sunrise_game_data::block_sound_set::BlockSoundSetRegistry,
+    ) -> Self {
+        Self {
+            registry,
+            state_sound_sets: Vec::new(),
+        }
+    }
+
+    /// Loads `<root>/data/*/block_sound_set/*` (and tags) plus per-state `sound.sound_set`
+    /// IDs from `<root>/gameplay-facts.json` when present.
+    pub fn load(root: &Path, state_count: usize) -> Result<Self> {
+        let registry =
+            BlockFacts::load_block_sound_sets(root).map_err(|e| format!("block_sound_set: {e}"))?;
+        let path = root.join("gameplay-facts.json");
+        let mut state_sound_sets = vec![None; state_count];
+        if path.is_file() {
+            let bytes = sunrise_world::json_file::read_bytes(&path)?;
+            let gameplay: decode::Gameplay<'_> =
+                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut intern_map: FxHashMap<String, Arc<str>> = FxHashMap::default(); // LOOKUP
+            for (index, entry) in gameplay.states.0.into_iter().flatten().enumerate() {
+                if index >= state_sound_sets.len() {
+                    break;
+                }
+                if let Some(id) = entry.sound.sound_set.as_deref() {
+                    let arc = intern_map
+                        .entry(id.to_owned())
+                        .or_insert_with(|| Arc::from(id))
+                        .clone();
+                    state_sound_sets[index] = Some(arc);
+                }
+            }
+        }
+        Ok(Self {
+            registry,
+            state_sound_sets,
+        })
+    }
+
+    /// Associates a block state with an explicit `minecraft:block_sound_set` id.
+    pub fn set_state_sound_set(&mut self, state: BlockStateId, id: impl Into<Arc<str>>) {
+        let idx = state.0 as usize;
+        if idx >= self.state_sound_sets.len() {
+            self.state_sound_sets.resize(idx + 1, None);
+        }
+        self.state_sound_sets[idx] = Some(id.into());
+    }
+
+    /// Effective `minecraft:block_sound_set` id for `state`: explicit per-state id when
+    /// available, otherwise mapped from the legacy `BlockSoundTypeIdentity`.
+    pub fn sound_set_id(
+        &self,
+        state: BlockStateId,
+        fallback_identity: BlockSoundTypeIdentity,
+    ) -> Option<&str> {
+        self.state_sound_sets
+            .get(state.0 as usize)
+            .and_then(|s| s.as_deref())
+            .or_else(|| {
+                sunrise_game_data::block_sound_set::sound_set_id_for_identity(fallback_identity)
+            })
+    }
+
+    /// Resolves the effective `BlockSoundType` for `state` using the loaded
+    /// `BlockSoundSetRegistry` when a matching entry is present.
+    pub fn resolve_sound_type<'a>(
+        &self,
+        state: BlockStateId,
+        own: &'a BlockSoundType,
+    ) -> std::borrow::Cow<'a, BlockSoundType> {
+        if let Some(id) = self.sound_set_id(state, own.identity)
+            && let Some(set) = self.registry.get(id)
+        {
+            return std::borrow::Cow::Owned(set.to_block_sound_type(own.identity));
+        }
+        std::borrow::Cow::Borrowed(own)
+    }
+
+    /// Checks whether `state`'s sound set is tagged `#minecraft:sounds_wooden`.
+    pub fn is_wooden(
+        &self,
+        state: BlockStateId,
+        fallback_identity: BlockSoundTypeIdentity,
+    ) -> bool {
+        self.registry.is_wooden_sound_type(
+            self.sound_set_id(state, fallback_identity),
+            fallback_identity,
+        )
+    }
+}
+
+#[cfg(test)]
+mod block_sound_sets_tests {
+    use super::*;
+
+    #[test]
+    fn loads_custom_datapack_sound_set_and_sounds_wooden_from_gameplay_facts() {
+        let root = std::env::temp_dir().join(format!(
+            "sunrise-block-sound-sets-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let root = root.as_path();
+        std::fs::create_dir_all(root.join("data/custom/block_sound_set")).unwrap();
+        std::fs::create_dir_all(root.join("data/minecraft/tags/block_sound_set")).unwrap();
+        std::fs::write(
+            root.join("data/custom/block_sound_set/hollow_log.json"),
+            r#"{"volume":1.5,"pitch":0.8,"step_sound":"minecraft:block.wood.step","fall_sound":"minecraft:block.wood.fall"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("data/custom/block_sound_set/silent_pad.json"),
+            r#"{"volume":1.0,"pitch":1.0}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("data/minecraft/tags/block_sound_set/sounds_wooden.json"),
+            r#"{"replace":true,"values":["custom:hollow_log"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("gameplay-facts.json"),
+            r#"{"states":[
+                {"sound":{"sound_set":"custom:hollow_log","identity":"other","volume":1.0,"pitch":1.0}},
+                {"sound":{"sound_set":"custom:silent_pad","identity":"wood","volume":1.0,"pitch":1.0}}
+            ]}"#,
+        )
+        .unwrap();
+
+        let sets = BlockSoundSets::load(root, 2).unwrap();
+        let state0 = BlockStateId(0);
+        let state1 = BlockStateId(1);
+        assert_eq!(
+            sets.sound_set_id(state0, BlockSoundTypeIdentity::Other),
+            Some("custom:hollow_log")
+        );
+        assert!(sets.is_wooden(state0, BlockSoundTypeIdentity::Other));
+        assert!(!sets.is_wooden(state1, BlockSoundTypeIdentity::Wood));
+
+        let own = BlockSoundType {
+            identity: BlockSoundTypeIdentity::Other,
+            volume: 1.0,
+            pitch: 1.0,
+            break_sound: SoundEventKey::parse("minecraft:block.stone.break").unwrap(),
+            step: SoundEventKey::parse("minecraft:block.stone.step").unwrap(),
+            place: SoundEventKey::parse("minecraft:block.stone.place").unwrap(),
+            hit: SoundEventKey::parse("minecraft:block.stone.hit").unwrap(),
+            fall: SoundEventKey::parse("minecraft:block.stone.fall").unwrap(),
+        };
+        let resolved0 = sets.resolve_sound_type(state0, &own);
+        assert_eq!(resolved0.step.as_str(), "minecraft:block.wood.step");
+        assert_eq!(resolved0.fall.as_str(), "minecraft:block.wood.fall");
+        assert!((resolved0.volume - 1.5).abs() < 1e-6);
+        assert!((resolved0.pitch - 0.8).abs() < 1e-6);
+
+        let resolved1 = sets.resolve_sound_type(state1, &own);
+        assert!(sunrise_game_data::block_sound_set::is_silent_sound_event(
+            &resolved1.step
+        ));
+        assert!(sunrise_game_data::block_sound_set::is_silent_sound_event(
+            &resolved1.fall
+        ));
+        let _ = std::fs::remove_dir_all(root);
     }
 }
 

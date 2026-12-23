@@ -683,14 +683,16 @@ impl Goal for RandomStand {
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         stand_if_possible(m);
         // playStandSound: getAmbientStandSound is the ambient sound, plain
-        // playSound(sound) at volume and pitch 1.
-        let sound = super::entity_sounds::voices(m, cx.base, cx.synced.read())[0];
-        let at = [
-            cx.base.position().x,
-            cx.base.position().y,
-            cx.base.position().z,
-        ];
-        cx.events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+        // playSound(sound) at volume and pitch 1 (suppressed when silent).
+        if !cx.synced.read().silent() {
+            let sound = super::entity_sounds::voices(m, cx.base, cx.synced.read())[0];
+            let at = [
+                cx.base.position().x,
+                cx.base.position().y,
+                cx.base.position().z,
+            ];
+            cx.events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+        }
     }
 }
 /// Horses that step with `AbstractHorse.playStepSound` (llamas and camels
@@ -758,6 +760,30 @@ pub fn play_step(
     events: &mut Vec<MobEvent>,
 ) {
     play_step_with_sound_sets(m, base, w, pos, state, None, None, events);
+}
+
+/// `AbstractHorse.playStepSound` backed by `sunrise_items::blocks::BlockSoundSets`.
+pub fn play_step_with_block_sound_sets(
+    m: &mut Mob,
+    base: &EntityBase,
+    w: &MobWorld,
+    pos: [i32; 3],
+    state: sunrise_world::registry::BlockStateId,
+    sound_sets: &sunrise_items::blocks::BlockSoundSets,
+    events: &mut Vec<MobEvent>,
+) {
+    let own = &w.facts.get(state).sounds;
+    let id = sound_sets.sound_set_id(state, own.identity);
+    play_step_with_sound_sets(
+        m,
+        base,
+        w,
+        pos,
+        state,
+        Some(&sound_sets.registry),
+        id,
+        events,
+    );
 }
 
 /// `AbstractHorse.playStepSound` backed by Vanilla 26.4's data-driven `BlockSoundSetRegistry`

@@ -1936,7 +1936,7 @@ impl Mob {
         handoff: bool,
     ) -> Result<bool, FallHurtStop> {
         // Breeze.causeFallDamage: a landing from higher than three blocks.
-        if self.species() == super::Species::Breeze && distance > 3.0 {
+        if self.species() == super::Species::Breeze && distance > 3.0 && !synced.silent() {
             let at = [base.position().x, base.position().y, base.position().z];
             events.push(MobEvent::Sound("entity.breeze.land", at, 1.0, 1.0));
         }
@@ -2038,7 +2038,9 @@ impl Mob {
             };
             // Horses thud and llamas make no generic fall sound.
             if !horse {
-                events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+                if !synced.silent() {
+                    events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+                }
                 self.block_fall_sound(base, synced.read(), contact, events);
             }
             self.damage(
@@ -2118,6 +2120,18 @@ impl Mob {
         contact: Option<(&MobWorld, [i32; 3])>,
         events: &mut Vec<MobEvent>,
     ) {
+        self.block_fall_sound_with_sound_sets(base, synced, contact, None, events);
+    }
+
+    /// `LivingEntity.playBlockFallSound` backed by Vanilla 26.4's data-driven `BlockSoundSets`.
+    pub fn block_fall_sound_with_sound_sets(
+        &self,
+        base: &EntityBase,
+        synced: MobSyncedRef<'_>,
+        contact: Option<(&MobWorld, [i32; 3])>,
+        sound_sets: Option<&sunrise_items::blocks::BlockSoundSets>,
+        events: &mut Vec<MobEvent>,
+    ) {
         if synced.silent() {
             return;
         }
@@ -2125,8 +2139,12 @@ impl Mob {
             let pos = self.on_pos(base, 0.2);
             let state = w.block_at(pos[0], pos[1], pos[2]);
             if !w.facts.is_air(state) {
-                let sounds =
+                let own =
                     w.block_sound_type(self, base, pos, state, mod_api::BlockSoundCause::Fall);
+                let sounds = match sound_sets {
+                    Some(sets) => sets.resolve_sound_type(state, own.as_ref()),
+                    None => std::borrow::Cow::Borrowed(own.as_ref()),
+                };
                 // Vanilla 26.4 `BlockSoundSet.fallSound` is optional: skip silent/omitted slots cleanly.
                 if !sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.fall) {
                     let at = [base.position().x, base.position().y, base.position().z];
@@ -5636,6 +5654,75 @@ mod farmland_event_tests {
             swimming_drowned, boost,
             "swimming drowned must get 0.3 boost"
         );
+    }
+
+    #[test]
+    fn silent_breeze_and_mob_suppress_fall_sounds() {
+        use crate::mobs::Species;
+        let make_mob = |species: Species, id: &str| {
+            let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+            kind.id = id.into();
+            kind.species = species;
+            kind.max_health = 30.0;
+            let m = Mob::new(std::sync::Arc::new(kind), 0.0);
+            let base = crate::mobs::living::test_base(&m, 1, Vec3::new(0.5, 64.0, 0.5));
+            (m, base)
+        };
+
+        for (species, name, expected_sound) in [
+            (Species::Breeze, "minecraft:breeze", "entity.breeze.land"),
+            (
+                Species::Zombie,
+                "minecraft:zombie",
+                "entity.hostile.small_fall",
+            ),
+            (Species::Cow, "minecraft:cow", "entity.generic.small_fall"),
+        ] {
+            let mut loud_events = Vec::new();
+            let (mut loud, mut loud_base) = make_mob(species, name);
+            let mut loud_synced = MobSyncedWork::for_mob(&loud, None);
+            let _ = loud.begin_fall_hurt(
+                &mut loud_base,
+                &mut loud_synced,
+                crate::test_resources::server_loop_context(),
+                &mut crate::health::TestLevel::new(0).level(),
+                5.0,
+                1.0,
+                &mut loud_events,
+                None,
+                crate::mobs::DamageKind::Fall,
+                false,
+            );
+            assert!(
+                loud_events
+                    .iter()
+                    .any(|e| matches!(e, MobEvent::Sound(s, ..) if *s == expected_sound)),
+                "loud {name} should emit {expected_sound}, got {loud_events:?}"
+            );
+
+            let mut silent_events = Vec::new();
+            let (mut silent, mut silent_base) = make_mob(species, name);
+            let mut silent_synced = MobSyncedWork::for_mob(&silent, None);
+            silent_synced.set_silent(true);
+            let _ = silent.begin_fall_hurt(
+                &mut silent_base,
+                &mut silent_synced,
+                crate::test_resources::server_loop_context(),
+                &mut crate::health::TestLevel::new(0).level(),
+                5.0,
+                1.0,
+                &mut silent_events,
+                None,
+                crate::mobs::DamageKind::Fall,
+                false,
+            );
+            assert!(
+                !silent_events
+                    .iter()
+                    .any(|e| matches!(e, MobEvent::Sound(s, ..) if *s == expected_sound)),
+                "silent {name} must suppress {expected_sound}, got {silent_events:?}"
+            );
+        }
     }
 }
 

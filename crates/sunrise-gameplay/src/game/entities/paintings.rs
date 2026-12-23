@@ -200,6 +200,12 @@ impl crate::game::ServerGame<'_> {
         by_player: bool,
         source: Option<super::commands::Target>,
     ) -> bool {
+        let silent = lp
+            .common
+            .lv
+            .store
+            .base(key)
+            .is_some_and(|b| b.synced().silent());
         let Some((p, at)) = self.remove_painting(lp, key, by_player) else {
             return false;
         };
@@ -217,7 +223,7 @@ impl crate::game::ServerGame<'_> {
                 .is_some_and(|g| g.creative()),
             _ => by_player && lp.common.pl.creative,
         };
-        self.drop_painting(lp, p, at, creative);
+        self.drop_painting(lp, p, at, creative, silent);
         true
     }
     /// `BlockAttachedEntity.tick`: a painting whose `survives()` failed is `discard()`ed and drops its item, with no game event.
@@ -226,10 +232,16 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
     ) -> bool {
+        let silent = lp
+            .common
+            .lv
+            .store
+            .base(key)
+            .is_some_and(|b| b.synced().silent());
         let Some((p, at)) = self.remove_painting(lp, key, false) else {
             return false;
         };
-        self.drop_painting(lp, p, at, false);
+        self.drop_painting(lp, p, at, false, silent);
         true
     }
     /// `Painting.dropItem`: break sound, then item unless drops off or creative.
@@ -239,6 +251,7 @@ impl crate::game::ServerGame<'_> {
         p: Painting,
         at: [f64; 3],
         creative: bool,
+        silent: bool,
     ) {
         if !self
             .common
@@ -248,7 +261,9 @@ impl crate::game::ServerGame<'_> {
         {
             return;
         }
-        self.server_play_sound("minecraft:entity.painting.break", at, 1.0, 1.0);
+        if !silent {
+            self.server_play_sound("minecraft:entity.painting.break", at, 1.0, 1.0);
+        }
         if creative {
             return;
         }

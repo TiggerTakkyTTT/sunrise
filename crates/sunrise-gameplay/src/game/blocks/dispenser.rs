@@ -3483,3 +3483,182 @@ mod sulfur_cube_dispenser_tests {
         });
     }
 }
+
+/// Vanilla 26.4 `net.minecraft.core.dispenser.DispenseBehavior.DispenseResult`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DispenseResult {
+    /// Terminal success (`shouldStop() == true`): replace the slot with `remaining`
+    /// and play `sound_event` (default `CLICK` = 1000).
+    Success {
+        remaining: Option<ItemStack>,
+        sound_event: i32,
+    },
+    /// Terminal failure (`shouldStop() == true`): stop running further fallback
+    /// behaviors, keep the original stack, and play `sound_event` (default `FAIL` = 1001).
+    StoppingFailure { sound_event: i32 },
+    /// Non-terminal failure (`shouldStop() == false`): fall through to the next
+    /// behavior in the ordered `minecraft:dispense_behavior` list.
+    Failure,
+}
+
+impl DispenseResult {
+    pub fn success(remaining: Option<ItemStack>) -> Self {
+        Self::Success {
+            remaining,
+            sound_event: CLICK,
+        }
+    }
+
+    pub fn stopping_failure() -> Self {
+        Self::StoppingFailure { sound_event: FAIL }
+    }
+
+    pub fn should_stop(&self) -> bool {
+        matches!(self, Self::Success { .. } | Self::StoppingFailure { .. })
+    }
+}
+
+/// One decoded entry in a Vanilla 26.4 `minecraft:dispense_behavior` JSON list
+/// (`data/<ns>/dispense_behavior/<path>.json`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DispenseBehaviorSpec {
+    pub behavior_type: String,
+    pub raw: serde_json::Value,
+}
+
+/// Parses a Vanilla 26.4 `DispenseBehavior.LIST_CODEC` JSON array preserving order.
+pub fn parse_dispense_behavior_list(
+    value: &serde_json::Value,
+) -> std::result::Result<Vec<DispenseBehaviorSpec>, String> {
+    let arr = value
+        .as_array()
+        .ok_or_else(|| "dispense_behavior: expected JSON array".to_owned())?;
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, item) in arr.iter().enumerate() {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| format!("dispense_behavior[{idx}]: expected JSON object"))?;
+        let ty = obj
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("dispense_behavior[{idx}]: missing non-empty `type`"))?;
+        let canonical = if ty.contains(':') {
+            ty.to_owned()
+        } else {
+            format!("minecraft:{ty}")
+        };
+        out.push(DispenseBehaviorSpec {
+            behavior_type: canonical,
+            raw: item.clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// Vanilla 26.4 `DispenseBehavior.dispense`: executes `behaviors` in order,
+/// stopping on `Success` or `StoppingFailure`, falling through on `Failure`,
+/// and returning `(Some(stack), FAIL)` when the list is empty or exhausted.
+pub fn run_ordered_dispense_behaviors<S, E>(
+    behaviors: &[S],
+    stack: ItemStack,
+    mut execute: impl FnMut(&S, &ItemStack) -> std::result::Result<DispenseResult, E>,
+) -> std::result::Result<Dispensed, E> {
+    for behavior in behaviors {
+        let result = execute(behavior, &stack)?;
+        if result.should_stop() {
+            return match result {
+                DispenseResult::Success {
+                    remaining,
+                    sound_event,
+                } => Ok((remaining, sound_event)),
+                DispenseResult::StoppingFailure { sound_event } => Ok((Some(stack), sound_event)),
+                DispenseResult::Failure => unreachable!(),
+            };
+        }
+    }
+    Ok((Some(stack), FAIL))
+}
+
+#[cfg(test)]
+mod dispense_behavior_264_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn ordered_execution_falls_through_on_failure_and_stops_on_terminal_results() {
+        let stack = ItemStack::new("minecraft:tnt", 2);
+        let specs = parse_dispense_behavior_list(&json!([
+            { "type": "minecraft:equip_sulfur_cube" },
+            { "type": "minecraft:spawn_tnt" },
+            { "type": "minecraft:drop_item" }
+        ]))
+        .unwrap();
+        assert_eq!(specs.len(), 3);
+        assert_eq!(specs[0].behavior_type, "minecraft:equip_sulfur_cube");
+
+        // 1) Failure falls through to the second behavior, which succeeds and stops before drop_item.
+        let mut visited = Vec::new();
+        let (left, event) = run_ordered_dispense_behaviors(&specs, stack.clone(), |spec, s| {
+            visited.push(spec.behavior_type.clone());
+            Ok::<_, ()>(match spec.behavior_type.as_str() {
+                "minecraft:equip_sulfur_cube" => DispenseResult::Failure,
+                "minecraft:spawn_tnt" => {
+                    let mut rem = s.clone();
+                    rem.count -= 1;
+                    DispenseResult::success(Some(rem))
+                }
+                _ => panic!("fallback should not run after Success"),
+            })
+        })
+        .unwrap();
+        assert_eq!(
+            visited,
+            ["minecraft:equip_sulfur_cube", "minecraft:spawn_tnt"]
+        );
+        assert_eq!(event, CLICK);
+        assert_eq!(left.unwrap().count, 1);
+
+        // 2) StoppingFailure stops immediately and returns original stack + FAIL without running fallback.
+        let mut visited_stop = Vec::new();
+        let (left_stop, event_stop) =
+            run_ordered_dispense_behaviors(&specs, stack.clone(), |spec, _| {
+                visited_stop.push(spec.behavior_type.clone());
+                Ok::<_, ()>(match spec.behavior_type.as_str() {
+                    "minecraft:equip_sulfur_cube" => DispenseResult::stopping_failure(),
+                    _ => panic!("fallback should not run after StoppingFailure"),
+                })
+            })
+            .unwrap();
+        assert_eq!(visited_stop, ["minecraft:equip_sulfur_cube"]);
+        assert_eq!(event_stop, FAIL);
+        assert_eq!(left_stop.unwrap().count, 2);
+
+        // 3) Exhausted or empty list returns original stack + FAIL.
+        let (left_empty, event_empty) = run_ordered_dispense_behaviors::<DispenseBehaviorSpec, ()>(
+            &[],
+            stack.clone(),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(event_empty, FAIL);
+        assert_eq!(left_empty.unwrap().count, 2);
+
+        let (left_all_fail, event_all_fail) =
+            run_ordered_dispense_behaviors(&specs, stack, |_, _| {
+                Ok::<_, ()>(DispenseResult::Failure)
+            })
+            .unwrap();
+        assert_eq!(event_all_fail, FAIL);
+        assert_eq!(left_all_fail.unwrap().count, 2);
+    }
+
+    #[test]
+    fn parse_dispense_behavior_list_rejects_malformed_entries() {
+        assert!(parse_dispense_behavior_list(&json!({})).is_err());
+        assert!(parse_dispense_behavior_list(&json!([{}])).is_err());
+        assert!(parse_dispense_behavior_list(&json!([{"type": ""}])).is_err());
+        let ok = parse_dispense_behavior_list(&json!([{"type": "drop_item"}])).unwrap();
+        assert_eq!(ok[0].behavior_type, "minecraft:drop_item");
+    }
+}
