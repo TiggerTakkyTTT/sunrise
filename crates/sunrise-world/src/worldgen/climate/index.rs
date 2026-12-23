@@ -23,7 +23,7 @@ impl Parameter {
         Ok(Self::new(quantize(min), quantize(max)))
     }
     pub fn distance(self, value: i64) -> i64 {
-        let above = value.wrapping_sub(self.max);
+        let above = value.wrapping_sub(self.max).wrapping_add(1);
         if above > 0 {
             above
         } else {
@@ -713,5 +713,93 @@ mod tests {
         }
         // Extreme spans can leave no finite split cost; most trees build.
         assert!(built > 110, "{built} trees built");
+    }
+
+    #[test]
+    fn parameter_distance_uses_26_4_half_open_upper_bound() {
+        let p = Parameter::new(100, 200);
+        assert_eq!(p.distance(99), 1);
+        assert_eq!(p.distance(100), 0);
+        assert_eq!(p.distance(199), 0);
+        assert_eq!(p.distance(200), 1);
+        assert_eq!(p.distance(201), 2);
+
+        // Regression for seed -7046029254386353131 quart (-290, 17, -667) and (-290, -7, -663):
+        // previously exact ties with `forest` because `above` lacked `+ 1`.
+        let forest_surface = ParameterPoint {
+            coordinates: [
+                Parameter::new(-4500, -1500),
+                Parameter::new(-1000, 1000),
+                Parameter::new(300, 10000),
+                Parameter::new(-10000, -3750),
+                Parameter::new(0, 0),
+                Parameter::new(-2666, -500),
+            ],
+            offset: 0,
+        };
+        let dripstone_caves = ParameterPoint {
+            coordinates: [
+                Parameter::new(-10000, 10000),
+                Parameter::new(-10000, 7000),
+                Parameter::new(8000, 10000),
+                Parameter::new(-10000, 10000),
+                Parameter::new(2000, 9000),
+                Parameter::new(-10000, 10000),
+            ],
+            offset: 0,
+        };
+        let quart_dripstone = target([-2381, 349, 5284, -5230, 2716, -2336]);
+        assert_eq!(dripstone_caves.fitness(quart_dripstone), 7_376_656);
+        assert_eq!(forest_surface.fitness(quart_dripstone), 7_382_089);
+
+        let forest_deep = ParameterPoint {
+            coordinates: [
+                Parameter::new(-4500, -1500),
+                Parameter::new(-1000, 1000),
+                Parameter::new(300, 10000),
+                Parameter::new(-10000, -3750),
+                Parameter::new(10000, 10000),
+                Parameter::new(-2666, -500),
+            ],
+            offset: 0,
+        };
+        let deep_dark = ParameterPoint {
+            coordinates: [
+                Parameter::new(-10000, 10000),
+                Parameter::new(-10000, 10000),
+                Parameter::new(-10000, 10000),
+                Parameter::new(-10000, -3750),
+                Parameter::new(11000, 11000),
+                Parameter::new(-10000, 10000),
+            ],
+            offset: 0,
+        };
+        let quart_deep_dark = target([-2376, 312, 5293, -5161, 10500, -2657]);
+        assert_eq!(deep_dark.fitness(quart_deep_dark), 250_000);
+        assert_eq!(forest_deep.fitness(quart_deep_dark), 251_001);
+
+        let index = ClimateIndex::new(vec![
+            (forest_surface, "forest_surface"),
+            (dripstone_caves, "dripstone_caves"),
+            (forest_deep, "forest_deep"),
+            (deep_dark, "deep_dark"),
+        ])
+        .unwrap();
+        let mut search = index.searcher();
+        // Prime `last` with forest_surface first, then verify dripstone_caves still wins.
+        assert_eq!(
+            *search
+                .find(target([-2381, 349, 5284, -5230, 0, -2336]))
+                .unwrap(),
+            "forest_surface"
+        );
+        assert_eq!(*search.find(quart_dripstone).unwrap(), "dripstone_caves");
+        assert_eq!(
+            *search
+                .find(target([-2376, 312, 5293, -5161, 10000, -2657]))
+                .unwrap(),
+            "forest_deep"
+        );
+        assert_eq!(*search.find(quart_deep_dark).unwrap(), "deep_dark");
     }
 }

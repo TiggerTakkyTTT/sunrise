@@ -15,6 +15,7 @@ use crate::{
 };
 use std::sync::Arc;
 use sunrise_core::{
+    carving::CarvingMask,
     density::{DensitySampler, SamplerContext},
     noise::DensityVolume,
     position::BlockPos,
@@ -509,6 +510,25 @@ pub fn build_surface_shared<R: RandomSource, S: MaterialSurfaceQueries, B: Terra
 where
     R::Positional: Clone,
 {
+    build_surface_shared_with_carving(chunk, rule, shared, inputs, extensions, None)
+}
+/// `build_surface_shared`, additionally passing Vanilla 26.4's `CarvingMask`
+/// so `extendFrozenOcean` skips writes to carved cells (`ChunkTerrainBuilder.createBlockColumn`).
+pub(crate) fn build_surface_shared_with_carving<
+    R: RandomSource,
+    S: MaterialSurfaceQueries,
+    B: TerrainBlockStates,
+>(
+    chunk: &mut TerrainChunk<'_, B>,
+    rule: &MaterialRule,
+    shared: &mut Option<CompiledSurfaceRule<R>>,
+    inputs: SurfaceInputs<'_, R, S>,
+    extensions: &MaterialExtensions<R::Positional>,
+    carving_mask: Option<&CarvingMask>,
+) -> Result<(), SurfaceError>
+where
+    R::Positional: Clone,
+{
     let min = chunk.min_y();
     let max = min + chunk.height() - 1;
     if inputs.write_min_y < min
@@ -563,6 +583,7 @@ where
         shared,
         &mut worker,
         extensions,
+        carving_mask,
         inputs.write_min_y,
         inputs.write_max_y,
         noise_min_y,
@@ -575,12 +596,14 @@ where
     std::mem::swap(&mut context, inputs.density_context);
     result
 }
+#[allow(clippy::too_many_arguments)]
 fn build_columns<R: RandomSource, S: MaterialSurfaceQueries, B: TerrainBlockStates>(
     chunk: &mut TerrainChunk<'_, B>,
     rule: &MaterialRule,
     shared: &mut Option<CompiledSurfaceRule<R>>,
     worker: &mut MaterialConditions<R, S>,
     extensions: &MaterialExtensions<R::Positional>,
+    carving_mask: Option<&CarvingMask>,
     write_min_y: i32,
     write_max_y: i32,
     noise_min_y: i32,
@@ -796,8 +819,14 @@ where
                 "minecraft:frozen_ocean" | "minecraft:deep_frozen_ocean"
             ) {
                 let minimum = worker.minimum_surface_level()?;
+                let mut carved_column = CarvedFrozenOceanColumn {
+                    inner: &mut column,
+                    mask: carving_mask,
+                    lx,
+                    lz,
+                };
                 extensions.frozen_ocean_with_melt(
-                    &mut column,
+                    &mut carved_column,
                     [x, z],
                     original_top,
                     minimum,
@@ -811,6 +840,39 @@ where
         }
     }
     Ok(())
+}
+
+/// Mirrors Vanilla 26.4 `ChunkTerrainBuilder.createBlockColumn`: reads still
+/// observe the column, while writes to carved cells are skipped.
+struct CarvedFrozenOceanColumn<'a, C> {
+    inner: &'a mut C,
+    mask: Option<&'a CarvingMask>,
+    lx: i32,
+    lz: i32,
+}
+impl<C: MaterialColumn> MaterialColumn for CarvedFrozenOceanColumn<'_, C> {
+    type Error = C::Error;
+    fn cell(&mut self, y: i32) -> Result<MaterialCell, Self::Error> {
+        self.inner.cell(y)
+    }
+    fn block(&mut self, y: i32) -> Result<BlockStateId, Self::Error> {
+        self.inner.block(y)
+    }
+    fn set_block(&mut self, y: i32, state: BlockStateId) -> Result<(), Self::Error> {
+        if self.mask.is_some_and(|m| m.is_carved(self.lx, y, self.lz)) {
+            return Ok(());
+        }
+        self.inner.set_block(y, state)
+    }
+    fn set_solid(&mut self, y: i32) -> Result<(), Self::Error> {
+        self.inner.set_solid(y)
+    }
+    fn is_air(&self, state: BlockStateId) -> bool {
+        self.inner.is_air(state)
+    }
+    fn same_block(&self, left: BlockStateId, right: BlockStateId) -> bool {
+        self.inner.same_block(left, right)
+    }
 }
 
 #[cfg(test)]
@@ -1221,5 +1283,61 @@ mod tests {
         assert_eq!(chunk.block(3, 60, 4), flat_state);
         // Genuine pre-extension cliff at x = 11 (next to x = 10 at y = 70) still triggers steep!
         assert_eq!(chunk.block(11, 60, 4), steep_state);
+    }
+
+    #[test]
+    fn carved_frozen_ocean_column_skips_carved_writes_while_preserving_reads() {
+        struct RecordingColumn {
+            states: std::collections::BTreeMap<i32, BlockStateId>,
+        }
+        impl MaterialColumn for RecordingColumn {
+            type Error = ();
+            fn cell(&mut self, y: i32) -> Result<MaterialCell, ()> {
+                Ok(MaterialCell::Block(self.block(y)?))
+            }
+            fn block(&mut self, y: i32) -> Result<BlockStateId, ()> {
+                Ok(self.states.get(&y).copied().unwrap_or(BlockStateId(0)))
+            }
+            fn set_block(&mut self, y: i32, state: BlockStateId) -> Result<(), ()> {
+                self.states.insert(y, state);
+                Ok(())
+            }
+            fn set_solid(&mut self, _: i32) -> Result<(), ()> {
+                Ok(())
+            }
+            fn is_air(&self, state: BlockStateId) -> bool {
+                state == BlockStateId(0)
+            }
+            fn same_block(&self, left: BlockStateId, right: BlockStateId) -> bool {
+                left == right
+            }
+        }
+
+        let mut mask = CarvingMask::new(0, 128).unwrap();
+        mask.carve(3, 52, 7).unwrap();
+        let mut inner = RecordingColumn {
+            states: std::collections::BTreeMap::from([
+                (52, BlockStateId(9)),
+                (53, BlockStateId(9)),
+            ]),
+        };
+        let mut column = CarvedFrozenOceanColumn {
+            inner: &mut inner,
+            mask: Some(&mask),
+            lx: 3,
+            lz: 7,
+        };
+        assert_eq!(column.block(52).unwrap(), BlockStateId(9));
+        column.set_block(52, STONE).unwrap();
+        column.set_block(53, STONE).unwrap();
+        assert_eq!(
+            inner.states[&52],
+            BlockStateId(9),
+            "carved cell must not be overwritten by frozen ocean extension"
+        );
+        assert_eq!(
+            inner.states[&53], STONE,
+            "uncarved cell must still receive frozen ocean extension write"
+        );
     }
 }

@@ -203,7 +203,7 @@ impl OreFeature {
             .any_height_at_least(
                 HeightmapType::OceanFloorWg,
                 [x_start, z_start],
-                size_xz,
+                size_xz.saturating_sub(1),
                 y_start,
             )
             .map_err(FeatureExecutionError::Query)?
@@ -220,8 +220,8 @@ impl OreFeature {
                 false => Ok(false),
             };
         }
-        for x in 0..=size_xz {
-            for z in 0..=size_xz {
+        for x in 0..size_xz {
+            for z in 0..size_xz {
                 let (px, pz) = (x_start.wrapping_add(x), z_start.wrapping_add(z));
                 let floor = world
                     .height(HeightmapType::OceanFloorWg, px, pz)
@@ -297,6 +297,7 @@ impl OreFeature {
                         data[i2][3] = -1.0;
                     } else {
                         data[i1][3] = -1.0;
+                        break;
                     }
                 }
             }
@@ -885,5 +886,108 @@ mod tests {
             "discarded first matching target must not fall through to second target"
         );
         assert_eq!(random.next_long(), expected_next);
+    }
+
+    #[test]
+    fn ore_height_check_excludes_outer_size_xz_edge() {
+        // Vanilla 26.4 `OreFeature.place` queries `anyHeightMatches` on
+        // `[xStart, xStart + sizeXZ - 1] x [zStart, zStart + sizeXZ - 1]`.
+        // A tall column solely at `xStart + sizeXZ` must NOT trigger `doPlace`
+        // or consume its per-sphere RNG draws.
+        let state = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let names = [
+            "minecraft:air",
+            "minecraft:stone",
+            "minecraft:dirt",
+            "minecraft:cave_air",
+            "minecraft:void_air",
+        ];
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            (
+                "states",
+                Tag::List(names.iter().map(|&n| state(n)).collect()),
+            ),
+            (
+                "defaults",
+                Tag::compound(
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, n)| (*n, Tag::Int(i as i32))),
+                ),
+            ),
+        ]))
+        .unwrap();
+        let bindings = FeatureBlockBindings::new(&registry, BTreeSet::new()).unwrap();
+        let ore = OreFeature::from_json(
+            r#"{"type":"minecraft:ore","discard_chance_on_air_exposure":0.0,"size":17,"targets":[{"state":{"id":"minecraft:dirt"},"target":{"predicate_type":"minecraft:block_match","block":"minecraft:stone"}}]}"#,
+            &bindings,
+        )
+        .unwrap();
+        let origin = [0, 80, 0];
+        let spread_ceil = (17.0f32 / 8.0).ceil() as i32; // 3
+        let max_radius = ((17.0f32 / 16.0 * 2.0 + 1.0) / 2.0).ceil() as i32; // 2
+        let x_start = origin[0] - spread_ceil - max_radius; // -5
+        let size_xz = 2 * (spread_ceil + max_radius); // 10
+        let outer_x = x_start + size_xz; // +5 (excluded in Vanilla 26.4)
+
+        struct EdgeHeightWorld {
+            outer_x: i32,
+            seen_any_size: Option<i32>,
+        }
+        impl FeatureWorld for EdgeHeightWorld {
+            type Error = ();
+            fn block(&mut self, _: [i32; 3]) -> Result<BlockStateId, ()> {
+                Ok(BlockStateId(1))
+            }
+            fn set_block(&mut self, _: [i32; 3], _: BlockStateId, _: i32) -> Result<bool, ()> {
+                Ok(true)
+            }
+        }
+        impl PlacementContext for EdgeHeightWorld {
+            fn generation(&self) -> crate::worldgen::anchor::WorldGenerationContext {
+                crate::worldgen::anchor::WorldGenerationContext::new(-64, 384, 63)
+            }
+            fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
+                Ok(-64)
+            }
+            fn height(
+                &mut self,
+                _: HeightmapType,
+                x: i32,
+                _: i32,
+            ) -> Result<i32, PlacementQueryError> {
+                Ok(if x == self.outer_x { 100 } else { 60 })
+            }
+            fn any_height_at_least(
+                &mut self,
+                _: HeightmapType,
+                _: [i32; 2],
+                size: i32,
+                _: i32,
+            ) -> Result<Option<bool>, PlacementQueryError> {
+                self.seen_any_size = Some(size);
+                Ok(None)
+            }
+        }
+
+        let mut world = EdgeHeightWorld {
+            outer_x,
+            seen_any_size: None,
+        };
+        let mut random = LegacyRandom::new(42);
+        let mut expected = LegacyRandom::new(42);
+        let _ = expected.next_float();
+        let _ = expected.next_int_bound(3).unwrap();
+        let _ = expected.next_int_bound(3).unwrap();
+
+        assert!(!ore.place(&mut world, &mut random, origin).unwrap());
+        assert_eq!(world.seen_any_size, Some(size_xz - 1));
+        assert_eq!(
+            random.next_long(),
+            expected.next_long(),
+            "rejected ore attempt must not advance RNG into doPlace"
+        );
     }
 }

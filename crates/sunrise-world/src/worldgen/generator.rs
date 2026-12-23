@@ -32,7 +32,7 @@ use super::{
         MaterialRule, MaterialRuleError, MaterialRuleLibrary, MaterialSurfaceQueries,
     },
     material_extensions::{ExtensionBlocks, ExtensionNoises, MaterialExtensions},
-    material_stage::{SurfaceInputs, TopMaterialInputs, build_surface_shared},
+    material_stage::{SurfaceInputs, TopMaterialInputs, build_surface_shared_with_carving},
     material_surface::{ClayBandBlocks, MaterialSurface},
     overrides::{self, WorldgenOverrides},
     router::{NoiseRouter, RouterField, RouterSamplers},
@@ -1229,8 +1229,35 @@ where
                 .and_then(|cache| cache.downcast::<CompiledSurfaceRule<R>>().ok())
                 .map(|cache| *cache);
             let stages = self.mod_terrain.as_ref().map(|terrain| terrain.stages);
+            let carvers = &data.biome_carvers;
+            let carves = stages.is_none_or(|stages| stages.carvers);
+            let precomputed_mask = if stop_at != ProtoStage::Surface {
+                let mut mask = worker.carving_mask.take();
+                generate_carving_mask_into_for_height(
+                    &mut mask,
+                    self.seed,
+                    pos,
+                    generation,
+                    self.settings.level_min_y,
+                    self.settings.level_height,
+                    false,
+                    |origin| {
+                        if !carves {
+                            return Ok(&[][..]);
+                        }
+                        self.carver_biome(worker, origin)
+                            .map(|id| carvers[id.0 as usize].as_slice())
+                    },
+                )
+                .map_err(stage("carvers"))?;
+                worker.timings.carvers += lap(&mut clock);
+                mask
+            } else {
+                None
+            };
+            let context = &mut worker.terrain_context;
             if stages.is_none_or(|stages| stages.surface) {
-                build_surface_shared(
+                build_surface_shared_with_carving(
                     &mut chunk,
                     &self.rule,
                     &mut shared,
@@ -1263,6 +1290,7 @@ where
                         write_max_y: min + height - 1,
                     },
                     &self.extensions,
+                    precomputed_mask.as_ref(),
                 )
                 .map_err(stage("surface"))?;
             }
@@ -1291,28 +1319,7 @@ where
                     full: false,
                 });
             }
-            let carvers = &data.biome_carvers;
-            let carves = stages.is_none_or(|stages| stages.carvers);
-            let mut mask = worker.carving_mask.take();
-            generate_carving_mask_into_for_height(
-                &mut mask,
-                self.seed,
-                pos,
-                generation,
-                self.settings.level_min_y,
-                self.settings.level_height,
-                false,
-                |origin| {
-                    if !carves {
-                        return Ok(&[][..]);
-                    }
-                    self.carver_biome(worker, origin)
-                        .map(|id| carvers[id.0 as usize].as_slice())
-                },
-            )
-            .map_err(stage("carvers"))?;
-            let mask = mask.expect("generated into");
-            worker.timings.carvers += lap(&mut clock);
+            let mask = precomputed_mask.expect("generated into");
             if !mask.is_empty() {
                 let mut resolver = self.source.resolver(
                     &self.climate,
