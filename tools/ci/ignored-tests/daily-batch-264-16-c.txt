@@ -1,0 +1,3 @@
+sunrise-client-lib animate_tick::tests::icicle_free_hanging_stalactite_drips_snow_dust_at_two_percent lib daily resources
+sunrise-world level::speleothem::icicle_tests::icicle_grows_downward_only_up_to_four_without_tip_merge lib daily resources
+sunrise-world level::speleothem::icicle_tests::icicle_melts_and_falls_on_water_evaporates_light_and_melting_block lib daily resources

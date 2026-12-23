@@ -444,3 +444,283 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
     }
 }
+
+#[cfg(test)]
+mod icicle_tests {
+    use super::super::{
+        DimensionFacts, LevelAccess, LevelEvent, Ticks,
+        tests::{TestLevel, fixture},
+    };
+    use crate::chunk::BlockState;
+    use crate::registry::BlockStateId;
+    use sunrise_core::{position::BlockPos, random::LevelRandom};
+
+    fn resolve_state(name: &str, props: &[(&str, &str)]) -> BlockStateId {
+        let f = fixture();
+        f.registry
+            .resolve(&BlockState {
+                name: format!("minecraft:{name}"),
+                properties: props
+                    .iter()
+                    .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                    .collect(),
+            })
+            .unwrap_or_else(|_| panic!("missing state minecraft:{name} {props:?}"))
+    }
+
+    struct DimOverrideLevel<'a> {
+        inner: &'a mut TestLevel,
+        dim: DimensionFacts,
+    }
+
+    impl super::super::BlockEntityNeighbors for DimOverrideLevel<'_> {}
+
+    impl LevelAccess for DimOverrideLevel<'_> {
+        fn block_state(&self, pos: BlockPos) -> BlockStateId {
+            self.inner.block_state(pos)
+        }
+        fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+            self.inner.set_raw(pos, state)
+        }
+        fn is_loaded(&self, pos: BlockPos) -> bool {
+            self.inner.is_loaded(pos)
+        }
+        fn random(&mut self) -> &mut LevelRandom {
+            self.inner.random()
+        }
+        fn game_time(&self) -> i64 {
+            self.inner.game_time()
+        }
+        fn block_light(&self, pos: BlockPos) -> i32 {
+            self.inner.block_light(pos)
+        }
+        fn dimension_type(&self) -> &DimensionFacts {
+            &self.dim
+        }
+        fn emit(&mut self, event: LevelEvent) {
+            self.inner.emit(event);
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn icicle_grows_downward_only_up_to_four_without_tip_merge() {
+        let f = fixture();
+        let b = &f.behaviours;
+        let packed_ice = resolve_state("packed_ice", &[]);
+        let down_tip = resolve_state(
+            "icicle",
+            &[
+                ("vertical_direction", "down"),
+                ("thickness", "tip"),
+                ("waterlogged", "false"),
+            ],
+        );
+        let up_tip = resolve_state(
+            "icicle",
+            &[
+                ("vertical_direction", "up"),
+                ("thickness", "tip"),
+                ("waterlogged", "false"),
+            ],
+        );
+
+        let mut level = TestLevel::new(b);
+        let mut ticks = Ticks::default();
+        let ceiling = BlockPos::new(0, 70, 0);
+        let root = BlockPos::new(0, 69, 0);
+        let floor = BlockPos::new(0, 62, 0);
+        level.set_raw(ceiling, packed_ice);
+        level.set_raw(root, down_tip);
+        // Solid floor below: pointed dripstone would sometimes grow a stalagmite here,
+        // but icicles only grow downward (`getNaturalGrowthDirections == [DOWN]`).
+        level.set_raw(floor, packed_ice);
+
+        for _ in 0..8 {
+            let root_state = level.block_state(root);
+            b.sim(&mut level, &mut ticks)
+                .speleothem_grow(root_state, root);
+        }
+
+        // `MAX_GROWING_LENGTH = 4`: `findTip` searches `1..4` steps from root, so a stalactite
+        // up to 4 blocks long grows one more segment (y = 69..=65, final length 5) and stops before y = 64.
+        let icicle_block = b.block(down_tip);
+        for y in [69, 68, 67, 66, 65] {
+            let s = level.block_state(BlockPos::new(0, y, 0));
+            assert!(
+                b.is_block(s, icicle_block),
+                "expected icicle segment at y={y}"
+            );
+        }
+        assert_eq!(level.block_state(BlockPos::new(0, 64, 0)), b.air());
+        // No stalagmite ever spawned on the floor below.
+        assert_eq!(level.block_state(BlockPos::new(0, 63, 0)), b.air());
+
+        // No tip merge: place an upward icicle tip directly below a 1-block hanging icicle.
+        let mut merge_level = TestLevel::new(b);
+        let m_ceiling = BlockPos::new(4, 70, 0);
+        let m_root = BlockPos::new(4, 69, 0);
+        let m_up = BlockPos::new(4, 68, 0);
+        let m_floor = BlockPos::new(4, 67, 0);
+        merge_level.set_raw(m_ceiling, packed_ice);
+        merge_level.set_raw(m_root, down_tip);
+        merge_level.set_raw(m_up, up_tip);
+        merge_level.set_raw(m_floor, packed_ice);
+        b.sim(&mut merge_level, &mut ticks)
+            .speleothem_grow(down_tip, m_root);
+        assert_eq!(
+            b.table
+                .text(merge_level.block_state(m_root), b.props.thickness),
+            "tip",
+            "icicle downward tip must not merge"
+        );
+        assert_eq!(
+            b.table
+                .text(merge_level.block_state(m_up), b.props.thickness),
+            "tip",
+            "icicle upward tip must not merge"
+        );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn icicle_melts_and_falls_on_water_evaporates_light_and_melting_block() {
+        let f = fixture();
+        let b = &f.behaviours;
+        let packed_ice = resolve_state("packed_ice", &[]);
+        let magma = resolve_state("magma_block", &[]);
+        let down_frustum = resolve_state(
+            "icicle",
+            &[
+                ("vertical_direction", "down"),
+                ("thickness", "frustum"),
+                ("waterlogged", "false"),
+            ],
+        );
+        let down_tip = resolve_state(
+            "icicle",
+            &[
+                ("vertical_direction", "down"),
+                ("thickness", "tip"),
+                ("waterlogged", "false"),
+            ],
+        );
+        let up_frustum = resolve_state(
+            "icicle",
+            &[
+                ("vertical_direction", "up"),
+                ("thickness", "frustum"),
+                ("waterlogged", "false"),
+            ],
+        );
+        let up_tip = resolve_state(
+            "icicle",
+            &[
+                ("vertical_direction", "up"),
+                ("thickness", "tip"),
+                ("waterlogged", "false"),
+            ],
+        );
+
+        let setup_hanging = |x: i32| {
+            let mut level = TestLevel::new(b);
+            level.set_raw(BlockPos::new(x, 70, 0), packed_ice);
+            level.set_raw(BlockPos::new(x, 69, 0), down_frustum);
+            level.set_raw(BlockPos::new(x, 68, 0), down_tip);
+            level
+        };
+
+        // 1) Block light == 4 does NOT melt; block light > 4 melts non-start tip into a falling stalactite with damage >= 6.0.
+        let mut level = setup_hanging(0);
+        let mut ticks = Ticks::default();
+        let tip_pos = BlockPos::new(0, 68, 0);
+        let root_pos = BlockPos::new(0, 69, 0);
+        level.block_light.insert(tip_pos, 4);
+        b.sim(&mut level, &mut ticks)
+            .speleothem_random_tick(down_tip, tip_pos);
+        assert_eq!(level.block_state(tip_pos), down_tip);
+
+        // Root (start pos) does NOT melt even at light 15.
+        level.block_light.insert(root_pos, 15);
+        b.sim(&mut level, &mut ticks)
+            .speleothem_random_tick(down_frustum, root_pos);
+        assert_eq!(level.block_state(root_pos), down_frustum);
+
+        // Non-start tip melts at light 5 and spawns FallingBlock with stalactite hurt_per_distance >= 6.0.
+        level.events.clear();
+        level.block_light.insert(tip_pos, 5);
+        b.sim(&mut level, &mut ticks)
+            .speleothem_random_tick(down_tip, tip_pos);
+        assert_eq!(level.block_state(tip_pos), b.air());
+        assert!(level.events.iter().any(|e| matches!(
+            e,
+            LevelEvent::FallingBlock {
+                pos,
+                state,
+                hurt_per_distance: Some(d),
+            } if *pos == tip_pos && *state == down_tip && *d >= 6.0
+        )));
+
+        // 2) water_evaporates melts non-start stalactite into FallingBlock.
+        let mut evap_base = setup_hanging(2);
+        let evap_tip = BlockPos::new(2, 68, 0);
+        let mut dim = evap_base.dimension_type().clone();
+        dim.water_evaporates = true;
+        let mut evap = DimOverrideLevel {
+            inner: &mut evap_base,
+            dim,
+        };
+        b.sim(&mut evap, &mut ticks)
+            .speleothem_random_tick(down_tip, evap_tip);
+        assert_eq!(evap_base.block_state(evap_tip), b.air());
+        assert!(evap_base.events.iter().any(|e| matches!(
+            e,
+            LevelEvent::FallingBlock {
+                pos,
+                hurt_per_distance: Some(d),
+                ..
+            } if *pos == evap_tip && *d >= 6.0
+        )));
+
+        // 3) #minecraft:melts_icicle_above (magma_block) 1 or 2 blocks below melts; 3 blocks below does not.
+        for (offset, should_melt) in [(-3_i32, false), (-2, true), (-1, true)] {
+            let mut mlevel = setup_hanging(6 + offset.abs());
+            let mtip = BlockPos::new(6 + offset.abs(), 68, 0);
+            mlevel.set_raw(mtip.offset(0, offset, 0), magma);
+            b.sim(&mut mlevel, &mut ticks)
+                .speleothem_random_tick(down_tip, mtip);
+            if should_melt {
+                assert_eq!(
+                    mlevel.block_state(mtip),
+                    b.air(),
+                    "expected melt with magma at offset {offset}"
+                );
+            } else {
+                assert_eq!(
+                    mlevel.block_state(mtip),
+                    down_tip,
+                    "expected no melt with magma at offset {offset}"
+                );
+            }
+        }
+
+        // 4) Non-start stalagmite destroys in place rather than spawning FallingBlock.
+        let mut stag = TestLevel::new(b);
+        let s_floor = BlockPos::new(12, 64, 0);
+        let s_root = BlockPos::new(12, 65, 0);
+        let s_tip = BlockPos::new(12, 66, 0);
+        stag.set_raw(s_floor, packed_ice);
+        stag.set_raw(s_root, up_frustum);
+        stag.set_raw(s_tip, up_tip);
+        stag.block_light.insert(s_tip, 10);
+        b.sim(&mut stag, &mut ticks)
+            .speleothem_random_tick(up_tip, s_tip);
+        assert_eq!(stag.block_state(s_tip), b.air());
+        assert!(
+            !stag
+                .events
+                .iter()
+                .any(|e| matches!(e, LevelEvent::FallingBlock { .. }))
+        );
+    }
+}

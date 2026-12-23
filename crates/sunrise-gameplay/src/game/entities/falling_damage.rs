@@ -10,6 +10,25 @@ use sunrise_sim::store::{
 };
 use sunrise_world::level::LevelEvent;
 
+/// Whether a falling block's registry name uses `DamageKind::FallingStalactite`.
+pub(crate) fn is_stalactite_block_name(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" | "minecraft:icicle"
+    )
+}
+
+/// `Fallable.onBrokenAfterFall` landing sound level event for falling blocks.
+pub(crate) fn broken_after_fall_level_event(name: &str) -> Option<i32> {
+    match name {
+        "minecraft:pointed_dripstone" => Some(1045),
+        "minecraft:sulfur_spike" => Some(1052),
+        "minecraft:icicle" => Some(1055),
+        _ if name.ends_with("anvil") => Some(1029),
+        _ => None,
+    }
+}
+
 impl crate::game::ServerGame<'_> {
     /// `FallingBlockEntity.causeFallDamage` for the block `key`: impact damage and anvil wear, before block effects and portal handling.
     pub fn falling_block_impact(
@@ -29,10 +48,7 @@ impl crate::game::ServerGame<'_> {
         };
         let name = self.common.res.facts().get(block.state).name.clone();
         let anvil = name.ends_with("anvil");
-        let stalactite = matches!(
-            &*name,
-            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" | "minecraft:icicle"
-        );
+        let stalactite = is_stalactite_block_name(&name);
         if let Some(impact) = block.damage.impact(block.fall_distance) {
             if impact.amount > 0.0 {
                 let mob_kind = if stalactite {
@@ -215,15 +231,8 @@ impl crate::game::ServerGame<'_> {
             return Some(block);
         }
         let name = self.common.res.facts().get(block.state).name.clone();
-        let anvil = name.ends_with("anvil");
         // Fallable.onBrokenAfterFall: the anvil's, the pointed dripstone's, the sulfur spike's and the icicle's level event.
-        let sound_event = match &*name {
-            "minecraft:pointed_dripstone" => Some(1045),
-            "minecraft:sulfur_spike" => Some(1052),
-            "minecraft:icicle" => Some(1055),
-            _ if anvil => Some(1029),
-            _ => None,
-        };
+        let sound_event = broken_after_fall_level_event(&name);
         if block.damage.cancel_drop {
             if let Some(id) = sound_event.filter(|_| !silent) {
                 lp.common.lv.level_events.push(LevelEvent::LevelEvent {
@@ -401,3 +410,31 @@ use sunrise_gameplay_common::game::GameGameExt1 as _;
 use sunrise_gameplay_common::game::native_hooks::SharedGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_hooks::block_entity_save_additional::BlockEntitySaveAdditionalGameExt1 as _;
+
+#[cfg(test)]
+mod icicle_falling_damage_tests {
+    use super::{broken_after_fall_level_event, is_stalactite_block_name};
+
+    #[test]
+    fn icicle_uses_stalactite_damage_and_landing_event_1055() {
+        assert!(is_stalactite_block_name("minecraft:icicle"));
+        assert!(is_stalactite_block_name("minecraft:pointed_dripstone"));
+        assert!(is_stalactite_block_name("minecraft:sulfur_spike"));
+        assert!(!is_stalactite_block_name("minecraft:sand"));
+
+        assert_eq!(
+            broken_after_fall_level_event("minecraft:icicle"),
+            Some(1055)
+        );
+        assert_eq!(
+            broken_after_fall_level_event("minecraft:pointed_dripstone"),
+            Some(1045)
+        );
+        assert_eq!(
+            broken_after_fall_level_event("minecraft:sulfur_spike"),
+            Some(1052)
+        );
+        assert_eq!(broken_after_fall_level_event("minecraft:anvil"), Some(1029));
+        assert_eq!(broken_after_fall_level_event("minecraft:sand"), None);
+    }
+}

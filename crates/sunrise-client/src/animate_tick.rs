@@ -96,6 +96,8 @@ enum Animate {
     },
     /// A free-hanging stalactite tip that is not waterlogged.
     PointedDripstone,
+    /// `IcicleBlock.animateTick`: a free-hanging icicle stalactite tip that is not waterlogged.
+    Icicle,
     WitherRose,
     EndGateway,
     /// A lightning rod, by the axis it points along (0, 1, 2 for X, Y, Z).
@@ -242,6 +244,13 @@ fn classify(name: &str, prop: &dyn Fn(&str) -> Option<String>) -> Animate {
                 && prop("waterlogged").as_deref() != Some("true") =>
         {
             Animate::PointedDripstone
+        }
+        "icicle"
+            if prop("vertical_direction").as_deref() == Some("down")
+                && prop("thickness").as_deref() == Some("tip")
+                && prop("waterlogged").as_deref() != Some("true") =>
+        {
+            Animate::Icicle
         }
         "wither_rose" => Animate::WitherRose,
         "end_gateway" => Animate::EndGateway,
@@ -1751,6 +1760,7 @@ fn block_animate_tick(
             redstone(engine, [x + xo, y, z + zo]);
         }
         Animate::PointedDripstone => dripstone_drip(tables, engine, ctx, state, pos),
+        Animate::Icicle => icicle_drip(engine, ctx, state, pos),
         Animate::WitherRose => {
             // WitherRoseBlock.animateTick: smoke puffs at the centre of
             // `getShape`, the pick shape a flower's `getOffset` moves per column,
@@ -2254,6 +2264,31 @@ fn dripstone_drip(
         f64::from(pos[2]) + 0.5 + offset[2],
     ];
     add(engine, ty, p, [0.0; 3]);
+}
+/// `IcicleBlock.animateTick`: a free-hanging icicle stalactite tip drips
+/// `FALLING_DUST` tinted with `Blocks.SNOW` (`MapColor.SNOW` = `0xFFFFFF`)
+/// with probability `<= 0.02` (`!(random.nextFloat() > 0.02F)`).
+fn icicle_drip(
+    engine: &mut ParticleEngine,
+    ctx: &AnimateContext,
+    state: BlockStateId,
+    pos: [i32; 3],
+) {
+    if engine.random().next_float() > 0.02 {
+        return;
+    }
+    let offset = ctx.offset_of(state, pos);
+    // STALACTITE_DRIP_START_PIXEL is the tip's lowest point, 5/16.
+    let p = [
+        f64::from(pos[0]) + 0.5 + offset[0],
+        f64::from(pos[1]) + 0.3125 - 0.0625,
+        f64::from(pos[2]) + 0.5 + offset[2],
+    ];
+    engine.add(
+        &ParticleOptions::block(T::FallingDust, String::new(), 0xFFFFFF),
+        p,
+        [0.0; 3],
+    );
 }
 /// `AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound` (26.4):
 /// water directly below, air directly above, and 8 blocks along each horizontal
@@ -3134,6 +3169,118 @@ mod tests {
                 "interrupted ray ({dx}, {dz}) at dist {dist} must not emit"
             );
         }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn icicle_free_hanging_stalactite_drips_snow_dust_at_two_percent() {
+        use std::collections::{HashMap, HashSet};
+        use sunrise_world::chunk::BlockState as StateSpec;
+        let root = std::env::var_os("SUNRISE_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/sunrise-client")
+                    .join(sunrise_core::VANILLA_VERSION)
+            });
+        let assets = crate::assets::Assets::load(&root).unwrap();
+        let registry = assets.registry;
+        let facts = BlockFacts::load(&root, registry).unwrap();
+        let biomes = Biomes::load(&crate::resource_source::ResourceRoot::directory(
+            root.clone(),
+        ))
+        .unwrap();
+        let collision = crate::collisions::load(&root, registry).unwrap();
+        let tables = AnimateTables::load(&root, registry).unwrap();
+        let icicle = |dir: &str, thickness: &str, waterlogged: &str| {
+            registry
+                .resolve(&StateSpec {
+                    name: "minecraft:icicle".to_owned(),
+                    properties: [
+                        ("vertical_direction".to_owned(), dir.to_owned()),
+                        ("thickness".to_owned(), thickness.to_owned()),
+                        ("waterlogged".to_owned(), waterlogged.to_owned()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                })
+                .unwrap()
+        };
+        let free_tip = icicle("down", "tip", "false");
+        let waterlogged_tip = icicle("down", "tip", "true");
+        let stalagmite_tip = icicle("up", "tip", "false");
+        let middle = icicle("down", "middle", "false");
+        let run = |state: BlockStateId, seed: i64| {
+            let mut world = World::new(facts.air, 0);
+            world
+                .chunks
+                .insert((0, 0), Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)));
+            world.set(0, 64, 0, state).unwrap();
+            let raining_at = |_: [i32; 3]| false;
+            let height = |_: [i32; 3]| 0;
+            let no_offset = |_: BlockStateId, _: i32, _: i32| -> Option<[f64; 3]> { None };
+            let no_gateway = |_: BlockStateId, _: [i32; 3]| 0;
+            let ctx = AnimateContext {
+                world: &world,
+                facts: &facts,
+                collision: &collision,
+                biomes: &biomes,
+                registry,
+                raining_at: &raining_at,
+                height_no_leaves: &height,
+                firefly_bush_sounds: false,
+                creaking_active: false,
+                sky_darken: 0,
+                marker: None,
+                ambient_particles: None,
+                model_offset: &no_offset,
+                gateway_particles: &no_gateway,
+                thundering: false,
+                game_time: 0,
+                ultrawarm: false,
+                enchant_power: &EnchantPower::default(),
+                block_parts: None,
+            };
+            let mut engine = ParticleEngine::new(
+                &crate::resource_source::ResourceSource::directory(Path::new("").to_path_buf()),
+                &HashMap::new(),
+                &HashSet::new(),
+            );
+            engine.seed_randoms(seed, 9, 0);
+            engine.created_requests = Some(Vec::new());
+            engine.camera = [0.5, 65.0, 0.5];
+            block_animate_tick(&tables, &mut engine, &ctx, state, [0, 64, 0], [0, 64, 0]);
+            engine.created_requests.take().unwrap()
+        };
+        let mut saw_hit = false;
+        let mut saw_miss = false;
+        for i in 1..10_000_i64 {
+            let seed = i * 1_000_003;
+            let roll = LegacyRandom::new(seed).next_float();
+            if roll <= 0.02 {
+                let particles = run(free_tip, seed);
+                assert_eq!(particles.len(), 1);
+                let (opts, p, v) = &particles[0];
+                assert_eq!(
+                    *opts,
+                    ParticleOptions::block(T::FallingDust, String::new(), 0xFFFFFF)
+                );
+                assert_eq!(*p, [0.5, 64.25, 0.5]);
+                assert_eq!(*v, [0.0; 3]);
+                // Non-free-hanging icicle states never drip even on a hit roll.
+                assert!(run(waterlogged_tip, seed).is_empty());
+                assert!(run(stalagmite_tip, seed).is_empty());
+                assert!(run(middle, seed).is_empty());
+                saw_hit = true;
+            } else {
+                assert!(run(free_tip, seed).is_empty());
+                saw_miss = true;
+            }
+            if saw_hit && saw_miss {
+                break;
+            }
+        }
+        assert!(saw_hit && saw_miss);
     }
 }
 
