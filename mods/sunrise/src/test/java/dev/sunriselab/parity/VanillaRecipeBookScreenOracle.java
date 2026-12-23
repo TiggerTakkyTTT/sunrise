@@ -1,7 +1,6 @@
 package dev.sunriselab.parity;
 
 import com.google.gson.*;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -9,17 +8,19 @@ import java.util.*;
 import net.minecraft.client.ClientRecipeBook;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.ItemTabButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.WidgetSprites;
 import net.minecraft.client.gui.components.WidgetTooltipHolder;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.client.gui.screens.recipebook.*;
+import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
@@ -111,6 +112,9 @@ public final class VanillaRecipeBookScreenOracle {
         @Override public void nextStratum() { add("stratum"); }
         @Override public void requestCursor(com.mojang.blaze3d.platform.cursor.CursorType type) { }
         @Override public boolean containsPointInScissor(int x, int y) { return true; }
+        @Override public void enableScissor(int x0, int y0, int x1, int y1) { }
+        @Override public void disableScissor() { }
+        @Override public float partialTicks() { return 1.0F; }
         JsonObject add(String type) {
             var o = new JsonObject();
             o.addProperty("t", type);
@@ -120,7 +124,7 @@ public final class VanillaRecipeBookScreenOracle {
             draws.add(o);
             return o;
         }
-        @Override public void fill(RenderPipeline p, int x0, int y0, int x1, int y1, int color) {
+        @Override public void fill(GuiPipeline p, int x0, int y0, int x1, int y1, int color) {
             var o = add("fill");
             o.addProperty("x0", Math.min(x0, x1)); o.addProperty("y0", Math.min(y0, y1));
             o.addProperty("x1", Math.max(x0, x1)); o.addProperty("y1", Math.max(y0, y1));
@@ -130,12 +134,12 @@ public final class VanillaRecipeBookScreenOracle {
             var o = add("highlight");
             o.addProperty("x0", x0); o.addProperty("y0", y0); o.addProperty("x1", x1); o.addProperty("y1", y1);
         }
-        @Override public void blitSprite(RenderPipeline p, Identifier id, int x, int y, int w, int h, int color) {
+        @Override public void blitSprite(GuiPipeline p, Identifier id, int x, int y, int w, int h, int color) {
             var o = add("sprite");
             o.addProperty("id", id.getPath());
             o.addProperty("x", x); o.addProperty("y", y); o.addProperty("w", w); o.addProperty("h", h);
         }
-        @Override public void blit(RenderPipeline p, Identifier texture, int x, int y, float u, float v, int w, int h, int srcW, int srcH, int texW, int texH, int color) {
+        @Override public void blit(GuiPipeline p, Identifier texture, int x, int y, float u, float v, int w, int h, int srcW, int srcH, int texW, int texH, int color) {
             var o = add("blit");
             o.addProperty("texture", texture.getPath());
             o.addProperty("x", x); o.addProperty("y", y); o.addProperty("w", w); o.addProperty("h", h);
@@ -216,11 +220,13 @@ public final class VanillaRecipeBookScreenOracle {
         int xOffset = c.get("narrow").getAsBoolean() ? 0 : 86;
         int xo = (width - 147) / 2 - xOffset, yo = (height - 166) / 2;
         int mx = c.getAsJsonArray("mouse").get(0).getAsInt(), my = c.getAsJsonArray("mouse").get(1).getAsInt();
+        put(g, GuiGraphicsExtractor.class, "mouseX", mx);
+        put(g, GuiGraphicsExtractor.class, "mouseY", my);
         int index = c.get("index").getAsInt();
         SlotSelectTime time = () -> index;
         boolean filtering = c.get("filtering").getAsBoolean();
         // RecipeBookComponent.extractRenderState.
-        g.blit(RenderPipelines.GUI_TEXTURED, (Identifier) field(RecipeBookComponent.class, "RECIPE_BOOK_LOCATION").get(null), xo, yo, 1.0F, 1.0F, 147, 166, 256, 256);
+        g.blit(GuiPipeline.TEXTURED, (Identifier) field(RecipeBookComponent.class, "RECIPE_BOOK_LOCATION").get(null), xo, yo, 1.0F, 1.0F, 147, 166, 256, 256);
         var s = c.getAsJsonObject("search");
         var search = new EditBox(mc.font, xo + 25, yo + 13, 81, 9 + 5, Component.translatable("itemGroup.search"));
         search.setMaxLength(50);
@@ -233,7 +239,7 @@ public final class VanillaRecipeBookScreenOracle {
         put(search, EditBox.class, "cursorPos", s.get("cursor").getAsInt());
         put(search, EditBox.class, "highlightPos", s.get("highlight").getAsInt());
         put(search, EditBox.class, "focusedTime", Util.getMillis() - s.get("blink").getAsLong());
-        search.extractRenderState(g, mx, my, 1.0F);
+        search.extractRenderState(g);
         Class<?> tabOwner = switch (type) {
             case "crafting" -> CraftingRecipeBookComponent.class;
             case "furnace" -> net.minecraft.client.gui.screens.inventory.FurnaceScreen.class;
@@ -242,17 +248,36 @@ public final class VanillaRecipeBookScreenOracle {
         };
         @SuppressWarnings("unchecked")
         var infos = (List<RecipeBookComponent.TabInfo>) field(tabOwner, "TABS").get(null);
+        RecipeBookComponent<?> component = furnace ? alloc(FurnaceRecipeBookComponent.class) : alloc(CraftingRecipeBookComponent.class);
+        component.setPosition(xo, yo);
+        var overlay = new OverlayRecipeComponent(time, furnace, (collection, recipe, useMaxItems) -> {});
+        put(
+            component,
+            RecipeBookComponent.class,
+            "overlay",
+            overlay
+        );
         // updateTabs: the visible tabs in order.
+        var tabManager = new TabManager(w -> {}, w -> {});
+        var tabSprites = (WidgetSprites) field(RecipeBookComponent.class, "TAB_SPRITES").get(null);
         int n = 0;
         for (var t : c.getAsJsonArray("tabs")) {
             var tab = t.getAsJsonObject();
-            var button = new RecipeBookTabButton(0, 0, infos.get(tab.get("tab").getAsInt()), b -> {});
+            var info = infos.get(tab.get("tab").getAsInt());
+            var buttonBuilder = ItemTabButton.builder(tabManager, info, tabSprites)
+                .size(35, 27)
+                .message(info.name())
+                .xOffsetWhenSelected(-2);
+            info.secondaryIcon().ifPresentOrElse(
+                secondaryIcon -> buttonBuilder.icons(info.primaryIcon(), secondaryIcon, 11).iconXOffset(-1),
+                () -> buttonBuilder.icon(info.primaryIcon())
+            );
+            var button = buttonBuilder.build();
             button.setPosition((width - 147) / 2 - xOffset - 30, (height - 166) / 2 + 3 + 27 * n++);
-            if (tab.get("selected").getAsBoolean()) button.select();
-            put(button, RecipeBookTabButton.class, "animationTime", tab.get("anim").getAsFloat());
-            button.extractRenderState(g, mx, my, 1.0F);
+            if (tab.get("selected").getAsBoolean()) tabManager.setCurrentTab(info, false);
+            put(button, ItemTabButton.class, "animationTime", tab.get("anim").getAsFloat());
+            button.extractRenderState(g);
         }
-        RecipeBookComponent<?> component = furnace ? alloc(FurnaceRecipeBookComponent.class) : alloc(CraftingRecipeBookComponent.class);
         Method name = RecipeBookComponent.class.getDeclaredMethod("getRecipeFilterName");
         name.setAccessible(true);
         Method sprites = RecipeBookComponent.class.getDeclaredMethod("getFilterButtonTextures");
@@ -267,14 +292,14 @@ public final class VanillaRecipeBookScreenOracle {
         Component all = (Component) field(RecipeBookComponent.class, "ALL_RECIPES_TOOLTIP").get(null);
         var filter = CycleButton.booleanBuilder(filterName, all, filtering)
             .withTooltip(f -> f ? Tooltip.create(filterName) : Tooltip.create(all))
-            .withSprite((b, f) -> filterSprites.get(f, b.isHoveredOrFocused()))
+            .withSprite((b, f) -> filterSprites.get(f, b.isHighlighted()))
             .displayState(CycleButton.DisplayState.HIDE)
             .create(xo + 110, yo + 12, 26, 16, CommonComponents.EMPTY, (b, v) -> {});
         settled(filter);
-        filter.extractRenderState(g, mx, my, 1.0F);
+        filter.extractRenderState(g);
         // RecipeBookPage.init and updateCollections.
-        var page = new RecipeBookPage(null, time, furnace);
-        page.init(mc, xo, yo);
+        var page = new RecipeBookPage(component, time, (collection, recipe, useMaxItems) -> {}, button -> false);
+        page.init(mc);
         List<RecipeCollection> collections = new ArrayList<>();
         for (var b : c.getAsJsonArray("collections")) collections.add(collection(recipes, b.getAsJsonObject()));
         put(page, RecipeBookPage.class, "currentPage", c.get("page").getAsInt());
@@ -284,16 +309,17 @@ public final class VanillaRecipeBookScreenOracle {
         var anims = c.getAsJsonArray("buttonAnims");
         for (int i = 0; i < anims.size(); i++) put(buttons.get(i), RecipeButton.class, "animationTime", anims.get(i).getAsFloat());
         for (String arrow : new String[] {"forwardButton", "backButton"}) settled(field(RecipeBookPage.class, arrow).get(page));
-        var overlay = (OverlayRecipeComponent) field(RecipeBookPage.class, "overlay").get(page);
         if (c.has("overlay")) {
             // RecipeBookPage.mouseClicked: right click on a button.
             var button = buttons.get(c.get("overlay").getAsInt());
             ContextMap context = SlotDisplayContext.fromLevel(mc.level);
-            overlay.init(button.getCollection(), context, filtering, button.getX(), button.getY(), xo + 147 / 2, yo + 13 + 166 / 2, button.getWidth());
+            overlay.init(button, context, filtering, button.getX(), button.getY());
         }
-        page.extractRenderState(g, xo, yo, mx, my, 1.0F);
+        page.extractRenderState(g);
+        g.nextStratum();
+        overlay.extractRenderState(g);
         // RecipeBookPage.extractTooltip.
-        var hovered = (RecipeButton) field(RecipeBookPage.class, "hoveredButton").get(page);
+        var hovered = buttons.stream().filter(RecipeButton::isHovered).findFirst().orElse(null);
         if (hovered != null && !overlay.isVisible()) {
             var o = g.add("item_tooltip");
             o.addProperty("id", id(hovered.getDisplayStack()));
@@ -307,7 +333,13 @@ public final class VanillaRecipeBookScreenOracle {
             int i = 0;
             for (var e : c.getAsJsonArray("ghost")) {
                 var gs = e.getAsJsonObject();
-                var slot = new Slot(container, i++, gs.get("x").getAsInt(), gs.get("y").getAsInt());
+                var slot = new Slot(
+                    container,
+                    i++,
+                    gs.get("x").getAsInt(),
+                    gs.get("y").getAsInt(),
+                    gs.get("result").getAsBoolean() ? Slot.Section.RESULT : Slot.Section.INPUT
+                );
                 List<SlotDisplay> items = new ArrayList<>();
                 for (var it : gs.getAsJsonArray("items")) items.add(new SlotDisplay.ItemStackSlotDisplay(new net.minecraft.world.item.ItemStackTemplate(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(Identifier.parse(it.getAsString())))));
                 SlotDisplay display = new SlotDisplay.Composite(items);
@@ -315,10 +347,7 @@ public final class VanillaRecipeBookScreenOracle {
                 set.setAccessible(true);
                 set.invoke(ghost, slot, context, display);
             }
-            g.pose().pushMatrix();
-            g.pose().translate(c.get("left").getAsInt(), c.get("top").getAsInt());
-            ghost.extractRenderState(g, mc, c.get("big").getAsBoolean());
-            g.pose().popMatrix();
+            ghost.extractRenderState(g, c.get("left").getAsInt(), c.get("top").getAsInt(), mc, c.get("big").getAsBoolean());
         }
         return g.draws;
     }
