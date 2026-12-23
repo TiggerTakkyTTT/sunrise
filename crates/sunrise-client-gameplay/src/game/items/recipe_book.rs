@@ -2636,6 +2636,7 @@ impl crate::game::ClientGame<'_> {
                 let (a, b) = tab.icons();
                 TabView {
                     icons: (a.to_owned(), b.map(str::to_owned)),
+                    tooltip_key: Some(recipe_category_label(*tab)),
                     selected: *tab == current,
                     anim: ui
                         .tab_anim

@@ -241,6 +241,9 @@ impl Screen<'_> {
         let (mx, my) = self.mouse;
         mx >= x && my >= y && mx < x + w && my < y + h
     }
+    fn underlay_hovered(&self, x: i32, y: i32, w: i32, h: i32) -> bool {
+        self.overlay.is_none() && self.hovered(x, y, w, h)
+    }
     /// `Font.plainSubstrByWidth`.
     fn substr_by_width<'s>(&self, s: &'s str, max: i32) -> &'s str {
         let mut end = 0;
@@ -279,7 +282,9 @@ fn put_tab(x: i32, y: i32, tab: &TabView, put: &mut impl FnMut(Call, [f32; 6])) 
     let mut pose = IDENTITY;
     if tab.anim > 0.0 {
         let squeeze = squeeze(tab.anim);
-        let (cx, cy) = ((x + 8) as f32, (y + 12) as f32);
+        // Vanilla ItemTabButton scales around the center of its 35×27 tab,
+        // unlike RecipeButton which pivots around its item at (x+8, y+12).
+        let (cx, cy) = (x as f32 + 17.5, y as f32 + 13.5);
         pose = translate(scale(translate(pose, cx, cy), 1.0, squeeze), -cx, -cy);
     }
     let sprite = if tab.selected {
@@ -314,6 +319,7 @@ pub fn draw(s: &Screen) -> Vec<Drawn> {
 pub fn draw_grouped(s: &Screen) -> DrawnBook {
     let mut out = Vec::new();
     let mut widgets = Vec::new();
+    let mut deferred_tooltip = None;
     let (xo, yo) = s.origin();
     out.push(Drawn {
         call: Call::Blit {
@@ -330,9 +336,15 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
         pose: IDENTITY,
     });
     let search_start = out.len();
-    search_box(s, xo + 25, yo + 13, &mut |call, pose| {
-        out.push(Drawn { call, pose });
-    });
+    search_box(
+        s,
+        xo + 25,
+        yo + 13,
+        s.underlay_hovered(xo + 25, yo + 13, 81, 14),
+        &mut |call, pose| {
+            out.push(Drawn { call, pose });
+        },
+    );
     widgets.push(BookWidget {
         range: search_start..out.len(),
         bucket: WidgetBucket::Field,
@@ -340,7 +352,7 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
         message: BookWidgetMessage::Translate("itemGroup.search".to_owned()),
         tooltip_key: None,
         rect: [(xo + 25) as f32, (yo + 13) as f32, 81.0, 14.0],
-        hovered: s.hovered(xo + 25, yo + 13, 81, 14),
+        hovered: s.underlay_hovered(xo + 25, yo + 13, 81, 14),
         focused: s.search.focused,
         active: true,
         highlightable: true,
@@ -349,6 +361,7 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
     let (tab_x, tab_y) = (xo - 30, yo + 3);
     for (n, tab) in s.tabs.iter().enumerate() {
         let (x, y) = (tab_x, tab_y + 27 * n as i32);
+        let hovered = s.underlay_hovered(x, y, 35, 27);
         let start = out.len();
         put_tab(x, y, tab, &mut |call, pose| {
             out.push(Drawn { call, pose });
@@ -358,17 +371,20 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
             bucket: WidgetBucket::Button,
             explicit_key: format!("recipe_book/tab:{}", tab.icons.0),
             message: BookWidgetMessage::None,
-            tooltip_key: None,
+            tooltip_key: tab.tooltip_key.clone(),
             rect: [x as f32, y as f32, 35.0, 27.0],
-            hovered: s.hovered(x, y, 35, 27),
+            hovered,
             focused: false,
             active: true,
             highlightable: false,
         });
+        if hovered && let Some(key) = tab.tooltip_key.as_deref() {
+            deferred_tooltip = Some(Call::Tooltip(vec![vec![Run::plain((s.translate)(key))]]));
+        }
     }
     // The craftable filter (`CycleButton<Boolean>`).
     let (fx, fy) = (xo + 110, yo + 12);
-    let hover = s.hovered(fx, fy, 26, 16);
+    let hover = s.underlay_hovered(fx, fy, 26, 16);
     let highlight = if hover { "_highlighted" } else { "" };
     let sprite = match s.filter_look {
         Some(look) => match (s.filtering, hover) {
@@ -407,10 +423,9 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
         pose: IDENTITY,
     });
     if hover {
-        out.push(Drawn {
-            call: Call::Tooltip(vec![vec![Run::plain((s.translate)(filter_key))]]),
-            pose: IDENTITY,
-        });
+        deferred_tooltip = Some(Call::Tooltip(vec![vec![Run::plain((s.translate)(
+            filter_key,
+        ))]]));
     }
     widgets.push(BookWidget {
         range: filter_start..out.len(),
@@ -444,6 +459,7 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
     let mut hovered = None;
     for (i, b) in s.buttons.iter().enumerate().take(20) {
         let (x, y) = (xo + 11 + 25 * (i as i32 % 5), yo + 31 + 25 * (i as i32 / 5));
+        let btn_hover = s.underlay_hovered(x, y, 25, 25);
         let many = b.entries.len() > 1;
         let sprite = match (b.has_craftable, many) {
             (true, true) => "recipe_book/slot_many_craftable",
@@ -462,6 +478,14 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
             call: sprite_call(sprite, x, y, 25, 25),
             pose,
         });
+        if btn_hover {
+            // Vanilla RecipeButton extracts the highlighted back sprite after
+            // its slot sprite and before either item call.
+            out.push(Drawn {
+                call: sprite_call("recipe_book/slot_highlight_back", x, y, 25, 25),
+                pose,
+            });
+        }
         let stack = display_stack(&b.entries, s.index);
         let mut offset = 4;
         if many && same_result_display(&b.entries) {
@@ -485,7 +509,12 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
             },
             pose,
         });
-        let btn_hover = s.hovered(x, y, 25, 25);
+        if btn_hover {
+            out.push(Drawn {
+                call: sprite_call("recipe_book/slot_highlight_front", x, y, 25, 25),
+                pose,
+            });
+        }
         let widget_idx = widgets.len();
         widgets.push(BookWidget {
             range: start..out.len(),
@@ -505,23 +534,23 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
     }
     let arrows = [
         (
-            s.pages > 1 && s.page + 1 < s.pages,
-            xo + 93,
-            "recipe_book/page_forward",
-            "gui.recipebook.next_page",
-        ),
-        (
             s.pages > 1 && s.page > 0,
             xo + 38,
             "recipe_book/page_backward",
             "gui.recipebook.previous_page",
+        ),
+        (
+            s.pages > 1 && s.page + 1 < s.pages,
+            xo + 93,
+            "recipe_book/page_forward",
+            "gui.recipebook.next_page",
         ),
     ];
     for (visible, x, sprite, key) in arrows {
         if !visible {
             continue;
         }
-        let hover = s.hovered(x, yo + 137, 12, 17);
+        let hover = s.underlay_hovered(x, yo + 137, 12, 17);
         let id = if hover {
             format!("{sprite}_highlighted")
         } else {
@@ -533,10 +562,7 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
             pose: IDENTITY,
         });
         if hover {
-            out.push(Drawn {
-                call: Call::Tooltip(vec![vec![Run::plain((s.translate)(key))]]),
-                pose: IDENTITY,
-            });
+            deferred_tooltip = Some(Call::Tooltip(vec![vec![Run::plain((s.translate)(key))]]));
         }
         widgets.push(BookWidget {
             range: start..out.len(),
@@ -575,6 +601,18 @@ pub fn draw_grouped(s: &Screen) -> DrawnBook {
     }
     if let Some((left, top, big, ghosts)) = s.ghost {
         out.extend(ghost(s.index, left, top, big, ghosts));
+    }
+    if let Some(tooltip) = deferred_tooltip {
+        // GuiGraphicsExtractor.extractDeferredElements starts the tooltip
+        // stratum after recipe-book and ghost-slot output.
+        out.push(Drawn {
+            call: Call::Stratum,
+            pose: IDENTITY,
+        });
+        out.push(Drawn {
+            call: tooltip,
+            pose: IDENTITY,
+        });
     }
     DrawnBook {
         calls: out,
@@ -697,10 +735,10 @@ fn same_result_display(entries: &[Vec<ItemStack>]) -> bool {
 }
 
 /// `EditBox.extractWidgetRenderState` for the recipe book's search box.
-fn search_box(s: &Screen, x: i32, y: i32, put: &mut impl FnMut(Call, [f32; 6])) {
+fn search_box(s: &Screen, x: i32, y: i32, hovered: bool, put: &mut impl FnMut(Call, [f32; 6])) {
     let b = s.search;
     let (w, h) = (81, 9 + 5);
-    let sprite = if b.focused {
+    let sprite = if b.focused || hovered {
         "widget/text_field_highlighted"
     } else {
         "widget/text_field"
@@ -823,7 +861,9 @@ pub fn overlay_origin(button_x: i32, button_y: i32, total: usize, xo: i32, yo: i
     let rows = (total as f32 / max_row as f32).ceil() as i32;
     let (mut x, mut y) = (button_x, button_y);
     let width = 25.0f32;
-    let (center_x, center_y) = (xo + 147 / 2, yo + 13 + 166 / 2);
+    // RecipeBookComponent.tryOpenOverlay passes the RecipeBookPage center:
+    // page origin is (xo + 11, yo + 31), and its size is 125×126.
+    let (center_x, center_y) = (xo + 11 + 125 / 2, yo + 31 + 126 / 2);
     let right = (x + total.min(max_row) * 25) as f32;
     let max_left = (center_x + 50) as f32;
     if right > max_left {
@@ -981,6 +1021,7 @@ mod tab_column_tests {
     fn tab(selected: bool, anim: f32) -> TabView {
         TabView {
             icons: ("minecraft:compass".into(), None),
+            tooltip_key: None,
             selected,
             anim,
         }
@@ -1042,11 +1083,13 @@ mod tab_column_tests {
         let tabs = [
             TabView {
                 icons: ("minecraft:compass".into(), None),
+                tooltip_key: None,
                 selected: true,
                 anim: 0.0,
             },
             TabView {
                 icons: ("minecraft:iron_axe".into(), None),
+                tooltip_key: None,
                 selected: false,
                 anim: 0.0,
             },
@@ -1069,7 +1112,9 @@ mod tab_column_tests {
         let screen = Screen {
             book: BookType::Crafting,
             origin: (54, 37),
-            mouse: (0, 0),
+            // This point lies inside the filter underlay, which has no hover
+            // while the overlay is open.
+            mouse: (165, 50),
             index: 0,
             filtering: false,
             filter_look: None,
@@ -1153,5 +1198,89 @@ mod tab_column_tests {
             assert!(w.range.end <= grouped.calls.len());
             prev_end = w.range.end;
         }
+        assert!(
+            grouped
+                .calls
+                .iter()
+                .all(|d| !matches!(&d.call, super::Call::Tooltip(_)))
+        );
+        assert!(
+            !grouped
+                .widgets
+                .iter()
+                .find(|w| w.explicit_key == "recipe_book/filter")
+                .unwrap()
+                .hovered
+        );
+
+        let overlay_hover_screen = Screen {
+            mouse: (75, 76),
+            ..screen
+        };
+        let overlay_hover = draw_grouped(&overlay_hover_screen);
+        assert!(
+            overlay_hover
+                .widgets
+                .iter()
+                .find(|w| w.explicit_key == "recipe_book/overlay_recipe")
+                .unwrap()
+                .hovered
+        );
+    }
+
+    #[test]
+    fn hovered_recipe_tab_emits_its_vanilla_tooltip_after_the_tooltip_stratum() {
+        use super::{BookType, Screen, Search, TabView, draw_grouped};
+
+        let search = Search::default();
+        let tabs = [TabView {
+            icons: ("minecraft:compass".into(), None),
+            tooltip_key: Some("gui.recipebook.tab.all".into()),
+            selected: true,
+            anim: 0.0,
+        }];
+        let translate = |key: &str| {
+            if key == "gui.recipebook.tab.all" {
+                "All Recipes".to_owned()
+            } else {
+                key.to_owned()
+            }
+        };
+        let screen = Screen {
+            book: BookType::Crafting,
+            origin: (54, 37),
+            mouse: (25, 41),
+            index: 0,
+            filtering: false,
+            filter_look: None,
+            search: &search,
+            tabs: &tabs,
+            buttons: &[],
+            page: 0,
+            pages: 1,
+            overlay: None,
+            ghost: None,
+            translate: &translate,
+            text_width: &|text| text.len() as i32,
+        };
+        let drawn = draw_grouped(&screen);
+        let tooltip = drawn
+            .calls
+            .iter()
+            .position(|call| matches!(&call.call, super::Call::Tooltip(_)))
+            .expect("hovered ItemTabButton tooltip");
+        assert!(matches!(
+            drawn.calls[tooltip - 1].call,
+            super::Call::Stratum
+        ));
+        assert!(matches!(
+            &drawn.calls[tooltip].call,
+            super::Call::Tooltip(lines)
+                if lines == &vec![vec![super::Run::plain("All Recipes")]]
+        ));
+        assert_eq!(
+            drawn.widgets[1].tooltip_key.as_deref(),
+            Some("gui.recipebook.tab.all")
+        );
     }
 }

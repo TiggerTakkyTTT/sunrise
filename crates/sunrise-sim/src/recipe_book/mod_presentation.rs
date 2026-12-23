@@ -10,6 +10,8 @@ pub use prepared::PreparedBook;
 #[derive(Clone, Debug)]
 pub struct TabView {
     pub icons: (String, Option<String>),
+    /// Vanilla tooltip key, when the caller has one for this tab.
+    pub tooltip_key: Option<String>,
     pub selected: bool,
     pub anim: f32,
 }

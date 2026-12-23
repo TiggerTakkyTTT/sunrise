@@ -54,6 +54,7 @@ pub(crate) mod screen_room_tests {
                 let search = Search::default();
                 let tabs = [screen::TabView {
                     icons: ("minecraft:stone".into(), None),
+                    tooltip_key: None,
                     selected: true,
                     anim: 0.0,
                 }];

@@ -7,6 +7,7 @@ import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.ClientRecipeBook;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.Options;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -16,10 +17,12 @@ import net.minecraft.client.gui.components.ItemTabButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.WidgetSprites;
 import net.minecraft.client.gui.components.WidgetTooltipHolder;
+import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipPositioner;
 import net.minecraft.client.gui.screens.recipebook.*;
 import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.CommonComponents;
@@ -31,7 +34,12 @@ import net.minecraft.util.Util;
 import net.minecraft.util.context.ContextMap;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
+import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.world.flag.FeatureFlags;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
 import net.minecraft.world.item.ItemStack;
@@ -106,6 +114,7 @@ public final class VanillaRecipeBookScreenOracle {
     /** Records every GuiGraphicsExtractor call with the pose it was made under. */
     public static final class Capture extends GuiGraphicsExtractor {
         JsonArray draws = new JsonArray();
+        JsonArray deferredTooltip;
         Matrix3x2fStack stack = new Matrix3x2fStack(16);
         private Capture() { super(null, null, 0, 0); }
         @Override public Matrix3x2fStack pose() { return stack; }
@@ -165,11 +174,19 @@ public final class VanillaRecipeBookScreenOracle {
         @Override public void fakeItem(ItemStack s, int x, int y, int seed) { item("fake", s, x, y); }
         @Override public void itemDecorations(Font font, ItemStack s, int x, int y, String count) { item("decorations", s, x, y); }
         @Override public void setTooltipForNextFrame(Font font, List<FormattedCharSequence> lines, Optional<TooltipComponent> image,
-                                                     ClientTooltipPositioner positioner, int x, int y, boolean replace, Identifier style) {
+                                                     ClientTooltipPositioner positioner, int x, int y, boolean replace,
+                                                     Identifier style, int linesBeforeExtraSpace) {
+            if (deferredTooltip == null || replace) {
+                deferredTooltip = new JsonArray();
+                for (var line : lines) deferredTooltip.add(runs(line));
+            }
+            super.setTooltipForNextFrame(font, lines, image, positioner, x, y, replace, style, linesBeforeExtraSpace);
+        }
+        @Override public void tooltip(Font font, List<ClientTooltipComponent> lines, int x, int y,
+                                      ClientTooltipPositioner positioner, Identifier style, int linesBeforeExtraSpace) {
             var o = add("tooltip");
-            var a = new JsonArray();
-            for (var l : lines) a.add(runs(l));
-            o.add("lines", a);
+            if (deferredTooltip != null) o.add("lines", deferredTooltip);
+            deferredTooltip = null;
         }
     }
 
@@ -222,6 +239,8 @@ public final class VanillaRecipeBookScreenOracle {
         int mx = c.getAsJsonArray("mouse").get(0).getAsInt(), my = c.getAsJsonArray("mouse").get(1).getAsInt();
         put(g, GuiGraphicsExtractor.class, "mouseX", mx);
         put(g, GuiGraphicsExtractor.class, "mouseY", my);
+        boolean overlayOpen = c.has("overlay");
+        put(g, GuiGraphicsExtractor.class, "mouseSuppressed", overlayOpen);
         int index = c.get("index").getAsInt();
         SlotSelectTime time = () -> index;
         boolean filtering = c.get("filtering").getAsBoolean();
@@ -313,10 +332,17 @@ public final class VanillaRecipeBookScreenOracle {
             // RecipeBookPage.mouseClicked: right click on a button.
             var button = buttons.get(c.get("overlay").getAsInt());
             ContextMap context = SlotDisplayContext.fromLevel(mc.level);
-            overlay.init(button, context, filtering, button.getX(), button.getY());
+            overlay.init(
+                button,
+                context,
+                filtering,
+                page.getX() + page.getWidth() / 2,
+                page.getY() + page.getHeight() / 2
+            );
         }
         page.extractRenderState(g);
         g.nextStratum();
+        put(g, GuiGraphicsExtractor.class, "mouseSuppressed", false);
         overlay.extractRenderState(g);
         // RecipeBookPage.extractTooltip.
         var hovered = buttons.stream().filter(RecipeButton::isHovered).findFirst().orElse(null);
@@ -349,6 +375,7 @@ public final class VanillaRecipeBookScreenOracle {
             }
             ghost.extractRenderState(g, c.get("left").getAsInt(), c.get("top").getAsInt(), mc, c.get("big").getAsBoolean());
         }
+        g.extractDeferredElements();
         return g.draws;
     }
 
@@ -363,11 +390,21 @@ public final class VanillaRecipeBookScreenOracle {
         // A stand-in client: its font, a level for the slot display context, a player's book.
         Minecraft mc = alloc(Minecraft.class);
         put(mc, Minecraft.class, "font", ParityFont.create(ParityFont.resources()));
+        put(mc, Minecraft.class, "options", alloc(Options.class));
         var level = alloc(ClientLevel.class);
         put(level, Level.class, "registryAccess", ParityData.access);
+        var levelData = new ClientLevel.ClientLevelData(Difficulty.NORMAL, false, false);
+        put(level, Level.class, "levelData", levelData);
+        put(level, ClientLevel.class, "clientLevelData", levelData);
+        var connection = alloc(ClientPacketListener.class);
+        put(connection, ClientPacketListener.class, "enabledFeatures", FeatureFlags.VANILLA_SET);
+        put(level, ClientLevel.class, "connection", connection);
         put(mc, Minecraft.class, "level", level);
         var player = alloc(LocalPlayer.class);
         put(player, LocalPlayer.class, "recipeBook", new ClientRecipeBook());
+        put(player, LocalPlayer.class, "permissions", PermissionSet.NO_PERMISSIONS);
+        put(player, Entity.class, "level", level);
+        put(player, LivingEntity.class, "attributes", new AttributeMap(Player.createAttributes().build()));
         put(mc, Minecraft.class, "player", player);
         put(mc, Minecraft.class, "lastInputType", net.minecraft.client.InputType.MOUSE);
         put(mc, Minecraft.class, "textInputManager", new NoTextInput());

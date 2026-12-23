@@ -926,6 +926,7 @@ mod tests {
         let tabs = (0..14)
             .map(|_| TabView {
                 icons: ("minecraft:stone".into(), None),
+                tooltip_key: None,
                 selected: false,
                 anim: 0.0,
             })
@@ -958,6 +959,7 @@ mod tests {
     fn the_registered_book_region_excludes_recipe_page_arrows() {
         let tab = TabView {
             icons: ("minecraft:compass".into(), None),
+            tooltip_key: None,
             selected: true,
             anim: 0.0,
         };
@@ -1009,6 +1011,7 @@ mod tests {
             tab_ids: vec!["test:search".into()],
             tabs: vec![TabView {
                 icons: ("minecraft:compass".into(), None),
+                tooltip_key: None,
                 selected: true,
                 anim: 0.0,
             }],

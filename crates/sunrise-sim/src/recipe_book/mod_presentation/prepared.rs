@@ -142,6 +142,7 @@ impl PreparedBook {
                 .enumerate()
                 .map(|(index, icon)| TabView {
                     icons: icon.clone(),
+                    tooltip_key: None,
                     selected: if index == 0 {
                         category.is_none()
                     } else {

@@ -12,7 +12,7 @@ use sunrise_client::{
     hud::{HudAtlas, HudBatch},
     items::{ItemStack, Items},
     lang,
-    recipe_book::{Book, BookType, Entry},
+    recipe_book::{Book, BookType, Entry, Tab},
     recipe_book_screen::{
         ButtonView, Call, GhostView, ItemCall, OverlayRecipe, OverlayView, Run, Screen, Search,
         TabView, draw, overlay_cells, overlay_origin,
@@ -66,8 +66,15 @@ pub fn main() -> sunrise_client::Result<()> {
             .flatten()
             .map(|t| {
                 let (a, b) = tab_list[t["tab"].as_u64().unwrap_or(0) as usize].icons();
+                let tooltip_key = match tab_list[t["tab"].as_u64().unwrap_or(0) as usize] {
+                    Tab::Search => "gui.recipebook.tab.all".to_owned(),
+                    Tab::Category(category) => {
+                        format!("recipe_book_category.minecraft.{}", category.name())
+                    }
+                };
                 TabView {
                     icons: (a.to_owned(), b.map(str::to_owned)),
+                    tooltip_key: Some(tooltip_key),
                     selected: t["selected"].as_bool().unwrap_or(false),
                     anim: t["anim"].as_f64().unwrap_or(0.0) as f32,
                 }
