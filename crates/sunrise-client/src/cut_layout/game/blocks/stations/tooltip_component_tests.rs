@@ -209,8 +209,108 @@ fn item_tooltip_split_lines_wraps_styled_titles_and_preserves_bundle_image() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn narrow_item_tooltip_paints_background_and_frame_at_vanilla_bounds() {
+    use sunrise_client::hud::Rect;
+    use sunrise_core::nbt::Tag;
+    use sunrise_game_data::text::Text;
+
+    with_client_game(|game| {
+        game.with_here(|game, lp| {
+            let atlas = &mut game.client.gui.atlas;
+            // Load drawable font data for the fallback glyph as well as the
+            // synthetic advances used to measure the wrapping threshold.
+            let pixel = Rect {
+                u0: 0.0,
+                v0: 0.0,
+                u1: 1.0,
+                v1: 1.0,
+                w: 1,
+                h: 1,
+            };
+            atlas.font = sunrise_client::font::Font::load(
+                &synthetic_ascii_font_source([("default", 10)]),
+                &[("sunrise/missing_glyph".into(), pixel)].into(),
+                &[255; 4],
+                (1, 1),
+                (0, 0),
+                pixel,
+            );
+            for (part, u0) in [("background", 0.0), ("frame", 0.5)] {
+                atlas.sprites.insert(
+                    format!("test:tooltip/narrow_{part}"),
+                    Rect {
+                        u0,
+                        v0: 0.0,
+                        u1: u0 + 0.25,
+                        v1: 0.25,
+                        w: 16,
+                        h: 16,
+                    },
+                );
+            }
+            let title = Text::literal("abcdefghijklmnop q").with_color(0xff214365);
+            let lore = Text::literal("one\ntwo");
+            // Vanilla Tooltip splits at 170 px, independently of the viewport.
+            // The resulting 160 × 40 and 180 × 20 content boxes start at (4, 37)
+            // and (4, 53) respectively. TooltipRenderUtil adds 12 px per side.
+            for (split, bounds) in [
+                (None, [-8.0, 25.0, 176.0, 89.0]),
+                (Some(true), [-8.0, 25.0, 176.0, 89.0]),
+                (Some(false), [-8.0, 41.0, 196.0, 85.0]),
+            ] {
+                let mut stick = ItemStack::new("minecraft:stick", 1);
+                let data = stick.data_mut();
+                data.set_other(
+                    "minecraft:tooltip_style",
+                    Some(Tag::String("test:narrow".into())),
+                );
+                if let Some(split) = split {
+                    data.set_other(
+                        "minecraft:tooltip_display",
+                        Some(Tag::compound([("split_lines", Tag::Byte(i8::from(split)))])),
+                    );
+                }
+                let mut batch = HudBatch::scratch([172, 80]);
+                game.draw_stack_tooltip_lines(
+                    lp,
+                    &mut batch,
+                    &stick,
+                    vec![(title.clone(), u32::MAX), (lore.clone(), u32::MAX)],
+                    120.0,
+                    65.0,
+                );
+                for (quad, u0) in batch.vertices[..12].chunks(6).zip([0.0, 0.5]) {
+                    assert_eq!(quad.len(), 6);
+                    let mut rect = [
+                        f32::INFINITY,
+                        f32::INFINITY,
+                        f32::NEG_INFINITY,
+                        f32::NEG_INFINITY,
+                    ];
+                    for v in quad {
+                        assert!((u0..=u0 + 0.25).contains(&v.uv[0]));
+                        rect[0] = rect[0].min(v.pos[0]);
+                        rect[1] = rect[1].min(v.pos[1]);
+                        rect[2] = rect[2].max(v.pos[0]);
+                        rect[3] = rect[3].max(v.pos[1]);
+                    }
+                    assert_eq!(rect, bounds, "split_lines={split:?}");
+                }
+            }
+        });
+    });
+}
+
 /// Pack-independent ASCII metrics: each lowercase letter and the space have the given advance.
 fn synthetic_ascii_fonts<const N: usize>(fonts: [(&str, i32); N]) -> sunrise_client::font::Font {
+    sunrise_client::font::Font::metrics(&synthetic_ascii_font_source(fonts))
+}
+
+fn synthetic_ascii_font_source<const N: usize>(
+    fonts: [(&str, i32); N],
+) -> sunrise_assets::resource_source::ResourceSource {
     use sunrise_assets::resource_source::{Resource, ResourceSource};
     let files = fonts.into_iter().map(|(name, advance)| {
         let advances: std::collections::BTreeMap<_, _> = ('a'..='z')
@@ -224,7 +324,7 @@ fn synthetic_ascii_fonts<const N: usize>(fonts: [(&str, i32); N]) -> sunrise_cli
             Resource::bytes(definition.to_string().into_bytes()),
         )
     });
-    sunrise_client::font::Font::metrics(&ResourceSource::indexed(files.collect()))
+    ResourceSource::indexed(files.collect())
 }
 
 /// Covers NeoForge wrapping fixtures A–K end-to-end through `gather_tooltip_components`,

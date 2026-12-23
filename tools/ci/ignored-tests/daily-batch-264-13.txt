@@ -1,4 +1,5 @@
 sunrise-client cut_layout::game::client_side::stations::tooltip::component_tests::item_tooltip_split_lines_wraps_styled_titles_and_preserves_bundle_image lib daily resources
+sunrise-client cut_layout::game::client_side::stations::tooltip::component_tests::narrow_item_tooltip_paints_background_and_frame_at_vanilla_bounds lib daily resources
 sunrise-client-gameplay game::client_side::packs::texture_reload_tests::entity_and_gui_textures_are_republished_and_revert_on_pack_reload lib daily resources
 sunrise-client-gameplay game::client_side::remote_projectiles::nested_spawn_tests::falling_block_outline_keeps_one_color_across_faces lib daily resources
 sunrise-client-gameplay game::client_side::trading_client::repeat_trade_keeps_last_selected_offer_across_scroll_and_needs_a_selection lib daily resources
