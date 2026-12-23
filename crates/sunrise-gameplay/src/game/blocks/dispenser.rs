@@ -3548,6 +3548,25 @@ pub fn parse_dispense_behavior_list(
         } else {
             format!("minecraft:{ty}")
         };
+        // Vanilla 26.4 ShootProjectileDispenseBehavior.MAP_CODEC constrains
+        // both float fields with ExtraCodecs.floatRange(0.0F, 128.0F).
+        // Decode through f32 before checking, matching the codec's float
+        // semantics (including values which round to an endpoint).
+        if canonical == "minecraft:shoot_projectile" {
+            for field in ["uncertainty", "power"] {
+                let value = obj.get(field).ok_or_else(|| {
+                    format!("dispense_behavior[{idx}].{field}: required float in [0, 128]")
+                })?;
+                let value = value.as_f64().ok_or_else(|| {
+                    format!("dispense_behavior[{idx}].{field}: expected float in [0, 128]")
+                })? as f32;
+                if !value.is_finite() || !(0.0..=128.0).contains(&value) {
+                    return Err(format!(
+                        "dispense_behavior[{idx}].{field}: expected float in [0, 128]"
+                    ));
+                }
+            }
+        }
         out.push(DispenseBehaviorSpec {
             behavior_type: canonical,
             raw: item.clone(),
@@ -3660,5 +3679,42 @@ mod dispense_behavior_264_tests {
         assert!(parse_dispense_behavior_list(&json!([{"type": ""}])).is_err());
         let ok = parse_dispense_behavior_list(&json!([{"type": "drop_item"}])).unwrap();
         assert_eq!(ok[0].behavior_type, "minecraft:drop_item");
+    }
+
+    #[test]
+    fn shoot_projectile_float_fields_match_vanilla_inclusive_bounds() {
+        for field in ["uncertainty", "power"] {
+            let missing = if field == "uncertainty" {
+                json!([{ "type": "shoot_projectile", "power": 1 }])
+            } else {
+                json!([{ "type": "shoot_projectile", "uncertainty": 1 }])
+            };
+            assert!(
+                parse_dispense_behavior_list(&missing).is_err(),
+                "missing {field}"
+            );
+            for endpoint in [0, 128] {
+                let value = json!([{ "type": "minecraft:shoot_projectile", (field): endpoint }]);
+                assert!(
+                    parse_dispense_behavior_list(&value).is_ok(),
+                    "{field}={endpoint}"
+                );
+            }
+            for invalid in [json!("1"), json!(-0.01), json!(128.01), json!(null)] {
+                let value = json!([{ "type": "shoot_projectile", (field): invalid }]);
+                assert!(
+                    parse_dispense_behavior_list(&value).is_err(),
+                    "{field}={invalid}"
+                );
+            }
+        }
+
+        // Fields owned by other behavior codecs are left to those codecs.
+        assert!(
+            parse_dispense_behavior_list(&json!([
+                { "type": "drop_item", "power": -1 }
+            ]))
+            .is_ok()
+        );
     }
 }
