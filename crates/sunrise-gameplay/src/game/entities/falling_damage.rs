@@ -31,7 +31,7 @@ impl crate::game::ServerGame<'_> {
         let anvil = name.ends_with("anvil");
         let stalactite = matches!(
             &*name,
-            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike"
+            "minecraft:pointed_dripstone" | "minecraft:sulfur_spike" | "minecraft:icicle"
         );
         if let Some(impact) = block.damage.impact(block.fall_distance) {
             if impact.amount > 0.0 {

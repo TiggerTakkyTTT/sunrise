@@ -204,9 +204,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         if self.b.fluid(grow).kind() != FluidKind::Empty {
             false
         } else {
-            let allow_merge = !self.b.data(self.b.default_of(block)).is(Class::Icicle);
-            self.b.is_air(grow)
-                || (allow_merge && self.speleothem_unmerged_tip(block, grow, direction.opposite()))
+            self.b.is_air(grow) || self.speleothem_unmerged_tip(block, grow, direction.opposite())
         }
     }
     fn speleothem_create(

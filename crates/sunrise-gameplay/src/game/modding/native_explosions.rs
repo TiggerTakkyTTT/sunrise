@@ -113,7 +113,7 @@ impl crate::game::ServerGame<'_> {
     /// The entity type of a mod blast's source entity, for a death's loot
     /// (`DamageSource.getDirectEntity`): primed TNT, a TNT minecart, a projectile or
     /// an End crystal. None for a mob or a player, which deal the blast themselves.
-    fn blast_target_kind(
+    pub(in crate::game) fn blast_target_kind(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         id: u32,

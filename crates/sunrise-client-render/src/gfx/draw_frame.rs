@@ -2418,8 +2418,10 @@ impl Renderer {
         // Vanilla 26.4 `LevelRenderer.addSkyPass` for Improved Fog (`#8117`): render the sky
         // into an offscreen color target before solid terrain so distant terrain blends into
         // the sky (and offscreen clouds when Improved Transparency is also enabled).
-        let improved_fog_on =
-            !frame.title && self.improved_fog && self.shader_pack_kind().is_none() && !separate_sky;
+        let improved_fog_on = !frame.title
+            && self.improved_fog
+            && self.shader_pack_kind().is_none()
+            && !hooks.as_deref().is_some_and(|h| h.wants_after_sky());
         if improved_fog_on {
             self.improved_fog_state
                 .ensure_sky(&self.device, target_size);

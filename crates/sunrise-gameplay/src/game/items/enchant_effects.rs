@@ -3379,8 +3379,16 @@ impl ServerGame<'_> {
 
         let outer = self.take_blast_state(lp);
         lp.pl.combat.0.blast_settings = settings;
-        let blast = super::explosion::ExplosionSource::default()
+        let mut blast = super::explosion::ExplosionSource::default()
             .with_silence(id.is_some_and(|id| self.entity_silent(lp, id)));
+        if let Some((id, target)) = source {
+            let class = Self::target_direct_entity(Some(target), &lp.common.lv);
+            if let Some(kind) = self.blast_target_kind(lp, id, target) {
+                blast = blast.with_entity(id, kind, class);
+            } else {
+                blast = blast.with_damage_direct(id, None, class);
+            }
+        }
         let result = self.server_explode_from(
             lp,
             center,

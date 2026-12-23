@@ -372,7 +372,8 @@ fn vis_corner(position: vec3<u32>, rest: vec3<u32>, origin: vec4<f32>) -> Terrai
     // outputs (layer, emission, fade, emissive layer) the rasteriser keeps.
     var t = vis_corner(p0, r0, origin);
     let uv0 = t.uv;
-    let z0 = t.clip.z / t.clip.w;
+    let z0 = t.clip.z;
+    let w0 = t.clip.w;
     t.uv = b.x * uv0;
     var uv_x = bx.x * uv0;
     var uv_y = by.x * uv0;
@@ -381,7 +382,8 @@ fn vis_corner(position: vec3<u32>, rest: vec3<u32>, origin: vec4<f32>) -> Terrai
     t.cylindrical = b.x * t.cylindrical;
     t.visibility = b.x * t.visibility;
     let t1 = vis_corner(select(p1, p2, second), select(r1, r2, second), origin);
-    let z1 = t1.clip.z / t1.clip.w;
+    let z1 = t1.clip.z;
+    let w1 = t1.clip.w;
     t.uv += b.y * t1.uv;
     uv_x += bx.y * t1.uv;
     uv_y += by.y * t1.uv;
@@ -390,7 +392,8 @@ fn vis_corner(position: vec3<u32>, rest: vec3<u32>, origin: vec4<f32>) -> Terrai
     t.cylindrical += b.y * t1.cylindrical;
     t.visibility += b.y * t1.visibility;
     let t2 = vis_corner(select(p2, p3, second), select(r2, r3, second), origin);
-    let z2 = t2.clip.z / t2.clip.w;
+    let z2 = t2.clip.z;
+    let w2 = t2.clip.w;
     t.uv += b.z * t2.uv;
     uv_x += bx.z * t2.uv;
     uv_y += by.z * t2.uv;
@@ -398,7 +401,9 @@ fn vis_corner(position: vec3<u32>, rest: vec3<u32>, origin: vec4<f32>) -> Terrai
     t.spherical += b.z * t2.spherical;
     t.cylindrical += b.z * t2.cylindrical;
     t.visibility += b.z * t2.visibility;
-    t.clip = vec4(in.clip.xy, b.x * z0 + b.y * z1 + b.z * z2, 1.0);
+    let clip_z = b.x * z0 + b.y * z1 + b.z * z2;
+    let clip_w = b.x * w0 + b.y * w1 + b.z * w2;
+    t.clip = vec4(in.clip.xy, clip_z / clip_w, 1.0);
     let du = (uv_x - t.uv) * toward.x;
     let dv = (uv_y - t.uv) * toward.y;
     // `fs_opaque` and `solid_color` past their discards, which pass 1 already made.

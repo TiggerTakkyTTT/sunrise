@@ -124,7 +124,17 @@ impl crate::game::ClientGame<'_> {
         if !matches!(raw, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) {
             return Ok(false);
         }
-        let ctx = self.container_slot_context(lp);
+        let search =
+            self.client.screen == Screen::Creative && self.client.creative_screen.0.tab().search;
+        if search
+            || self.recipe_search_focused(lp)
+            || self.station_typing(lp)
+            || self.mod_browser_typing()
+            || self.client.screen_state.0.widgets.has_focus()
+        {
+            return Ok(false);
+        }
+        let ctx = self.container_slot_context(lp, None);
         let mods = self.container_modifiers();
         let action = self
             .client
@@ -143,7 +153,7 @@ impl crate::game::ClientGame<'_> {
         if !self.client.menu_focus.container_key.is_quick_crafting() {
             return;
         }
-        let ctx = self.container_slot_context(lp);
+        let ctx = self.container_slot_context(lp, None);
         let action = self
             .client
             .menu_focus
@@ -163,6 +173,7 @@ impl crate::game::ClientGame<'_> {
     fn container_slot_context(
         &mut self,
         lp: &mut crate::game::ClientTurn,
+        pending_drag_type: Option<i32>,
     ) -> sunrise_client_input::inventory_focus::ContainerSlotContext {
         let focused_slot = self.focused_inventory_slot(lp);
         let hovered_slot = self.client.renderer.0.as_ref().and_then(|r| {
@@ -176,13 +187,17 @@ impl crate::game::ClientGame<'_> {
             .carried
             .as_ref()
             .map_or(0, |s| s.count as usize);
-        let ty = self.client.menu_focus.container_key.quick_crafting_type();
-        let drag_len = self
-            .client
-            .menu_focus
-            .container_key
-            .quick_craft_slots()
-            .len();
+        let ty = pending_drag_type
+            .unwrap_or_else(|| self.client.menu_focus.container_key.quick_crafting_type());
+        let drag_len = if pending_drag_type.is_some() {
+            0
+        } else {
+            self.client
+                .menu_focus
+                .container_key
+                .quick_craft_slots()
+                .len()
+        };
         let can_drag_to_focused = focused_slot.is_some_and(|s| {
             s != 200 && s < Creative::DISPLAY && self.quick_craft_accepts(lp, s, ty, drag_len)
         });
@@ -205,8 +220,15 @@ impl crate::game::ClientGame<'_> {
         raw: KeyCode,
         repeat: bool,
     ) {
-        let ctx = self.container_slot_context(lp);
         let mods = self.container_modifiers();
+        let pending_ty = if mods.ctrl {
+            1
+        } else if mods.alt && lp.common.pl.creative {
+            2
+        } else {
+            0
+        };
+        let ctx = self.container_slot_context(lp, Some(pending_ty));
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
@@ -914,7 +936,8 @@ impl crate::game::ClientGame<'_> {
             return;
         };
         if slots.len() == 1 {
-            if !self.click_open_inventory(lp, Some(slots[0]), ty, Input::Pickup) {
+            let input = if ty == 2 { Input::Clone } else { Input::Pickup };
+            if !self.click_open_inventory(lp, Some(slots[0]), ty, input) {
                 self.click_inventory(lp, ty == 1);
             }
         } else {

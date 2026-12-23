@@ -796,8 +796,13 @@ pub fn play_step_with_sound_sets(
     let sound_type = &w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
     let (volume, pitch) = match sound_sets {
         Some(reg) => {
-            let resolved = reg.resolve(effective_sound_set_id);
-            (resolved.volume, resolved.pitch)
+            let fallback_id = effective_sound_set_id.or_else(|| {
+                sunrise_game_data::block_sound_set::sound_set_id_for_identity(sound_type.identity)
+            });
+            match fallback_id.and_then(|id| reg.get(id)) {
+                Some(resolved) => (resolved.volume, resolved.pitch),
+                None => (sound_type.volume, sound_type.pitch),
+            }
         }
         None => (sound_type.volume, sound_type.pitch),
     };

@@ -4320,6 +4320,7 @@ impl crate::game::ClientGame<'_> {
                         1034 => Some(("minecraft:block.chorus_flower.death", 1.0)),
                         1045 => Some(("minecraft:block.pointed_dripstone.land", 2.0)),
                         1052 => Some(("minecraft:block.sulfur_spike.land", 2.0)),
+                        1055 => Some(("minecraft:block.icicle.land", 2.0)),
                         1046 => Some((
                             "minecraft:block.pointed_dripstone.drip_lava_into_cauldron",
                             2.0,
@@ -4579,7 +4580,7 @@ impl crate::game::ClientGame<'_> {
                 let r = self.client.particles.0.level_random();
                 2.6 + (r.next_float() - r.next_float()) * 0.8
             }
-            1039 | 1045 | 1046 | 1047 | 1052 | 1053 | 1054 => {
+            1039 | 1045 | 1046 | 1047 | 1052 | 1053 | 1054 | 1055 => {
                 // LevelEventHandler draws these from the client
                 // level's random, not the server's.
                 self.client.particles.0.level_random().next_float() * 0.1 + 0.9
@@ -4611,6 +4612,7 @@ impl crate::game::ClientGame<'_> {
                 | 1052
                 | 1053
                 | 1054
+                | 1055
                 | 1501
                 | 1503
         ) {

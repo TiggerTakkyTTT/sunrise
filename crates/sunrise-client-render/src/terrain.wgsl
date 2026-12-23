@@ -563,16 +563,23 @@ fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
 }
 const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;
 
+fn improved_fog_to_gamma(c: vec4<f32>) -> vec3<f32> {
+    if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 {
+        return pow(max(c.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+    }
+    return frame_gamma(c).rgb;
+}
+
 fn sample_improved_fog_background(clip: vec4<f32>) -> vec3<f32> {
     let p = vec2<i32>(clip.xy);
-    let sky = frame_gamma(textureLoad(improved_fog_sky, p, 0)).rgb;
+    let sky = improved_fog_to_gamma(textureLoad(improved_fog_sky, p, 0));
     if globals.sky_occluder.w > 0.5 {
         let cloud = textureLoad(improved_fog_clouds, p, 0);
         let cloud_depth = textureLoad(improved_fog_clouds_depth, p, 0);
         // Reversed-Z: cloud is behind terrain when cloud_depth <= clip.z.
         let clouds_behind = step(cloud_depth, clip.z);
         let unpremul = select(vec3(0.0), cloud.rgb / cloud.a, cloud.a > 0.0);
-        let cloud_gamma = frame_gamma(vec4(unpremul, cloud.a)).rgb;
+        let cloud_gamma = improved_fog_to_gamma(vec4(unpremul, cloud.a));
         return mix(sky, cloud_gamma, cloud.a * clouds_behind);
     }
     return sky;
