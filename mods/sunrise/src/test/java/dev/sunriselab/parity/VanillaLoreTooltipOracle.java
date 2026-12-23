@@ -52,7 +52,7 @@ public final class VanillaLoreTooltipOracle {
                 .append(style.isStrikethrough()).append('\t')
                 .append(style.isObfuscated());
             return Optional.empty();
-        }, Style.EMPTY);
+        }, Optional.empty(), Style.EMPTY);
         return out.toString();
     }
 }
