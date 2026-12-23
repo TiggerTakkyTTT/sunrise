@@ -425,7 +425,9 @@ impl crate::game::ClientGame<'_> {
             // Nothing reads the server's lines now: it stops computing them each tick.
             if let Some(server) = &self.client.integrated {
                 server.request_debug(None);
-                server.chunk_load_status(None);
+                if !self.debug_entry("visualize_chunks_on_server") {
+                    server.chunk_load_status(None);
+                }
             }
             return;
         }
@@ -440,13 +442,15 @@ impl crate::game::ClientGame<'_> {
             .as_ref()
             .filter(|_| self.debug_shows_lightmap())
             .and_then(|r| r.lightmap_sample());
+        let want_chunk_load_graphic = self.debug_entry("chunk_load_status");
+        let want_server_chunks = self.debug_entry("visualize_chunks_on_server");
         let chunk_load = self.client.integrated.as_ref().and_then(|server| {
             let at = lp
                 .common
                 .pl
                 .player
                 .as_ref()
-                .filter(|_| self.debug_entry("chunk_load_status"))
+                .filter(|_| chunk_load_request_needed(want_chunk_load_graphic, want_server_chunks))
                 .map(|player| {
                     let p = player.position;
                     (
@@ -464,7 +468,10 @@ impl crate::game::ClientGame<'_> {
             clip: batch.content_clip(),
             font_epoch: self.client.gui.atlas.font.epoch(),
             lightmap: lightmap.is_some(),
-            chunk_load_ready: chunk_load.is_some(),
+            chunk_load_ready: chunk_load_graphic_shown(
+                want_chunk_load_graphic,
+                chunk_load.is_some(),
+            ),
             profile_revision: self.client.debug_entries.0.enabled_version(),
         };
         if let Some(vertices) = self.client.debug_paint.borrow().fresh(now, layout) {
@@ -513,7 +520,7 @@ impl crate::game::ClientGame<'_> {
                 ),
             );
         }
-        if let Some(snapshot) = chunk_load {
+        if want_chunk_load_graphic && let Some(snapshot) = chunk_load {
             d.graphic(
                 "chunk_generation",
                 debug_overlay::chunk_load_grid(snapshot.radius, &snapshot.cells),
@@ -665,41 +672,27 @@ impl crate::game::ClientGame<'_> {
         }
         true
     }
-    /// `DebugEntrySimplePerformanceImpactors`.
+    /// `DebugEntrySimplePerformanceImpactors` (26.4 `DebugGroups.PERFORMANCE_IMPACTORS`).
     pub(in crate::game::client_side) fn debug_performance_lines(
         &self,
         d: &mut debug_overlay::Displayer,
     ) {
         let s = &self.client.settings;
-        d.line(format!(
-            "{}{}B: {}",
-            if s.improved_transparency {
-                "improved-transparency "
-            } else {
-                ""
-            },
-            match self.effective_clouds() {
-                "false" => "",
-                "fast" => "fast-clouds ",
-                _ => "fancy-clouds ",
-            },
-            s.biome_blend
-        ));
-        d.line("Filtering: None");
-        d.line(format!(
-            "Terrain Rendering: {}",
-            if self
-                .client
-                .renderer
-                .0
-                .as_ref()
-                .is_some_and(|r| r.multi_draw)
-            {
-                "multidrawindirect"
-            } else {
-                "naive"
-            }
-        ));
+        let multi_draw = self
+            .client
+            .renderer
+            .0
+            .as_ref()
+            .is_some_and(|r| r.multi_draw);
+        d.group(
+            "performance_impactors",
+            format_performance_impactors(
+                s.improved_transparency,
+                self.effective_clouds(),
+                s.biome_blend,
+                multi_draw,
+            ),
+        );
     }
     /// `DebugEntrySystemSpecs` (no Java line: Sunrise has no JVM).
     pub(in crate::game::client_side) fn debug_system_lines(
@@ -782,43 +775,38 @@ impl crate::game::ClientGame<'_> {
             d.group("system", [r.hdr_line()]);
         }
     }
-    /// `DebugEntryTps` for local and remote connections.
+    /// `DebugEntryTps` (26.4 `DebugGroups.MISC` facts: `Server` and `Packets`) for local and
+    /// remote connections.
     pub(in crate::game::client_side) fn debug_tps_line(
         &self,
         lp: &crate::game::ClientTurn,
         d: &mut debug_overlay::Displayer,
     ) {
         if lp.common.pl.player.is_some() {
-            use sunrise_core::java_number::format_fixed;
-            let [tx, rx] = self
-                .client
-                .debug_charts
-                .packet_rates
-                .map(|n| format_fixed(f64::from(n), 0));
-            let (target, status) = if self.common.clock.sprinting() {
-                ("-".to_owned(), " (sprinting)")
-            } else {
-                let target = format_fixed(f64::from(1000.0 / self.common.clock.rate()), 1);
-                let status = if self.common.clock.stepping() {
-                    " (frozen - stepping)"
-                } else if self.common.clock.frozen() {
-                    " (frozen)"
-                } else {
-                    ""
-                };
-                (target, status)
-            };
-            if let Some(server) = &self.client.integrated {
-                let tick_ms = server.smoothed_tick_ms();
-                d.line(format!(
-                    "Integrated server @ {}/{target} ms{status}, {tx} tx, {rx} rx",
-                    format_fixed(f64::from(tick_ms), 1),
-                ));
+            let lines = if let Some(server) = &self.client.integrated {
+                format_tps_lines(
+                    TpsSource::Integrated {
+                        smoothed_tick_ms: server.smoothed_tick_ms(),
+                        ms_per_tick: 1000.0 / self.common.clock.rate(),
+                    },
+                    self.common.clock.sprinting(),
+                    self.common.clock.frozen(),
+                    self.common.clock.stepping(),
+                    self.client.debug_charts.packet_rates,
+                )
             } else if let Some(remote) = &self.client.remote {
-                d.line(format!(
-                    "\"{}\" server{status}, {tx} tx, {rx} rx",
-                    remote.brand
-                ));
+                format_tps_lines(
+                    TpsSource::Remote(&remote.brand),
+                    false,
+                    self.common.clock.frozen(),
+                    self.common.clock.stepping(),
+                    self.client.debug_charts.packet_rates,
+                )
+            } else {
+                return;
+            };
+            for line in lines {
+                d.line(line);
             }
         }
     }
@@ -1802,6 +1790,104 @@ impl crate::game::ClientGame<'_> {
     }
 }
 
+/// Whether the integrated server should publish a live chunk-load snapshot this frame.
+pub(in crate::game::client_side) fn chunk_load_request_needed(
+    chunk_load_status: bool,
+    visualize_chunks_on_server: bool,
+) -> bool {
+    chunk_load_status || visualize_chunks_on_server
+}
+
+/// Whether the 2D `chunk_load_status` HUD grid should be rendered in F3.
+pub(in crate::game::client_side) fn chunk_load_graphic_shown(
+    chunk_load_status: bool,
+    snapshot_ready: bool,
+) -> bool {
+    chunk_load_status && snapshot_ready
+}
+
+/// 26.4 `DebugEntrySimplePerformanceImpactors` facts inside `DebugGroups.PERFORMANCE_IMPACTORS`.
+pub(in crate::game::client_side) fn format_performance_impactors(
+    improved_transparency: bool,
+    clouds: &str,
+    biome_blend: i32,
+    multi_draw: bool,
+) -> [String; 5] {
+    let clouds_label = match clouds {
+        "false" => "Off",
+        "fast" => "Fast",
+        _ => "Fancy",
+    };
+    [
+        format!("OIT: {}", if improved_transparency { "On" } else { "Off" }),
+        format!("Clouds: {clouds_label}"),
+        format!("Biome Blend: {biome_blend}"),
+        "Filtering: None".to_owned(),
+        format!("Multi-draw: {}", if multi_draw { "On" } else { "Off" }),
+    ]
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(in crate::game::client_side) enum TpsSource<'a> {
+    Integrated {
+        smoothed_tick_ms: f32,
+        ms_per_tick: f32,
+    },
+    Remote(&'a str),
+}
+
+/// 26.4 `DebugEntryTps` facts (`Server` and `Packets`) in `DebugGroups.MISC`.
+pub(in crate::game::client_side) fn format_tps_lines(
+    source: TpsSource<'_>,
+    sprinting: bool,
+    frozen: bool,
+    stepping: bool,
+    packet_rates: [f32; 2],
+) -> [String; 2] {
+    use sunrise_core::java_number::format_fixed;
+    let [tx, rx] = packet_rates.map(|n| format_fixed(f64::from(n), 0));
+    let mut run_status = if stepping {
+        "frozen - stepping"
+    } else if frozen {
+        "frozen"
+    } else {
+        ""
+    };
+    let server_line = match source {
+        TpsSource::Integrated {
+            smoothed_tick_ms,
+            ms_per_tick,
+        } => {
+            if sprinting {
+                run_status = "sprinting";
+            }
+            let target = if sprinting {
+                "-".to_owned()
+            } else {
+                format_fixed(f64::from(ms_per_tick), 1)
+            };
+            let suffix = if run_status.is_empty() {
+                String::new()
+            } else {
+                format!(" ({run_status})")
+            };
+            format!(
+                "Server: Integrated @ {}/{target} ms{suffix}",
+                format_fixed(f64::from(smoothed_tick_ms), 1),
+            )
+        }
+        TpsSource::Remote(brand) => {
+            let suffix = if run_status.is_empty() {
+                String::new()
+            } else {
+                format!(" ({run_status})")
+            };
+            format!("Server: \"{brand}\"{suffix}")
+        }
+    };
+    [server_line, format!("Packets: {tx} tx, {rx} rx")]
+}
+
 /// The (x, y) rotations whose view vector is the step of a direction.
 fn step_view(step: [i32; 3]) -> (f32, f32) {
     let [x, y, z] = step.map(f64::from);
@@ -2116,5 +2202,86 @@ mod tests {
             at(&mut cache, "n", [1, 70, 0], true).as_deref(),
             Some("Density 5")
         );
+    }
+
+    #[test]
+    fn performance_impactors_match_26_4_fact_group_lines() {
+        assert_eq!(
+            format_performance_impactors(true, "fancy", 2, true),
+            [
+                "OIT: On",
+                "Clouds: Fancy",
+                "Biome Blend: 2",
+                "Filtering: None",
+                "Multi-draw: On",
+            ]
+        );
+        assert_eq!(
+            format_performance_impactors(false, "false", 0, false),
+            [
+                "OIT: Off",
+                "Clouds: Off",
+                "Biome Blend: 0",
+                "Filtering: None",
+                "Multi-draw: Off",
+            ]
+        );
+        assert_eq!(
+            format_performance_impactors(false, "fast", 5, true)[1],
+            "Clouds: Fast"
+        );
+    }
+
+    #[test]
+    fn tps_lines_match_26_4_server_and_packets_facts() {
+        assert_eq!(
+            format_tps_lines(
+                TpsSource::Integrated {
+                    smoothed_tick_ms: 6.55,
+                    ms_per_tick: 50.0,
+                },
+                false,
+                false,
+                false,
+                [12.4, 34.6],
+            ),
+            ["Server: Integrated @ 6.6/50.0 ms", "Packets: 12 tx, 35 rx",]
+        );
+        assert_eq!(
+            format_tps_lines(
+                TpsSource::Integrated {
+                    smoothed_tick_ms: 1.2,
+                    ms_per_tick: 50.0,
+                },
+                true,
+                true,
+                false,
+                [0.0, 0.0],
+            ),
+            [
+                "Server: Integrated @ 1.2/- ms (sprinting)",
+                "Packets: 0 tx, 0 rx",
+            ]
+        );
+        assert_eq!(
+            format_tps_lines(TpsSource::Remote("vanilla"), false, true, true, [3.0, 7.0],),
+            [
+                "Server: \"vanilla\" (frozen - stepping)",
+                "Packets: 3 tx, 7 rx",
+            ]
+        );
+    }
+
+    #[test]
+    fn chunk_load_status_and_visualize_chunks_on_server_are_independent() {
+        assert!(!chunk_load_request_needed(false, false));
+        assert!(chunk_load_request_needed(true, false));
+        assert!(chunk_load_request_needed(false, true));
+        assert!(chunk_load_request_needed(true, true));
+
+        // 2D F3 grid only renders when chunk_load_status itself is enabled.
+        assert!(!chunk_load_graphic_shown(false, true));
+        assert!(!chunk_load_graphic_shown(true, false));
+        assert!(chunk_load_graphic_shown(true, true));
     }
 }

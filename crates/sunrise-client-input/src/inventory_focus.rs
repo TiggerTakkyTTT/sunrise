@@ -810,4 +810,126 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn single_slot_alt_enter_while_carrying_commits_clone_drag_in_creative_only() {
+        let mut state = ContainerKeyState::default();
+        let alt = ContainerModifiers {
+            alt: true,
+            ..Default::default()
+        };
+
+        // Creative: Alt+Enter while carrying starts craft_type 2 and commits 1-slot clone drag.
+        let creative_ctx = ContainerSlotContext {
+            focused_slot: Some(9),
+            carried_count: 1,
+            infinite_materials: true,
+            can_drag_to_focused: true,
+            can_take_for_pick_all: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            state.on_selection_press(creative_ctx, 257, false, 100, alt),
+            SlotKeyAction::QuickCraftAdd {
+                slot: 9,
+                craft_type: 2,
+            }
+        );
+        assert_eq!(state.quick_crafting_type(), 2);
+        assert_eq!(
+            state.on_selection_release(creative_ctx, alt),
+            SlotKeyAction::QuickCraftCommit {
+                craft_type: 2,
+                slots: vec![9],
+            }
+        );
+
+        // Survival: Alt+Enter while carrying uses normal split drag (craft_type 0).
+        let survival_ctx = ContainerSlotContext {
+            infinite_materials: false,
+            ..creative_ctx
+        };
+        assert_eq!(
+            state.on_selection_press(survival_ctx, 257, false, 600, alt),
+            SlotKeyAction::QuickCraftAdd {
+                slot: 9,
+                craft_type: 0,
+            }
+        );
+        assert_eq!(state.quick_crafting_type(), 0);
+        assert_eq!(
+            state.on_selection_release(survival_ctx, alt),
+            SlotKeyAction::QuickCraftCommit {
+                craft_type: 0,
+                slots: vec![9],
+            }
+        );
+    }
+
+    #[test]
+    fn creative_clone_drag_adds_multiple_slots_even_with_single_carried_item() {
+        let mut state = ContainerKeyState::default();
+        let alt = ContainerModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let mut ctx = ContainerSlotContext {
+            focused_slot: Some(9),
+            carried_count: 1,
+            infinite_materials: true,
+            can_drag_to_focused: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            state.on_selection_press(ctx, 257, false, 100, alt),
+            SlotKeyAction::QuickCraftAdd {
+                slot: 9,
+                craft_type: 2,
+            }
+        );
+        ctx.focused_slot = Some(10);
+        assert_eq!(
+            state.on_focus_slot_changed(ctx),
+            SlotKeyAction::QuickCraftAdd {
+                slot: 10,
+                craft_type: 2,
+            }
+        );
+        assert_eq!(
+            state.on_selection_release(ctx, alt),
+            SlotKeyAction::QuickCraftCommit {
+                craft_type: 2,
+                slots: vec![9, 10],
+            }
+        );
+    }
+
+    #[test]
+    fn first_press_with_non_draggable_slot_falls_back_to_plain_click_on_release() {
+        let mut state = ContainerKeyState::default();
+        let ctrl = ContainerModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let ctx = ContainerSlotContext {
+            focused_slot: Some(200),
+            carried_count: 4,
+            can_drag_to_focused: false,
+            ..Default::default()
+        };
+        assert_eq!(
+            state.on_selection_press(ctx, 257, false, 100, ctrl),
+            SlotKeyAction::None
+        );
+        assert_eq!(state.quick_crafting_type(), 1);
+        assert!(state.quick_craft_slots().is_empty());
+        assert_eq!(
+            state.on_selection_release(ctx, ctrl),
+            SlotKeyAction::SlotClick {
+                slot: 200,
+                button: 1,
+                kind: ContainerClickKind::Pickup,
+            }
+        );
+    }
 }

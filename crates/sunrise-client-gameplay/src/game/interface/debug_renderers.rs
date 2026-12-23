@@ -1,12 +1,12 @@
-//! The debug options screen's renderer entries (26.3 `DebugRenderer`): the
-//! water levels, heightmaps, collision boxes, light levels and sturdy faces
-//! around the camera. Lines join the debug gizmos; fills and billboard texts
-//! go with the entities' translucent geometry, as the test markers do.
+//! The debug options screen's renderer entries (26.4 `DebugRenderer`): the
+//! water levels, heightmaps, collision boxes, light levels, sturdy faces and
+//! server chunk statuses (`visualize_chunks_on_server`) around the camera.
+//! Lines join the debug gizmos; fills and billboard texts go with the entities'
+//! translucent geometry, as the test markers do.
 //!
 //! No-ops, for want of the data: `chunk_section_paths`,
 //! `chunk_section_octree` and `chunk_section_visibility` (Sunrise culls on
 //! the GPU, with no section occlusion graph or octree),
-//! `visualize_chunks_on_server` (the server's chunk statuses),
 //! `visualize_sky_light_sections` (the light engine's section data) and
 //! `visualize_entity_supporting_blocks` (`Entity.mainSupportingBlockPos`).
 use crate::game::ClientGame;
@@ -28,8 +28,90 @@ const WATER_FILL: u32 = 0x2600_FF00;
 const SOLID_FACE_FILL: u32 = 0x80FF_0000;
 /// `TextGizmo.Style.DEFAULT_SCALE`.
 const TEXT_SCALE: f32 = 0.32;
+/// `ChunkDebugRenderer` radius in chunks around the camera.
+const CHUNK_DEBUG_RADIUS: i32 = 12;
+/// `ChunkDebugRenderer` billboard text scale (`TextGizmo.Style.whiteAndCentered().withScale(2.4F)`).
+const CHUNK_DEBUG_TEXT_SCALE: f32 = 2.4;
 /// `HeightMapRenderer.BOX_HEIGHT`.
 const BOX_HEIGHT: f64 = 0.09375;
+
+/// Vanilla 26.4 `ChunkStatus` name for `ChunkDebugRenderer` (`visualize_chunks_on_server`).
+pub(in crate::game::client_side) fn server_chunk_status_label(
+    status: Option<sunrise_level::level_loading::Status>,
+) -> &'static str {
+    use sunrise_level::level_loading::Status;
+    match status {
+        None => "null",
+        Some(Status::Empty) => "empty",
+        Some(Status::StructureStarts) => "structure_starts",
+        Some(Status::StructureReferences) => "structure_references",
+        Some(Status::Biomes) => "biomes",
+        Some(Status::Terrain) => "noise",
+        Some(Status::Features) => "features",
+        Some(Status::InitializeLight) => "initialize_light",
+        Some(Status::Light) => "light",
+        Some(Status::Spawn) => "spawn",
+        Some(Status::Full) => "full",
+    }
+}
+
+/// Lines rendered by `ChunkDebugRenderer` for one chunk column.
+pub(in crate::game::client_side) fn chunk_debug_lines(
+    client_loaded: bool,
+    server_status: Option<Option<sunrise_level::level_loading::Status>>,
+) -> Vec<String> {
+    let mut lines = vec![if client_loaded {
+        "Client: ".to_owned()
+    } else {
+        "Client: 0n/a".to_owned()
+    }];
+    if let Some(status) = server_status {
+        lines.push(format!("Server: {}", server_chunk_status_label(status)));
+    }
+    lines
+}
+
+/// Build `ChunkDebugRenderer` billboard entries for all chunks within `radius` of `center`.
+pub(in crate::game::client_side) fn chunk_debug_billboards(
+    center: [i32; 2],
+    cam_y: f64,
+    radius: i32,
+    client_loaded: impl Fn(i32, i32) -> bool,
+    snapshot: Option<&sunrise_gameplay_common::game::integrated_link::ChunkLoadDebugSnapshot>,
+) -> Vec<([f64; 3], String, u32, f32)> {
+    let mut out = Vec::new();
+    let y = cam_y * 0.85;
+    for chunk_x in center[0] - radius..=center[0] + radius {
+        for chunk_z in center[1] - radius..=center[1] + radius {
+            let server_status = snapshot.and_then(|snap| {
+                let dx = chunk_x - center[0];
+                let dz = chunk_z - center[1];
+                if dx.abs() > snap.radius || dz.abs() > snap.radius {
+                    return None;
+                }
+                let diameter = (2 * snap.radius + 1) as usize;
+                let idx = (dx + snap.radius) as usize * diameter + (dz + snap.radius) as usize;
+                snap.cells.get(idx).copied()
+            });
+            let lines = chunk_debug_lines(client_loaded(chunk_x, chunk_z), server_status);
+            let mut y_offset = 0.0;
+            for line in lines {
+                out.push((
+                    [
+                        f64::from(chunk_x * 16 + 8),
+                        y + y_offset,
+                        f64::from(chunk_z * 16 + 8),
+                    ],
+                    line,
+                    0xFFFF_FFFF,
+                    CHUNK_DEBUG_TEXT_SCALE,
+                ));
+                y_offset -= 2.0;
+            }
+        }
+    }
+    out
+}
 
 /// `HeightMapRenderer.getColor`, for the client chunk's heightmaps.
 fn heightmap_color(kind: HeightmapType) -> u32 {
@@ -114,16 +196,17 @@ impl ClientGame<'_> {
         let block_light = self.debug_entry("visualize_block_light_levels");
         let sky_light = self.debug_entry("visualize_sky_light_levels");
         let solid = self.debug_entry("visualize_solid_faces");
+        let server_chunks = self.debug_entry("visualize_chunks_on_server");
         let Some(p) = lp.common.pl.player.as_ref() else {
             return;
         };
-        if !(water || heightmap || block_light || sky_light || solid) {
+        if !(water || heightmap || block_light || sky_light || solid || server_chunks) {
             return;
         }
         let feet = [p.position.x, p.position.y, p.position.z].map(|v| v.floor() as i32);
         let eye = camera.to_array().map(|v| v.floor() as i32);
         let mut fills: Vec<([[f64; 3]; 4], u32)> = Vec::new();
-        let mut texts: Vec<([f64; 3], String, u32)> = Vec::new();
+        let mut texts: Vec<([f64; 3], String, u32, f32)> = Vec::new();
         if water {
             self.water_level_shapes(lp, feet, &mut fills, &mut texts);
         }
@@ -135,6 +218,17 @@ impl ClientGame<'_> {
         }
         if solid {
             self.solid_face_shapes(lp, eye, &mut fills);
+        }
+        if server_chunks && let Some(server) = &self.client.integrated {
+            let center = [eye[0] >> 4, eye[2] >> 4];
+            let snapshot = server.chunk_load_status(Some((lp.common.lv.dim(), center)));
+            texts.extend(chunk_debug_billboards(
+                center,
+                camera.y,
+                CHUNK_DEBUG_RADIUS,
+                |cx, cz| lp.common.lv.world.chunks.contains_key(&(cx, cz)),
+                snapshot.as_deref(),
+            ));
         }
         let start = out.len();
         self.mark_translucent_entity(start, "");
@@ -164,7 +258,7 @@ impl ClientGame<'_> {
         }
         // `Gizmos.billboardText`: centred, without a background.
         let mut patches = Vec::new();
-        for (at, text, color) in texts {
+        for (at, text, color, scale) in texts {
             patches.extend(self.name_tag_quads(
                 lp,
                 glam::DVec3::from_array(at) - camera,
@@ -173,7 +267,7 @@ impl ClientGame<'_> {
                 false,
                 2,
                 0,
-                g::billboard_text_unit(TEXT_SCALE),
+                g::billboard_text_unit(scale),
                 out,
             ));
         }
@@ -187,7 +281,7 @@ impl ClientGame<'_> {
         lp: &crate::game::ClientTurn,
         feet: [i32; 3],
         fills: &mut Vec<([[f64; 3]; 4], u32)>,
-        texts: &mut Vec<([f64; 3], String, u32)>,
+        texts: &mut Vec<([f64; 3], String, u32, f32)>,
     ) {
         use sunrise_items::blocks::Fluid;
         for pos in cube(feet, 10) {
@@ -217,6 +311,7 @@ impl ClientGame<'_> {
                 [x + 0.5, top, z + 0.5],
                 f.fluid_level.to_string(),
                 0xFF00_0000,
+                TEXT_SCALE,
             ));
         }
     }
@@ -301,7 +396,7 @@ fn light_level_texts(
     eye: [i32; 3],
     block: bool,
     sky: bool,
-    texts: &mut Vec<([f64; 3], String, u32)>,
+    texts: &mut Vec<([f64; 3], String, u32, f32)>,
 ) {
     for pos in cube(eye, 10) {
         let light = lp.common.lv.world.light(pos[0], pos[1], pos[2]);
@@ -309,11 +404,91 @@ fn light_level_texts(
         let [x, y, z] = pos.map(f64::from);
         if sky_light != 15 && sky {
             let color = srgb_lerp(f32::from(sky_light) / 15.0, 0xFF00_00FF, 0xFF00_FFFF);
-            texts.push(([x + 0.5, y + 0.25, z + 0.5], sky_light.to_string(), color));
+            texts.push((
+                [x + 0.5, y + 0.25, z + 0.5],
+                sky_light.to_string(),
+                color,
+                TEXT_SCALE,
+            ));
         }
         if block && block_light != 0 {
             let color = srgb_lerp(f32::from(block_light) / 15.0, 0xFFAA_0000, 0xFFFF_FF00);
-            texts.push(([x + 0.5, y + 0.5, z + 0.5], block_light.to_string(), color));
+            texts.push((
+                [x + 0.5, y + 0.5, z + 0.5],
+                block_light.to_string(),
+                color,
+                TEXT_SCALE,
+            ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sunrise_gameplay_common::game::integrated_link::ChunkLoadDebugSnapshot;
+    use sunrise_level::level_loading::Status;
+
+    #[test]
+    fn server_chunk_status_labels_match_vanilla_chunk_statuses() {
+        assert_eq!(server_chunk_status_label(None), "null");
+        assert_eq!(server_chunk_status_label(Some(Status::Empty)), "empty");
+        assert_eq!(server_chunk_status_label(Some(Status::Biomes)), "biomes");
+        assert_eq!(server_chunk_status_label(Some(Status::Terrain)), "noise");
+        assert_eq!(server_chunk_status_label(Some(Status::Light)), "light");
+        assert_eq!(server_chunk_status_label(Some(Status::Full)), "full");
+    }
+
+    #[test]
+    fn chunk_debug_lines_cover_loaded_unloaded_and_absent_server_data() {
+        assert_eq!(chunk_debug_lines(false, None), vec!["Client: 0n/a"]);
+        assert_eq!(chunk_debug_lines(true, None), vec!["Client: "]);
+        assert_eq!(
+            chunk_debug_lines(true, Some(Some(Status::Full))),
+            vec!["Client: ", "Server: full"]
+        );
+        assert_eq!(
+            chunk_debug_lines(false, Some(None)),
+            vec!["Client: 0n/a", "Server: null"]
+        );
+    }
+
+    #[test]
+    fn chunk_debug_billboards_place_centered_lines_at_85_percent_camera_y() {
+        let snapshot = ChunkLoadDebugSnapshot {
+            radius: 1,
+            cells: vec![
+                None,
+                None,
+                None,
+                None,
+                Some(Status::Full),
+                Some(Status::Light),
+                None,
+                None,
+                None,
+            ],
+        };
+        let entries = chunk_debug_billboards(
+            [2, -1],
+            100.0,
+            0,
+            |cx, cz| cx == 2 && cz == -1,
+            Some(&snapshot),
+        );
+        assert_eq!(entries.len(), 2);
+        assert_eq!(
+            entries[0],
+            ([40.0, 85.0, -8.0], "Client: ".to_owned(), 0xFFFF_FFFF, 2.4)
+        );
+        assert_eq!(
+            entries[1],
+            (
+                [40.0, 83.0, -8.0],
+                "Server: full".to_owned(),
+                0xFFFF_FFFF,
+                2.4
+            )
+        );
     }
 }

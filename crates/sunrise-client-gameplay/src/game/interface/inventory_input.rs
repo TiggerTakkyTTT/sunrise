@@ -8,6 +8,50 @@ pub fn drop_whole_stack(modifiers: winit::keyboard::ModifiersState) -> bool {
     modifiers.control_key()
 }
 
+/// Pure helper for the 26.4 `AbstractContainerScreen.keyPressed` quick-craft
+/// drag type chosen on first selection press while carrying a stack.
+pub(in crate::game::client_side) fn pending_quick_craft_type(
+    mods: sunrise_client_input::inventory_focus::ContainerModifiers,
+    creative: bool,
+) -> i32 {
+    if mods.ctrl {
+        1
+    } else if mods.alt && creative {
+        2
+    } else {
+        0
+    }
+}
+
+/// Pure helper for the 26.4 text-input release guard in
+/// `AbstractContainerScreen.keyReleased`: selection releases must not trigger
+/// slot actions while a text box or mounted widget holds keyboard focus.
+pub(in crate::game::client_side) fn should_ignore_container_selection_release(
+    creative_search: bool,
+    recipe_search_focused: bool,
+    station_typing: bool,
+    mod_browser_typing: bool,
+    mounted_widget_focused: bool,
+) -> bool {
+    creative_search
+        || recipe_search_focused
+        || station_typing
+        || mod_browser_typing
+        || mounted_widget_focused
+}
+
+/// Pure helper for `inventory_release`: a 1-slot drag resolves to `Clone` for
+/// creative clone drags (`drag_type == 2`) and `Pickup` otherwise.
+pub(in crate::game::client_side) fn single_slot_drag_input(
+    drag_type: i32,
+) -> sunrise_sim::menu::Input {
+    if drag_type == 2 {
+        sunrise_sim::menu::Input::Clone
+    } else {
+        sunrise_sim::menu::Input::Pickup
+    }
+}
+
 impl crate::game::ClientGame<'_> {
     /// 26.4 `AbstractContainerScreen.keyPressed` with explicit `repeat` flag,
     /// supporting keyboard slot selection, modifiers, quick-move, double-press,
@@ -126,12 +170,13 @@ impl crate::game::ClientGame<'_> {
         }
         let search =
             self.client.screen == Screen::Creative && self.client.creative_screen.0.tab().search;
-        if search
-            || self.recipe_search_focused(lp)
-            || self.station_typing(lp)
-            || self.mod_browser_typing()
-            || self.client.screen_state.0.widgets.has_focus()
-        {
+        if should_ignore_container_selection_release(
+            search,
+            self.recipe_search_focused(lp),
+            self.station_typing(lp),
+            self.mod_browser_typing(),
+            self.client.screen_state.0.widgets.has_focus(),
+        ) {
             return Ok(false);
         }
         let ctx = self.container_slot_context(lp, None);
@@ -221,13 +266,7 @@ impl crate::game::ClientGame<'_> {
         repeat: bool,
     ) {
         let mods = self.container_modifiers();
-        let pending_ty = if mods.ctrl {
-            1
-        } else if mods.alt && lp.common.pl.creative {
-            2
-        } else {
-            0
-        };
+        let pending_ty = pending_quick_craft_type(mods, lp.common.pl.creative);
         let ctx = self.container_slot_context(lp, Some(pending_ty));
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -936,7 +975,7 @@ impl crate::game::ClientGame<'_> {
             return;
         };
         if slots.len() == 1 {
-            let input = if ty == 2 { Input::Clone } else { Input::Pickup };
+            let input = single_slot_drag_input(ty);
             if !self.click_open_inventory(lp, Some(slots[0]), ty, input) {
                 self.click_inventory(lp, ty == 1);
             }
@@ -958,3 +997,64 @@ impl crate::game::ClientGame<'_> {
 }
 
 use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sunrise_client_input::inventory_focus::ContainerModifiers;
+    use sunrise_sim::menu::Input;
+
+    #[test]
+    fn pending_quick_craft_type_matches_first_press_modifiers() {
+        let plain = ContainerModifiers::default();
+        let ctrl = ContainerModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let alt = ContainerModifiers {
+            alt: true,
+            ..Default::default()
+        };
+        let ctrl_alt = ContainerModifiers {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(pending_quick_craft_type(plain, false), 0);
+        assert_eq!(pending_quick_craft_type(plain, true), 0);
+        assert_eq!(pending_quick_craft_type(ctrl, false), 1);
+        assert_eq!(pending_quick_craft_type(ctrl, true), 1);
+        assert_eq!(pending_quick_craft_type(alt, false), 0);
+        assert_eq!(pending_quick_craft_type(alt, true), 2);
+        assert_eq!(pending_quick_craft_type(ctrl_alt, true), 1);
+    }
+
+    #[test]
+    fn text_input_release_guard_blocks_all_typing_and_mounted_focus_sources() {
+        assert!(!should_ignore_container_selection_release(
+            false, false, false, false, false
+        ));
+        assert!(should_ignore_container_selection_release(
+            true, false, false, false, false
+        ));
+        assert!(should_ignore_container_selection_release(
+            false, true, false, false, false
+        ));
+        assert!(should_ignore_container_selection_release(
+            false, false, true, false, false
+        ));
+        assert!(should_ignore_container_selection_release(
+            false, false, false, true, false
+        ));
+        assert!(should_ignore_container_selection_release(
+            false, false, false, false, true
+        ));
+    }
+
+    #[test]
+    fn single_slot_drag_input_uses_clone_only_for_type_2() {
+        assert_eq!(single_slot_drag_input(2), Input::Clone);
+        assert_eq!(single_slot_drag_input(0), Input::Pickup);
+        assert_eq!(single_slot_drag_input(1), Input::Pickup);
+    }
+}

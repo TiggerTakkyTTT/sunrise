@@ -2352,4 +2352,25 @@ mod tests {
             GroupNarration::grid(5, "narration.group_navigation.usage.recipe")
         );
     }
+
+    #[test]
+    fn tooltip_positioner_and_anchor_quantization_clamp_in_narrow_viewports() {
+        use crate::game::client_side::stations::tooltip::{
+            WidgetTooltipPositioner, quantize_tooltip_anchor, wrap_tooltip_width,
+        };
+        use mod_api::ClientTooltipPositioner;
+
+        assert_eq!(quantize_tooltip_anchor((12.9, 45.7)), [12, 45]);
+
+        // Uncapped max_width (-1) on wide viewport needs no wrap.
+        assert_eq!(wrap_tooltip_width(120, 40, 427, -1), (120, false));
+        // Positive max_width caps even when viewport is wide.
+        assert_eq!(wrap_tooltip_width(240, 40, 427, 170), (170, true));
+
+        // BelowOrAbove flips above widget when bottom overflows and clamps X into viewport.
+        let pos = WidgetTooltipPositioner::BelowOrAbove([160, 180, 20, 20]);
+        let [x, y] = pos.position_tooltip([200, 200], [170, 190], [80, 30]);
+        assert!(x >= 4 && x + 80 <= 200);
+        assert!(y < 180);
+    }
 }
