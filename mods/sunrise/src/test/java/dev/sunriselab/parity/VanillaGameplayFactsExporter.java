@@ -86,6 +86,11 @@ public final class VanillaGameplayFactsExporter {
             var soundKey = state.getSounds();
             if (soundKey.isPresent()) {
                 var key = soundKey.get();
+                // Preserve the registry identity as well as its decoded sound events. 26.4
+                // callers such as AbstractHorse.isWoodSoundType test membership in tags on
+                // the sound-set holder; the projected legacy SoundType below cannot express
+                // that identity.
+                sounds.addProperty("sound_set", key.identifier().toString());
                 var set = VanillaBlockSoundSets.read(resourceRoot, key);
                 // AbstractHorse.isWoodSoundType compares this registry key by identity.
                 if (key.equals(BlockSoundSets.WOOD)) sounds.addProperty("identity", "wood");
@@ -102,6 +107,7 @@ public final class VanillaGameplayFactsExporter {
                 sounds.add("hit", sound(VanillaBlockSoundSets.sound(set, "hit")));
                 sounds.add("fall", sound(VanillaBlockSoundSets.sound(set, "fall")));
             } else {
+                sounds.add("sound_set", JsonNull.INSTANCE);
                 sounds.addProperty("identity", "other");
                 sounds.addProperty("volume", 1.0F);
                 sounds.addProperty("pitch", 1.0F);
