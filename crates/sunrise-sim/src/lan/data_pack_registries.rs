@@ -13,6 +13,7 @@ use sunrise_core::{
     nbt::{Compound, Tag},
 };
 use sunrise_items::{
+    dispense_behavior,
     enchant::{EnchantmentProvider, Enchantments, HolderSetBinding},
     items::{Instrument, Items, Song},
 };
@@ -170,6 +171,10 @@ pub const REGISTRY_KINDS: &[RegistryKind] = &[
         key: "minecraft:timeline",
         decode: decode_timeline,
     },
+    RegistryKind {
+        key: dispense_behavior::REGISTRY,
+        decode: decode_dispense_behavior,
+    },
 ];
 
 /// The registry `ChatType` entries live in (`RegistryRef<ChatType>`).
@@ -233,6 +238,7 @@ enum Definition {
     EnchantmentProvider(EnchantmentProvider),
     Instrument(Instrument, Tag),
     JukeboxSong(Song, Tag),
+    DispenseBehavior(Arc<[dispense_behavior::Behavior]>, Tag),
     Painting(crate::entities::PaintingVariant, Tag),
     BannerPattern(crate::banner::Pattern, Tag),
     /// A definition whose codec ran and whose gameplay reads the JSON itself, with its wire
@@ -782,6 +788,7 @@ impl PackRegistryDefinitions {
                 | "minecraft:sulfur_cube_archetype"
                 | "minecraft:decorated_pot_pattern"
                 | "minecraft:block_transformer"
+                | dispense_behavior::REGISTRY
                 | "minecraft:test_environment"
                 | "minecraft:test_instance"
                 | "minecraft:timeline"
@@ -837,6 +844,7 @@ impl PackRegistryDefinitions {
                     Definition::Encoded(tag)
                     | Definition::Instrument(_, tag)
                     | Definition::JukeboxSong(_, tag)
+                    | Definition::DispenseBehavior(_, tag)
                     | Definition::Painting(_, tag)
                     | Definition::BannerPattern(_, tag)
                     | Definition::WolfVariant(_, tag)
@@ -1120,6 +1128,20 @@ impl PackRegistryDefinitions {
                     _ => None,
                 })
                 .collect(),
+        );
+        items.install_dispense_behaviors(
+            self.entries
+                .get(dispense_behavior::REGISTRY)
+                .into_iter()
+                .flatten()
+                .filter_map(|((namespace, path), entry)| match entry {
+                    Some((Definition::DispenseBehavior(behaviors, _), from_pack)) => Some((
+                        format!("{namespace}:{path}"),
+                        Arc::clone(behaviors),
+                        *from_pack,
+                    )),
+                    _ => None,
+                }),
         );
         Ok(())
     }
@@ -2026,6 +2048,26 @@ fn decode_block_transformer(
     validated(value, true)
 }
 
+/// `DispenseBehavior.LIST_CODEC`: the ordered list, kept typed for execution.
+fn decode_dispense_behavior(
+    decoder: &mut Decoder<'_>,
+    _: &str,
+    value: Value,
+) -> Result<Definition, String> {
+    let list = dispense_behavior::decode_list(&value)?;
+    for behavior in &list {
+        if let dispense_behavior::Behavior::ShootProjectile(projectile) = behavior
+            && let Some(sound) = &projectile.sound
+            && !(decoder.sound_exists)(sound.event.as_str())
+        {
+            return Err(format!("unknown sound holder {}", sound.event));
+        }
+    }
+    let wire = json_to_nbt(&value);
+    check_network_nbt(&wire)?;
+    Ok(Definition::DispenseBehavior(list.into(), wire))
+}
+
 /// `BlockStateProvider.DIRECT_CODEC`: a map; the provider's own fields are read by the world
 /// generator's state-provider catalog, which admits the same pack files.
 fn decode_block_state_provider(
@@ -2908,6 +2950,37 @@ mod tests {
 
     fn pack(path: &str, value: Value) -> (String, Vec<Vec<u8>>) {
         (path.into(), vec![value.to_string().into_bytes()])
+    }
+
+    #[test]
+    fn dispense_behavior_pack_winner_is_validated_and_encoded_as_an_ordered_list() {
+        let list =
+            json!([{"type":"minecraft:charge_respawn_anchor"},{"type":"minecraft:drop_item"}]);
+        let files = [pack("dispense_behavior/test:ordered", list.clone())];
+        let (definitions, result) = stage(&files, |_| true);
+        result.unwrap();
+        let mut wire = Vec::new();
+        definitions.append_encoded(dispense_behavior::REGISTRY, &mut wire);
+        assert_eq!(
+            wire,
+            [(("test".into(), "ordered".into()), json_to_nbt(&list), true)]
+        );
+
+        let (_, invalid) = stage(
+            &[pack(
+                "dispense_behavior/test:bad",
+                json!([
+                    {"type":"shoot_projectile","offset":[0,0,0],"scale":1,
+                     "uncertainty":0,"power":128.5}
+                ]),
+            )],
+            |_| true,
+        );
+        assert!(
+            invalid
+                .unwrap_err()
+                .contains("power: expected a float in [0, 128]")
+        );
     }
 
     #[test]

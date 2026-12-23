@@ -1523,6 +1523,11 @@ fn component_leaf(name: &str, id: &str, t: &Tag, source: Source<'_>) -> Result<V
             r.required("pattern", |v| holder(v, |v| trim_pattern(v, source)))
         })?,
         "instrument" => holder(t, |v| instrument(v, source))?,
+        "dispense_behavior" => holder(t, |v| {
+            let value = sunrise_core::json_nbt::tag_to_json(v).map_err(|e| e.to_string())?;
+            crate::dispense_behavior::decode_list(&value)?;
+            Ok(Value::convert_nbt(v, &[]))
+        })?,
         "provides_trim_material" => holder(t, |v| trim_material(v, source))?,
         "entity_data" | "block_entity_data" => {
             let mut v = t.clone();

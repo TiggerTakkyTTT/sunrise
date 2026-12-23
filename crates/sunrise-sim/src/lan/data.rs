@@ -56,6 +56,7 @@ pub const SYNCHRONIZED: &[&str] = &[
     "minecraft:decorated_pot_pattern",
     "minecraft:block_transformer",
     "minecraft:worldgen/block_state_provider",
+    sunrise_items::dispense_behavior::REGISTRY,
 ];
 
 /// Append validated load declarations after vanilla, preserving its numeric IDs.
@@ -487,6 +488,7 @@ fn synchronized_entries(
             "enchantment_provider"
                 | "instrument"
                 | "jukebox_song"
+                | "dispense_behavior"
                 | "timeline"
                 | "wolf_variant"
                 | "wolf_sound_variant"

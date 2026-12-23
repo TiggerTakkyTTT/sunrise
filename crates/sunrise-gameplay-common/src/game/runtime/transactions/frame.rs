@@ -684,6 +684,12 @@ pub enum After {
         pos: Pos,
         facing: sunrise_core::geometry::Direction,
     },
+    /// The projectile behavior's sound, queued after the smoke animation.
+    OrderedProjectileSound {
+        pos: Pos,
+        facing: sunrise_core::geometry::Direction,
+        sound: Option<std::sync::Arc<sunrise_items::dispense_behavior::ProjectileSound>>,
+    },
     /// `IgniteDispenseBehavior.playSuccessSound` plays flint-and-steel use at the target block and emits only the smoke level event.
     IgniteDispenserFeedback {
         pos: Pos,
@@ -871,6 +877,7 @@ impl After {
             | Self::DispenserDrop { .. }
             | Self::DispenserFeedback { .. }
             | Self::ProjectileDispenserFeedback { .. }
+            | Self::OrderedProjectileSound { .. }
             | Self::IgniteDispenserFeedback { .. }
             | Self::BottleFillDispenserFeedback { .. }
             | Self::Changed(_)

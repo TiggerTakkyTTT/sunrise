@@ -1128,6 +1128,7 @@ fn content_id(file: &str) -> Option<String> {
         | "dialog"
         | "damage_type"
         | "dimension_type"
+        | "dispense_behavior"
         | "chat_type"
         | "trim_pattern"
         | "trim_material"
@@ -1296,6 +1297,7 @@ impl DataStore {
             "data_maps",
             "dialog",
             "dimension_type",
+            "dispense_behavior",
             "enchantment",
             "enchantment_provider",
             "frog_variant",

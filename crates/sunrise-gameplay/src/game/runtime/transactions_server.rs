@@ -3160,6 +3160,9 @@ impl crate::game::ServerGame<'_> {
             After::ProjectileDispenserFeedback { pos, facing } => {
                 self.commit_projectile_dispense_feedback(lp, pos, facing);
             }
+            After::OrderedProjectileSound { pos, facing, sound } => {
+                self.play_ordered_projectile_sound(lp, pos, facing, sound.as_deref());
+            }
             After::IgniteDispenserFeedback { pos, facing } => {
                 self.commit_ignite_dispense_feedback(lp, pos, facing);
             }

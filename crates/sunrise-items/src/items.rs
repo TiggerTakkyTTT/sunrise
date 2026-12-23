@@ -819,6 +819,7 @@ pub struct Items {
     pub component_registry: Arc<sunrise_game_data::registries::Registries>,
     /// Loaded component prototypes for concrete ingredient predicates.
     pub component_defaults: Arc<HashMap<String, sunrise_core::nbt::Compound>>,
+    pub(crate) dispense_registry: crate::dispense_behavior::Registry,
     /// Default `minecraft:mob_visibility` by item id, with the `equippable`
     /// slot it applies in (`LivingEntity.getVisibilityPercent`).
     mob_visibility: Arc<FxHashMap<Arc<str>, (String, MobVisibility)>>, // LOOKUP
@@ -970,6 +971,7 @@ impl Default for Items {
             suspicious_stew_effects: Default::default(),
             component_registry: Default::default(),
             component_defaults: Default::default(),
+            dispense_registry: Default::default(),
             mob_visibility: Default::default(),
             order: Default::default(),
             registry_order: Default::default(),
@@ -1025,6 +1027,7 @@ impl Items {
             suspicious_stew_effects: Arc::clone(&self.suspicious_stew_effects),
             component_registry: Arc::clone(&self.component_registry),
             component_defaults: Arc::clone(&self.component_defaults),
+            dispense_registry: self.dispense_registry.clone(),
             mob_visibility: Arc::clone(&self.mob_visibility),
             order: Arc::clone(&self.order),
             registry_order: Arc::clone(&self.registry_order),

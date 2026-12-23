@@ -38,6 +38,7 @@ use sunrise_gameplay_common::game::api_values::{TryIntoApi, TryIntoEnginePreserv
 use sunrise_gameplay_common::game::level_sounds_common::LevelSound;
 use sunrise_gameplay_common::game::spill_common;
 use sunrise_gameplay_common::game::tool_modification::ToolModificationGameExt1 as _;
+use sunrise_items::dispense_behavior::{Behavior, ProjectileSound};
 use sunrise_level::world::loan::RandomLoan;
 use sunrise_sim::store::{
     base::{DEFAULT_MAX_AIR, EntityBase},
@@ -64,6 +65,28 @@ use {
     sunrise_sim::mobs::equip::equippable, sunrise_sim::mobs::sulfur_cube,
     sunrise_sim::projectiles::Projectile, sunrise_sim::projectiles::ProjectileKind,
 };
+
+/// Items with a Vanilla `ProjectileItem.asProjectile` constructor.
+fn is_dispenser_projectile(item: &str) -> bool {
+    matches!(
+        item,
+        "minecraft:arrow"
+            | "minecraft:tipped_arrow"
+            | "minecraft:spectral_arrow"
+            | "minecraft:egg"
+            | "minecraft:blue_egg"
+            | "minecraft:brown_egg"
+            | "minecraft:snowball"
+            | "minecraft:ice_ball"
+            | "minecraft:experience_bottle"
+            | "minecraft:splash_potion"
+            | "minecraft:lingering_potion"
+            | "minecraft:firework_rocket"
+            | "minecraft:fire_charge"
+            | "minecraft:wind_charge"
+            | "minecraft:trident"
+    )
+}
 
 /// A behaviour returns a detached stack; the dispenser applies the slot limit afterwards.
 pub fn mod_dispensed(
@@ -320,6 +343,33 @@ impl crate::game::ServerGame<'_> {
             1.2,
         );
         self.dispenser_event(lp, 2000, pos, data_value(facing));
+    }
+
+    pub(in crate::game) fn play_ordered_projectile_sound(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        sound: Option<&ProjectileSound>,
+    ) {
+        let (event, volume, pitch) = match sound {
+            Some(sound) => {
+                let random = lp.common.lv.world.random.get_mut();
+                (
+                    sound.event.as_str(),
+                    sound.volume.sample(random),
+                    sound.pitch.sample(random),
+                )
+            }
+            None => ("minecraft:block.dispenser.launch", 1.0, 1.2),
+        };
+        self.server_play_sound_on(
+            SoundSource::Blocks.index(),
+            event,
+            Self::dispense_position(pos, facing, 0.5, [0.0; 3]).components(),
+            volume,
+            pitch,
+        );
     }
 
     /// `IgniteDispenseBehavior.playSuccessSound` and its default smoke animation.
@@ -730,6 +780,32 @@ impl crate::game::ServerGame<'_> {
         {
             return Ok(ControlFlow::Break(()));
         }
+        if !self
+            .common
+            .item_features
+            .item_enabled(&stack, self.enabled_feature_ids())
+        {
+            return self
+                .dispense_ordered(lp, pos, facing, stack, &[Behavior::DropItem])
+                .map(ControlFlow::Continue);
+        }
+        match self.items().dispense_behaviors(&stack) {
+            Ok(Some(behaviors)) => {
+                return self
+                    .dispense_ordered(lp, pos, facing, stack, &behaviors)
+                    .map(ControlFlow::Continue);
+            }
+            Err(error) => {
+                log::warn!(
+                    "invalid dispense_behavior on {} at {pos:?}: {error}",
+                    stack.item
+                );
+                return self
+                    .dispense_ordered(lp, pos, facing, stack, &[])
+                    .map(ControlFlow::Continue);
+            }
+            Ok(None) => {}
+        }
         let item = stack.item.to_string();
         // A stack able to `shears_harvest` is dispensed as shears are, whatever its item.
         let shears = self.stack_shears(lp, &stack, ability::SHEARS_HARVEST);
@@ -739,20 +815,7 @@ impl crate::game::ServerGame<'_> {
         let (left, event) = match item.as_str() {
             _ if shears => self.dispense_shears(lp, pos, facing, stack)?,
 
-            "minecraft:arrow"
-            | "minecraft:tipped_arrow"
-            | "minecraft:spectral_arrow"
-            | "minecraft:egg"
-            | "minecraft:blue_egg"
-            | "minecraft:brown_egg"
-            | "minecraft:snowball"
-            | "minecraft:ice_ball"
-            | "minecraft:experience_bottle"
-            | "minecraft:splash_potion"
-            | "minecraft:lingering_potion"
-            | "minecraft:firework_rocket"
-            | "minecraft:fire_charge"
-            | "minecraft:wind_charge" => {
+            _ if is_dispenser_projectile(&item) && item != "minecraft:trident" => {
                 let dispensed = self.dispense_projectile(lp, pos, facing, stack);
                 projectile_sound = dispensed.1 == LAUNCH;
                 dispensed
@@ -838,6 +901,140 @@ impl crate::game::ServerGame<'_> {
         };
         self.after_commit(lp, feedback);
         Ok(ControlFlow::Continue(left))
+    }
+
+    fn dispense_ordered(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        behaviors: &[Behavior],
+    ) -> Result<Option<ItemStack>> {
+        use sunrise_gameplay_common::game::transactions::After;
+
+        let item = stack.item.clone();
+        let mut terminal = false;
+        let mut sound = None;
+        let (left, event) = run_ordered_dispense_behaviors(
+            behaviors,
+            stack,
+            |behavior, stack| -> Result<DispenseResult> {
+                let result = match behavior {
+                    Behavior::DropItem => DispenseResult::success(self.default_execute(
+                        lp,
+                        pos,
+                        facing,
+                        stack.clone(),
+                    )),
+                    Behavior::ChargeRespawnAnchor => {
+                        match self.charge_dispensed_anchor(lp, offset(pos, facing))? {
+                            Some(true) => DispenseResult::success(shrink(stack.clone())),
+                            Some(false) => DispenseResult::stopping_failure(),
+                            None => DispenseResult::Failure,
+                        }
+                    }
+                    Behavior::SpawnTnt => {
+                        if !self.dispenser_tnt_enabled() {
+                            DispenseResult::Failure
+                        } else if self.tnt_prime_allowed(lp, Self::pos_of(offset(pos, facing))) {
+                            self.spawn_dispensed_tnt(lp, offset(pos, facing));
+                            DispenseResult::success(shrink(stack.clone()))
+                        } else {
+                            DispenseResult::stopping_failure()
+                        }
+                    }
+                    Behavior::EquipSulfurCube => {
+                        let swallowable = self
+                            .items()
+                            .item_tags
+                            .get("minecraft:sulfur_cube_swallowable")
+                            .is_some_and(|tag| tag.contains(stack.item.as_ref()));
+                        if swallowable && self.sulfur_cube_swallow(lp, offset(pos, facing), stack) {
+                            DispenseResult::success(shrink(stack.clone()))
+                        } else {
+                            DispenseResult::Failure
+                        }
+                    }
+                    Behavior::Equip => {
+                        let mut stack = stack.clone();
+                        if self.dispense_equipment(lp, pos, facing, &mut stack) {
+                            DispenseResult::success(Some(stack).filter(|stack| !stack.is_empty()))
+                        } else {
+                            DispenseResult::Failure
+                        }
+                    }
+                    Behavior::GrowPlant => {
+                        let (left, event) =
+                            self.dispense_bone_meal(lp, pos, facing, stack.clone())?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(left)
+                        }
+                    }
+                    Behavior::Shear => {
+                        let (left, event) = self.dispense_shears(lp, pos, facing, stack.clone())?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(left)
+                        }
+                    }
+                    Behavior::ShootProjectile(projectile) => {
+                        if is_dispenser_projectile(&stack.item) {
+                            let at = Self::dispense_position(
+                                pos,
+                                facing,
+                                projectile.scale,
+                                projectile.offset,
+                            );
+                            let dir = step(facing).map(f64::from);
+                            self.shoot_projectile_item(
+                                lp,
+                                at,
+                                dir,
+                                stack,
+                                projectile.power,
+                                projectile.uncertainty,
+                            );
+                            sound = Some(projectile.sound.clone());
+                            DispenseResult::success(shrink(stack.clone()))
+                        } else {
+                            DispenseResult::Failure
+                        }
+                    }
+                    Behavior::Unported(kind) => {
+                        log::warn!(
+                            "dispense behavior {kind} has no independent implementation at {pos:?}"
+                        );
+                        DispenseResult::stopping_failure()
+                    }
+                };
+                terminal = result.should_stop();
+                Ok(result)
+            },
+        )?;
+        if event == FAIL {
+            self.native_block_failed_dispense(
+                lp,
+                lp.common.lv.dim().id(),
+                [pos.0, pos.1, pos.2],
+                &item,
+            );
+        }
+        if terminal {
+            self.dispenser_event(lp, 2000, pos, data_value(facing));
+            if let Some(sound) = sound {
+                self.after_commit(lp, After::OrderedProjectileSound { pos, facing, sound });
+            } else {
+                self.dispenser_event(lp, event, pos, 0);
+            }
+        } else {
+            self.dispenser_event(lp, event, pos, 0);
+            self.dispenser_event(lp, 2000, pos, data_value(facing));
+        }
+        Ok(left)
     }
     /// `DispenserBlock.getDefaultDispenseMethod`: equipment, spawn eggs, or a drop.
     pub fn dispense_default_method(
@@ -1332,6 +1529,18 @@ impl crate::game::ServerGame<'_> {
             count: 1,
             ..stack.clone()
         };
+        if item == "minecraft:trident" {
+            let mut own = sunrise_sim::save::Constructed::fresh();
+            let (mut base, mut trident) = self.new_trident(lp, at, one, &mut own);
+            trident.pickup = sunrise_sim::entities::arrows::Pickup::Allowed;
+            trident.shoot(&mut base.velocity, &mut own.random, dir, power, uncertainty);
+            base.yaw = trident.yaw;
+            base.pitch = trident.pitch;
+            if let Some(key) = self.spawn_trident(lp, base, trident, own.random) {
+                self.lan_add_joined(lp, key);
+            }
+            return;
+        }
         // A rocket makes its own random in `launch_angled_rocket`: the constructor's draws
         // and then the shot's spread come from that one.
         if item == "minecraft:firework_rocket" {
@@ -2776,41 +2985,55 @@ impl crate::game::ServerGame<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Result<Dispensed> {
-        let target = offset(pos, facing);
-        let state = self.block_at(lp, target);
-        if &*self.dispenser_block_name(lp, target) == "minecraft:respawn_anchor" {
-            let charge = self
-                .common
-                .prop(state, "charges")
-                .and_then(|v| v.parse::<i32>().ok())
-                .unwrap_or(0);
-            if charge != 4 {
-                if let Some(next) = self
-                    .common
-                    .with_props(state, &[("charges", &(charge + 1).to_string())])
-                {
-                    self.level_set(lp, [target.0, target.1, target.2], next)?;
-                    // RespawnAnchorBlock.charge: Context.of(null, newState).
-                    self.post_block_game_event(
-                        lp,
-                        "minecraft:block_change",
-                        [target.0, target.1, target.2],
-                        None,
-                        Some(next),
-                    );
-                }
-                self.server_play_sound(
-                    "minecraft:block.respawn_anchor.charge",
-                    Self::center(target),
-                    1.0,
-                    1.0,
-                );
-                return Ok((shrink(stack), CLICK));
-            }
-            return Ok((Some(stack), FAIL));
+        match self.charge_dispensed_anchor(lp, offset(pos, facing))? {
+            Some(true) => Ok((shrink(stack), CLICK)),
+            Some(false) => Ok((Some(stack), FAIL)),
+            None => Ok((self.default_execute(lp, pos, facing, stack), CLICK)),
         }
-        Ok((self.default_execute(lp, pos, facing, stack), CLICK))
     }
+
+    /// Charge an anchor, with a terminal failure when the anchor is already full.
+    fn charge_dispensed_anchor(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        target: Pos,
+    ) -> Result<Option<bool>> {
+        if self.dispenser_block_name(lp, target).as_ref() != "minecraft:respawn_anchor" {
+            return Ok(None);
+        }
+        let state = self.block_at(lp, target);
+        let Some(charge) = self
+            .common
+            .prop(state, "charges")
+            .and_then(|v| v.parse::<u8>().ok())
+        else {
+            return Err("respawn anchor state is missing its charge value".into());
+        };
+        if charge == 4 {
+            return Ok(Some(false));
+        }
+        let next = self
+            .common
+            .with_props(state, &[("charges", &(charge + 1).to_string())])
+            .ok_or("respawn anchor is missing its next charge state")?;
+        self.level_set(lp, [target.0, target.1, target.2], next)?;
+        // RespawnAnchorBlock.charge: Context.of(null, newState).
+        self.post_block_game_event(
+            lp,
+            "minecraft:block_change",
+            [target.0, target.1, target.2],
+            None,
+            Some(next),
+        );
+        self.server_play_sound(
+            "minecraft:block.respawn_anchor.charge",
+            Self::center(target),
+            1.0,
+            1.0,
+        );
+        Ok(Some(true))
+    }
+
     pub(in crate::game::server_side) fn dispense_honeycomb(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -2910,12 +3133,7 @@ impl crate::game::ServerGame<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Dispensed {
-        if !self
-            .common
-            .ui
-            .rules
-            .bool_at(sunrise_game_data::gamerules::vanilla::TNT_EXPLODES)
-        {
+        if !self.dispenser_tnt_enabled() {
             set_success("tnt", false);
             return (Some(stack), FAIL);
         }
@@ -2923,12 +3141,24 @@ impl crate::game::ServerGame<'_> {
         if self.sulfur_cube_swallow(lp, front, &stack) {
             return (shrink(stack), optional_event("tnt"));
         }
-        let target = Self::pos_of(front);
-        if !self.tnt_prime_allowed(lp, target) {
+        if !self.tnt_prime_allowed(lp, Self::pos_of(front)) {
             set_success("tnt", false);
             return (Some(stack), FAIL);
         }
         set_success("tnt", true);
+        self.spawn_dispensed_tnt(lp, front);
+        (shrink(stack), CLICK)
+    }
+
+    fn dispenser_tnt_enabled(&self) -> bool {
+        self.common
+            .ui
+            .rules
+            .bool_at(sunrise_game_data::gamerules::vanilla::TNT_EXPLODES)
+    }
+
+    fn spawn_dispensed_tnt(&mut self, lp: &mut crate::game::server_side::ServerTurn, front: Pos) {
+        let target = Self::pos_of(front);
         // new PrimedTnt(level, x + 0.5, y, z + 0.5, null), its sound and ENTITY_PLACE.
         let rot =
             lp.common.lv.world.random.get_mut().next_double() * f64::from(std::f32::consts::TAU);
@@ -2950,7 +3180,6 @@ impl crate::game::ServerGame<'_> {
             None,
             None,
         );
-        (shrink(stack), CLICK)
     }
 
     pub(in crate::game::server_side) fn shear_beehive(
@@ -3518,63 +3747,6 @@ impl DispenseResult {
     }
 }
 
-/// One decoded entry in a Vanilla 26.4 `minecraft:dispense_behavior` JSON list
-/// (`data/<ns>/dispense_behavior/<path>.json`).
-#[derive(Clone, Debug, PartialEq)]
-pub struct DispenseBehaviorSpec {
-    pub behavior_type: String,
-    pub raw: serde_json::Value,
-}
-
-/// Parses a Vanilla 26.4 `DispenseBehavior.LIST_CODEC` JSON array preserving order.
-pub fn parse_dispense_behavior_list(
-    value: &serde_json::Value,
-) -> std::result::Result<Vec<DispenseBehaviorSpec>, String> {
-    let arr = value
-        .as_array()
-        .ok_or_else(|| "dispense_behavior: expected JSON array".to_owned())?;
-    let mut out = Vec::with_capacity(arr.len());
-    for (idx, item) in arr.iter().enumerate() {
-        let obj = item
-            .as_object()
-            .ok_or_else(|| format!("dispense_behavior[{idx}]: expected JSON object"))?;
-        let ty = obj
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| format!("dispense_behavior[{idx}]: missing non-empty `type`"))?;
-        let canonical = if ty.contains(':') {
-            ty.to_owned()
-        } else {
-            format!("minecraft:{ty}")
-        };
-        // Vanilla 26.4 ShootProjectileDispenseBehavior.MAP_CODEC constrains
-        // both float fields with ExtraCodecs.floatRange(0.0F, 128.0F).
-        // Decode through f32 before checking, matching the codec's float
-        // semantics (including values which round to an endpoint).
-        if canonical == "minecraft:shoot_projectile" {
-            for field in ["uncertainty", "power"] {
-                let value = obj.get(field).ok_or_else(|| {
-                    format!("dispense_behavior[{idx}].{field}: required float in [0, 128]")
-                })?;
-                let value = value.as_f64().ok_or_else(|| {
-                    format!("dispense_behavior[{idx}].{field}: expected float in [0, 128]")
-                })? as f32;
-                if !value.is_finite() || !(0.0..=128.0).contains(&value) {
-                    return Err(format!(
-                        "dispense_behavior[{idx}].{field}: expected float in [0, 128]"
-                    ));
-                }
-            }
-        }
-        out.push(DispenseBehaviorSpec {
-            behavior_type: canonical,
-            raw: item.clone(),
-        });
-    }
-    Ok(out)
-}
-
 /// Vanilla 26.4 `DispenseBehavior.dispense`: executes `behaviors` in order,
 /// stopping on `Success` or `StoppingFailure`, falling through on `Failure`,
 /// and returning `(Some(stack), FAIL)` when the list is empty or exhausted.
@@ -3602,27 +3774,30 @@ pub fn run_ordered_dispense_behaviors<S, E>(
 #[cfg(test)]
 mod dispense_behavior_264_tests {
     use super::*;
+    use crate::game::ServerGame;
     use serde_json::json;
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+    use sunrise_items::dispense_behavior::decode_list;
 
     #[test]
     fn ordered_execution_falls_through_on_failure_and_stops_on_terminal_results() {
         let stack = ItemStack::new("minecraft:tnt", 2);
-        let specs = parse_dispense_behavior_list(&json!([
+        let specs = decode_list(&json!([
             { "type": "minecraft:equip_sulfur_cube" },
             { "type": "minecraft:spawn_tnt" },
             { "type": "minecraft:drop_item" }
         ]))
         .unwrap();
         assert_eq!(specs.len(), 3);
-        assert_eq!(specs[0].behavior_type, "minecraft:equip_sulfur_cube");
+        assert!(matches!(specs[0], Behavior::EquipSulfurCube));
 
         // 1) Failure falls through to the second behavior, which succeeds and stops before drop_item.
         let mut visited = Vec::new();
         let (left, event) = run_ordered_dispense_behaviors(&specs, stack.clone(), |spec, s| {
-            visited.push(spec.behavior_type.clone());
-            Ok::<_, ()>(match spec.behavior_type.as_str() {
-                "minecraft:equip_sulfur_cube" => DispenseResult::Failure,
-                "minecraft:spawn_tnt" => {
+            visited.push(std::mem::discriminant(spec));
+            Ok::<_, ()>(match spec {
+                Behavior::EquipSulfurCube => DispenseResult::Failure,
+                Behavior::SpawnTnt => {
                     let mut rem = s.clone();
                     rem.count -= 1;
                     DispenseResult::success(Some(rem))
@@ -3633,7 +3808,10 @@ mod dispense_behavior_264_tests {
         .unwrap();
         assert_eq!(
             visited,
-            ["minecraft:equip_sulfur_cube", "minecraft:spawn_tnt"]
+            [
+                std::mem::discriminant(&Behavior::EquipSulfurCube),
+                std::mem::discriminant(&Behavior::SpawnTnt)
+            ]
         );
         assert_eq!(event, CLICK);
         assert_eq!(left.unwrap().count, 1);
@@ -3642,19 +3820,22 @@ mod dispense_behavior_264_tests {
         let mut visited_stop = Vec::new();
         let (left_stop, event_stop) =
             run_ordered_dispense_behaviors(&specs, stack.clone(), |spec, _| {
-                visited_stop.push(spec.behavior_type.clone());
-                Ok::<_, ()>(match spec.behavior_type.as_str() {
-                    "minecraft:equip_sulfur_cube" => DispenseResult::stopping_failure(),
+                visited_stop.push(std::mem::discriminant(spec));
+                Ok::<_, ()>(match spec {
+                    Behavior::EquipSulfurCube => DispenseResult::stopping_failure(),
                     _ => panic!("fallback should not run after StoppingFailure"),
                 })
             })
             .unwrap();
-        assert_eq!(visited_stop, ["minecraft:equip_sulfur_cube"]);
+        assert_eq!(
+            visited_stop,
+            [std::mem::discriminant(&Behavior::EquipSulfurCube)]
+        );
         assert_eq!(event_stop, FAIL);
         assert_eq!(left_stop.unwrap().count, 2);
 
         // 3) Exhausted or empty list returns original stack + FAIL.
-        let (left_empty, event_empty) = run_ordered_dispense_behaviors::<DispenseBehaviorSpec, ()>(
+        let (left_empty, event_empty) = run_ordered_dispense_behaviors::<Behavior, ()>(
             &[],
             stack.clone(),
             |_, _| unreachable!(),
@@ -3673,48 +3854,148 @@ mod dispense_behavior_264_tests {
     }
 
     #[test]
-    fn parse_dispense_behavior_list_rejects_malformed_entries() {
-        assert!(parse_dispense_behavior_list(&json!({})).is_err());
-        assert!(parse_dispense_behavior_list(&json!([{}])).is_err());
-        assert!(parse_dispense_behavior_list(&json!([{"type": ""}])).is_err());
-        let ok = parse_dispense_behavior_list(&json!([{"type": "drop_item"}])).unwrap();
-        assert_eq!(ok[0].behavior_type, "minecraft:drop_item");
+    fn dispense_behavior_codec_rejects_malformed_entries() {
+        assert!(decode_list(&json!({})).is_err());
+        assert!(decode_list(&json!([{}])).is_err());
+        assert!(decode_list(&json!([{"type": ""}])).is_err());
+        let ok = decode_list(&json!([{"type": "drop_item"}])).unwrap();
+        assert!(matches!(ok[0], Behavior::DropItem));
+        assert!(decode_list(&json!([{"type": "test:unknown"}])).is_err());
     }
 
     #[test]
     fn shoot_projectile_float_fields_match_vanilla_inclusive_bounds() {
         for field in ["uncertainty", "power"] {
-            let missing = if field == "uncertainty" {
-                json!([{ "type": "shoot_projectile", "power": 1 }])
-            } else {
-                json!([{ "type": "shoot_projectile", "uncertainty": 1 }])
+            let valid = || {
+                json!({
+                    "type": "minecraft:shoot_projectile",
+                    "offset": [0.0, 0.1, 0.0],
+                    "scale": 0.7,
+                    "uncertainty": 1.0,
+                    "power": 1.0
+                })
             };
-            assert!(
-                parse_dispense_behavior_list(&missing).is_err(),
-                "missing {field}"
-            );
+            let mut missing = valid();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(decode_list(&json!([missing])).is_err(), "missing {field}");
             for endpoint in [0, 128] {
-                let value = json!([{ "type": "minecraft:shoot_projectile", (field): endpoint }]);
-                assert!(
-                    parse_dispense_behavior_list(&value).is_ok(),
-                    "{field}={endpoint}"
-                );
+                let mut entry = valid();
+                entry[field] = json!(endpoint);
+                assert!(decode_list(&json!([entry])).is_ok(), "{field}={endpoint}");
             }
             for invalid in [json!("1"), json!(-0.01), json!(128.01), json!(null)] {
-                let value = json!([{ "type": "shoot_projectile", (field): invalid }]);
-                assert!(
-                    parse_dispense_behavior_list(&value).is_err(),
-                    "{field}={invalid}"
-                );
+                let mut entry = valid();
+                entry[field] = invalid.clone();
+                assert!(decode_list(&json!([entry])).is_err(), "{field}={invalid}");
             }
         }
 
         // Fields owned by other behavior codecs are left to those codecs.
         assert!(
-            parse_dispense_behavior_list(&json!([
+            decode_list(&json!([
                 { "type": "drop_item", "power": -1 }
             ]))
             .is_ok()
         );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn pack_dispense_behaviors_run_in_order_and_dropper_ignores_them() {
+        use crate::game::{dispense_fixture, native_entity_refs::tests::with_game};
+        use sunrise_gameplay_common::game::test_fixtures::run_with_game_stack;
+
+        run_with_game_stack(|| {
+            mod_platform::testing::with_mods(std::sync::Arc::from([]), || {
+                with_game(|game| {
+                    game.with_turn(|game, lp| {
+                    let root = tempfile::tempdir().unwrap();
+                    let write = crate::game::remote::recipe_properties::tests::cut_pack(root.path());
+                    write("data/test/dispense_behavior/ordered.json", r#"[
+                        {"type":"shoot_projectile","offset":[0.25,0.125,0.5],
+                         "scale":1.0,"uncertainty":0.0,"power":128.0,
+                         "sound":{"sound":"minecraft:block.dispenser.launch","volume":1.75,"pitch":0.5}},
+                        {"type":"grow_plant"},{"type":"shear"},
+                        {"type":"charge_respawn_anchor"},
+                        {"type":"drop_item"}
+                    ]"#);
+                    write("data/test/dispense_behavior/disabled_tnt.json", r#"[
+                        {"type":"spawn_tnt"},{"type":"drop_item"}
+                    ]"#);
+                    game.server.session.install_fixture_root(root.path());
+                    game.build_registries();
+                    game.reload_datapacks(lp, false, &[]).unwrap();
+
+                    let pos = BlockPos::new(4, 64, 4);
+                    let key = (pos.x, pos.y, pos.z);
+                    let front = (5, 64, 4);
+                    lp.common.lv.world.chunks.insert(
+                        (0, 0),
+                        std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                    );
+                    let default = |name| game.pack.assets.registry.default_state(name).unwrap();
+                    let dispenser = game.common.with_props(default("minecraft:dispenser"), &[("facing", "east")]).unwrap();
+                    let dropper = game.common.with_props(default("minecraft:dropper"), &[("facing", "east")]).unwrap();
+                    let full_anchor = game.common.with_props(default("minecraft:respawn_anchor"), &[("charges", "4")]).unwrap();
+                    let air = default("minecraft:air");
+                    lp.common.lv.world.set(pos.x, pos.y, pos.z, dispenser).unwrap();
+                    lp.common.lv.world.set(front.0, front.1, front.2, full_anchor).unwrap();
+                    lp.common.lv.world.block_entities.insert(key, BlockEntity::Chest(vec![None; 9]));
+
+                    let item = |id, behavior| sunrise_items::item_nbt::item_from_snbt(&format!(
+                        r#"{{id:"minecraft:{id}",count:2,components:{{"minecraft:dispense_behavior":{behavior}}}}}"#,
+                    )).unwrap();
+                    let dispense = |game: &mut ServerGame<'_>, lp: &mut crate::game::server_side::ServerTurn, stack, state| {
+                        *lp.common.lv.world.block_entities.get_mut(&key).unwrap().slot_mut(0).unwrap() = Some(stack);
+                        dispense_fixture::start_recording();
+                        game.dispense_from(lp, pos, state).unwrap();
+                        let events = dispense_fixture::stop_recording();
+                        let count = lp.common.lv.world.block_entities.get(&key).unwrap().slots()[0].as_ref().unwrap().count;
+                        (count, events.into_iter().filter(|line| line.starts_with("L ")).collect::<Vec<_>>())
+                    };
+                    let named = r#""test:ordered""#;
+                    let storage = |lp: &crate::game::server_side::ServerTurn| lp.common.lv.bodies.items.len();
+                    assert_eq!(dispense(game, lp, item("stone", named), dispenser),
+                        (2, vec!["L 2000 4,64,4 5".into(), "L 1001 4,64,4 0".into()]));
+                    assert_eq!(storage(lp), 0);
+
+                    lp.common.lv.world.set(front.0, front.1, front.2, air).unwrap();
+                    assert_eq!(dispense(game, lp, item("stone", named), dispenser),
+                        (1, vec!["L 2000 4,64,4 5".into(), "L 1000 4,64,4 0".into()]));
+                    assert_eq!(storage(lp), 1);
+
+                    game.server.audio_capture_active = true;
+                    assert_eq!(dispense(game, lp, item("arrow", named), dispenser),
+                        (1, vec!["L 2000 4,64,4 5".into()]));
+                    let (key_arrow, _) = lp.common.lv.bodies.projectiles.iter().next().unwrap();
+                    let arrow = lp.common.lv.store.base(key_arrow).unwrap();
+                    assert_eq!(arrow.position().components(), [5.75, 64.625, 5.0]);
+                    assert_eq!(arrow.velocity.components(), [128.0, 0.0, 0.0]);
+                    let sound = game.server.pending_sounds.last().unwrap();
+                    assert_eq!((sound.event.as_str(), sound.source, sound.volume, sound.pitch),
+                        ("minecraft:block.dispenser.launch", SoundSource::Blocks.index(), 1.75, 0.5));
+                    assert_eq!(storage(lp), 1);
+
+                    assert!(game.common.ui.rules.set("minecraft:tnt_explodes", sunrise_game_data::gamerules::Value::Bool(false)));
+                    assert_eq!(dispense(game, lp, item("stone", r#""test:disabled_tnt""#), dispenser).0, 1);
+                    assert_eq!(storage(lp), 2);
+                    assert_eq!(dispense(game, lp, item("stone", "[]"), dispenser),
+                        (2, vec!["L 1001 4,64,4 0".into(), "L 2000 4,64,4 5".into()]));
+                    assert_eq!(storage(lp), 2);
+                    let removed = sunrise_items::item_nbt::item_from_snbt(
+                        r#"{id:"minecraft:stone",count:2,components:{"!minecraft:dispense_behavior":{}}}"#
+                    ).unwrap();
+                    assert_eq!(dispense(game, lp, removed, dispenser).0, 2);
+                    assert_eq!(storage(lp), 2);
+                    assert_eq!(dispense(game, lp, ItemStack::new("minecraft:stone", 2), dispenser).0, 1);
+                    assert_eq!(storage(lp), 3);
+
+                    lp.common.lv.world.set(pos.x, pos.y, pos.z, dropper).unwrap();
+                    assert_eq!(dispense(game, lp, item("stone", "[]"), dropper).0, 1);
+                    assert_eq!(storage(lp), 4);
+                })
+                });
+            });
+        });
     }
 }
