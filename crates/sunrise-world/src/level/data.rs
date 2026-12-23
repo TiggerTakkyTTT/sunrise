@@ -72,6 +72,9 @@ pub struct StateFacts {
     pub instrument: u8,
     /// Index into `Behaviours::shapes`, or -1 for an uncached (dynamic) shape.
     pub shape: i32,
+    /// WallBlock `isCovered(outline.getFaceShape(DOWN), test)` bitmask from
+    /// `BlockBehaviour.getShape` for `#minecraft:wall_side_shape_override`.
+    pub outline_wall_cover: u8,
     /// Column-offset limits for the declared default collision, not the cached metadata.
     pub(crate) collision_offset: Option<(f32, f32)>,
 }
@@ -198,6 +201,22 @@ pub(crate) fn analyse_shape(shape: &VoxelShape) -> io::Result<ShapeInfo> {
         }
     }
     Ok(info)
+}
+
+/// Computes `WallBlock`'s `wall_cover` bitmask (post bit 0, N/E/S/W bits 1..=4)
+/// from a block state's base outline boxes (`BlockBehaviour.getShape`).
+pub(crate) fn wall_cover_of_boxes(boxes: &[[f64; 6]]) -> io::Result<u8> {
+    let err = |e: sunrise_core::geometry::ShapeError| invalid(e.to_string());
+    let mut shape = VoxelShape::empty();
+    for b in boxes {
+        let part = VoxelShape::from_box(Aabb::new(
+            Vec3::new(b[0], b[1], b[2]),
+            Vec3::new(b[3], b[4], b[5]),
+        ))
+        .map_err(err)?;
+        shape = shape.join(&part, ShapeOp::OR).map_err(err)?;
+    }
+    Ok(analyse_shape(&shape)?.wall_cover)
 }
 
 /// Fluid tags as masks over `FluidKind::mask`.
@@ -870,6 +889,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
 
     // Per-state facts.
     let mut facts = Vec::with_capacity(table.state_count());
+    let mut outline_cover_cache: FxHashMap<Vec<[u64; 6]>, u8> = FxHashMap::default(); // LOOKUP
     let mut sound_keys: FxHashMap<String, SoundEventKey> = FxHashMap::default(); // LOOKUP
     let mut resolve_sound = |name: &str| {
         if let Some(key) = sound_keys.get(name) {
@@ -928,6 +948,18 @@ fn build_with_gameplay<G: GameplayStateSource>(
             "IGNORE_ENTITY" => PushReaction::IgnoreEntity,
             _ => PushReaction::PushPull,
         };
+        let outline_wall_cover = if let Some(boxes) = game.outline_boxes() {
+            let key: Vec<[u64; 6]> = boxes.iter().map(|b| b.map(f64::to_bits)).collect();
+            if let Some(&cover) = outline_cover_cache.get(&key) {
+                cover
+            } else {
+                let cover = wall_cover_of_boxes(&boxes)?;
+                outline_cover_cache.insert(key, cover);
+                cover
+            }
+        } else {
+            0b11111
+        };
         facts.push(StateFacts {
             resolved_push: super::piston_reactions::CachedReaction::new(push),
             flags,
@@ -942,6 +974,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
             push,
             instrument: instrument_index(row.get(8).and_then(Value::as_str).unwrap_or("HARP")),
             shape: shape_ids[id],
+            outline_wall_cover,
             collision_offset: cached.offset_limits(
                 BlockStateId(id as u32),
                 crate::collision::ShapeChannel::Collision,
@@ -1410,6 +1443,7 @@ pub(super) fn inert_support_fixture() -> Behaviours {
             resolved_push: super::piston_reactions::CachedReaction::new(PushReaction::PushPull),
             instrument: 0,
             shape: -1,
+            outline_wall_cover: 0b11111,
             collision_offset: None,
         })
         .collect();
@@ -1573,6 +1607,7 @@ pub(super) fn can_place_fixture() -> (BlockRegistry, Behaviours) {
                 resolved_push: super::piston_reactions::CachedReaction::new(PushReaction::PushPull),
                 instrument: 0,
                 shape: -1,
+                outline_wall_cover: 0b11111,
                 collision_offset: None,
             }
         })
@@ -1626,6 +1661,29 @@ impl GameplayStateSource for Value {
             volume: sound["volume"].as_f64().unwrap_or(1.0) as f32,
             pitch: sound["pitch"].as_f64().unwrap_or(1.0) as f32,
         })
+    }
+    fn outline_boxes(&self) -> Option<std::borrow::Cow<'_, [[f64; 6]]>> {
+        static UNIT_CUBE: [[f64; 6]; 1] = [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
+        let Some(outline) = self.get("outline") else {
+            return Some(std::borrow::Cow::Borrowed(&UNIT_CUBE));
+        };
+        let arr = outline.as_array()?;
+        let mut boxes = Vec::with_capacity(arr.len());
+        for item in arr {
+            let coords = item.as_array()?;
+            if coords.len() != 6 {
+                return None;
+            }
+            boxes.push([
+                coords[0].as_f64()?,
+                coords[1].as_f64()?,
+                coords[2].as_f64()?,
+                coords[3].as_f64()?,
+                coords[4].as_f64()?,
+                coords[5].as_f64()?,
+            ]);
+        }
+        Some(std::borrow::Cow::Owned(boxes))
     }
 }
 
@@ -1958,5 +2016,37 @@ mod fluid_tag_tests {
             assert!(!behaviours.is_redstone_conductor(error_false));
             assert_eq!(behaviours.state_redstone_conductor(error_unset), None);
         }
+    }
+
+    #[test]
+    fn wall_cover_of_boxes_handles_full_and_non_full_outline_shapes() {
+        // Full cube (e.g. honey_block): post (bit 0) + N/E/S/W (bits 1..=4).
+        assert_eq!(
+            wall_cover_of_boxes(&[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]).unwrap(),
+            0b11111
+        );
+        // Bottom slab covers y == 0 completely, so all 5 bits are covered.
+        assert_eq!(
+            wall_cover_of_boxes(&[[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]]).unwrap(),
+            0b11111
+        );
+        // Top slab has an empty DOWN face (y == 0), so no wall side or post is covered.
+        assert_eq!(
+            wall_cover_of_boxes(&[[0.0, 0.5, 0.0, 1.0, 1.0, 1.0]]).unwrap(),
+            0
+        );
+        // North half-block (x in [0, 1], z in [0, 9/16]) covers post (bit 0), north (bit 1),
+        // east (bit 2, z in 7..9), and west (bit 4, z in 7..9), leaving only south (bit 3) uncovered.
+        assert_eq!(
+            wall_cover_of_boxes(&[[0.0, 0.0, 0.0, 1.0, 1.0, 9.0 / 16.0]]).unwrap(),
+            0b10111
+        );
+        // Narrow north strip (x in [7/16, 9/16], z in [0, 9/16]) covers only post and north.
+        assert_eq!(
+            wall_cover_of_boxes(&[[7.0 / 16.0, 0.0, 0.0, 9.0 / 16.0, 1.0, 9.0 / 16.0]]).unwrap(),
+            0b00011
+        );
+        // Empty outline covers nothing.
+        assert_eq!(wall_cover_of_boxes(&[]).unwrap(), 0);
     }
 }

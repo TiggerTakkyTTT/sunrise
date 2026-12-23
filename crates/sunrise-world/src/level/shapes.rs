@@ -1062,9 +1062,9 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let table = &b.table;
         let cover = if b.in_set(top, &b.tags.wall_side_shape_override) {
             // `WallBlock.updateShape` uses `topNeighbour.getShape(level, topPos)` for
-            // `BlockTags.WALL_SIDE_SHAPE_OVERRIDE` (only `minecraft:honey_block`, whose
-            // outline shape is `Shapes.block()`, covering post + all four sides).
-            0b11111
+            // `BlockTags.WALL_SIDE_SHAPE_OVERRIDE` (vanilla `minecraft:honey_block` and
+            // any custom datapack block tagged with `#minecraft:wall_side_shape_override`).
+            b.facts(top).outline_wall_cover
         } else {
             self.shape_info_at(top, top_pos).wall_cover
         };

@@ -23,7 +23,7 @@ use std::{
 
 // Bump a version and its file name for format changes or resolution changes not reflected by the fingerprint.
 const MAGIC: &[u8; 8] = b"HZBEHAV\0";
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 const FILE_NAME: &str = "behaviours-v12.bin";
 const REGISTRY_MAGIC: &[u8; 8] = b"HZREGIS\0";
 const REGISTRY_VERSION: u32 = 1;
@@ -89,6 +89,7 @@ struct Fact {
     push: u8,
     instrument: u8,
     shape: i32,
+    outline_wall_cover: u8,
     collision_offset: Option<(f32, f32)>,
 }
 
@@ -458,6 +459,7 @@ impl Snapshot {
                 push: push_index(fact.push),
                 instrument: fact.instrument,
                 shape: fact.shape,
+                outline_wall_cover: fact.outline_wall_cover,
                 collision_offset: fact.collision_offset,
             })
             .collect();
@@ -698,6 +700,7 @@ impl Snapshot {
                     )?),
                     instrument: wire.instrument,
                     shape: wire.shape,
+                    outline_wall_cover: wire.outline_wall_cover,
                     collision_offset: wire.collision_offset,
                 })
             })

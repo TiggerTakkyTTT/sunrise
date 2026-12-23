@@ -1549,6 +1549,11 @@ pub trait GameplayStateSource {
         &self,
         resolve: &mut dyn FnMut(&str) -> std::io::Result<mod_api::SoundEventKey>,
     ) -> std::io::Result<data::BlockSound>;
+    /// `BlockBehaviour.getShape` (base outline boxes in `[0, 1]` block space).
+    /// `None` when not provided by a test harness.
+    fn outline_boxes(&self) -> Option<std::borrow::Cow<'_, [[f64; 6]]>> {
+        None
+    }
 }
 
 /// Immutable vanilla block-behaviour tables. Build once with [`Behaviours::load`].
