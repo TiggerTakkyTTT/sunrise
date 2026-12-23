@@ -1218,4 +1218,364 @@ mod tests {
             );
         }
     }
+
+    fn test_oit_layouts(device: &wgpu::Device) -> [wgpu::BindGroupLayout; 4] {
+        let uniform = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let sampler = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        };
+        let tex_2d = |binding, filterable| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable },
+                multisampled: false,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
+        let tex_array = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                multisampled: false,
+                view_dimension: wgpu::TextureViewDimension::D2Array,
+            },
+            count: None,
+        };
+        let depth_2d = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                multisampled: false,
+                view_dimension: wgpu::TextureViewDimension::D2,
+            },
+            count: None,
+        };
+
+        let terrain = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("test oit terrain"),
+            entries: &[
+                uniform(0),
+                tex_array(1),
+                sampler(2),
+                tex_2d(3, true),
+                sampler(4),
+                tex_array(5),
+                tex_array(6),
+                tex_array(7),
+                tex_array(8),
+                tex_array(9),
+                tex_array(10),
+                tex_array(11),
+                tex_2d(12, true),
+                tex_2d(13, false),
+                tex_2d(14, false),
+                depth_2d(15),
+            ],
+        });
+        let entity = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("test oit entity"),
+            entries: &[
+                uniform(0),
+                tex_2d(1, true),
+                sampler(2),
+                tex_2d(3, true),
+                sampler(4),
+                tex_2d(5, true),
+                sampler(6),
+                tex_2d(7, true),
+            ],
+        });
+        let weather = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("test oit weather"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let border = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("test oit border"),
+            entries: &[uniform(0), tex_2d(1, true), sampler(2), uniform(3)],
+        });
+        [terrain, entity, weather, border]
+    }
+
+    /// Measures `Oit::new` cold-enable wall-clock latency on the local GPU (Apple Metal / Vulkan),
+    /// verifying parallel pipeline compilation eliminates the prior 15–30 s stall (`#8185`).
+    #[test]
+    fn oit_cold_enable_completes_rapidly() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, _queue)) = crate::gfx::test_gpu::oit_device() else {
+            return;
+        };
+        let [terrain, entity, weather, border] = test_oit_layouts(&device);
+        let start = std::time::Instant::now();
+        let oit = Oit::new(
+            &device,
+            &terrain,
+            None,
+            [&entity, &weather, &border],
+            [1.0, 1.0],
+            wgpu::TextureFormat::Rgba8Unorm,
+        );
+        let elapsed = start.elapsed();
+        eprintln!(
+            "Oit::new cold-enable elapsed: {:.1} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        assert!(oit.has_blit_clouds());
+        assert!(
+            elapsed < std::time::Duration::from_secs(5),
+            "Oit::new cold-enable took {:.2}s (expected < 5s without 15-30s Metal stall)",
+            elapsed.as_secs_f64()
+        );
+    }
+
+    /// Verifies 26.4 `blit_clouds` composes an ordinary custom `clouds.fsh`/`clouds.vsh` resource
+    /// pack (with no `OIT_*` shader code) through OIT's depth-bounds, transmittance bins, and
+    /// accumulate stages, respecting opaque world depth (`#8185`).
+    #[test]
+    fn blit_clouds_composes_ordinary_custom_cloud_pack_with_depth_bins() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = crate::gfx::test_gpu::oit_device() else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let [terrain, entity, weather, border] = test_oit_layouts(&device);
+        let mut oit = Oit::new(
+            &device,
+            &terrain,
+            None,
+            [&entity, &weather, &border],
+            [1.0, 1.0],
+            format,
+        );
+        let size = [4u32, 4u32];
+        let projection = super::super::world_projection(70.0, 1.0, 256.0);
+        oit.prepare(&device, &queue, size, &projection, false);
+
+        // Ordinary custom resource pack `clouds.vsh`/`clouds.fsh` (NO `OIT_*` code):
+        // draws a semi-transparent magenta cloud (1.0, 0.0, 1.0, 0.5) at reversed-Z depth 0.5.
+        const CUSTOM_VSH: &str = "#version 330\n\
+            layout(std140) uniform CloudInfo {\n\
+                vec4 CloudColor;\n\
+                vec3 CloudOffset;\n\
+                vec3 CellSize;\n\
+            };\n\
+            uniform isamplerBuffer CloudFaces;\n\
+            void main() {\n\
+                if (gl_VertexIndex >= 4) {\n\
+                    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);\n\
+                    return;\n\
+                }\n\
+                int corner = gl_VertexIndex % 4;\n\
+                vec2 xy = vec2(corner == 1 || corner == 2 ? -1.0 : 1.0, corner >= 2 ? 1.0 : -1.0);\n\
+                gl_Position = vec4(xy, 0.5, 1.0);\n\
+            }\n";
+        const CUSTOM_FSH: &str = "#version 330\n\
+            layout(location = 0) out vec4 fragColor;\n\
+            void main() {\n\
+                fragColor = vec4(1.0, 0.0, 1.0, 0.5);\n\
+            }\n";
+
+        let program = crate::core_shader::translate_core_with(
+            CUSTOM_VSH,
+            CUSTOM_FSH,
+            &[],
+            &|_| None,
+            &crate::gfx::core_clouds::GLUE,
+            &|b| b == "CloudInfo" || b == "CloudFaces",
+        )
+        .expect("ordinary custom clouds shader translates");
+        let mut core_clouds =
+            crate::gfx::core_clouds::CoreClouds::new(&device, format, (Some(&program), None))
+                .expect("classic CoreClouds pipeline");
+        assert!(core_clouds.classic());
+
+        let cloud_tex = (1u32, 1u32, vec![true]);
+        let input = crate::clouds::Input {
+            texture: &cloud_tex,
+            uv: [0.0; 2],
+            camera: glam::DVec3::new(0.0, f64::from(crate::clouds::CLOUD_HEIGHT) + 2.0, -3.96),
+            time: 0,
+            partial_tick: 0.0,
+            range: 1,
+            fast: true,
+            color: [1.0, 1.0, 1.0, 1.0],
+            height: crate::clouds::CLOUD_HEIGHT,
+        };
+        let vanilla_block = [0u8; 1024];
+        let mut uploads = crate::gfx::upload::Uploads::new(&device);
+        let mut prep_enc = device.create_command_encoder(&Default::default());
+        let quads = core_clouds
+            .prepare(&device, &mut uploads, &mut prep_enc, &vanilla_block, &input)
+            .expect("prepare cloud faces");
+        assert!(quads > 0);
+        uploads.finish(&prep_enc);
+        queue.submit([prep_enc.finish()]);
+        let indices = crate::gfx::Renderer::quad_indices(&device, quads.max(1));
+
+        let world_color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test oit world color"),
+            size: extent(size),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let world_color_view = world_color.create_view(&Default::default());
+        let world_depth = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test oit world depth"),
+            size: extent(size),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let world_depth_view = world_depth.create_view(&Default::default());
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 256 * u64::from(size[1]),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let run_and_sample = |oit: &Oit, bg_color: wgpu::Color, opaque_depth: f32| -> [u8; 4] {
+            let mut enc = device.create_command_encoder(&Default::default());
+            // 1. Render custom cloud pack into OIT offscreen cloud target.
+            let (clouds_color, clouds_depth) = oit.clouds_target().expect("clouds target");
+            {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("test offscreen custom clouds"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: clouds_color,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: clouds_depth,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                core_clouds.draw(&mut pass, false, &indices);
+            }
+            // 2. Clear world color & opaque depth.
+            {
+                let _ = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("test world clear"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &world_color_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(bg_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &world_depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(opaque_depth),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+            }
+            // 3. Execute OIT with `blit_clouds: true`.
+            let mut extras = Extras {
+                water_mask: None,
+                blit_clouds: true,
+                features: None,
+            };
+            oit.run(
+                &mut enc,
+                &world_color_view,
+                &world_depth_view,
+                &|_, _| {},
+                &mut extras,
+                None,
+            );
+            enc.copy_texture_to_buffer(
+                world_color.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(256),
+                        rows_per_image: Some(size[1]),
+                    },
+                },
+                extent(size),
+            );
+            queue.submit([enc.finish()]);
+            let slice = readback.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let px = {
+                let data = slice.get_mapped_range().unwrap();
+                [data[0], data[1], data[2], data[3]]
+            };
+            readback.unmap();
+            px
+        };
+
+        // Case 1: Unoccluded (opaque depth = 0.0 < cloud depth = 0.5) over pure blue (0, 0, 255).
+        // Semi-transparent magenta (255, 0, 255, 0.5) composited over blue -> (~128, 0, 255, 255).
+        let unoccluded = run_and_sample(&oit, wgpu::Color::BLUE, 0.0);
+        assert!(
+            unoccluded[0].abs_diff(128) <= 6
+                && unoccluded[1] <= 3
+                && unoccluded[2].abs_diff(255) <= 3,
+            "unoccluded custom cloud pack via blit_clouds: got {unoccluded:?}, expected ~[128, 0, 255, 255]"
+        );
+
+        // Case 2: Occluded (opaque depth = 0.8 > cloud depth = 0.5) over pure green (0, 255, 0).
+        // Cloud is behind opaque geometry -> world pixel stays pure green (0, 255, 0, 255).
+        let occluded = run_and_sample(&oit, wgpu::Color::GREEN, 0.8);
+        assert_eq!(
+            occluded,
+            [0, 255, 0, 255],
+            "occluded custom cloud pack must not overwrite nearer opaque geometry"
+        );
+    }
 }

@@ -564,8 +564,11 @@ fn linear_fog(d: f32, start: f32, end: f32) -> f32 {
 const ENVIRONMENTAL_BACKGROUND_BLEND_START: f32 = 0.9;
 
 fn improved_fog_to_gamma(c: vec4<f32>) -> vec3<f32> {
+    // When `HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0`, `sky_finished`, `fs_celestial`, and
+    // `fs_cloud_plain` write `hdr_written(...)`, which is already in gamma 2.2 (with extended
+    // values > 1.0 for lifted light). Outside that path they write `frame_stored(...)`.
     if HDR_WRITE_LIGHT && globals.hdr_light.w != 0.0 {
-        return pow(max(c.rgb, vec3(0.0)), vec3(1.0 / 2.2));
+        return c.rgb;
     }
     return frame_gamma(c).rgb;
 }

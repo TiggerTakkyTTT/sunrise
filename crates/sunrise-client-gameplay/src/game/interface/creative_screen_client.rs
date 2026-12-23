@@ -774,4 +774,119 @@ mod page_button_tests {
         widgets::set_narrating(false);
         widgets::put(saved);
     }
+
+    /// Vanilla 26.4 (`#8255`): Creative tab buttons (`ItemTabButton`) use `graphics.fakeItem`
+    /// (`owner = None`), so clocks and compasses on tab icons stay static at needle `0.0`, while
+    /// Creative catalogue (`CustomCreativeSlot`, `isFake() == false`) and inventory/hotbar slots
+    /// use `graphics.item` (`owner = Some(player)`) and keep live clock/compass needles.
+    #[test]
+    fn creative_tab_icons_use_static_clock_and_compass_while_slots_stay_live() {
+        use serde_json::Value;
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+        use sunrise_assets::item_model::{
+            ClientItem, Context, DisplayContext, GlobalPos, ItemModels, LayerContent, LevelState,
+            NoEnv, OwnerState, StackView,
+        };
+
+        let clock_def = ClientItem::from_json(
+            r#"{
+                "model": {
+                    "type": "minecraft:range_dispatch",
+                    "property": "minecraft:time",
+                    "source": "daytime",
+                    "wobble": false,
+                    "entries": [
+                        {"threshold": 0.0, "model": {"type": "minecraft:model", "model": "minecraft:item/clock_00"}},
+                        {"threshold": 0.25, "model": {"type": "minecraft:model", "model": "minecraft:item/clock_16"}},
+                        {"threshold": 0.5, "model": {"type": "minecraft:model", "model": "minecraft:item/clock_32"}}
+                    ]
+                }
+            }"#,
+        )
+        .expect("clock client item");
+        let compass_def = ClientItem::from_json(
+            r#"{
+                "model": {
+                    "type": "minecraft:range_dispatch",
+                    "property": "minecraft:compass",
+                    "target": "spawn",
+                    "wobble": false,
+                    "entries": [
+                        {"threshold": 0.0, "model": {"type": "minecraft:model", "model": "minecraft:item/compass_00"}},
+                        {"threshold": 0.25, "model": {"type": "minecraft:model", "model": "minecraft:item/compass_08"}},
+                        {"threshold": 0.5, "model": {"type": "minecraft:model", "model": "minecraft:item/compass_16"}}
+                    ]
+                }
+            }"#,
+        )
+        .expect("compass client item");
+
+        let mut models = ItemModels::default();
+        models
+            .definitions
+            .insert("minecraft:clock".into(), clock_def);
+        models
+            .definitions
+            .insert("minecraft:compass".into(), compass_def);
+        let prototypes = Arc::make_mut(&mut models.prototypes);
+        for id in ["minecraft:clock", "minecraft:compass"] {
+            prototypes.insert(
+                id.into(),
+                BTreeMap::from([("minecraft:item_model".into(), Value::String(id.into()))]),
+            );
+        }
+
+        let level = LevelState {
+            game_time: 100,
+            sun_angle: 180.0, // daytime = 0.5 -> clock_32 when live
+            dimension: "minecraft:overworld".into(),
+            respawn: Some(GlobalPos {
+                dimension: "minecraft:overworld".into(),
+                pos: [0, 64, 100],
+            }),
+            ..LevelState::default()
+        };
+        let player_owner = OwnerState {
+            position: [0.0, 64.0, 0.0],
+            visual_rotation_y_degrees: 180.0, // facing away from spawn -> non-zero compass angle when live
+            ..OwnerState::default()
+        };
+
+        let resolve_model = |item: &str, owner: Option<&OwnerState>| -> String {
+            let stack = StackView::new(item, 1);
+            let ctx = Context {
+                display: DisplayContext::Gui,
+                owner,
+                level: Some(&level),
+                seed: 0,
+            };
+            let resolved = models.resolve(&stack, &ctx, &NoEnv);
+            assert_eq!(resolved.layers.len(), 1);
+            let LayerContent::Model { model } = &resolved.layers[0].content else {
+                panic!("expected model leaf for {item}");
+            };
+            model.clone()
+        };
+
+        // Creative tab icon path (`draw_item_model_with_owner(..., None)`): static 0.0 needle.
+        assert_eq!(
+            resolve_model("minecraft:clock", None),
+            "minecraft:item/clock_00"
+        );
+        assert_eq!(
+            resolve_model("minecraft:compass", None),
+            "minecraft:item/compass_00"
+        );
+
+        // Creative catalogue & inventory slot path (`draw_item` -> `owner = Some(player)`): live needle.
+        assert_eq!(
+            resolve_model("minecraft:clock", Some(&player_owner)),
+            "minecraft:item/clock_32"
+        );
+        assert_ne!(
+            resolve_model("minecraft:compass", Some(&player_owner)),
+            "minecraft:item/compass_00"
+        );
+    }
 }
