@@ -81,6 +81,9 @@ pub struct Menu {
     /// generation when an ender-chest block opened this menu. None for a
     /// blockless ender chest (a mod's, or no chest).
     pub active_chest: Option<u64>,
+    /// The jukebox below the chest when a `JukeboxMenu` opened. A replacement
+    /// at that position does not own this window's data slot.
+    pub jukebox_generation: Option<u64>,
     /// Where the container's slots live.
     pub slots: Slots,
     /// Runtime identities captured when the container opened, in backing order.
@@ -327,6 +330,21 @@ impl Menu {
             .valid(world, self.pos, self.block_openers.as_deref())
     }
 
+    /// `JukeboxMenu` keeps the data of the jukebox that created the menu.
+    pub(super) fn jukebox_data(&self, world: &World) -> Option<i16> {
+        if self.registry_id.as_ref() != "minecraft:jukebox" {
+            return None;
+        }
+        let last = self.sent_data.first().copied().flatten().unwrap_or(-1);
+        let Some((pos, jukebox)) = jukebox_below_chest(world, self.pos?) else {
+            return Some(last);
+        };
+        if world.block_entities.generation(&pos) != self.jukebox_generation {
+            return Some(last);
+        }
+        Some(jukebox.playlist_position.unwrap_or(-1) as i16)
+    }
+
     /// The backing block entities whose identities still match, for opener teardown.
     pub fn live_opener_positions<'a>(
         &'a self,
@@ -376,6 +394,18 @@ impl Menu {
     fn craft_result(&self) -> Option<(usize, Option<ItemStack>)> {
         let c = self.mod_type?.crafting?;
         Some((c.result, self.craft.as_ref().and_then(|c| c.result.clone())))
+    }
+}
+
+/// `ChestBlockEntity.createMenu` reads the block entity directly below the chest.
+pub fn jukebox_below_chest(
+    world: &World,
+    (x, y, z): (i32, i32, i32),
+) -> Option<((i32, i32, i32), &crate::containers::Jukebox)> {
+    let pos = (x, y.checked_sub(1)?, z);
+    match world.block_entities.get(&pos) {
+        Some(BlockEntity::Jukebox(jukebox)) => Some((pos, jukebox)),
+        _ => None,
     }
 }
 
@@ -2420,6 +2450,7 @@ pub(crate) mod tests {
         g.menu = Some(Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             pos: Some(k),
             slots,
@@ -2604,6 +2635,7 @@ pub(crate) mod tests {
         g.menu = Some(Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             registry_id: "test:station".into(),
             pos: Some(k),
@@ -3880,6 +3912,7 @@ pub(crate) mod tests {
         g.menu = Some(Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             pos: Some((0, 0, 0)),
             slots: Slots::Block((0, 0, 0)),
@@ -4012,6 +4045,7 @@ pub(crate) mod tests {
             g.menu = Some(Menu {
                 window: 1,
                 active_chest: None,
+                jukebox_generation: None,
                 kind: 0,
                 pos: Some((0, 0, 0)),
                 slots: Slots::Block((0, 0, 0)),
@@ -4333,6 +4367,7 @@ pub(crate) mod tests {
         g.menu = Some(Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             pos: Some((0, 0, 0)),
             slots: Slots::Block((0, 0, 0)),
@@ -4426,6 +4461,7 @@ pub(crate) mod tests {
             g.menu = Some(Menu {
                 window: 1,
                 active_chest: None,
+                jukebox_generation: None,
                 kind: 0,
                 pos: Some((0, 0, 0)),
                 slots: Slots::Block((0, 0, 0)),
@@ -4525,6 +4561,7 @@ pub(crate) mod tests {
             guest.menu = Some(Menu {
                 window: 1,
                 active_chest: None,
+                jukebox_generation: None,
                 kind: 0,
                 pos: Some((0, 0, 0)),
                 slots: Slots::Block((0, 0, 0)),
@@ -4717,6 +4754,7 @@ pub(crate) mod tests {
         let make = |kind: &'static crate::containers::ModMenuType| Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             pos: None,
             slots: Slots::Native,
@@ -4806,6 +4844,7 @@ pub(crate) mod tests {
         g.menu = Some(Menu {
             window: 1,
             active_chest: Some(generation),
+            jukebox_generation: None,
             block_openers: Some(Arc::new([Some((k, generation)), None])),
             kind: 2,
             pos: Some(k),

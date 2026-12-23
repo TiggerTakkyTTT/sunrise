@@ -515,6 +515,8 @@ pub struct ClientMenu {
     pub(in crate::game) current: Option<(i32, String)>,
     pub generation: u64,
     pub(in crate::game) opening: Option<u64>,
+    /// `JukeboxMenu`'s one ContainerData slot. Client storage starts at zero.
+    pub(in crate::game) jukebox_position: i16,
 }
 
 impl ClientMenu {
@@ -525,10 +527,25 @@ impl ClientMenu {
             .expect("menu generation exhausted");
         self.current = current;
         self.opening = None;
+        self.jukebox_position = 0;
     }
 
     pub fn as_ref(&self) -> Option<&(i32, String)> {
         self.current.as_ref()
+    }
+
+    pub(super) fn set_jukebox_data(&mut self, window: i32, id: i16, value: i16) -> bool {
+        if self
+            .current
+            .as_ref()
+            .is_none_or(|(active, name)| *active != window || name != "minecraft:jukebox")
+        {
+            return false;
+        }
+        if id == 0 {
+            self.jukebox_position = value;
+        }
+        true
     }
 }
 

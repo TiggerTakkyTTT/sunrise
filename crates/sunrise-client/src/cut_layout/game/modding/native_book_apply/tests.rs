@@ -118,6 +118,7 @@ fn open_mod_menu_named(
         g.menu = Some(Open {
             window,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             registry_id: menu_id.into(),
             pos: Some(pos),

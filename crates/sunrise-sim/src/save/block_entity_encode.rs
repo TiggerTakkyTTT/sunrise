@@ -213,6 +213,9 @@ fn fields(
             if j.song_clock_present {
                 entries.push(("ticks_since_song_started", Tag::Long(j.ticks)));
             }
+            if let Some(position) = j.playlist_position {
+                entries.push(("playlist_position", Tag::Int(position)));
+            }
         }
         BlockEntity::Beacon(b) => {
             if let Some(p) = &b.primary {

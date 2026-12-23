@@ -1330,6 +1330,7 @@ mod tests {
         let open_at = |layout: &'static ModMenuType, pos: super::Pos| OpenMenu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 0,
             registry_id: layout.id.into(),
             pos: Some(pos),

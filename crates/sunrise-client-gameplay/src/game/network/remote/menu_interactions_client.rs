@@ -74,13 +74,12 @@ impl crate::game::ClientGame<'_> {
         &self,
     ) -> Option<(usize, sunrise_game_data::text::Text)> {
         let r = self.client.remote.as_ref()?;
-        let rows = r
-            .menu
-            .as_ref()?
-            .1
-            .strip_prefix("minecraft:generic_9x")?
-            .parse()
-            .ok()?;
+        let name = r.menu.as_ref()?.1.as_str();
+        let rows = if name == "minecraft:jukebox" {
+            3
+        } else {
+            name.strip_prefix("minecraft:generic_9x")?.parse().ok()?
+        };
         Some((
             rows,
             r.menu_title
@@ -594,7 +593,9 @@ impl crate::game::ClientGame<'_> {
             "minecraft:generic_3x3" => Some(BlockEntity::Chest(vec![None; 9])),
             // CrafterMenu: the disabled slots and triggered come in ContainerSetData.
             "minecraft:crafter_3x3" => Some(BlockEntity::Crafter(Default::default())),
-            m if m.starts_with("minecraft:generic_9x") || m == "minecraft:shulker_box" => {
+            m if m.starts_with("minecraft:generic_9x")
+                || matches!(m, "minecraft:shulker_box" | "minecraft:jukebox") =>
+            {
                 let rows = m
                     .strip_prefix("minecraft:generic_9x")
                     .and_then(|r| r.parse::<usize>().ok())
@@ -951,7 +952,7 @@ impl crate::game::ClientGame<'_> {
             Some((_, name)) => {
                 name == "inventory"
                     || name.starts_with("minecraft:generic_9x")
-                    || name == "minecraft:shulker_box"
+                    || matches!(name.as_str(), "minecraft:shulker_box" | "minecraft:jukebox")
             }
         }
     }

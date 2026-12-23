@@ -98,6 +98,11 @@ impl crate::game::ClientGame<'_> {
         lp: &mut crate::game::ClientTurn,
         p: play::ContainerSetData,
     ) -> Result<()> {
+        let jukebox = self
+            .client
+            .remote
+            .as_mut()
+            .is_some_and(|remote| remote.menu.set_jukebox_data(p.container, p.id, p.value));
         if self.open_menu_name(p.container) == "minecraft:lectern" {
             self.remote_lectern_page(i32::from(p.value));
             return Ok(());
@@ -108,6 +113,7 @@ impl crate::game::ClientGame<'_> {
         }
         if usize::try_from(p.id)
             .is_ok_and(|index| self.native_screen_data(lp, p.container, index, i32::from(p.value)))
+            || jukebox
         {
             return Ok(());
         }

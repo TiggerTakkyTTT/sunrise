@@ -1,0 +1,2 @@
+sunrise-client-gameplay game::client_side::storage::tests::jukebox_menu_selects_next_record_from_active_window_data_and_slots lib daily resources
+sunrise-gameplay game::server_side::jukebox_server::tests::compatible_chest_playlist_swaps_loops_and_ejects_without_disc_change_event lib daily resources

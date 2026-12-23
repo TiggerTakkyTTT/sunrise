@@ -162,6 +162,14 @@ impl crate::game::ServerGame<'_> {
         // The block entity's createMenu: a shulker box opens a ShulkerBoxMenu
         // (not a 9x3 ChestMenu), whose slots refuse shulker boxes.
         let menu = match slots {
+            Slots::Block(key)
+                if menu == "minecraft:generic_9x3"
+                    && sunrise_level::containers::is_chest_block(name)
+                    && sunrise_sim::lan::menu::jukebox_below_chest(&lp.common.lv.world, key)
+                        .is_some() =>
+            {
+                "minecraft:jukebox"
+            }
             Slots::Block(_) => sunrise_level::containers::block_menu_type(name).unwrap_or(menu),
             _ => menu,
         };

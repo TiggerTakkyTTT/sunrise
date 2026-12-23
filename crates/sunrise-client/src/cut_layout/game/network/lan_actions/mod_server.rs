@@ -502,6 +502,7 @@ pub(crate) mod tests {
                                 1,
                             ))],
                             ticks: 0,
+                            playlist_position: None,
                             playing: false,
                             song_clock_present: false,
                             loaded_clock: false,

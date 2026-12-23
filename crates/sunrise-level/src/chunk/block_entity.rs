@@ -281,6 +281,8 @@ pub struct Jukebox {
     /// `JukeboxBlockEntity`'s one slot (`ContainerSingleItem`), so a hopper or
     /// a dropper reaches it as it reaches any container.
     pub items: [Option<ItemStack>; 1],
+    /// Chest slot from which the current playlist record was drawn.
+    pub playlist_position: Option<i32>,
     /// `ticks_since_song_started`, while a song plays.
     pub ticks: i64,
     /// `JukeboxBlockEntity.saveAdditional` writes the clock only when its song

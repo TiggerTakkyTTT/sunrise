@@ -306,6 +306,7 @@ pub(super) fn decode_block_entity_with_history(
             pos,
             BlockEntity::Jukebox(crate::containers::Jukebox {
                 items: [record],
+                playlist_position: number(tag.get("playlist_position")).map(|v| v as i32),
                 ticks: clock.unwrap_or(0),
                 song_clock_present: clocked,
                 playing: clocked,

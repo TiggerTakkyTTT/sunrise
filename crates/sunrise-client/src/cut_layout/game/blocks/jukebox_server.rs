@@ -225,6 +225,7 @@ pub(crate) mod jukebox_component_tests {
             key,
             BlockEntity::Jukebox(Jukebox {
                 items: [Some(stack)],
+                playlist_position: None,
                 ticks: 0,
                 song_clock_present: true,
                 playing: true,

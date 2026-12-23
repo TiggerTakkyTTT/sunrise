@@ -244,6 +244,7 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
                 let menu = Menu {
                     window: 1,
                     active_chest: None,
+                    jukebox_generation: None,
                     kind: 2,
                     pos: Some(vehicle),
                     slots: Slots::Block(vehicle),

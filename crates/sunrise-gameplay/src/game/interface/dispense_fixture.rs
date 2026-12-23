@@ -1333,6 +1333,7 @@ impl crate::game::ServerGame<'_> {
                             .and_then(|s| self.common.res.items().get(&s.item))
                             .is_some_and(|i| i.jukebox_song.is_some()),
                         items: [stack],
+                        playlist_position: None,
                         ticks: 0,
                         playing: false,
                         loaded_clock: false,

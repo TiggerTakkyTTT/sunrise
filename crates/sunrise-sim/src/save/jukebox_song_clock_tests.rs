@@ -29,6 +29,30 @@ fn record_kept(tag: &Tag) {
         Some(&Tag::Int(1))
     );
 }
+
+#[test]
+fn playlist_position_round_trips_and_clears_with_an_empty_scan() {
+    let mut raw = input(Some(41), true);
+    let Tag::Compound(fields) = &mut raw else {
+        unreachable!()
+    };
+    fields.insert("playlist_position".into(), Tag::Int(17));
+    let (pos, mut jukebox) = decode_block_entity(&raw).unwrap();
+    let encode = |jukebox: &BlockEntity| {
+        block_entity_encode::encode(pos, jukebox, "minecraft:jukebox", &Default::default())
+    };
+    let loaded = encode(&jukebox);
+    let BlockEntity::Jukebox(model) = &mut jukebox else {
+        unreachable!()
+    };
+    assert_eq!(model.playlist_position, Some(17));
+    assert_eq!(loaded.get("playlist_position"), Some(&Tag::Int(17)));
+    model.playlist_position = None;
+    let advanced = encode(&jukebox);
+    let saved = merge_block_entity(&raw, &loaded, &advanced, false);
+    assert!(saved.get("playlist_position").is_none());
+    record_kept(&saved);
+}
 #[test]
 fn model_save_preserves_song_clock_presence_without_raw() {
     let mut failures = Vec::new();

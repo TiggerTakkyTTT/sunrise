@@ -2237,6 +2237,12 @@ impl crate::game::ClientGame<'_> {
         }
         if let Some(stack) = stack {
             let mut lines = self.stack_tooltip_lines(lp, &stack, false, false);
+            if self.jukebox_next_screen_slot(lp) == Some(slot) {
+                lines.push((
+                    sunrise_game_data::text::Text::translate("record.playingNext", &[]),
+                    u32::MAX,
+                ));
+            }
             self.native_screen_tooltip_lines(lp, batch, Some(slot), &mut lines);
             if lines.is_empty()
                 && !sunrise_client::item_tooltip::tooltip_display(

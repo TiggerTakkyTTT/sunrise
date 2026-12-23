@@ -801,6 +801,7 @@ fn open_native_menu(game: &mut sunrise_gameplay::game::ServerGame<'_>) -> i32 {
     let menu = Menu {
         window: 5,
         active_chest: None,
+        jukebox_generation: None,
         kind: 2,
         pos: None,
         slots: Slots::Native,

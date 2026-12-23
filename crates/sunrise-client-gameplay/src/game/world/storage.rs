@@ -4,6 +4,92 @@ use sunrise_game_data::text::Text;
 use sunrise_items::items::ItemStack;
 use sunrise_level::containers::{BlockEntity, is_chest_block};
 
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use crate::game::native_entity_refs::tests::with_client_game;
+    use sunrise_core::nbt::Tag;
+    use sunrise_protocol::{
+        item::Stack,
+        packets::play::{self, Clientbound as C},
+    };
+
+    #[test]
+    #[ignore = "daily"]
+    fn jukebox_menu_selects_next_record_from_active_window_data_and_slots() {
+        with_client_game(|game| {
+            game.with_here(|game, lp| {
+                let (link, _server) = sunrise_protocol::connection::Pipe::pair();
+                game.connect_local(lp, link, "jukebox-menu-test").unwrap();
+                let builtin = &game.client.remote.as_ref().unwrap().builtin;
+                let menu = builtin
+                    .get("minecraft:menu")
+                    .unwrap()
+                    .id("minecraft:jukebox")
+                    .unwrap();
+                let items = builtin.get("minecraft:item").unwrap();
+                let stack = |name| Some(Stack::new(items.id(name).unwrap(), 1));
+                let mut slots = vec![None; 63];
+                slots[0] = stack("minecraft:stone");
+                slots[4] = stack("minecraft:music_disc_cat");
+                slots[17] = stack("minecraft:music_disc_13");
+                let open = |container| {
+                    C::OpenScreen(play::OpenScreen {
+                        container,
+                        menu,
+                        title: Tag::String("Chest".into()),
+                    })
+                };
+                let data = |container, id, value| {
+                    C::ContainerSetData(play::ContainerSetData {
+                        container,
+                        id,
+                        value,
+                    })
+                };
+                game.handle_packet(lp, open(7)).unwrap();
+                game.handle_packet(
+                    lp,
+                    C::ContainerSetContent(play::ContainerSetContent {
+                        container: 7,
+                        state: 1,
+                        items: slots,
+                        carried: None,
+                    }),
+                )
+                .unwrap();
+                game.handle_packet(lp, data(7, 0, -1)).unwrap();
+                assert_eq!(game.chest_rows(lp), Some(3));
+                assert_eq!(game.jukebox_next_screen_slot(lp), Some(304));
+                game.handle_packet(lp, data(7, 0, 4)).unwrap();
+                assert_eq!(game.jukebox_next_screen_slot(lp), Some(317));
+                game.handle_packet(lp, data(6, 0, 17)).unwrap();
+                game.handle_packet(lp, data(7, 1, 17)).unwrap();
+                assert_eq!(game.jukebox_next_screen_slot(lp), Some(317));
+                game.handle_packet(
+                    lp,
+                    C::ContainerSetSlot(play::ContainerSetSlot {
+                        container: 7,
+                        state: 2,
+                        slot: 17,
+                        item: None,
+                    }),
+                )
+                .unwrap();
+                assert_eq!(game.jukebox_next_screen_slot(lp), Some(304));
+                game.handle_packet(lp, C::ContainerClose(play::ContainerClose { container: 7 }))
+                    .unwrap();
+                assert_eq!(game.jukebox_next_screen_slot(lp), None);
+                game.handle_packet(lp, open(8)).unwrap();
+                assert_eq!(
+                    game.client.remote.as_ref().unwrap().menu.jukebox_position,
+                    0
+                );
+                assert_eq!(game.jukebox_next_screen_slot(lp), None);
+            })
+        });
+    }
+}
+
 #[allow(unused_imports)]
 pub(in crate::game) use sunrise_gameplay_common::game::storage_common::{
     chest_connected_pos, is_shulker_box,
@@ -130,6 +216,23 @@ impl ClientGame<'_> {
             _ => self.common.open_cart_kind(&lp.common) == Some(super::minecarts::CartKind::Chest),
         };
         generic.then(|| self.common.open_container_size(&lp.common) / 9)
+    }
+
+    /// The next record in the menu's synchronized slots and cursor, in screen slots.
+    pub(in crate::game) fn jukebox_next_screen_slot(
+        &self,
+        lp: &crate::game::ClientTurn,
+    ) -> Option<usize> {
+        use sunrise_gameplay_common::game::{
+            jukebox_common::next_jukebox_playlist_slot, tables::GameItems as _,
+        };
+        if self.remote_menu_type() != Some("minecraft:jukebox") {
+            return None;
+        }
+        let cursor = self.client.remote.as_ref()?.menu.jukebox_position;
+        let slots = self.common.container_kind(&lp.common)?.slots();
+        let slot = next_jukebox_playlist_slot(slots, Some(i32::from(cursor)), self.items())?;
+        sunrise_gameplay_common::game::inventory_screen_slot("minecraft:jukebox", slot as i32)
     }
     /// The title of the open chest-like menu.
     pub(in crate::game::client_side) fn chest_title(

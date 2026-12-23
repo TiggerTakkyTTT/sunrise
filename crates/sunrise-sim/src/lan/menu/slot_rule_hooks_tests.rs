@@ -355,6 +355,7 @@ fn installed_slot_rules_change_mod_menu_placement() {
         let menu = Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 2,
             pos: Some(k),
             slots: Slots::Block(k),
@@ -439,6 +440,7 @@ fn installed_slot_rules_change_mod_menu_placement() {
         let menu = Menu {
             window: 1,
             active_chest: None,
+            jukebox_generation: None,
             kind: 2,
             pos: Some(far),
             slots: Slots::Native,

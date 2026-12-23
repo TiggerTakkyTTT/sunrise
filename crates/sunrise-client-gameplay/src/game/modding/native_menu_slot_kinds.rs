@@ -105,6 +105,7 @@ fn layout_kinds(
                 "minecraft:generic_9x1"
                 | "minecraft:generic_9x2"
                 | "minecraft:generic_9x3"
+                | "minecraft:jukebox"
                 | "minecraft:generic_9x4"
                 | "minecraft:generic_9x5"
                 | "minecraft:generic_9x6"

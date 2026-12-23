@@ -223,7 +223,7 @@ pub fn inventory_screen_slot_with_type<'m>(
         },
         "minecraft:generic_9x1" => rows(1),
         "minecraft:generic_9x2" => rows(2),
-        "minecraft:generic_9x3" | "minecraft:shulker_box" => rows(3),
+        "minecraft:generic_9x3" | "minecraft:shulker_box" | "minecraft:jukebox" => rows(3),
         "minecraft:generic_9x4" => rows(4),
         "minecraft:generic_9x5" => rows(5),
         "minecraft:generic_9x6" => rows(6),

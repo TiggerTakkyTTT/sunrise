@@ -370,13 +370,9 @@ impl ServerGame<'_> {
                             .is_some_and(|v| v == "dry");
                         if dry { Ticking::Idle } else { Ticking::Yes }
                     }
-                    "minecraft:jukebox" => {
-                        let record = registry
-                            .state(state)
-                            .and_then(|s| s.properties.get("has_record"))
-                            .is_some_and(|v| v == "true");
-                        if record { Ticking::Yes } else { Ticking::Idle }
-                    }
+                    // Empty jukeboxes discover a compatible chest above and
+                    // begin playing as soon as a disc is added to it.
+                    "minecraft:jukebox" => Ticking::Yes,
                     n if FurnaceKind::from_block(n).is_some() => Ticking::Yes,
                     _ => Ticking::No,
                 }

@@ -539,7 +539,7 @@ impl Hub {
         extra: Option<Vec<u8>>,
         players: &mut impl PlayerBodies,
     ) -> Option<i32> {
-        self.open_menu_window_at(
+        let window = self.open_menu_window_at(
             conn,
             menu_kind,
             title,
@@ -550,7 +550,20 @@ impl Hub {
             crate::containers::mod_menu_type(menu_kind),
             slots.block_openers(world, pos),
             players,
-        )
+        )?;
+        if menu_kind == "minecraft:jukebox" {
+            let index = self.guests.iter().position(|guest| guest.conn == conn)?;
+            let generation = pos
+                .and_then(|pos| menu::jukebox_below_chest(world, pos))
+                .and_then(|(key, _)| world.block_entities.generation(&key));
+            self.guests.update(index, |guest| {
+                if let Some(menu) = guest.menu.as_mut() {
+                    menu.jukebox_generation = generation;
+                }
+            });
+            self.sync_container_data(index, world, false);
+        }
+        Some(window)
     }
 
     /// Install a window and allocate its next vanilla protocol id (`1..=100`).
@@ -616,6 +629,7 @@ impl Hub {
             g.menu = Some(Menu {
                 window,
                 active_chest: None,
+                jukebox_generation: None,
                 kind,
                 registry_id: menu_kind.into(),
                 pos,
@@ -858,6 +872,13 @@ impl Hub {
         };
         self.send_menu_content(i, items, players);
         self.guests[i].send_menu_data_snapshot();
+        if self.guests[i]
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.registry_id.as_ref() == "minecraft:jukebox")
+        {
+            self.sync_container_data(i, world, true);
+        }
     }
 
     fn take_hub_menu(
@@ -1734,7 +1755,7 @@ impl Hub {
     /// AbstractContainerMenu.broadcastChanges' data slots: a furnace's
     /// AbstractFurnaceBlockEntity.dataAccess (lit time left, lit total, cooking
     /// timer, cooking total), each sent when it changes.
-    fn sync_container_data(&mut self, i: usize, world: &World) {
+    fn sync_container_data(&mut self, i: usize, world: &World, full: bool) {
         self.guests.update(i, |g| {
             let Some(m) = g.menu.as_mut() else {
                 return;
@@ -1742,6 +1763,19 @@ impl Hub {
             let Slots::Block(pos) = m.slots else {
                 return;
             };
+            if let Some(value) = m.jukebox_data(world) {
+                m.sent_data.resize(1, None);
+                if full || m.sent_data[0] != Some(value) {
+                    m.sent_data[0] = Some(value);
+                    let container = m.window;
+                    g.send(&C::ContainerSetData(play::ContainerSetData {
+                        container,
+                        id: 0,
+                        value,
+                    }));
+                }
+                return;
+            }
             // AbstractFurnaceBlockEntity.dataAccess, BrewingStandBlockEntity.dataAccess,
             // CrafterBlockEntity.containerData.
             let (furnace, brewing, crafter);
@@ -1856,7 +1890,7 @@ impl Hub {
             }
             self.sync_carried(i, None, players);
             // Then the data slots, as broadcastChanges does.
-            self.sync_container_data(i, world);
+            self.sync_container_data(i, world, false);
         }
         events
     }
@@ -1920,6 +1954,112 @@ mod tests {
     use crate::lan::{data::SyncData, hub::tests::hub_with_sync};
     use sunrise_core::random::LegacyRandom;
     use sunrise_protocol::registry::Ids;
+
+    #[test]
+    fn jukebox_container_syncs_cursor_and_keeps_its_original_source() {
+        use crate::{
+            containers::{BlockEntity, Jukebox},
+            lan::Out,
+            world::World,
+        };
+        use sunrise_protocol::{
+            buf::Reader,
+            packets::play::{Clientbound as C, ContainerSetData},
+        };
+
+        let mut sync = SyncData::empty();
+        sync.builtin.registries.insert(
+            "minecraft:menu".into(),
+            Ids::from_names(vec!["minecraft:jukebox".into()]),
+        );
+        let (mut hub, packets, mut players) = hub_with_sync(sync);
+        let conn = hub.guests[0].conn;
+        let chest = (0, 65, 0);
+        let jukebox = (0, 64, 0);
+        let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
+        world
+            .block_entities
+            .insert(chest, BlockEntity::Chest(vec![None; 27]));
+        world
+            .block_entities
+            .insert(jukebox, BlockEntity::Jukebox(Jukebox::default()));
+        let window = hub
+            .open_menu_window(
+                &world,
+                conn,
+                "minecraft:jukebox",
+                Tag::String("Chest".into()),
+                Some(chest),
+                Slots::Block(chest),
+                vec![None; 27],
+                None,
+                &mut players,
+            )
+            .unwrap();
+        let drain = || {
+            packets
+                .try_iter()
+                .flat_map(|out| match out {
+                    Out::Packet(body) => vec![body],
+                    Out::Packets(bodies) => bodies,
+                    Out::Disconnect(_) => panic!("the window should stay open"),
+                })
+                .map(|body| {
+                    let mut reader = Reader::new(&body);
+                    C::decode(reader.varint().unwrap(), reader.rest()).unwrap()
+                })
+                .collect::<Vec<_>>()
+        };
+        let expect_data = |packet: &C, value| {
+            assert!(
+                matches!(packet,
+                    C::ContainerSetData(ContainerSetData { container, id: 0, value: sent })
+                        if *container == window && *sent == value
+                ),
+                "{packet:?}"
+            )
+        };
+        let opened = drain();
+        assert!(matches!(
+            opened.as_slice(),
+            [
+                C::OpenScreen(_),
+                C::ContainerSetContent(_),
+                C::ContainerSetData(_)
+            ]
+        ));
+        expect_data(&opened[2], -1);
+
+        let level = hub.level_of("minecraft:overworld").unwrap();
+        let Some(BlockEntity::Jukebox(source)) = world.block_entities.get_mut(&jukebox) else {
+            panic!("the original jukebox should be present");
+        };
+        source.playlist_position = Some(17);
+        hub.sync_containers(level, &world, &mut players);
+        let changed = drain();
+        assert_eq!(changed.len(), 1);
+        expect_data(&changed[0], 17);
+        hub.sync_containers(level, &world, &mut players);
+        assert!(drain().is_empty());
+
+        world.block_entities.remove(&jukebox);
+        world.block_entities.insert(
+            jukebox,
+            BlockEntity::Jukebox(Jukebox {
+                playlist_position: Some(4),
+                ..Jukebox::default()
+            }),
+        );
+        hub.sync_containers(level, &world, &mut players);
+        assert!(drain().is_empty());
+        hub.resend_menu(conn, window, &world, &mut players);
+        let resent = drain();
+        assert!(matches!(
+            resent.as_slice(),
+            [C::ContainerSetContent(_), C::ContainerSetData(_)]
+        ));
+        expect_data(&resent[1], 17);
+    }
 
     /// A mod menu type's `player_equipment` slots show the guest's armour from head to feet and
     /// off hand after the inventory: in the opening snapshot, which also tells the inventory

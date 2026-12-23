@@ -172,6 +172,7 @@ fn setup(
     guest.menu = Some(HubMenu {
         window: WINDOW,
         active_chest: None,
+        jukebox_generation: None,
         kind: 0,
         registry_id: t.id.into(),
         pos: Some(STATION),

@@ -31,6 +31,52 @@ pub fn song_of_record(record: &ItemStack, items: &sunrise_items::items::Items) -
     jukebox_playable(record, items).flatten()
 }
 
+/// `JukeboxBlockEntity.findNextPlaylistPosition`: scan the chest once after the saved cursor.
+pub fn next_jukebox_playlist_slot(
+    slots: &[Option<ItemStack>],
+    last: Option<i32>,
+    items: &sunrise_items::items::Items,
+) -> Option<usize> {
+    next_playlist_slot(slots.len(), last, |slot| {
+        slots[slot]
+            .as_ref()
+            .is_some_and(|record| jukebox_playable(record, items).is_some())
+    })
+}
+
+fn next_playlist_slot(
+    size: usize,
+    last: Option<i32>,
+    mut playable: impl FnMut(usize) -> bool,
+) -> Option<usize> {
+    let size = i32::try_from(size).ok()?;
+    let start = last.unwrap_or(-1).clamp(-1, size);
+    (1..=size)
+        .map(|offset| ((i64::from(start) + i64::from(offset)) % i64::from(size)) as usize)
+        .find(|&slot| playable(slot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::next_playlist_slot;
+
+    #[test]
+    fn playlist_skips_slots_and_scans_one_wrap() {
+        let playable = |slot| matches!(slot, 1 | 4);
+        let mut position = None;
+        for expected in [1, 4, 1, 4] {
+            let next = next_playlist_slot(6, position, playable);
+            assert_eq!(next, Some(expected));
+            position = next.map(|slot| slot as i32);
+        }
+        assert_eq!(next_playlist_slot(6, Some(-100), playable), Some(1));
+        assert_eq!(next_playlist_slot(6, Some(100), playable), Some(1));
+        assert_eq!(next_playlist_slot(6, Some(4), |slot| slot == 4), Some(4));
+        assert_eq!(next_playlist_slot(6, position, |_| false), None);
+        assert_eq!(next_playlist_slot(0, None, |_| panic!("no slots")), None);
+    }
+}
+
 /// The jukebox's redstone signal (15 while a song plays) and comparator output.
 pub fn jukebox_signals(
     world: &sunrise_level::world::World,
