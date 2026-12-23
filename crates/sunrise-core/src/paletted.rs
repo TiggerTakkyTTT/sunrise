@@ -1,7 +1,8 @@
-//! Resident `PalettedContainer` of Java Edition 26.3: single-value, linear and
+//! Resident `PalettedContainer` of Java Edition: single-value, linear and
 //! hash-map palettes with vanilla's bit-width thresholds, and the global
 //! palette beyond them, over `SimpleBitStorage` words (values never span
-//! longs). One container type serves blocks (16^3 entries) and biomes (4^3).
+//! longs). One container type serves blocks and block biomes (16^3 entries),
+//! and noise biomes (4^3 entries).
 //!
 //! Growth follows `PalettedContainer.onResize`: a full palette asks for one
 //! more bit, the new configuration is built by re-adding the distinct values
@@ -15,8 +16,10 @@ pub enum Kind {
     /// `Strategy.createForBlockStates`: 4096 entries, linear palettes up to 4
     /// bits and hash-map palettes from 5 to 8.
     Blocks,
-    /// `Strategy.createForBiomes`: 64 entries, linear palettes up to 3 bits.
+    /// `Strategy.createForNoiseBiomes`: 64 entries, linear palettes up to 3 bits.
     Biomes,
+    /// `Strategy.createForBiomes`: 4096 entries, indirect palettes from 1 through 8 bits.
+    BlockBiomes,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Strategy {
@@ -45,9 +48,15 @@ impl Strategy {
             global_bits,
         }
     }
+    pub const fn block_biomes(global_bits: u8) -> Self {
+        Self {
+            kind: Kind::BlockBiomes,
+            global_bits,
+        }
+    }
     pub const fn entries(self) -> usize {
         match self.kind {
-            Kind::Blocks => 4096,
+            Kind::Blocks | Kind::BlockBiomes => 4096,
             Kind::Biomes => 64,
         }
     }
@@ -57,6 +66,7 @@ impl Strategy {
             (Kind::Blocks, 1..=4) => Config::List(4),
             (Kind::Blocks, 5..=8) => Config::List(bits),
             (Kind::Biomes, 1..=3) => Config::List(bits),
+            (Kind::BlockBiomes, 1..=8) => Config::List(bits),
             _ => Config::Global,
         }
     }
@@ -64,6 +74,10 @@ impl Strategy {
     /// (all but the global one).
     pub fn wire_has_palette(self, bits: u8) -> bool {
         self.config(bits) != Config::Global
+    }
+    /// The width of the packed indices for a strategy configuration.
+    pub fn configuration_bits(self, bits: u8) -> u8 {
+        self.storage_bits(self.config(bits))
     }
     /// Bits of the storage a configuration keeps in memory.
     fn storage_bits(self, config: Config) -> u8 {
@@ -1258,6 +1272,25 @@ mod tests {
     const BIOMES: Strategy = Strategy::biomes(7);
 
     #[test]
+    fn block_biomes_round_trip_with_independent_cells_and_vanilla_palette_widths() {
+        let strategy = Strategy::block_biomes(10);
+        assert_eq!(BIOMES.entries(), 64);
+        assert_eq!(strategy.entries(), 4096);
+        for (distinct, expected_bits) in [(1, 0), (2, 1), (9, 4), (256, 8), (257, 10)] {
+            let values: Vec<u32> = (0..4096).map(|index| index % distinct).collect();
+            let original = PalettedContainer::from_values(strategy, &values);
+            assert_eq!(original.bits(), expected_bits, "{distinct} distinct biomes");
+            let packed = original.pack();
+            let restored =
+                PalettedContainer::from_packed(strategy, packed.palette, packed.data.as_deref())
+                    .unwrap();
+            let mut decoded = vec![u32::MAX; 4096];
+            restored.unpack(&mut decoded);
+            assert_eq!(decoded, values, "{distinct} distinct biomes");
+        }
+    }
+
+    #[test]
     fn locate_matches_division_for_every_width() {
         for bits in 1..=32u8 {
             let per = 64 / usize::from(bits);
@@ -1551,7 +1584,7 @@ mod tests {
         for strategy in [BLOCKS, BIOMES] {
             let entries = strategy.entries();
             let max_len = match strategy.kind {
-                Kind::Blocks => 256,
+                Kind::Blocks | Kind::BlockBiomes => 256,
                 Kind::Biomes => 8,
             };
             for len in 2..=max_len {

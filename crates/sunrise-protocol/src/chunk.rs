@@ -7,11 +7,12 @@ use crate::{
     packet,
 };
 use sunrise_core::nbt::Tag;
+use sunrise_core::paletted::Strategy as ResidentStrategy;
 use sunrise_core::vanilla_bytes::Writer;
 
 /// Blocks: 16^3 entries; biomes: 16^3 entries per section (26.4 `Strategy.createForBiomes`).
-pub const BLOCKS: usize = 4096;
-pub const BIOMES: usize = 4096;
+pub const BLOCKS: usize = ResidentStrategy::blocks(0).entries();
+pub const BIOMES: usize = ResidentStrategy::block_biomes(0).entries();
 
 /// Which palette Strategy a container uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,13 +31,16 @@ impl Strategy {
     }
     /// getConfigurationForBitCount: (uses a palette, bits in storage).
     fn configuration(self, bits: u8, global_bits: u8) -> (bool, u8) {
-        match (self, bits) {
-            (_, 0) => (true, 0),
-            (Self::Blocks, 1..=4) => (true, 4),
-            (Self::Blocks, 5..=8) => (true, bits),
-            (Self::Biomes, 1..=8) => (true, bits),
-            _ => (false, global_bits.max(bits)),
-        }
+        let strategy = match self {
+            Self::Blocks => ResidentStrategy::blocks(global_bits),
+            Self::Biomes => ResidentStrategy::block_biomes(global_bits),
+        };
+        let has_palette = strategy.wire_has_palette(bits);
+        let width = strategy.configuration_bits(bits);
+        (
+            has_palette,
+            if has_palette { width } else { width.max(bits) },
+        )
     }
 }
 
@@ -552,6 +556,23 @@ mod tests {
             let p = Paletted::read(&mut r, Strategy::Blocks, global).unwrap();
             assert_eq!(p.bits, wire);
         }
+    }
+
+    #[test]
+    fn biome_wire_payload_preserves_every_cell_and_the_following_field() {
+        let mut biomes = vec![3; BIOMES];
+        biomes[1] = 4;
+        biomes[4095] = 5;
+        let mut w = Writer::new();
+        Paletted::from_values(&biomes, Strategy::Biomes, 9).write(&mut w);
+        w.u8(0xA5);
+
+        let mut r = Reader::new(&w.data);
+        let container = Paletted::read(&mut r, Strategy::Biomes, 9).unwrap();
+        for (index, biome) in biomes.into_iter().enumerate() {
+            assert_eq!(container.get(index), biome, "biome cell {index}");
+        }
+        assert_eq!(r.u8().unwrap(), 0xA5);
     }
 
     #[test]
