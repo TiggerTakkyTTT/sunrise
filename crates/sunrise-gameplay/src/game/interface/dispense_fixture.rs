@@ -738,7 +738,7 @@ impl crate::game::ServerGame<'_> {
             lp.common.pl.armor = Default::default();
             lp.common.pl.offhand = Some(stack);
             lp.common.pl.using = Some((super::shield::OFFHAND_SLOT, 100));
-            lp.pl.combat.0 = Default::default();
+            lp.pl.combat.0.start_over();
             let before = lp.common.pl.stats.get("used", &item);
             let from = sunrise_core::geometry::Vec3::new(
                 0.0,
@@ -1059,7 +1059,7 @@ impl crate::game::ServerGame<'_> {
         } else {
             GameMode::Survival
         };
-        lp.pl.combat.0 = Default::default();
+        lp.pl.combat.0.start_over();
         lp.common.pl.using = None;
         lp.pl.shield_cooldown = 0;
         lp.common.pl.yaw = 0.0;
@@ -1119,7 +1119,7 @@ impl crate::game::ServerGame<'_> {
             )
         };
         // A new player: no combat of an earlier case's.
-        lp.pl.combat.0 = Default::default();
+        lp.pl.combat.0.start_over();
         let mut player = PlayerMotion::new(self.common.motion, v3(&op["player"]));
         player.velocity = v3(&op["motion"]);
         player.fall_distance = op["fall"].as_f64().unwrap_or(0.0);

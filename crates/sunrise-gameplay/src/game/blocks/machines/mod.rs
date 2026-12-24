@@ -1124,7 +1124,7 @@ impl ServerGame<'_> {
         cancel
     }
     /// Whether the container a dropper faces is full on `side`, by the checks a hopper makes before it asks about a move.
-    fn container_target_is_full(
+    pub(in crate::game) fn container_target_is_full(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         into: &ContainerTarget<'_>,
@@ -2037,15 +2037,13 @@ impl ServerGame<'_> {
         }
         let Some(slot) = slot else {
             self.dispenser_event(lp, 1001, key, 0);
-            if !dropper {
-                self.post_block_game_event(
-                    lp,
-                    "minecraft:block_activate",
-                    [pos.x, pos.y, pos.z],
-                    None,
-                    Some(state),
-                );
-            }
+            self.post_block_game_event(
+                lp,
+                "minecraft:block_activate",
+                [pos.x, pos.y, pos.z],
+                None,
+                Some(state),
+            );
             return Ok(());
         };
         let Some(facing) = self
@@ -2059,64 +2057,22 @@ impl ServerGame<'_> {
             return Ok(());
         };
         let holder = lp.common.lv.world.block_entities.identity(key);
-        let target = offset(key, facing);
         let mut remaining = if dropper {
-            let side = facing.opposite();
-            let inserted = self.with_container_at(lp, target, side, |game, lp, into| {
-                // Refused moves leave the item in the dropper without dropping it, and full targets are skipped.
-                let canceled = mod_api::__private::listened(mod_api::HookId::InventoryMoveItem)
-                    && !game.container_target_is_full(lp, &into, side)
-                    && game.dropper_move_canceled(lp, key, target, &stack.item);
-                match into {
-                    ContainerTarget::View(_) if canceled => ControlFlow::Continue(false),
-                    ContainerTarget::Part(_) if canceled => ControlFlow::Break(()),
-                    // Ask compost listeners before taking the slot so a stale stack is never written back.
-                    ContainerTarget::View(into)
-                        if matches!(into.kind, Kind::Composter(_))
-                            && mod_api::__private::listened(mod_api::HookId::CompostItem) =>
-                    {
-                        let (x, y, z) = into.first.0;
-                        game.journal_block_entity_slot(lp, key, slot);
-                        if game.composter_move_from(
-                            lp,
-                            &view,
-                            slot,
-                            [x, y, z],
-                            side == Direction::Up,
-                        ) {
-                            game.view_changed(lp, into);
-                        }
-                        ControlFlow::Break(())
-                    }
-                    ContainerTarget::View(into) => {
-                        let one = ItemStack {
-                            count: 1,
-                            ..stack.clone()
-                        };
-                        let inserted = game.add_item(lp, None, into, one, Some(side)).is_none();
-                        if inserted {
-                            game.view_changed(lp, into);
-                        }
-                        ControlFlow::Continue(inserted)
-                    }
-                    ContainerTarget::Part(part) => {
-                        game.dropper_into_part(lp, &part, &stack, &view, slot);
-                        ControlFlow::Break(())
-                    }
-                }
-            });
-            match inserted {
-                Some(ControlFlow::Break(())) => {
-                    self.container_changed(lp, key);
-                    return Ok(());
-                }
-                Some(ControlFlow::Continue(inserted)) => Some(ItemStack {
-                    count: stack.count - u32::from(inserted),
-                    ..stack
-                })
-                .filter(|s| s.count > 0),
-                None => self.dispense_default_in_level(lp, key, facing, stack),
-            }
+            let behaviors = self.dropper_dispense_behaviors();
+            let list: &[sunrise_items::dispense_behavior::Behavior] = match behaviors.as_deref() {
+                Some(list) => list,
+                None => &[
+                    sunrise_items::dispense_behavior::Behavior::InsertIntoContainer,
+                    sunrise_items::dispense_behavior::Behavior::DropItem,
+                ],
+            };
+            let ControlFlow::Continue(remaining) =
+                self.dispense_dropper_behaviors(lp, key, facing, stack, &view, slot, list)?
+            else {
+                self.container_changed(lp, key);
+                return Ok(());
+            };
+            remaining
         } else {
             let ControlFlow::Continue(remaining) = self.dispense_item(lp, key, facing, stack)?
             else {
@@ -2126,7 +2082,7 @@ impl ServerGame<'_> {
         };
         // DispenserBlock.dispenseFrom calls BaseContainerBlockEntity.setItem after the
         // behaviour returns. Only this resident write limits the detached remainder's count.
-        if !dropper && let Some(stack) = &mut remaining {
+        if let Some(stack) = &mut remaining {
             stack.count = stack
                 .count
                 .min(self.containers(lp).max_stack_in(&view, stack));

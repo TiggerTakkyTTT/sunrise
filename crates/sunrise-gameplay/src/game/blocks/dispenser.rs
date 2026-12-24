@@ -918,6 +918,48 @@ impl crate::game::ServerGame<'_> {
         Ok(ControlFlow::Continue(left))
     }
 
+    /// `DropperBlock.getDispenseMethods`: consults `minecraft:dropper` in the active
+    /// `dispense_behavior` registry. Returns `None` when the registry has not been
+    /// populated (e.g. minimal unit tests without datapacks), so the caller falls back
+    /// to Vanilla's default `[insert_into_container, drop_item]` behavior.
+    pub(in crate::game) fn dropper_dispense_behaviors(&self) -> Option<std::sync::Arc<[Behavior]>> {
+        let mut probe = ItemStack::new("minecraft:dropper", 1);
+        probe.data_mut().set_other(
+            sunrise_items::dispense_behavior::REGISTRY,
+            Some(sunrise_core::nbt::Tag::String("minecraft:dropper".into())),
+        );
+        self.items().dispense_behaviors(&probe).ok().flatten()
+    }
+
+    /// Runs `DropperBlock`'s resolved `minecraft:dropper` behavior list inside a
+    /// `DispenseScope`, preserving container-part and mod-hook handling for
+    /// `InsertIntoContainer`.
+    pub(in crate::game) fn dispense_dropper_behaviors(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        view: &sunrise_gameplay_common::game::machine_containers::View,
+        slot: usize,
+        behaviors: &[Behavior],
+    ) -> Result<ControlFlow<(), Option<ItemStack>>> {
+        let outer = self.server.dispense_source.replace(DispenseSource {
+            dim: lp.common.lv.dim(),
+            pos,
+            holder: lp.common.lv.world.block_entities.identity(pos),
+        });
+        let scope = DispenseScope { game: self, outer };
+        scope.game.dispense_ordered_with_source(
+            lp,
+            pos,
+            facing,
+            stack,
+            behaviors,
+            Some((view, slot)),
+        )
+    }
+
     fn dispense_ordered(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -926,6 +968,25 @@ impl crate::game::ServerGame<'_> {
         stack: ItemStack,
         behaviors: &[Behavior],
     ) -> Result<Option<ItemStack>> {
+        match self.dispense_ordered_with_source(lp, pos, facing, stack, behaviors, None)? {
+            ControlFlow::Continue(left) => Ok(left),
+            ControlFlow::Break(()) => Ok(None),
+        }
+    }
+
+    fn dispense_ordered_with_source(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        behaviors: &[Behavior],
+        source_slot: Option<(
+            &sunrise_gameplay_common::game::machine_containers::View,
+            usize,
+        )>,
+    ) -> Result<ControlFlow<(), Option<ItemStack>>> {
+        use sunrise_gameplay_common::game::machine_containers::Kind;
         use sunrise_gameplay_common::game::transactions::After;
 
         let item = stack.item.clone();
@@ -934,6 +995,7 @@ impl crate::game::ServerGame<'_> {
         let mut ignite_sound = false;
         let mut bottle_fill_sound = false;
         let mut suppress_feedback = false;
+        let mut handled_in_place = false;
         let (left, event) = run_ordered_dispense_behaviors(
             behaviors,
             stack,
@@ -1237,26 +1299,91 @@ impl crate::game::ServerGame<'_> {
                     }
                     Behavior::InsertIntoContainer => {
                         let target = offset(pos, facing);
-                        let Some(view) = self.containers(lp).hopper_insertion_view(target) else {
-                            return Ok(DispenseResult::Failure);
-                        };
-                        let one = ItemStack {
-                            count: 1,
-                            ..stack.clone()
-                        };
-                        let remaining =
-                            self.add_item(lp, None, &view, one, Some(facing.opposite()));
-                        suppress_feedback = true;
-                        if remaining.is_none() {
-                            DispenseResult::Success {
-                                remaining: shrink(stack.clone()),
-                                sound_event: 0,
+                        let side = facing.opposite();
+                        let inserted =
+                            self.with_container_at(lp, target, side, |game, lp, into| {
+                                // Refused moves leave the item in the dropper without dropping it,
+                                // and full targets are skipped.
+                                let canceled = source_slot.is_some()
+                                    && mod_api::__private::listened(
+                                        mod_api::HookId::InventoryMoveItem,
+                                    )
+                                    && !game.container_target_is_full(lp, &into, side)
+                                    && game.dropper_move_canceled(lp, pos, target, &stack.item);
+                                match into {
+                                    super::machines::ContainerTarget::View(_) if canceled => {
+                                        ControlFlow::Continue(false)
+                                    }
+                                    super::machines::ContainerTarget::Part(_) if canceled => {
+                                        ControlFlow::Break(())
+                                    }
+                                    // Ask compost listeners before taking the slot so a stale stack
+                                    // is never written back.
+                                    super::machines::ContainerTarget::View(into)
+                                        if source_slot.is_some()
+                                            && matches!(into.kind, Kind::Composter(_))
+                                            && mod_api::__private::listened(
+                                                mod_api::HookId::CompostItem,
+                                            ) =>
+                                    {
+                                        let (view, slot) = source_slot.unwrap();
+                                        let (x, y, z) = into.first.0;
+                                        game.journal_block_entity_slot(lp, pos, slot);
+                                        if game.composter_move_from(
+                                            lp,
+                                            view,
+                                            slot,
+                                            [x, y, z],
+                                            side == Direction::Up,
+                                        ) {
+                                            game.view_changed(lp, into);
+                                        }
+                                        ControlFlow::Break(())
+                                    }
+                                    super::machines::ContainerTarget::View(into) => {
+                                        let one = ItemStack {
+                                            count: 1,
+                                            ..stack.clone()
+                                        };
+                                        let inserted = game
+                                            .add_item(lp, None, into, one, Some(side))
+                                            .is_none();
+                                        if inserted {
+                                            game.view_changed(lp, into);
+                                        }
+                                        ControlFlow::Continue(inserted)
+                                    }
+                                    super::machines::ContainerTarget::Part(part) => {
+                                        if let Some((view, slot)) = source_slot {
+                                            game.dropper_into_part(lp, &part, &stack, view, slot);
+                                            ControlFlow::Break(())
+                                        } else {
+                                            ControlFlow::Continue(false)
+                                        }
+                                    }
+                                }
+                            });
+                        match inserted {
+                            Some(ControlFlow::Break(())) => {
+                                handled_in_place = true;
+                                suppress_feedback = true;
+                                DispenseResult::StoppingFailure { sound_event: 0 }
                             }
-                        } else {
-                            // Vanilla's InsertIntoContainerDispenseBehavior is terminal when
-                            // the one-item remainder does not fit, and overrides both sounds
-                            // and the animation to no-ops.
-                            DispenseResult::StoppingFailure { sound_event: 0 }
+                            Some(ControlFlow::Continue(true)) => {
+                                suppress_feedback = true;
+                                DispenseResult::Success {
+                                    remaining: shrink(stack.clone()),
+                                    sound_event: 0,
+                                }
+                            }
+                            Some(ControlFlow::Continue(false)) => {
+                                // Vanilla's InsertIntoContainerDispenseBehavior is terminal when
+                                // the one-item remainder does not fit, and overrides both sounds
+                                // and the animation to no-ops.
+                                suppress_feedback = true;
+                                DispenseResult::StoppingFailure { sound_event: 0 }
+                            }
+                            None => DispenseResult::Failure,
                         }
                     }
                     Behavior::PlaceBlock => {
@@ -1473,6 +1600,9 @@ impl crate::game::ServerGame<'_> {
                 Ok(result)
             },
         )?;
+        if handled_in_place {
+            return Ok(ControlFlow::Break(()));
+        }
         if event == FAIL {
             self.native_block_failed_dispense(
                 lp,
@@ -1500,7 +1630,7 @@ impl crate::game::ServerGame<'_> {
             self.dispenser_event(lp, event, pos, 0);
             self.dispenser_event(lp, 2000, pos, data_value(facing));
         }
-        Ok(left)
+        Ok(ControlFlow::Continue(left))
     }
     /// `DispenserBlock.getDefaultDispenseMethod`: equipment, spawn eggs, or a drop.
     pub fn dispense_default_method(
@@ -5007,6 +5137,131 @@ mod dispense_behavior_264_tests {
                     assert_eq!(dispense(game, lp, item("stone", "[]"), dropper).0, 1);
                     assert_eq!(storage(lp), 5);
                 })
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn dropper_uses_registry_override_and_empty_dropper_emits_block_activate() {
+        use crate::game::{dispense_fixture, native_entity_refs::tests::with_game};
+        use sunrise_gameplay_common::game::test_fixtures::run_with_game_stack;
+
+        run_with_game_stack(|| {
+            mod_platform::testing::with_mods(std::sync::Arc::from([]), || {
+                with_game(|game| {
+                    game.with_turn(|game, lp| {
+                        let root = tempfile::tempdir().unwrap();
+                        let write =
+                            crate::game::remote::recipe_properties::tests::cut_pack(root.path());
+                        write(
+                            "data/minecraft/dispense_behavior/dropper.json",
+                            r#"[{"type":"transform_block","transformer":"minecraft:honeycomb"}]"#,
+                        );
+                        game.server.session.install_fixture_root(root.path());
+                        game.build_registries();
+                        game.reload_datapacks(lp, false, &[]).unwrap();
+
+                        let pos = BlockPos::new(4, 64, 4);
+                        let key = (pos.x, pos.y, pos.z);
+                        let front = (5, 64, 4);
+                        lp.common.lv.world.chunks.insert(
+                            (0, 0),
+                            std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                        );
+                        let default = |name| game.pack.assets.registry.default_state(name).unwrap();
+                        let dropper = game
+                            .common
+                            .with_props(default("minecraft:dropper"), &[("facing", "east")])
+                            .unwrap();
+                        let copper = default("minecraft:copper_block");
+                        let waxed_copper = default("minecraft:waxed_copper_block");
+                        let stone = default("minecraft:stone");
+                        lp.common.lv.world.set(pos.x, pos.y, pos.z, dropper).unwrap();
+                        lp.common
+                            .lv
+                            .world
+                            .block_entities
+                            .insert(key, BlockEntity::Chest(vec![None; 9]));
+
+                        // Empty dropper emits fail level event and GameEvent.BLOCK_ACTIVATE (26.4).
+                        dispense_fixture::start_recording();
+                        game.dispense_from(lp, pos, dropper).unwrap();
+                        let empty_events = dispense_fixture::stop_recording();
+                        assert!(empty_events.iter().any(|line| line == "L 1001 4,64,4 0"));
+                        assert!(
+                            empty_events
+                                .iter()
+                                .any(|line| line == "G 4,64,4 minecraft:block_activate")
+                        );
+
+                        // Overridden minecraft:dropper executes transform_block instead of dropping,
+                        // even when the item itself carries an empty minecraft:dispense_behavior.
+                        lp.common
+                            .lv
+                            .world
+                            .set(front.0, front.1, front.2, copper)
+                            .unwrap();
+                        let stack = sunrise_items::item_nbt::item_from_snbt(
+                            r#"{id:"minecraft:stone",count:2,components:{"minecraft:dispense_behavior":[]}}"#,
+                        )
+                        .unwrap();
+                        *lp.common
+                            .lv
+                            .world
+                            .block_entities
+                            .get_mut(&key)
+                            .unwrap()
+                            .slot_mut(0)
+                            .unwrap() = Some(stack);
+                        dispense_fixture::start_recording();
+                        game.dispense_from(lp, pos, dropper).unwrap();
+                        let events = dispense_fixture::stop_recording();
+                        assert_eq!(game.block_at(lp, front), waxed_copper);
+                        assert_eq!(
+                            lp.common
+                                .lv
+                                .world
+                                .block_entities
+                                .get(&key)
+                                .unwrap()
+                                .slots()[0]
+                                .as_ref()
+                                .unwrap()
+                                .count,
+                            1
+                        );
+                        assert_eq!(lp.common.lv.bodies.items.len(), 0);
+                        assert!(events.iter().any(|line| line == "L 1000 4,64,4 0"));
+
+                        // When the overridden behavior fails and has no drop_item fallback,
+                        // nothing is dropped and the stack remains untouched.
+                        lp.common
+                            .lv
+                            .world
+                            .set(front.0, front.1, front.2, stone)
+                            .unwrap();
+                        dispense_fixture::start_recording();
+                        game.dispense_from(lp, pos, dropper).unwrap();
+                        let fail_events = dispense_fixture::stop_recording();
+                        assert_eq!(game.block_at(lp, front), stone);
+                        assert_eq!(
+                            lp.common
+                                .lv
+                                .world
+                                .block_entities
+                                .get(&key)
+                                .unwrap()
+                                .slots()[0]
+                                .as_ref()
+                                .unwrap()
+                                .count,
+                            1
+                        );
+                        assert_eq!(lp.common.lv.bodies.items.len(), 0);
+                        assert!(fail_events.iter().any(|line| line == "L 1001 4,64,4 0"));
+                    });
                 });
             });
         });
