@@ -747,6 +747,7 @@ mod tests {
                     hit: sound.clone(),
                     fall: sound,
                 },
+                sounds_wooden: false,
                 fluid,
                 fluid_level: 0,
                 fluid_falling: false,

@@ -229,6 +229,9 @@ impl crate::game::ClientGame<'_> {
             let sound = self
                 .own_block_sound(lp, at, state, mod_api::BlockSoundCause::Place)
                 .for_placement(&stack.item);
+            if sound.is_silent() {
+                return;
+            }
             self.play_client_local_sound(
                 lp,
                 LevelSound {

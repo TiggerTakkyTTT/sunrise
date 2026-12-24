@@ -69,6 +69,9 @@ impl ServerGame<'_> {
         pitch: f32,
         except_entity: Option<u32>,
     ) {
+        if event.is_empty() || event == "minecraft:" {
+            return;
+        }
         #[cfg(any(test, feature = "test-support"))]
         self.record_test_positional_sound(event);
         if self.server.audio_capture_active {

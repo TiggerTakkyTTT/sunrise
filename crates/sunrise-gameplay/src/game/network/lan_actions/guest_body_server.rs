@@ -341,6 +341,9 @@ impl crate::game::ServerGame<'_> {
                         entity,
                         mod_api::BlockSoundCause::Fall,
                     );
+                    if sound.is_silent() {
+                        continue;
+                    }
                     self.send_level_sound(
                         lp,
                         // `Player.playSound` plays in the players' source.

@@ -1011,6 +1011,7 @@ mod tick_parity {
                     hit: sound.clone(),
                     fall: sound,
                 },
+                sounds_wooden: false,
                 fluid: Fluid::None,
                 fluid_level: 0,
                 fluid_falling: false,

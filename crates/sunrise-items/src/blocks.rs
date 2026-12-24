@@ -62,6 +62,8 @@ pub struct StateFacts {
     /// declares its own, as a crop picks its seed.
     pub pick_item: Arc<str>,
     pub sounds: BlockSoundType,
+    /// Membership in the block sound set tag used by horse hoofsteps.
+    pub sounds_wooden: bool,
     pub fluid: Fluid,
     /// Fluid amount 1..=8 (8 = source/falling surface), 0 when there is no fluid.
     pub fluid_level: u8,
@@ -523,6 +525,10 @@ impl BlockFacts {
             Ok(key)
         };
         let mut shapes = decode::Shapes::default();
+        let sound_sets = sunrise_game_data::block_sound_set::BlockSoundSetRegistry::load_data_root(
+            &path.with_file_name("data"),
+        )
+        .map_err(|e| format!("block_sound_set: {e}"))?;
         let mut states = Vec::with_capacity(entries.len());
         for (index, entry) in entries.iter().enumerate() {
             let id = BlockStateId(index as u32);
@@ -613,6 +619,21 @@ impl BlockFacts {
                 .get(state.name.as_str())
                 .cloned()
                 .ok_or("missing block behaviour class chain")?;
+            let exported_sounds = BlockSoundType {
+                identity,
+                volume: sound.volume as f32,
+                pitch: sound.pitch as f32,
+                break_sound: sound_event(sound.r#break.id.as_deref())?,
+                step: sound_event(sound.step.id.as_deref())?,
+                place: sound_event(sound.place.id.as_deref())?,
+                hit: sound_event(sound.hit.id.as_deref())?,
+                fall: sound_event(sound.fall.id.as_deref())?,
+            };
+            let sound_set = sound.sound_set.as_deref();
+            let sounds = sound_set
+                .and_then(|id| sound_sets.get(id))
+                .map_or(exported_sounds, |set| set.to_block_sound_type(identity));
+            let sounds_wooden = sound_sets.is_wooden_sound_type(sound_set, identity);
             states.push(StateFacts {
                 map_color,
                 outline,
@@ -648,16 +669,8 @@ impl BlockFacts {
                         .or(entry.item.as_deref())
                         .unwrap_or("minecraft:air"),
                 ),
-                sounds: BlockSoundType {
-                    identity,
-                    volume: sound.volume as f32,
-                    pitch: sound.pitch as f32,
-                    break_sound: sound_event(sound.r#break.id.as_deref())?,
-                    step: sound_event(sound.step.id.as_deref())?,
-                    place: sound_event(sound.place.id.as_deref())?,
-                    hit: sound_event(sound.hit.id.as_deref())?,
-                    fall: sound_event(sound.fall.id.as_deref())?,
-                },
+                sounds,
+                sounds_wooden,
                 fluid,
                 fluid_level,
                 fluid_falling,
@@ -716,121 +729,6 @@ impl BlockFacts {
     ) -> Option<BlockSound> {
         BlockSound::try_from_type(&self.get(state).sounds, cause)
     }
-
-    /// Loads the data-driven `minecraft:block_sound_set` registry and tags from `<root>/data`.
-    /// Returns an empty registry if `<root>/data` does not exist.
-    pub fn load_block_sound_sets(
-        root: &Path,
-    ) -> std::result::Result<sunrise_game_data::block_sound_set::BlockSoundSetRegistry, String>
-    {
-        let data = root.join("data");
-        if !data.is_dir() {
-            return Ok(sunrise_game_data::block_sound_set::BlockSoundSetRegistry::default());
-        }
-        sunrise_game_data::block_sound_set::BlockSoundSetRegistry::load_data_root(&data)
-    }
-}
-
-/// Runtime data-driven `minecraft:block_sound_set` lookup table combining the loaded
-/// `BlockSoundSetRegistry` with per-block-state `sound_set` IDs from `gameplay-facts.json`.
-#[derive(Clone, Debug, Default)]
-pub struct BlockSoundSets {
-    pub registry: sunrise_game_data::block_sound_set::BlockSoundSetRegistry,
-    state_sound_sets: Vec<Option<Arc<str>>>,
-}
-
-impl BlockSoundSets {
-    /// Creates a table wrapping `registry` with no explicit per-state overrides yet.
-    pub fn from_registry(
-        registry: sunrise_game_data::block_sound_set::BlockSoundSetRegistry,
-    ) -> Self {
-        Self {
-            registry,
-            state_sound_sets: Vec::new(),
-        }
-    }
-
-    /// Loads `<root>/data/*/block_sound_set/*` (and tags) plus per-state `sound.sound_set`
-    /// IDs from `<root>/gameplay-facts.json` when present.
-    pub fn load(root: &Path, state_count: usize) -> Result<Self> {
-        let registry =
-            BlockFacts::load_block_sound_sets(root).map_err(|e| format!("block_sound_set: {e}"))?;
-        let path = root.join("gameplay-facts.json");
-        let mut state_sound_sets = vec![None; state_count];
-        if path.is_file() {
-            let bytes = sunrise_world::json_file::read_bytes(&path)?;
-            let gameplay: decode::Gameplay<'_> =
-                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut intern_map: FxHashMap<String, Arc<str>> = FxHashMap::default(); // LOOKUP
-            for (index, entry) in gameplay.states.0.into_iter().flatten().enumerate() {
-                if index >= state_sound_sets.len() {
-                    break;
-                }
-                if let Some(id) = entry.sound.sound_set.as_deref() {
-                    let arc = intern_map
-                        .entry(id.to_owned())
-                        .or_insert_with(|| Arc::from(id))
-                        .clone();
-                    state_sound_sets[index] = Some(arc);
-                }
-            }
-        }
-        Ok(Self {
-            registry,
-            state_sound_sets,
-        })
-    }
-
-    /// Associates a block state with an explicit `minecraft:block_sound_set` id.
-    pub fn set_state_sound_set(&mut self, state: BlockStateId, id: impl Into<Arc<str>>) {
-        let idx = state.0 as usize;
-        if idx >= self.state_sound_sets.len() {
-            self.state_sound_sets.resize(idx + 1, None);
-        }
-        self.state_sound_sets[idx] = Some(id.into());
-    }
-
-    /// Effective `minecraft:block_sound_set` id for `state`: explicit per-state id when
-    /// available, otherwise mapped from the legacy `BlockSoundTypeIdentity`.
-    pub fn sound_set_id(
-        &self,
-        state: BlockStateId,
-        fallback_identity: BlockSoundTypeIdentity,
-    ) -> Option<&str> {
-        self.state_sound_sets
-            .get(state.0 as usize)
-            .and_then(|s| s.as_deref())
-            .or_else(|| {
-                sunrise_game_data::block_sound_set::sound_set_id_for_identity(fallback_identity)
-            })
-    }
-
-    /// Resolves the effective `BlockSoundType` for `state` using the loaded
-    /// `BlockSoundSetRegistry` when a matching entry is present.
-    pub fn resolve_sound_type<'a>(
-        &self,
-        state: BlockStateId,
-        own: &'a BlockSoundType,
-    ) -> std::borrow::Cow<'a, BlockSoundType> {
-        if let Some(id) = self.sound_set_id(state, own.identity)
-            && let Some(set) = self.registry.get(id)
-        {
-            return std::borrow::Cow::Owned(set.to_block_sound_type(own.identity));
-        }
-        std::borrow::Cow::Borrowed(own)
-    }
-
-    /// Checks whether `state`'s sound set is tagged `#minecraft:sounds_wooden`.
-    pub fn is_wooden(
-        &self,
-        state: BlockStateId,
-        fallback_identity: BlockSoundTypeIdentity,
-    ) -> bool {
-        self.registry.is_wooden_sound_type(
-            self.sound_set_id(state, fallback_identity),
-            fallback_identity,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -854,7 +752,7 @@ mod block_sound_sets_tests {
         .unwrap();
         std::fs::write(
             root.join("data/custom/block_sound_set/silent_pad.json"),
-            r#"{"volume":1.0,"pitch":1.0}"#,
+            r#"{}"#,
         )
         .unwrap();
         std::fs::write(
@@ -865,46 +763,119 @@ mod block_sound_sets_tests {
         std::fs::write(
             root.join("gameplay-facts.json"),
             r#"{"states":[
-                {"sound":{"sound_set":"custom:hollow_log","identity":"other","volume":1.0,"pitch":1.0}},
-                {"sound":{"sound_set":"custom:silent_pad","identity":"wood","volume":1.0,"pitch":1.0}}
+                {"id":0,"sound":{"sound_set":"custom:hollow_log","identity":"other","volume":1.0,"pitch":1.0}},
+                {"id":1,"sound":{"sound_set":"custom:silent_pad","identity":"wood","volume":1.0,"pitch":1.0}}
             ]}"#,
         )
         .unwrap();
 
-        let sets = BlockSoundSets::load(root, 2).unwrap();
-        let state0 = BlockStateId(0);
-        let state1 = BlockStateId(1);
+        let registry = BlockRegistry::from_facts_json(
+            &br#"{"states":[["minecraft:air",true,false,"","minecraft:air"],["minecraft:stone",true,false,"","minecraft:stone"]],"defaults":{"minecraft:air":0,"minecraft:stone":1}}"#[..],
+        ).unwrap();
+        let behaviours = serde_json::json!({
+            "states": [[0, 0], [0, 0]],
+            "blocks": [
+                {"name":"minecraft:air","class":["Block"]},
+                {"name":"minecraft:stone","class":["Block"]}
+            ]
+        });
+        let facts = BlockFacts::load_with_behaviour_json(root, &registry, &behaviours).unwrap();
+        let tagged = BlockStateId(0);
+        let silent = BlockStateId(1);
+        assert!(facts.get(tagged).sounds_wooden);
+        assert!(!facts.get(silent).sounds_wooden);
+        let step = facts
+            .sound_for_cause(tagged, BlockSoundCause::Step)
+            .unwrap();
+        assert_eq!(step.event.as_str(), "minecraft:block.wood.step");
+        assert_eq!((step.volume, step.pitch), (1.5, 0.8));
         assert_eq!(
-            sets.sound_set_id(state0, BlockSoundTypeIdentity::Other),
-            Some("custom:hollow_log")
+            facts
+                .sound_for_cause(tagged, BlockSoundCause::Fall)
+                .unwrap()
+                .event
+                .as_str(),
+            "minecraft:block.wood.fall"
         );
-        assert!(sets.is_wooden(state0, BlockSoundTypeIdentity::Other));
-        assert!(!sets.is_wooden(state1, BlockSoundTypeIdentity::Wood));
-
-        let own = BlockSoundType {
-            identity: BlockSoundTypeIdentity::Other,
-            volume: 1.0,
-            pitch: 1.0,
-            break_sound: SoundEventKey::parse("minecraft:block.stone.break").unwrap(),
-            step: SoundEventKey::parse("minecraft:block.stone.step").unwrap(),
-            place: SoundEventKey::parse("minecraft:block.stone.place").unwrap(),
-            hit: SoundEventKey::parse("minecraft:block.stone.hit").unwrap(),
-            fall: SoundEventKey::parse("minecraft:block.stone.fall").unwrap(),
-        };
-        let resolved0 = sets.resolve_sound_type(state0, &own);
-        assert_eq!(resolved0.step.as_str(), "minecraft:block.wood.step");
-        assert_eq!(resolved0.fall.as_str(), "minecraft:block.wood.fall");
-        assert!((resolved0.volume - 1.5).abs() < 1e-6);
-        assert!((resolved0.pitch - 0.8).abs() < 1e-6);
-
-        let resolved1 = sets.resolve_sound_type(state1, &own);
-        assert!(sunrise_game_data::block_sound_set::is_silent_sound_event(
-            &resolved1.step
-        ));
-        assert!(sunrise_game_data::block_sound_set::is_silent_sound_event(
-            &resolved1.fall
-        ));
+        assert!(
+            facts
+                .sound_for_cause(tagged, BlockSoundCause::Break)
+                .is_none()
+        );
+        for cause in [
+            BlockSoundCause::Break,
+            BlockSoundCause::Step,
+            BlockSoundCause::Place,
+            BlockSoundCause::Dig,
+            BlockSoundCause::Fall,
+        ] {
+            assert!(facts.sound_for_cause(silent, cause).is_none());
+        }
+        assert_eq!(
+            (
+                facts.get(silent).sounds.volume,
+                facts.get(silent).sounds.pitch
+            ),
+            (1.0, 1.0)
+        );
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn runtime_block_sounds_match_vanilla_state_export() {
+        let root = crate::prepared_test_root::prepared_root(&[&[
+            "facts.json",
+            "gameplay-facts.json",
+            "block-behaviours.json",
+            "data/minecraft/tags/block_sound_set/sounds_wooden.json",
+        ]]);
+        let (registry, _) = BlockRegistry::from_facts_json_with_flags(
+            std::fs::File::open(root.join("facts.json")).unwrap(),
+        )
+        .unwrap();
+        let facts = BlockFacts::load(&root, &registry).unwrap();
+        let bytes =
+            sunrise_world::json_file::read_bytes(&root.join("gameplay-facts.json")).unwrap();
+        let exported: decode::Gameplay<'_> = serde_json::from_slice(&bytes).unwrap();
+        let entries = exported.states.0.unwrap();
+        assert_eq!(entries.len(), registry.len());
+        for (i, state) in entries.iter().enumerate() {
+            let sound = &state.sound;
+            let id = BlockStateId(i as u32);
+            let resolved = facts.get(id);
+            assert_eq!(
+                (resolved.sounds.volume, resolved.sounds.pitch),
+                (sound.volume as f32, sound.pitch as f32),
+                "state {i}"
+            );
+            for (cause, expected) in [
+                (BlockSoundCause::Break, &sound.r#break),
+                (BlockSoundCause::Step, &sound.step),
+                (BlockSoundCause::Place, &sound.place),
+                (BlockSoundCause::Dig, &sound.hit),
+                (BlockSoundCause::Fall, &sound.fall),
+            ] {
+                let actual = facts.sound_for_cause(id, cause);
+                assert_eq!(
+                    actual.as_ref().map(|sound| sound.event.as_str()),
+                    expected.id.as_deref(),
+                    "state {i}, {cause:?}"
+                );
+            }
+        }
+        for (block, wooden) in [
+            ("minecraft:oak_planks", true),
+            ("minecraft:stone", false),
+            ("minecraft:snow", false),
+        ] {
+            assert_eq!(
+                facts
+                    .get(registry.default_state(block).unwrap())
+                    .sounds_wooden,
+                wooden
+            );
+        }
     }
 }
 
@@ -948,6 +919,7 @@ mod pane_tests {
                 hit: sound.clone(),
                 fall: sound,
             },
+            sounds_wooden: false,
             fluid: Fluid::None,
             fluid_level: 0,
             fluid_falling: false,

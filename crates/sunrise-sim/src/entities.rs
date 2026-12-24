@@ -3490,6 +3490,7 @@ mod destroyed_bundle_environment_tests {
                 hit: mod_api::SoundEventKey::parse("minecraft:intentionally_empty").unwrap(),
                 fall: mod_api::SoundEventKey::parse("minecraft:intentionally_empty").unwrap(),
             },
+            sounds_wooden: false,
             fluid: Fluid::None,
             fluid_level: 0,
             fluid_falling: false,

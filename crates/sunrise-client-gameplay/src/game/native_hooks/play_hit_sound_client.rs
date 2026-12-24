@@ -30,6 +30,11 @@ impl crate::game::ClientGame<'_> {
             return;
         }
         let sounds = &self.common.res.facts().get(state).sounds;
+        if sunrise_world::level::data::BlockSound::from_type(sounds, mod_api::BlockSoundCause::Dig)
+            .is_silent()
+        {
+            return;
+        }
         let at = Some(pos.map(|v| f64::from(v) + 0.5));
         let volume = (sounds.volume + 1.0) / 8.0;
         let pitch = sounds.pitch * 0.5;

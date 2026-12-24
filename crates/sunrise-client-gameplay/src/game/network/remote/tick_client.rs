@@ -674,6 +674,9 @@ impl crate::game::ClientGame<'_> {
                 } => {
                     let at = [position.x, position.y, position.z];
                     let sound = self.own_block_sound(lp, at, state, mod_api::BlockSoundCause::Step);
+                    if sound.is_silent() {
+                        continue;
+                    }
                     // Player.playStepSound: muffled under the swim sound in water.
                     let (volume, pitch) = if muffled {
                         (sound.volume * 0.05, sound.pitch * 0.8)

@@ -2120,18 +2120,6 @@ impl Mob {
         contact: Option<(&MobWorld, [i32; 3])>,
         events: &mut Vec<MobEvent>,
     ) {
-        self.block_fall_sound_with_sound_sets(base, synced, contact, None, events);
-    }
-
-    /// `LivingEntity.playBlockFallSound` backed by Vanilla 26.4's data-driven `BlockSoundSets`.
-    pub fn block_fall_sound_with_sound_sets(
-        &self,
-        base: &EntityBase,
-        synced: MobSyncedRef<'_>,
-        contact: Option<(&MobWorld, [i32; 3])>,
-        sound_sets: Option<&sunrise_items::blocks::BlockSoundSets>,
-        events: &mut Vec<MobEvent>,
-    ) {
         if synced.silent() {
             return;
         }
@@ -2139,12 +2127,8 @@ impl Mob {
             let pos = self.on_pos(base, 0.2);
             let state = w.block_at(pos[0], pos[1], pos[2]);
             if !w.facts.is_air(state) {
-                let own =
+                let sounds =
                     w.block_sound_type(self, base, pos, state, mod_api::BlockSoundCause::Fall);
-                let sounds = match sound_sets {
-                    Some(sets) => sets.resolve_sound_type(state, own.as_ref()),
-                    None => std::borrow::Cow::Borrowed(own.as_ref()),
-                };
                 // Vanilla 26.4 `BlockSoundSet.fallSound` is optional: skip silent/omitted slots cleanly.
                 if !sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.fall) {
                     let at = [base.position().x, base.position().y, base.position().z];

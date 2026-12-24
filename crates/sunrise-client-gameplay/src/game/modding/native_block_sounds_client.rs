@@ -33,6 +33,9 @@ impl ClientGame<'_> {
         };
         let sound =
             self.selected_block_sound(&*lp, &view, pos, state, None, BlockSoundCause::Break);
+        if sound.is_silent() {
+            return;
+        }
         self.play_audio_on(
             lp,
             SoundSource::Blocks.index(),

@@ -114,17 +114,17 @@ impl ClientGame<'_> {
                             continue;
                         };
                         let sniffer = Some((id, kind));
-                        let hit = self
-                            .selected_block_sound(
-                                lp,
-                                &crate::game::client_side::ClientAtRef { g: self, lp: &*lp },
-                                ground,
-                                below,
-                                sniffer,
-                                mod_api::BlockSoundCause::Dig,
-                            )
-                            .event;
-                        self.play_audio(lp, hit.as_str(), Some(at), 0.5, 0.5);
+                        let hit = self.selected_block_sound(
+                            lp,
+                            &crate::game::client_side::ClientAtRef { g: self, lp: &*lp },
+                            ground,
+                            below,
+                            sniffer,
+                            mod_api::BlockSoundCause::Dig,
+                        );
+                        if !hit.is_silent() {
+                            self.play_audio(lp, hit.event.as_str(), Some(at), 0.5, 0.5);
+                        }
                     }
                 }
             }

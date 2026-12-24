@@ -13,19 +13,6 @@ pub fn inherited_step_sound(
     pos: [i32; 3],
     state: sunrise_world::registry::BlockStateId,
 ) -> Option<(Cow<'static, str>, f32, f32)> {
-    inherited_step_sound_with_sound_sets(m, base, synced, w, pos, state, None)
-}
-
-/// `playStepSound` backed by Vanilla 26.4's data-driven `BlockSoundSets` when loaded.
-pub fn inherited_step_sound_with_sound_sets(
-    m: &Mob,
-    base: &EntityBase,
-    synced: MobSyncedRef<'_>,
-    w: &MobWorld,
-    pos: [i32; 3],
-    state: sunrise_world::registry::BlockStateId,
-    sound_sets: Option<&sunrise_items::blocks::BlockSoundSets>,
-) -> Option<(Cow<'static, str>, f32, f32)> {
     use Species as S;
     let baby = m.is_baby();
     let quiet = |s: &'static str| Some((Cow::Borrowed(s), 0.15, 1.0));
@@ -133,11 +120,7 @@ pub fn inherited_step_sound_with_sound_sets(
         _ => {
             // Entity.playStepSound: the block's sound type, as its parts answer.
             // Vanilla 26.4 `BlockSoundSet.stepSound` is optional: skip silent/omitted slots cleanly.
-            let own = w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
-            let sounds = match sound_sets {
-                Some(sets) => sets.resolve_sound_type(state, own.as_ref()),
-                None => Cow::Borrowed(own.as_ref()),
-            };
+            let sounds = w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
             if sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.step) {
                 return None;
             }

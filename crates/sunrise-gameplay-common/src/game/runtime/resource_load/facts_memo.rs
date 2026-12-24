@@ -27,8 +27,9 @@ pub(in crate::game) fn load(
     behaviours: &serde_json::Value,
     parallel: bool,
 ) -> std::result::Result<Tables, String> {
-    // Fluid classification is the fact loader's one registration-dependent branch.
-    if !sunrise_world::fluid::mod_fluids().is_empty() {
+    // The memo only fingerprints the JSON exports. Sound registries and tags are
+    // separate pack files, so these roots must be loaded afresh.
+    if root.join("data").is_dir() || !sunrise_world::fluid::mod_fluids().is_empty() {
         return BlockFacts::load_with_projection(root, registry, behaviours, parallel)
             .map_err(|e| e.to_string());
     }

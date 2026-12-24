@@ -41,6 +41,9 @@ impl crate::game::ClientGame<'_> {
             state,
             mod_api::BlockSoundCause::Fall,
         );
+        if sound.is_silent() {
+            return;
+        }
         self.play_client_player_sound(
             lp,
             sound.event.as_str(),

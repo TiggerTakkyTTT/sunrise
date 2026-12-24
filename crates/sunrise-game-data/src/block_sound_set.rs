@@ -230,18 +230,6 @@ fn decode_optional_sound(
     }
 }
 
-/// Maps a legacy `BlockSoundTypeIdentity` to its vanilla `minecraft:block_sound_set` id.
-pub fn sound_set_id_for_identity(identity: BlockSoundTypeIdentity) -> Option<&'static str> {
-    match identity {
-        BlockSoundTypeIdentity::Wood => Some("minecraft:wood"),
-        BlockSoundTypeIdentity::NetherWood => Some("minecraft:nether_wood"),
-        BlockSoundTypeIdentity::Stem => Some("minecraft:stem"),
-        BlockSoundTypeIdentity::CherryWood => Some("minecraft:cherry_wood"),
-        BlockSoundTypeIdentity::BambooWood => Some("minecraft:bamboo_wood"),
-        _ => None,
-    }
-}
-
 /// Returns whether `identity` belongs to the built-in vanilla wooden sound sets
 /// (used only when no `#minecraft:sounds_wooden` tag data has been loaded).
 pub fn is_legacy_wood_identity(identity: BlockSoundTypeIdentity) -> bool {
@@ -386,8 +374,7 @@ impl BlockSoundSetRegistry {
     }
 
     /// Checks whether a block's sound set is tagged `#minecraft:sounds_wooden`.
-    /// When `#minecraft:sounds_wooden` is loaded in this registry and `sound_set_id` (or a mapped
-    /// identity) is known, the tag is authoritative (respecting custom pack overrides/removals).
+    /// When the tag is loaded it is authoritative, and an absent holder is never tagged.
     /// When no `#minecraft:sounds_wooden` tag is loaded, falls back to the legacy wood identities.
     pub fn is_wooden_sound_type(
         &self,
@@ -395,8 +382,7 @@ impl BlockSoundSetRegistry {
         identity: BlockSoundTypeIdentity,
     ) -> bool {
         if self.has_tag(TAG_SOUNDS_WOODEN) {
-            let effective_id = sound_set_id.or_else(|| sound_set_id_for_identity(identity));
-            return effective_id.is_some_and(|id| self.sounds_wooden(id));
+            return sound_set_id.is_some_and(|id| self.sounds_wooden(id));
         }
         is_legacy_wood_identity(identity)
     }

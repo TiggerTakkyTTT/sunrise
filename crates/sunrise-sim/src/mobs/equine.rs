@@ -759,50 +759,6 @@ pub fn play_step(
     state: sunrise_world::registry::BlockStateId,
     events: &mut Vec<MobEvent>,
 ) {
-    play_step_with_sound_sets(m, base, w, pos, state, None, None, events);
-}
-
-/// `AbstractHorse.playStepSound` backed by `sunrise_items::blocks::BlockSoundSets`.
-pub fn play_step_with_block_sound_sets(
-    m: &mut Mob,
-    base: &EntityBase,
-    w: &MobWorld,
-    pos: [i32; 3],
-    state: sunrise_world::registry::BlockStateId,
-    sound_sets: &sunrise_items::blocks::BlockSoundSets,
-    events: &mut Vec<MobEvent>,
-) {
-    let own = &w.facts.get(state).sounds;
-    let id = sound_sets.sound_set_id(state, own.identity);
-    play_step_with_sound_sets(
-        m,
-        base,
-        w,
-        pos,
-        state,
-        Some(&sound_sets.registry),
-        id,
-        events,
-    );
-}
-
-/// `AbstractHorse.playStepSound` backed by Vanilla 26.4's data-driven `BlockSoundSetRegistry`
-/// and `#minecraft:sounds_wooden` tag lookup.
-///
-/// When `sound_sets` is provided, the block's `sound_set_id` is resolved via
-/// `BlockSoundSetRegistry::resolve` (falling back to `BlockSoundSet::EMPTY`, volume/pitch 1.0)
-/// and wooden step detection uses `#minecraft:sounds_wooden`.
-#[allow(clippy::too_many_arguments)]
-pub fn play_step_with_sound_sets(
-    m: &mut Mob,
-    base: &EntityBase,
-    w: &MobWorld,
-    pos: [i32; 3],
-    state: sunrise_world::registry::BlockStateId,
-    sound_sets: Option<&sunrise_game_data::block_sound_set::BlockSoundSetRegistry>,
-    sound_set_id: Option<&str>,
-    events: &mut Vec<MobEvent>,
-) {
     if matches!(
         &*w.facts.get(state).name,
         "minecraft:water" | "minecraft:lava" | "minecraft:bubble_column"
@@ -814,29 +770,19 @@ pub fn play_step_with_sound_sets(
     let above = w.world.block(pos[0], pos[1] + 1, pos[2]);
     let snow_above = &*w.facts.get(above).name == "minecraft:snow";
     let state = if snow_above { above } else { state };
-    let effective_sound_set_id = if snow_above {
-        Some("minecraft:snow")
-    } else {
-        sound_set_id
+    let sound_type = w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
+    let sounds_wooden = match &sound_type {
+        std::borrow::Cow::Owned(answer) => is_wood_sound_type(answer.identity),
+        std::borrow::Cow::Borrowed(_) => w.facts.get(state).sounds_wooden,
     };
-    let sound_type = &w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
-    let (volume, pitch) = match sound_sets {
-        Some(reg) => {
-            let fallback_id = effective_sound_set_id.or_else(|| {
-                sunrise_game_data::block_sound_set::sound_set_id_for_identity(sound_type.identity)
-            });
-            match fallback_id.and_then(|id| reg.get(id)) {
-                Some(resolved) => (resolved.volume, resolved.pitch),
-                None => (sound_type.volume, sound_type.pitch),
-            }
-        }
-        None => (sound_type.volume, sound_type.pitch),
-    };
-    let sounds_wooden = match sound_sets {
-        Some(reg) => reg.is_wooden_sound_type(effective_sound_set_id, sound_type.identity),
-        None => is_wood_sound_type(sound_type.identity),
-    };
-    emit_horse_step_sound(m, base, volume, pitch, sounds_wooden, events);
+    emit_horse_step_sound(
+        m,
+        base,
+        sound_type.volume,
+        sound_type.pitch,
+        sounds_wooden,
+        events,
+    );
 }
 
 fn emit_horse_step_sound(
@@ -2047,6 +1993,67 @@ mod follow_mommy_tests {
                 "entity.skeleton_horse.gallop_water",
             ]
         );
+    }
+
+    /// Vanilla's unridden hoofstep uses the contacted sound-set holder's tag.
+    #[test]
+    #[ignore = "daily"]
+    fn horse_hoofsteps_use_the_runtime_sound_set_tag() {
+        assert!(crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                world
+                    .chunks
+                    .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+                for (x, block) in ["minecraft:oak_planks", "minecraft:stone", "minecraft:glass"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    world
+                        .set(x as i32, 63, 0, registry.default_state(block).unwrap())
+                        .unwrap();
+                }
+            },
+            |world, _| {
+                let (mut horse, base) = super::tests::equine(2, Species::Horse, "minecraft:horse");
+                for (x, expected) in [
+                    "entity.horse.step_wood",
+                    "entity.horse.step",
+                    "entity.horse.step",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let pos = [x as i32, 63, 0];
+                    let state = world.world.block(pos[0], pos[1], pos[2]);
+                    let mut events = Vec::new();
+                    play_step(&mut horse, &base, world, pos, state, &mut events);
+                    assert!(
+                        matches!(events.as_slice(), [MobEvent::Sound(event, _, _, _)] if *event == expected),
+                        "{events:?}"
+                    );
+                }
+                // Vanilla uses the ridden cadence independently of the tag.
+                horse.rider = Some(Rider::default());
+                let pos = [1, 63, 0];
+                let state = world.world.block(pos[0], pos[1], pos[2]);
+                for step in 1..=9 {
+                    let mut events = Vec::new();
+                    play_step(&mut horse, &base, world, pos, state, &mut events);
+                    match step {
+                        1..=5 => assert!(matches!(
+                            events.first(),
+                            Some(MobEvent::Sound("entity.horse.step_wood", _, _, _))
+                        )),
+                        6 | 9 => assert!(matches!(
+                            events.first(),
+                            Some(MobEvent::Sound("entity.horse.gallop", _, _, _))
+                        )),
+                        _ => assert!(events.is_empty(), "{events:?}"),
+                    }
+                }
+            }
+        ));
     }
 
     #[test]
