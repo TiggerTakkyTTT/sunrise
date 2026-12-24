@@ -539,11 +539,18 @@ impl ServerGame<'_> {
             if !loaded {
                 self.stop_song_heard(lp, pos);
             }
-            if let Some(above) = playlist {
-                self.advance_jukebox_playlist(lp, pos, above, true);
-            }
             if !loaded {
                 self.jukebox_changed(lp, pos);
+                // Vanilla's song-player stop callback advances a looping
+                // playlist synchronously when the song expires.
+                if let Some(above) = self.jukebox_playlist_container(lp, pos)
+                    && let Some(jukebox) = self.common.jukebox(&lp.common, pos)
+                    && jukebox
+                        .record()
+                        .is_some_and(|record| jukebox_playable(record, self.items()).is_some())
+                {
+                    self.advance_jukebox_playlist(lp, pos, above, true);
+                }
             }
             return;
         }
@@ -622,19 +629,47 @@ mod tests {
                     slots[4] = Some(ItemStack::new("minecraft:music_disc_cat", 1));
                     slots[17] = Some(ItemStack::new("minecraft:music_disc_13", 1));
                     lp.common.lv.world.block_entities.insert(above, BlockEntity::Chest(slots));
+                    // Match the normal server pass, which binds Vanilla's state tickers
+                    // before checking resident block-entity ticker admission.
+                    game.bind_server_ticking_states(lp);
 
-                    let assert_track = |game: &ServerGame<'_>, lp: &crate::game::server_side::ServerTurn, id: &str, position| {
+                    let assert_track = |game: &ServerGame<'_>, lp: &crate::game::server_side::ServerTurn, id: &str, position, phase: &str| {
                         let record = game.common.jukebox(&lp.common, pos).unwrap();
-                        assert_eq!(record.playlist_position, Some(position));
-                        assert_eq!(record.record().unwrap().item.as_ref(), id);
-                        assert!(record.playing);
+                        assert_eq!(record.playlist_position, Some(position), "{phase}: playlist cursor");
+                        assert_eq!(record.record().unwrap().item.as_ref(), id, "{phase}: current record");
+                        assert!(record.playing, "{phase}: playback");
                     };
                     game.server.audio_capture_active = true;
                     dispense_fixture::start_recording();
-                    game.tick_jukebox(lp, at);
-                    assert_track(game, lp, "minecraft:music_disc_cat", 4);
+                    assert_eq!(game.jukebox_playlist_container(lp, pos), Some(above));
+                    assert!(lp
+                        .common
+                        .lv
+                        .world
+                        .block_entity_tickers()
+                        .iter()
+                        .any(|(ticker, _)| *ticker == at));
+                    assert!(game.common.jukebox(&lp.common, pos).unwrap().record().is_none());
+                    assert_eq!(
+                        lp.common.lv.world.block_entities.get(&above).unwrap().slots()[4]
+                            .as_ref().unwrap().item.as_ref(),
+                        "minecraft:music_disc_cat"
+                    );
+                    // Use the normal block-entity pass here, not just the
+                    // jukebox helper, so playlist activation also pins ticker
+                    // admission for an unstarted resident record.
+                    game.tick_block_entities(lp).unwrap();
+                    assert_track(game, lp, "minecraft:music_disc_cat", 4, "initial selection");
                     let state = lp.common.lv.world.block(at.0, at.1, at.2);
                     assert_eq!(registry.state(state).unwrap().properties["playlist_mode"], "true");
+                    // Editing the live chest affects the next choice, but must
+                    // not interrupt the song that is already playing.
+                    if let Some(BlockEntity::Chest(slots)) = lp.common.lv.world.block_entities.get_mut(&above) {
+                        slots[17] = Some(ItemStack::new("minecraft:music_disc_blocks", 1));
+                    }
+                    let current = game.common.jukebox(&lp.common, pos).unwrap();
+                    assert!(current.playing);
+                    assert_eq!(current.record().unwrap().item.as_ref(), "minecraft:music_disc_cat");
                     let comparator = jukebox_signals(&lp.common.lv.world, game.items(), BlockPos::new(at.0, at.1, at.2)).unwrap();
                     assert_eq!(comparator, (15, game.items().songs["minecraft:cat"].comparator));
 
@@ -646,20 +681,35 @@ mod tests {
                         game.tick_jukebox(lp, at);
                     };
                     finish(game, lp);
-                    assert_track(game, lp, "minecraft:music_disc_13", 17);
+                    assert_track(game, lp, "minecraft:music_disc_blocks", 17, "cat expiry immediate advance");
                     let chest_slots = lp.common.lv.world.block_entities.get(&above).unwrap().slots();
                     assert_eq!(chest_slots[17].as_ref().unwrap().item.as_ref(), "minecraft:music_disc_cat");
                     assert_eq!(chest_slots[0].as_ref().unwrap().item.as_ref(), "minecraft:stone");
                     finish(game, lp);
-                    assert_track(game, lp, "minecraft:music_disc_cat", 17);
+                    assert_track(game, lp, "minecraft:music_disc_cat", 17, "blocks expiry wrap");
+                    assert_eq!(lp.common.lv.world.block_entities.get(&above).unwrap().slots()[17]
+                        .as_ref().unwrap().item.as_ref(), "minecraft:music_disc_blocks");
+                    if let Some(BlockEntity::Chest(slots)) = lp.common.lv.world.block_entities.get_mut(&above) {
+                        slots[17] = None;
+                    }
+                    finish(game, lp);
+                    let replayed = game.common.jukebox(&lp.common, pos).unwrap();
+                    assert_eq!(replayed.playlist_position, None, "playlist replay after exhaustion: empty cursor");
+                    assert_eq!(replayed.record().unwrap().item.as_ref(), "minecraft:music_disc_cat");
+                    assert!(replayed.playing, "playlist replay after exhaustion");
+                    if let Some(BlockEntity::Chest(slots)) = lp.common.lv.world.block_entities.get_mut(&above) {
+                        slots[17] = Some(ItemStack::new("minecraft:music_disc_blocks", 1));
+                    }
                     let events = dispense_fixture::stop_recording();
-                    assert_eq!(events.iter().filter(|event| *event == "G 4,64,4 minecraft:jukebox_stop_play").count(), 2);
+                    assert_eq!(events.iter().filter(|event| *event == "G 4,64,4 minecraft:jukebox_stop_play").count(), 3);
                     assert!(!events.iter().any(|event| event == "G 4,64,4 minecraft:block_change"), "{events:?}");
                     let playback: Vec<_> = game.server.lan_songs.iter().map(|(source, track)| (*source, track.as_deref())).collect();
                     assert_eq!(playback, [
                         (pos, Some("minecraft:cat")),
                         (pos, None),
-                        (pos, Some("minecraft:13")),
+                        (pos, Some("minecraft:blocks")),
+                        (pos, None),
+                        (pos, Some("minecraft:cat")),
                         (pos, None),
                         (pos, Some("minecraft:cat")),
                     ]);
@@ -684,15 +734,98 @@ mod tests {
                     assert_eq!(registry.state(lp.common.lv.world.block(at.0, at.1, at.2)).unwrap().properties["playlist_mode"], "false");
                     lp.common.lv.world.set(above.0, above.1, above.2, chest).unwrap();
                     game.tick_jukebox(lp, at);
-                    assert_track(game, lp, "minecraft:music_disc_13", 17);
+                    assert_track(game, lp, "minecraft:music_disc_blocks", 17, "playlist resumes after joined chest");
 
+                    finish(game, lp);
+                    let stopped = game.common.jukebox(&lp.common, pos).unwrap();
+                    assert!(stopped.playing, "single-track playlist replays on expiry");
+                    assert_eq!(stopped.playlist_position, None);
+                    assert_eq!(stopped.record().unwrap().item.as_ref(), "minecraft:music_disc_blocks");
                     finish(game, lp);
                     let jukebox = game.common.jukebox(&lp.common, pos).unwrap();
                     assert!(jukebox.playing);
                     assert_eq!(jukebox.ticks, 0);
                     assert_eq!(jukebox.playlist_position, None);
-                    assert_eq!(jukebox.record().unwrap().item.as_ref(), "minecraft:music_disc_13");
+                    assert_eq!(jukebox.record().unwrap().item.as_ref(), "minecraft:music_disc_blocks");
                 })
+                });
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn loaded_unstarted_record_advances_on_normal_block_entity_tick() {
+        use crate::game::server_side::native_entity_refs::tests::with_game;
+        use sunrise_gameplay_common::game::test_fixtures::run_with_game_stack;
+
+        run_with_game_stack(|| {
+            mod_platform::testing::with_mods(std::sync::Arc::from([]), || {
+                with_game(|game| {
+                    game.with_turn(|game, lp| {
+                        let pos = [3, 201, 7];
+                        let chest_pos = (3, 202, 7);
+                        lp.common.lv.world.chunks.insert(
+                            (0, 0),
+                            std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                        );
+                        let jukebox = game
+                            .pack
+                            .assets
+                            .registry
+                            .default_state("minecraft:jukebox")
+                            .unwrap();
+                        let jukebox = game
+                            .common
+                            .with_props(jukebox, &[("has_record", "true")])
+                            .unwrap();
+                        let chest = game
+                            .pack
+                            .assets
+                            .registry
+                            .default_state("minecraft:chest")
+                            .unwrap();
+                        game.level_set(lp, pos, jukebox).unwrap();
+                        game.level_set(lp, [chest_pos.0, chest_pos.1, chest_pos.2], chest)
+                            .unwrap();
+                        lp.common.lv.world.block_entities.insert(
+                            (pos[0], pos[1], pos[2]),
+                            BlockEntity::Jukebox(Jukebox::default()),
+                        );
+                        let mut slots = vec![None; 27];
+                        slots[1] = Some(ItemStack::new("minecraft:music_disc_cat", 1));
+                        lp.common.lv.world.block_entities.insert(
+                            chest_pos,
+                            BlockEntity::Chest(slots),
+                        );
+                        let raw = sunrise_core::nbt::parse_snbt(
+                            r#"{id:"minecraft:jukebox",x:3,y:201,z:7,RecordItem:{id:"minecraft:music_disc_13",count:1}}"#,
+                        )
+                        .unwrap()
+                        .0;
+                        assert!(game.load_block_entity_tag(lp, pos, raw));
+                        assert_eq!(game.jukebox_playlist_container(lp, pos), Some(chest_pos));
+                        // The normal server pass binds Vanilla's per-state ticker table before
+                        // promoting pending block-entity tickers.
+                        game.bind_server_ticking_states(lp);
+                        assert!(lp
+                            .common
+                            .lv
+                            .world
+                            .block_entity_tickers()
+                            .iter()
+                            .any(|(ticker, _)| *ticker == (pos[0], pos[1], pos[2])));
+
+                        game.tick_block_entities(lp).unwrap();
+                        let loaded = game.common.jukebox(&lp.common, pos).unwrap();
+                        assert_eq!(loaded.record().unwrap().item.as_ref(), "minecraft:music_disc_cat");
+                        assert_eq!(loaded.playlist_position, Some(1));
+                        assert_eq!(
+                            lp.common.lv.world.block_entities.get(&chest_pos).unwrap().slots()[1]
+                                .as_ref().unwrap().item.as_ref(),
+                            "minecraft:music_disc_13"
+                        );
+                    });
                 });
             });
         });

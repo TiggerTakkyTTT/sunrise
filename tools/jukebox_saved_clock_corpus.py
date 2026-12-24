@@ -11,15 +11,15 @@ def cases(cmd):
         add('/execute store result score #now h032 run time query gametime',diagnostic='absolute scene epoch')
         add('/scoreboard players operation #now h032 -= #start h032')
         add('/scoreboard players get #now h032',n,True)
-    def record(x,z,item='music_disc_cat',diag=None):
-        pos=f'{x} 200 {z}'
+    def record(x,z,item='music_disc_cat',diag=None,y=200):
+        pos=f'{x} {y} {z}'
         add(f'/execute if data block {pos} {{RecordItem:{{id:"minecraft:{item}",count:1}}}}',1,True)
         add(f'/data get block {pos} RecordItem.count',1,True)
         add(f'/execute if items block {pos} container.0 minecraft:{item}',1,True)
         if item=='music_disc_cat':add(f'/data get block {pos} RecordItem.components."minecraft:custom_data".h032',1,True)
         add(f'/data get block {pos} RecordItem',diagnostic=diag)
-    def counter(x,z,value,diag=None):
-        pos=f'{x} 200 {z}'
+    def counter(x,z,value,diag=None,y=200):
+        pos=f'{x} {y} {z}'
         add('/scoreboard players set #r h032 91',91,True)
         add('/scoreboard players set #s h032 17',17,True)
         query=f'/execute store result score #r h032 store success score #s h032 run data get block {pos} ticks_since_song_started'
@@ -49,7 +49,6 @@ def cases(cmd):
     add('/tp @s 8.5 203 8.5',1,True)
     add('/execute if entity @s[type=player,nbt={Health:20f,Pos:[8.5d,203d,8.5d],playerGameType:3}]',1,True)
     add('/data get entity @s UUID',4,True)
-    add('/execute store result score #start h032 run time query gametime',diagnostic='absolute scene epoch')
     rec='{id:"minecraft:music_disc_cat",count:1,components:{"minecraft:custom_data":{h032:1}}}'
     add('/setblock 3 200 3 jukebox',1,True)
     add('/setblock 7 200 3 jukebox',1,True)
@@ -60,6 +59,9 @@ def cases(cmd):
     record(7,3);record(11,3)
     counter(3,3,None);counter(7,3,0);counter(11,3,None)
     for x in [3,7,11]:add(f'/data get block {x} 200 3',diagnostic='full primary block body, including assigned counter field')
+    # Chunk/block setup advances Java gametime by several ticks. Anchor the
+    # relative clock immediately before the first controlled tick boundary.
+    add('/execute store result score #start h032 run time query gametime',diagnostic='absolute scene epoch')
     clock(0)
     add('/tick step 1',1,True)
     out.append({'op':'tick','n':1,'record':True,'diagnostic':'complete actual tick receipt; no song event/sound claim'})
@@ -80,7 +82,44 @@ def cases(cmd):
         block(x,11,True);record(x,11,item,label)
         counter(x,11,None,label)
         add(f'/data get block {x} 200 11',diagnostic=label+'; unsupported loaded-song/catalog semantics')
-    clock(2)
+    # Vanilla 26.4 playlist scan: an unrelated item in slot 0 is skipped,
+    # the first disc in slot order moves into the jukebox, and the previous
+    # record takes that exact chest slot. Keep the scene frozen except for the
+    # one deterministic tick that drives JukeboxBlockEntity.tickWithRecord.
+    add('/setblock 3 202 7 chest',1,True)
+    add('/item replace block 3 202 7 container.0 with stone',1,True)
+    add('/item replace block 3 202 7 container.1 with music_disc_cat[minecraft:custom_data={h032:1}]',1,True)
+    add('/setblock 3 201 7 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_13",count:1}}',1,True)
+    add('/tick step 1',1,True)
+    out.append({'op':'tick','n':1,'record':True,'diagnostic':'jukebox first-track selection and chest-slot swap'})
+    add('/execute if data block 3 201 7 {RecordItem:{id:"minecraft:music_disc_cat"}}',1,True)
+    add('/execute if data block 3 201 7 {playlist_position:1}',1,True)
+    add('/execute if items block 3 202 7 container.0 minecraft:stone',1,True)
+    add('/execute if items block 3 202 7 container.1 minecraft:music_disc_13',1,True)
+
+    # JukeboxSongPlayer has a 3,720-tick cat threshold (185 seconds + the
+    # required one-second tail). Move its saved clock to the last playing tick
+    # and capture each boundary separately: expire, then playlist-advance.
+    add('/data merge block 3 201 7 {ticks_since_song_started:3719L}',1,True)
+    counter(3,7,3719,y=201)
+    add('/tick step 1',1,True)
+    out.append({'op':'tick','n':1,'record':True,'diagnostic':'jukebox final playing tick before expiry'})
+    record(3,7,'music_disc_cat',y=201)
+    counter(3,7,3720,y=201)
+    add('/tick step 1',1,True)
+    out.append({'op':'tick','n':1,'record':True,'diagnostic':'song expiry stops and immediately advances playlist'})
+    record(3,7,'music_disc_13',y=201)
+    counter(3,7,0,y=201)
+    add('/execute if items block 3 202 7 container.1 minecraft:music_disc_cat',1,True)
+    add('/tick step 1',1,True)
+    out.append({'op':'tick','n':1,'record':True,'diagnostic':'new playlist song advances its saved clock'})
+    record(3,7,'music_disc_13',y=201)
+    counter(3,7,1,y=201)
+
+    # The playlist swap below performs a third explicit tick after the two
+    # single-jukebox clock probes above.
+    # Two controlled clock ticks above plus four playlist boundary ticks.
+    clock(6)
     add('/execute if entity @s[type=player,nbt={Health:20f,Pos:[8.5d,203d,8.5d],playerGameType:3}]',1,True)
     add('/forceload remove 0 0 15 15',1)
     add('/scoreboard objectives remove h032')

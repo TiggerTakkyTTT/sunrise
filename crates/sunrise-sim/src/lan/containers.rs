@@ -33,9 +33,14 @@ pub fn captured_sound_packet(
     sound_id: Option<i32>,
     seed: i64,
 ) -> (C, f64) {
-    let holder = match sound_id {
-        Some(id) => (id, None),
-        None => (-1, Some((sound.event.clone(), None))),
+    let holder = if sound.direct {
+        (-1, Some((sound.event.clone(), sound.fixed_range)))
+    } else {
+        match (sound_id, sound.fixed_range) {
+            (_, Some(range)) => (-1, Some((sound.event.clone(), Some(range)))),
+            (Some(id), None) => (id, None),
+            (None, None) => (-1, Some((sound.event.clone(), None))),
+        }
     };
     let packet = match sound.entity {
         Some(id) => C::SoundEntity(play::SoundEntity {
@@ -61,6 +66,9 @@ pub fn captured_sound_packet(
 }
 
 pub(super) fn captured_sound_range(sound: &sunrise_game_data::sound_source::ServerSound) -> f64 {
+    if let Some(range) = sound.fixed_range {
+        return f64::from(range);
+    }
     // SoundEvent.getRange multiplies as floats before the broadcast widens it.
     f64::from(if sound.volume > 1.0 {
         16.0 * sound.volume
@@ -1949,11 +1957,61 @@ fn global_level_event_position(pos: [i32; 3], player: [f64; 3], same_level: bool
 
 #[cfg(test)]
 mod tests {
-    use super::{Slots, Tag, next_sound_seed, within_range};
+    use super::{Slots, Tag, captured_sound_packet, next_sound_seed, within_range};
     use crate::containers::{mod_menu_type, with_mod_menu_types};
     use crate::lan::{data::SyncData, hub::tests::hub_with_sync};
     use sunrise_core::random::LegacyRandom;
     use sunrise_protocol::registry::Ids;
+
+    #[test]
+    fn inline_fixed_sound_range_is_sent_and_controls_broadcast_radius() {
+        let sound = sunrise_game_data::sound_source::ServerSound {
+            event: "test:projectile".into(),
+            position: [1.0, 2.0, 3.0],
+            volume: 3.0,
+            pitch: 1.0,
+            source: 7,
+            fixed_range: Some(7.5),
+            direct: true,
+            seed: None,
+            entity: None,
+            except_entity: None,
+        };
+        let (packet, range) = captured_sound_packet(&sound, Some(12), 1);
+        assert_eq!(range, 7.5);
+        let sunrise_protocol::packets::play::Clientbound::Sound(packet) = packet else {
+            panic!("expected positional sound packet");
+        };
+        assert_eq!(
+            packet.sound,
+            (-1, Some(("test:projectile".into(), Some(7.5))))
+        );
+    }
+
+    #[test]
+    fn inline_sound_without_range_stays_direct_even_when_id_is_registered() {
+        let sound = sunrise_game_data::sound_source::ServerSound {
+            event: "minecraft:entity.arrow.shoot".into(),
+            position: [0.0, 0.0, 0.0],
+            volume: 1.0,
+            pitch: 1.0,
+            source: 4,
+            fixed_range: None,
+            direct: true,
+            seed: None,
+            entity: None,
+            except_entity: None,
+        };
+        let (packet, range) = captured_sound_packet(&sound, Some(12), 1);
+        assert_eq!(range, 16.0);
+        let sunrise_protocol::packets::play::Clientbound::Sound(packet) = packet else {
+            panic!("expected positional sound packet");
+        };
+        assert_eq!(
+            packet.sound,
+            (-1, Some(("minecraft:entity.arrow.shoot".into(), None)))
+        );
+    }
 
     #[test]
     fn jukebox_container_syncs_cursor_and_keeps_its_original_source() {

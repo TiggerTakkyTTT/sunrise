@@ -1,4 +1,4 @@
-//! Vanilla 26.3 block entity NBT for every block entity type.
+//! Vanilla block entity NBT for every supported block entity type.
 //!
 //! [`canonical`] is `loadAdditional` followed by `saveWithFullMetadata` for each of
 //! the 47 `BlockEntityType`s: it reads the fields the type reads (with vanilla's
@@ -553,6 +553,11 @@ fn saved_fields(
                 && is_record(c)
             {
                 f.put("ticks_since_song_started", Tag::Long(ticks));
+            }
+            // JukeboxBlockEntity.saveAdditional stores the playlist cursor
+            // independently of whether a song is currently present.
+            if let Some(position) = int(tag.get("playlist_position")) {
+                f.put("playlist_position", Tag::Int(position));
             }
         }
         "minecraft:sign" | "minecraft:hanging_sign" => {

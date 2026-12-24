@@ -1,0 +1,2 @@
+sunrise-gameplay game::server_side::jukebox_server::tests::loaded_unstarted_record_advances_on_normal_block_entity_tick lib daily resources
+sunrise-sim save::jukebox_song_clock_tests::playlist_cursor_and_chest_contents_round_trip_with_a_chunk lib daily resources
