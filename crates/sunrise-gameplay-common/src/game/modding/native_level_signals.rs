@@ -496,14 +496,10 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
         if !self.world.is_loaded_at(pos[0], pos[1], pos[2]) {
             return false;
         }
-        let Some(zoom) = self.game.native_level_biome_zoom(self.lp, self.level) else {
-            return false;
-        };
         crate::game::native_rain_read::rain_at_with_fallback(
             self.world,
             self.game.res.facts(),
             crate::world_biomes!(self.game),
-            zoom,
             self.game.res.behaviours(),
             self.dim,
             self.game.level_data.game_time,
@@ -540,5 +536,4 @@ use crate::game::native_rain_read::NativeRainReadGameExt1 as _;
 use crate::game::tables::GameItems as _;
 
 use crate::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
-use crate::game::native_level_refs_common::NativeLevelRefsCommonGameExt1 as _;
 use crate::game::tables::WorldTablesExt as _;

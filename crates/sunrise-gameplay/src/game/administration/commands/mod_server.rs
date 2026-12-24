@@ -2700,6 +2700,69 @@ pub(in crate::game) mod forced_respawn_tests {
     }
 }
 
+#[cfg(test)]
+mod fillbiome_block_resolution_tests {
+    use crate::sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+    use sunrise_core::geometry::Vec3;
+    use sunrise_sim::motion::PlayerMotion;
+
+    #[test]
+    #[ignore = "daily"]
+    fn fillbiome_changes_one_block_without_rewriting_its_noise_quart() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                crate::game::native_entity_refs::tests::fixture_resident_column(
+                    &mut lp.common.lv.world,
+                    (0, 0),
+                );
+                let console_body = Box::new(PlayerMotion::new(game.motion, Vec3::ZERO));
+                game.with_console_body(lp, console_body, |game, lp| {
+                    game.build_registries();
+                    game.set_allow_commands(true);
+                    let selected = (1, 64, 1);
+                    let adjacent_in_same_quart = (2, 64, 1);
+                    let chunk = lp.common.lv.world.chunks.get(&(0, 0)).unwrap();
+                    let original = chunk.block_biome(selected.0, selected.1, selected.2);
+                    assert_eq!(
+                        original,
+                        chunk.block_biome(
+                            adjacent_in_same_quart.0,
+                            adjacent_in_same_quart.1,
+                            adjacent_in_same_quart.2
+                        )
+                    );
+                    let noise_quart = chunk.biome(selected.0, selected.1, selected.2);
+                    let desert = world_biomes!(game)
+                        .list
+                        .iter()
+                        .position(|biome| biome.name == "minecraft:desert")
+                        .unwrap() as u16;
+                    assert_ne!(original, desert);
+
+                    assert!(game.run_command(lp, "fillbiome 1 64 1 1 64 1 minecraft:desert"));
+
+                    let chunk = lp.common.lv.world.chunks.get(&(0, 0)).unwrap();
+                    assert_eq!(chunk.block_biome(selected.0, selected.1, selected.2), desert);
+                    assert_eq!(
+                        chunk.block_biome(
+                            adjacent_in_same_quart.0,
+                            adjacent_in_same_quart.1,
+                            adjacent_in_same_quart.2
+                        ),
+                        original,
+                        "the adjacent block shares the noise quart but is outside the command bounds"
+                    );
+                    assert_eq!(
+                        chunk.biome(selected.0, selected.1, selected.2),
+                        noise_quart,
+                        "block-resolution edits do not rewrite the generation-time noise biome"
+                    );
+                });
+            });
+        });
+    }
+}
+
 use sunrise_gameplay_common::game::tables::GameItems as _;
 
 use sunrise_gameplay_common::game::GameGameExt1 as _;

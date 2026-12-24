@@ -367,7 +367,6 @@ impl crate::game::ClientGame<'_> {
                     .world_biomes
                     .as_deref()
                     .unwrap_or_else(|| self.common.res.biomes()),
-                self.client.streaming.biome_zoom,
                 self.common.res.behaviours(),
                 Dim::try_from_id(level.dimension_id())?,
                 self.common.level_data.game_time,

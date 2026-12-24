@@ -57,7 +57,7 @@ use std::{
     },
 };
 use sunrise_core::{
-    paletted::PalettedContainer,
+    paletted::{PalettedContainer, Strategy},
     position::{BlockPos, ChunkPos},
     ticks::{SavedTick, TickPriority, TickTypeId},
 };

@@ -7,7 +7,7 @@ use crate::{
 };
 use std::{path::Path, sync::Arc};
 use sunrise_core::{
-    paletted::PalettedContainer,
+    paletted::{PalettedContainer, Strategy},
     position::ChunkPos,
     ticks::{ProtoChunkTicks, SavedTick, TickTypeId},
 };
@@ -185,12 +185,18 @@ struct ResidentProto {
 struct SavedBiomeCells {
     min_y: i32,
     sections: Vec<PalettedContainer>,
+    block_sections: Vec<PalettedContainer>,
 }
 impl SavedBiomeCells {
     fn capture(column: &Chunk) -> Self {
         Self {
             min_y: column.min_y(),
             sections: column.sections.iter().map(|s| s.biomes.clone()).collect(),
+            block_sections: column
+                .sections
+                .iter()
+                .map(|s| s.block_biomes.clone())
+                .collect(),
         }
     }
     fn apply(&self, column: &mut Chunk) {
@@ -198,6 +204,12 @@ impl SavedBiomeCells {
             let y = self.min_y + index as i32 * 16;
             if let Some(target) = column.layout().section_index(y) {
                 Arc::make_mut(&mut column.sections[target]).biomes = biomes.clone();
+            }
+        }
+        for (index, biomes) in self.block_sections.iter().enumerate() {
+            let y = self.min_y + index as i32 * 16;
+            if let Some(target) = column.layout().section_index(y) {
+                Arc::make_mut(&mut column.sections[target]).block_biomes = biomes.clone();
             }
         }
     }
@@ -781,6 +793,16 @@ impl VanillaTerrain {
             }
             Arc::make_mut(&mut out.sections[si as usize]).biomes =
                 PalettedContainer::from_values(BIOME_STRATEGY, &cells);
+            let mut blocks = [0u32; 4096];
+            for (index, biome) in blocks.iter_mut().enumerate() {
+                let x = index as i32 & 15;
+                let z = (index as i32 >> 4) & 15;
+                let y = out.min_y() + si * 16 + ((index as i32 >> 8) & 15);
+                let id = chunk.block_biome_id_at(bx + x, y, bz + z);
+                *biome = u32::from(self.biome_map.get(id.0 as usize).copied().unwrap_or(0));
+            }
+            Arc::make_mut(&mut out.sections[si as usize]).block_biomes =
+                PalettedContainer::from_values(Strategy::block_biomes(16), &blocks);
         }
         out
     }

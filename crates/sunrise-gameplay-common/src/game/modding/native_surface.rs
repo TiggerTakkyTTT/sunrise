@@ -95,7 +95,6 @@ impl sunrise_sim::motion::SideLevel for GameSide<'_> {
                 world,
                 self.facts,
                 self.biomes,
-                self.biome_zoom,
                 self.behaviours,
                 self.dim,
                 self.game_time,

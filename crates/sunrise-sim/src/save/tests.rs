@@ -967,6 +967,11 @@ fn nether_and_end_chunks_save_with_their_own_height() {
         .default_state("minecraft:netherrack")
         .unwrap();
     let mut chunk = Chunk::empty(0, 0);
+    let forest = biomes.id("minecraft:forest");
+    let desert = biomes.id("minecraft:desert");
+    chunk.set_biome_cell(1, 24, 1, forest);
+    assert!(chunk.set_block_biome(5, 33, 5, desert));
+    assert!(chunk.set_block_biome(6, 34, 6, desert));
     for y in 0..128 {
         chunk.set(0, y, 0, rack.0);
     }
@@ -982,6 +987,110 @@ fn nether_and_end_chunks_save_with_their_own_height() {
     let Some(Tag::List(sections)) = saved.tag.get("sections") else {
         panic!("no sections");
     };
+    let section = sections
+        .iter()
+        .find(|section| number(section.get("Y")) == Some(2))
+        .expect("biome test section");
+    assert!(section.get("noise_biomes").is_some());
+    let block_biome_data = section.get("biomes").and_then(|tag| tag.get("data"));
+    assert!(
+        block_biome_data.is_some(),
+        "block-res palette must retain edits"
+    );
+    let loaded = decode(&saved, assets.registry, &biomes).expect("saved chunk decode");
+    assert_eq!(loaded.biome(5, 33, 5), forest, "noise biome is unchanged");
+    assert_eq!(loaded.block_biome(5, 33, 5), desert);
+    let read_only = super::column::decode_readonly_full(
+        &saved,
+        (0, 0),
+        assets.registry,
+        &biomes,
+        LevelShape::NETHER,
+    )
+    .unwrap()
+    .expect("read-only saved chunk");
+    assert_eq!(read_only.biome(5, 33, 5), forest);
+    assert_eq!(read_only.block_biome(5, 33, 5), desert);
+    // A 26.4 block-res palette without an explicit noise palette still
+    // hydrates noise samples from the center of each 4x4x4 cell.
+    let mut block_only = saved.clone();
+    let Tag::Compound(root) = &mut block_only.tag else {
+        panic!("chunk root")
+    };
+    let Some(Tag::List(saved_sections)) = root.get_str_mut("sections") else {
+        panic!("sections")
+    };
+    let section = saved_sections
+        .iter_mut()
+        .find(|section| number(section.get("Y")) == Some(2))
+        .expect("block-only section");
+    if let Tag::Compound(fields) = section {
+        fields.remove_str("noise_biomes");
+    }
+    let block_only_loaded =
+        decode(&block_only, assets.registry, &biomes).expect("block-only decode");
+    assert_eq!(block_only_loaded.biome(6, 34, 6), desert);
+    assert_eq!(block_only_loaded.block_biome(6, 34, 6), desert);
+    assert_eq!(block_only_loaded.block_biome(5, 33, 5), desert);
+    let block_only_read_only = super::column::decode_readonly_full(
+        &block_only,
+        (0, 0),
+        assets.registry,
+        &biomes,
+        LevelShape::NETHER,
+    )
+    .unwrap()
+    .expect("read-only block-only chunk decode");
+    assert_eq!(block_only_read_only.biome(6, 34, 6), desert);
+    assert_eq!(block_only_read_only.block_biome(5, 33, 5), desert);
+    // Pre-split saves had only a 4x4x4 `biomes` palette. Loading one must
+    // retain that noise data and expand its values to block resolution.
+    let mut legacy = saved.clone();
+    let Tag::Compound(root) = &mut legacy.tag else {
+        panic!("chunk root")
+    };
+    let Some(Tag::List(saved_sections)) = root.get_str_mut("sections") else {
+        panic!("sections")
+    };
+    let packed_noise = chunk.sections[6].biomes.pack();
+    let mut noise_tag = vec![(
+        "palette",
+        Tag::List(
+            packed_noise
+                .palette
+                .iter()
+                .map(|&id| string(&biomes.saved_name(id as u16)))
+                .collect(),
+        ),
+    )];
+    if let Some(data) = &packed_noise.data {
+        noise_tag.push((
+            "data",
+            Tag::LongArray(data.iter().map(|&word| word as i64).collect()),
+        ));
+    }
+    let section = saved_sections
+        .iter_mut()
+        .find(|section| number(section.get("Y")) == Some(2))
+        .expect("legacy section");
+    if let Tag::Compound(fields) = section {
+        fields.remove_str("noise_biomes");
+        fields.insert("biomes".into(), Tag::compound(noise_tag));
+    }
+    let legacy_loaded = decode(&legacy, assets.registry, &biomes).expect("legacy chunk decode");
+    assert_eq!(legacy_loaded.biome(5, 33, 5), forest);
+    assert_eq!(legacy_loaded.block_biome(5, 33, 5), forest);
+    let legacy_read_only = super::column::decode_readonly_full(
+        &legacy,
+        (0, 0),
+        assets.registry,
+        &biomes,
+        LevelShape::NETHER,
+    )
+    .unwrap()
+    .expect("read-only legacy chunk decode");
+    assert_eq!(legacy_read_only.biome(5, 33, 5), forest);
+    assert_eq!(legacy_read_only.block_biome(5, 33, 5), forest);
     let ys: Vec<i32> = sections
         .iter()
         .filter_map(|s| number(s.get("Y")).map(|y| y as i32))

@@ -718,14 +718,7 @@ impl crate::game::ServerGame<'_> {
         lp.common
             .lv
             .world
-            .biome_name_at_loaded_or(
-                lp.lv.streaming.biome_zoom,
-                world_biomes!(self),
-                p[0],
-                p[1],
-                p[2],
-                false,
-            )
+            .biome_name_at_loaded_or(world_biomes!(self), p[0], p[1], p[2], false)
             .map(str::to_owned)
     }
     /// A biome id or `#tag` matched against a biome name.

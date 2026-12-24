@@ -212,9 +212,16 @@ impl<'a> ChunkCursor<'a> {
             .noise_biome_with_chunk(x, y, z, self.chunk(x >> 4, z >> 4))
     }
 
-    /// [`World::biome_at`].
+    /// `LevelReader.getBiome`: the exact block-resolution biome.
     #[inline]
-    pub fn biome_at(&self, zoom: BiomeZoom, x: i32, y: i32, z: i32) -> Option<u16> {
+    pub fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        self.chunk(x >> 4, z >> 4)
+            .map(|chunk| chunk.block_biome(x & 15, y, z & 15))
+    }
+
+    /// `BiomeManager.getBiome`: the zoomed noise biome used by generation.
+    #[inline]
+    pub fn noise_biome_at(&self, zoom: BiomeZoom, x: i32, y: i32, z: i32) -> Option<u16> {
         let [qx, qy, qz] = zoom.quart_at_block(BlockPos::new(x, y, z));
         self.noise_biome(qx << 2, qy << 2, qz << 2)
     }
@@ -482,8 +489,8 @@ mod tests {
                     "{at:?}"
                 );
                 assert_eq!(
-                    cursor.biome_at(zoom, x, y, z),
-                    world.biome_at(zoom, x, y, z),
+                    cursor.noise_biome_at(zoom, x, y, z),
+                    world.noise_biome_at(zoom, x, y, z),
                     "{at:?}"
                 );
                 let section = world

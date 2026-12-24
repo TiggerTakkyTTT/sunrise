@@ -86,13 +86,9 @@ impl FinalizeGame<'_, '_> {
         lp: &crate::game::server_side::ServerTurn,
         pos: [i32; 3],
     ) -> Option<String> {
-        // `LevelReader.getBiome`: the noise cell the biome zoom picks, perhaps in a neighbouring chunk.
+        // `LevelReader.getBiome`: the stored biome at the spawn position.
         let game: &crate::game::ServerGame<'_> = &*self.game;
-        let biome =
-            lp.common
-                .lv
-                .world
-                .biome_at(lp.lv.streaming.biome_zoom, pos[0], pos[1], pos[2])?;
+        let biome = lp.common.lv.world.biome_at(pos[0], pos[1], pos[2])?;
         Some(world_biomes!(game).get(biome).name.clone())
     }
 }

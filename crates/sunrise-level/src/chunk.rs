@@ -403,19 +403,24 @@ pub mod test_support {
 /// biome and one light value), shared by every column that has it, keyed by
 /// (block, biome, light). A tall column is mostly such sections: air with
 /// full sky light above the terrain. Edits copy them (`Arc::make_mut`).
-type SharedSections = crate::fast_hash::FxHashMap<(u32, u32, u8), Arc<Section>>; // LOOKUP
+type SharedSections = crate::fast_hash::FxHashMap<(u32, u32, u32, u8), Arc<Section>>; // LOOKUP
 static SHARED: std::sync::Mutex<Option<(u64, SharedSections)>> = std::sync::Mutex::new(None);
 
 /// Replaces the uniform sections of `sections` with the shared ones.
 pub fn share_uniform(sections: &mut [Arc<Section>]) {
-    let key = |s: &Section| -> Option<(u32, u32, u8)> {
+    let key = |s: &Section| -> Option<(u32, u32, u32, u8)> {
         let Light::Uniform(light) = s.light else {
             return None;
         };
-        if s.blocks.bits() != 0 || s.biomes.bits() != 0 {
+        if s.blocks.bits() != 0 || s.biomes.bits() != 0 || s.block_biomes.bits() != 0 {
             return None;
         }
-        Some((s.blocks.uniform()?, s.biomes.uniform()?, light))
+        Some((
+            s.blocks.uniform()?,
+            s.biomes.uniform()?,
+            s.block_biomes.uniform()?,
+            light,
+        ))
     };
     let generation = crate::assets::block_states_generation();
     let Ok(mut guard) = SHARED.lock() else {
@@ -632,6 +637,9 @@ pub struct Section {
     pub blocks: PalettedContainer,
     /// Biome table index per 4x4x4 cell, `(y << 2 | z) << 2 | x`.
     pub biomes: PalettedContainer,
+    /// Block-resolution biome table index per block, `(y << 8 | z << 4 | x)`.
+    /// Kept independently from `biomes`, which remains the noise biome input.
+    pub block_biomes: PalettedContainer,
     pub light: Light,
 }
 impl Default for Section {
@@ -639,6 +647,10 @@ impl Default for Section {
         Self {
             blocks: PalettedContainer::new(block_strategy(), 0),
             biomes: PalettedContainer::new(BIOME_STRATEGY, 0),
+            block_biomes: PalettedContainer::new(
+                sunrise_core::paletted::Strategy::block_biomes(16),
+                0,
+            ),
             light: Light::Uniform(0xF0),
         }
     }
@@ -670,16 +682,20 @@ impl Section {
     pub fn same_as(&self, other: &Self) -> bool {
         self.blocks == other.blocks
             && self.biomes == other.biomes
+            && self.block_biomes == other.block_biomes
             && self.light.same_as(&other.light)
     }
     /// Heap bytes held by the block, biome and light storage (benchmark accounting).
     pub fn heap_bytes(&self) -> usize {
-        self.blocks.heap_bytes() + self.biomes.heap_bytes() + self.light.heap_bytes()
+        self.blocks.heap_bytes()
+            + self.biomes.heap_bytes()
+            + self.block_biomes.heap_bytes()
+            + self.light.heap_bytes()
     }
     /// Collapse storage that became uniform, and drop palette entries no
     /// block uses any more.
     pub fn compact(&mut self) {
-        for container in [&mut self.blocks, &mut self.biomes] {
+        for container in [&mut self.blocks, &mut self.biomes, &mut self.block_biomes] {
             if container.bits() != 0
                 && let Some(v) = container.uniform()
             {
@@ -1314,7 +1330,7 @@ impl Chunk {
                 census.uniform_block_sections += 1;
             }
             census.block_bytes += section.blocks.heap_bytes();
-            census.biome_bytes += section.biomes.heap_bytes();
+            census.biome_bytes += section.biomes.heap_bytes() + section.block_biomes.heap_bytes();
             if section.light.heap_bytes() != 0 {
                 census.light_arrays += 1;
                 census.light_bytes += section.light.heap_bytes();
@@ -1326,6 +1342,26 @@ impl Chunk {
     #[inline]
     pub fn biome(&self, x: i32, y: i32, z: i32) -> u16 {
         self.biome_quart([x >> 2, y >> 2, z >> 2])
+    }
+    /// Block-resolution biome at an in-column block position. This is distinct
+    /// from `biome`, which reads the noise biome selected by quart zoom.
+    #[inline]
+    pub fn block_biome(&self, x: i32, y: i32, z: i32) -> u16 {
+        let Some(section_y) = self.section_index(y) else {
+            return 0;
+        };
+        self.sections[section_y].block_biomes.get(index(x, y, z)) as u16
+    }
+    /// Sets one block-resolution biome entry. Coordinates use the chunk's
+    /// absolute Y and local X/Z, matching block-state section indexing.
+    pub fn set_block_biome(&mut self, x: i32, y: i32, z: i32, biome: u16) -> bool {
+        let Some(section_y) = self.layout().section_index(y) else {
+            return false;
+        };
+        Arc::make_mut(&mut self.sections[section_y])
+            .block_biomes
+            .set(index(x, y, z), u32::from(biome));
+        true
     }
     /// A biome at quart coordinates, with Y clamped before converting to a section index.
     #[inline]
@@ -1342,6 +1378,19 @@ impl Chunk {
             ((qy & 3) << 4 | (qz & 3) << 2 | (qx & 3)) as usize,
             u32::from(biome),
         );
+        // Newly generated noise biomes seed the block-resolution container by
+        // expanding each quart value over its 4x4x4 block volume. Later
+        // block-precise edits can then replace individual entries.
+        for dy in 0..4 {
+            for dz in 0..4 {
+                for dx in 0..4 {
+                    let x = qx * 4 + dx;
+                    let y = self.min_y + qy * 4 + dy;
+                    let z = qz * 4 + dz;
+                    section.block_biomes.set(index(x, y, z), u32::from(biome));
+                }
+            }
+        }
     }
 }
 
@@ -1450,6 +1499,42 @@ pub struct ChunkExtras {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn block_resolution_biomes_are_independent_of_noise_quarts() {
+        let mut section = super::Section::default();
+        section.biomes.set(0, 3);
+        // The same quart can contain more than one block-resolution biome.
+        section.block_biomes.set(super::index(0, 0, 0), 3);
+        section.block_biomes.set(super::index(1, 0, 0), 9);
+        assert_eq!(section.biomes.get(0), 3);
+        assert_eq!(section.block_biomes.get(super::index(0, 0, 0)), 3);
+        assert_eq!(section.block_biomes.get(super::index(1, 0, 0)), 9);
+    }
+
+    #[test]
+    fn block_biome_storage_participates_in_section_identity_and_accounting() {
+        let mut a = super::Section::default();
+        let b = super::Section::default();
+        a.block_biomes.set(super::index(0, 0, 0), 3);
+        assert!(!a.same_as(&b), "block-resolved biomes distinguish sections");
+        assert!(a.heap_bytes() > b.heap_bytes());
+    }
+
+    #[test]
+    fn compact_releases_a_uniform_block_biome_palette() {
+        let mut section = super::Section::default();
+        for i in 0..4096 {
+            section.block_biomes.set(i, if i == 0 { 3 } else { 9 });
+        }
+        assert_ne!(section.block_biomes.bits(), 0);
+        for i in 0..4096 {
+            section.block_biomes.set(i, 9);
+        }
+        section.compact();
+        assert_eq!(section.block_biomes.bits(), 0);
+        assert_eq!(section.block_biomes.uniform(), Some(9));
+    }
+
     #[test]
     fn a_published_level_snapshot_lives_as_long_as_its_last_reader() {
         let level = |id| super::ExtraLevel {

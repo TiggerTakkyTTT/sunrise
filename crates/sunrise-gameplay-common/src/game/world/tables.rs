@@ -624,14 +624,7 @@ pub trait WorldTablesExt<'__sg>: crate::game::SideGame<'__sg> {
         lp.common
             .lv
             .world
-            .biome_name_at_loaded_or(
-                self.side_state().streaming_state(lp).biome_zoom,
-                world_biomes!(self),
-                x,
-                y,
-                z,
-                !self.is_logical_server(),
-            )
+            .biome_name_at_loaded_or(world_biomes!(self), x, y, z, !self.is_logical_server())
             .map(str::to_owned)
     }
 

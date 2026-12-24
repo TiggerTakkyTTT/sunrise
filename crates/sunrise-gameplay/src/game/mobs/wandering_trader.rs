@@ -67,13 +67,7 @@ impl TraderLevel for crate::game::server_side::ServerAt<'_, '_> {
             .common
             .lv
             .world
-            .biome_name_at(
-                self.lp.lv.streaming.biome_zoom,
-                self.g.common.res.biomes(),
-                pos[0],
-                pos[1],
-                pos[2],
-            )
+            .biome_name_at(self.g.common.res.biomes(), pos[0], pos[1], pos[2])
             .is_some_and(|name| self.g.common.res.mob_data().biome_has(tag, name))
     }
 }

@@ -405,12 +405,12 @@ impl<'a> MobWorld<'a> {
             None => self.world.noise_biome(x, y, z),
         }
     }
-    /// `getBiome` through `zoom`: `None` where the picked cell's chunk isn't loaded.
+    /// `LevelReader.getBiome`: `None` where the containing chunk isn't loaded.
     #[inline]
-    pub fn biome_at(&self, zoom: BiomeZoom, x: i32, y: i32, z: i32) -> Option<u16> {
+    pub fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         match self.bound_cursor() {
-            Some(cursor) => cursor.biome_at(zoom, x, y, z),
-            None => self.world.biome_at(zoom, x, y, z),
+            Some(cursor) => cursor.biome_at(x, y, z),
+            None => self.world.biome_at(x, y, z),
         }
     }
     /// Whether a block of the box `lo..=hi` may match, from the section palettes it reaches.
@@ -864,9 +864,7 @@ impl MobWorld<'_> {
             at.z.floor() as i32,
         );
         let biome_id = if attr.full_resolution_biomes() {
-            inputs
-                .biome_zoom
-                .and_then(|zoom| self.biome_at(zoom, x, y, z))
+            self.biome_at(x, y, z)
                 .or_else(|| self.noise_biome_at(x, y, z))
         } else {
             self.noise_biome_at(x, y, z)

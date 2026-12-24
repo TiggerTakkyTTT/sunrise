@@ -480,8 +480,6 @@ struct ReadOnlyLevel<'a> {
     facts: &'a BlockFacts,
     biomes: &'a Biomes,
     dimension: LevelDimension,
-    /// `BiomeManager`'s zoom of the level the read names, for `LevelReader::getBiome`.
-    zoom: sunrise_core::biome::BiomeZoom,
     sea_level: i32,
     game_time: i64,
     /// Only `LevelAccess::random` asks for it. `WouldSurvivePredicate.test` calls
@@ -538,8 +536,7 @@ impl LevelAccess for ReadOnlyLevel<'_> {
     }
 
     fn biome_name(&self, pos: BlockPos) -> Option<&str> {
-        self.world
-            .biome_name_at(self.zoom, self.biomes, pos.x, pos.y, pos.z)
+        self.world.biome_name_at(self.biomes, pos.x, pos.y, pos.z)
     }
 
     fn dimension(&self) -> LevelDimension {
@@ -663,8 +660,6 @@ pub struct DatapackReadWorld<'a, 'g, G: DatapackValuesSide<'g>> {
     registry: &'static BlockRegistry,
     facts: &'a BlockFacts,
     biomes: &'a Biomes,
-    /// `BiomeManager`'s zoom of the level the read names, for `LevelReader::getBiome`.
-    zoom: sunrise_core::biome::BiomeZoom,
     biome_ids: &'a BTreeMap<String, BiomeId>, // LOOKUP
     block_tags: &'a HashMap<String, HashSet<String>>,
     dimension: LevelDimension,
@@ -709,7 +704,6 @@ impl<'g, G: DatapackValuesSide<'g>> PlacementContext for DatapackReadWorld<'_, '
             facts: self.facts,
             biomes: self.biomes,
             dimension: self.dimension,
-            zoom: self.zoom,
             sea_level: self.sea_level,
             game_time: self.game.common().level_data.game_time,
             random: LevelRandom::for_level(LegacyRandom::new(0)),
@@ -740,13 +734,7 @@ impl<'g, G: DatapackValuesSide<'g>> PlacementContext for DatapackReadWorld<'_, '
     fn biome_identity(&mut self, position: [i32; 3]) -> Result<BiomeId, PlacementQueryError> {
         let name = self
             .world
-            .biome_name_at(
-                self.zoom,
-                self.biomes,
-                position[0],
-                position[1],
-                position[2],
-            )
+            .biome_name_at(self.biomes, position[0], position[1], position[2])
             .ok_or(PlacementQueryError::Unavailable)?;
         self.biome_ids
             .get(name)
@@ -815,9 +803,6 @@ pub trait GameDatapackValues<'g>: DatapackValuesSide<'g> {
         let world = self
             .native_level_read_world(lp, level)
             .ok_or(DatapackValueError::Unavailable)?;
-        let zoom = self
-            .native_level_biome_zoom(lp, level)
-            .ok_or(DatapackValueError::Unavailable)?;
         let dimension = Dim::try_from_id(level.dimension_id())
             .ok_or(DatapackValueError::Unavailable)?
             .level();
@@ -835,7 +820,6 @@ pub trait GameDatapackValues<'g>: DatapackValuesSide<'g> {
             registry: common.pack.assets.registry,
             facts: common.res.facts(),
             biomes,
-            zoom,
             biome_ids: &table.biome_ids,
             block_tags,
             dimension,
@@ -946,11 +930,10 @@ mod tests {
         world.chunks.insert((cx, cz), Arc::new(chunk));
     }
 
-    /// At seed 12345, `(16, 64, 8)` zooms into chunk `0 0`, so `ReadOnlyLevel::biome_name` reads the neighbour.
+    /// `LevelReader.getBiome` reads the block-resolution biome stored at the queried position.
     #[test]
-    fn read_only_level_biome_name_follows_the_biome_zoom() {
+    fn read_only_level_biome_name_uses_the_exact_block_biome() {
         use serde_json::json;
-        use sunrise_core::biome::{BiomeZoom, obfuscate_seed};
 
         let mut world = World::new(BlockStateId(0), 12345);
         // Chunk 0 0 is plains (id 0), chunk 1 0 is desert (id 1).
@@ -971,17 +954,15 @@ mod tests {
             facts: &facts,
             biomes: &biomes,
             dimension: LevelDimension::Overworld,
-            zoom: BiomeZoom::new(obfuscate_seed(12345)),
             sea_level: 63,
             game_time: 0,
             random: LevelRandom::for_level(LegacyRandom::new(0)),
         };
-        // The block's own quart is chunk 1 0's desert...
+        // The block is in chunk 1 0's desert...
         assert_eq!(world.noise_biome(16, 64, 8), Some(1));
-        // ...but the zoom picks chunk 0 0, and a block that keeps to chunk 1 0 stays desert.
         assert_eq!(
             level.biome_name(BlockPos::new(16, 64, 8)),
-            Some("minecraft:plains")
+            Some("minecraft:desert")
         );
         assert_eq!(
             level.biome_name(BlockPos::new(17, 64, 8)),

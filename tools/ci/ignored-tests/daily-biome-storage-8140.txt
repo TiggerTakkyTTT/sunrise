@@ -1,0 +1,2 @@
+sunrise-gameplay game::server_side::commands_server::fillbiome_block_resolution_tests::fillbiome_changes_one_block_without_rewriting_its_noise_quart lib daily resources
+sunrise-world worldgen::generator::tests::proto_block_biomes_zoom_neighbor_quarts_at_negative_boundaries lib daily resources

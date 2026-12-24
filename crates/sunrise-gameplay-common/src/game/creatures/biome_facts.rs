@@ -5,13 +5,12 @@ use sunrise_sim::mobs::{farm::Climate, spawning::BiomeFacts};
 pub(in crate::game) fn biome_facts_in(
     world: &sunrise_level::world::World,
     biomes: &sunrise_level::biome::Biomes,
-    biome_zoom: sunrise_core::biome::BiomeZoom,
     tags: &sunrise_sim::mobs::MobData,
     x: i32,
     y: i32,
     z: i32,
 ) -> BiomeFacts {
-    let Some(biome) = world.biome_at(biome_zoom, x, y, z) else {
+    let Some(biome) = world.biome_at(x, y, z) else {
         return BiomeFacts::default();
     };
     let b = biomes.get(biome);

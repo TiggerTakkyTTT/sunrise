@@ -264,6 +264,9 @@ pub struct ProtoChunk {
     pub terrain: TerrainChunk<'static, GenBlockStates>,
     /// Shared with the biome cache and the regions that read it; never written.
     biomes: Arc<BiomeChunk<BiomeId>>,
+    /// Shared quart-biome neighborhood used to materialize Vanilla's zoomed
+    /// 16³ section palettes after this proto leaves the generator worker.
+    block_biomes: Arc<BiomeRegion<BiomeId>>,
     data: Arc<GeneratorData>,
     decorated: bool,
     /// Block-entity data placed by structures and template features, in
@@ -295,6 +298,9 @@ impl ProtoChunk {
             // Shared biomes count in full for every proto and cache holding them.
             self.biomes.heap_bytes(),
             std::mem::size_of::<Self>()
+                + std::mem::size_of::<BiomeRegion<BiomeId>>()
+                + 9 * (2 * std::mem::size_of::<i32>()
+                    + std::mem::size_of::<Arc<BiomeChunk<BiomeId>>>())
                 + self.block_entities.capacity()
                     * std::mem::size_of::<([i32; 3], sunrise_core::nbt::Compound)>()
                 + self.structure_starts.capacity() * std::mem::size_of::<usize>()
@@ -329,6 +335,14 @@ impl ProtoChunk {
     /// The biomes, shared rather than copied.
     pub fn biomes_arc(&self) -> Arc<BiomeChunk<BiomeId>> {
         self.biomes.clone()
+    }
+    /// Seed-obfuscated zoomed biome at a block position, including neighbor
+    /// quart cells at this chunk's horizontal boundary.
+    pub fn block_biome_id_at(&self, x: i32, y: i32, z: i32) -> BiomeId {
+        *self
+            .block_biomes
+            .biome(BlockPos::new(x, y, z))
+            .expect("proto biome neighborhood covers the chunk")
     }
     pub fn data(&self) -> &Arc<GeneratorData> {
         &self.data
@@ -773,6 +787,24 @@ where
         self.biome_chunk_or_busy(worker, pos, true)
             .map(|chunk| chunk.expect("waited for the builder"))
     }
+    fn block_biome_region(
+        &self,
+        worker: &mut WorkerState,
+        pos: ChunkPos,
+    ) -> Result<Arc<BiomeRegion<BiomeId>>, GeneratorError> {
+        let mut chunks = Vec::with_capacity(9);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                chunks.push(self.biome_chunk(
+                    worker,
+                    ChunkPos::new(pos.x.wrapping_add(dx), pos.z.wrapping_add(dz)),
+                )?);
+            }
+        }
+        BiomeRegion::from_shared(chunks, obfuscate_seed(self.seed))
+            .map(Arc::new)
+            .map_err(stage("biomes"))
+    }
     /// The chunk's biomes, built here if no other thread is building them.
     /// With `wait` false, None when another thread is building them now.
     fn biome_chunk_or_busy(
@@ -936,6 +968,7 @@ where
         );
         let mut clock = std::time::Instant::now();
         if stop_at == ProtoStage::Biomes {
+            let block_biomes = self.block_biome_region(worker, pos)?;
             let center = self.biome_chunk(worker, pos)?;
             worker.timings.biomes += lap(&mut clock);
             let mut chunk = TerrainChunk::new(
@@ -950,6 +983,7 @@ where
             return Ok(ProtoChunk {
                 terrain: chunk,
                 biomes: center,
+                block_biomes: block_biomes.clone(),
                 data: data.clone(),
                 decorated: false,
                 block_entities: Vec::new(),
@@ -1019,8 +1053,10 @@ where
                     })
                 });
         let center = neighbors[4].clone();
-        let biomes = BiomeRegion::from_shared(neighbors, obfuscate_seed(self.seed))
-            .map_err(stage("biomes"))?;
+        let biomes = Arc::new(
+            BiomeRegion::from_shared(neighbors, obfuscate_seed(self.seed))
+                .map_err(stage("biomes"))?,
+        );
         let possible = possible.map(|id| data.biome_name(id).to_owned()).collect();
         worker.timings.biomes += lap(&mut clock);
         let mut chunk = TerrainChunk::new(
@@ -1083,6 +1119,7 @@ where
             return Ok(ProtoChunk {
                 terrain: chunk,
                 biomes: center,
+                block_biomes: biomes.clone(),
                 data: data.clone(),
                 decorated: false,
                 block_entities: Vec::new(),
@@ -1212,6 +1249,7 @@ where
                 return Ok(ProtoChunk {
                     terrain: chunk,
                     biomes: center,
+                    block_biomes: biomes.clone(),
                     data: data.clone(),
                     decorated: false,
                     block_entities: std::mem::take(&mut block_entities),
@@ -1309,6 +1347,7 @@ where
                 return Ok(ProtoChunk {
                     terrain: chunk,
                     biomes: center,
+                    block_biomes: biomes.clone(),
                     data: data.clone(),
                     decorated: false,
                     block_entities: std::mem::take(&mut block_entities),
@@ -1370,6 +1409,7 @@ where
             Ok(ProtoChunk {
                 terrain: chunk,
                 biomes: center,
+                block_biomes: biomes.clone(),
                 data: data.clone(),
                 decorated: false,
                 block_entities: std::mem::take(&mut block_entities),
@@ -4635,6 +4675,62 @@ mod tests {
     /// The prepared worldgen data.
     fn prepared_data() -> Arc<GeneratorData> {
         prepared_with(&WorldgenOverrides::default())
+    }
+
+    /// The retained zoom context reads neighboring quart chunks on both edges,
+    /// including negative chunk coordinates, while the proto's noise palette
+    /// stays at quart resolution.
+    #[test]
+    #[ignore = "daily"]
+    fn proto_block_biomes_zoom_neighbor_quarts_at_negative_boundaries() {
+        let pos = ChunkPos::new(-1, -1);
+        let seed = 12345;
+        let generator = OverworldGenerator::new(prepared_data(), seed).expect("generator");
+        let mut worker = generator.worker();
+        let mut proto = worker
+            .generate_proto_stage(pos, ProtoStage::Biomes)
+            .expect("biome proto");
+        let mut chunks = Vec::with_capacity(9);
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                let neighbor_pos = ChunkPos::new(pos.x + dx, pos.z + dz);
+                let mut chunk = BiomeChunk::new(neighbor_pos, -64, 384, BiomeId(0))
+                    .expect("synthetic biome chunk");
+                chunk
+                    .fill(-64, 319, |[x, y, z]| {
+                        Ok::<_, std::convert::Infallible>(BiomeId(
+                            (x.wrapping_mul(31) ^ y.wrapping_mul(7) ^ z.wrapping_mul(13))
+                                .rem_euclid(5) as u32,
+                        ))
+                    })
+                    .expect("fill synthetic biomes");
+                chunks.push(Arc::new(chunk));
+            }
+        }
+        let region = Arc::new(
+            BiomeRegion::from_shared(chunks, obfuscate_seed(seed)).expect("synthetic region"),
+        );
+        proto.block_biomes = region.clone();
+        let (mut differs_from_noise, mut checked_boundary) = (false, 0);
+        let zoom = BiomeZoom::new(obfuscate_seed(seed));
+        for y in -64..320 {
+            for z in [0, 1, 14, 15] {
+                for x in [0, 1, 14, 15] {
+                    let block = BlockPos::new(pos.x * 16 + x, y, pos.z * 16 + z);
+                    let quart = zoom.quart_at_block(block);
+                    let expected = *region.biome(block).expect("neighbor quart exists");
+                    let actual = proto.block_biome_id_at(block.x, block.y, block.z);
+                    assert_eq!(actual, expected, "block {block:?}, quart {quart:?}");
+                    let noise = *region
+                        .noise_biome([block.x >> 2, block.y >> 2, block.z >> 2])
+                        .expect("center noise quart exists");
+                    differs_from_noise |= actual != noise;
+                    checked_boundary += 1;
+                }
+            }
+        }
+        assert!(checked_boundary > 0);
+        assert!(differs_from_noise, "fixture should exercise biome zoom");
     }
 
     fn unconditional_tail_block_in_resource_rule(

@@ -1241,7 +1241,7 @@ impl LevelAccess for GameLevel<'_> {
     }
     #[inline]
     fn biome_name(&self, pos: BlockPos) -> Option<&str> {
-        let biome = self.world.biome_at(self.biome_zoom, pos.x, pos.y, pos.z)?;
+        let biome = self.world.biome_at(pos.x, pos.y, pos.z)?;
         Some(&self.biomes.get(biome).name)
     }
     #[inline]

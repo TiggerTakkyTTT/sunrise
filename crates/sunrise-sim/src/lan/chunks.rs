@@ -287,23 +287,17 @@ impl SectionCoder {
                 .copied()
                 .unwrap_or(self.biome_fallback)
         };
-        if let Some(v) = section.biomes.uniform() {
+        if let Some(v) = section.block_biomes.uniform() {
             return Paletted {
                 bits: 0,
                 palette: vec![net(v)],
                 data: Vec::new(),
             };
         }
-        // 26.4 sends 16x16x16 biomes per section (`Strategy.createForBiomes`); expand
-        // Sunrise's internal 4x4x4 quart biome container to its 16x16x16 wire layout.
+        // 26.4 sends block-resolution 16x16x16 biomes per section. Noise biome
+        // storage remains quart-resolution and seeds this separate container.
         let values: Vec<i32> = (0..BIOMES)
-            .map(|idx| {
-                let y = (idx >> 8) & 15;
-                let z = (idx >> 4) & 15;
-                let x = idx & 15;
-                let quart = ((y >> 2) * 4 + (z >> 2)) * 4 + (x >> 2);
-                net(section.biomes.get(quart))
-            })
+            .map(|idx| net(section.block_biomes.get(idx)))
             .collect();
         Paletted::from_values(&values, Strategy::Biomes, self.biome_bits)
     }
@@ -2229,20 +2223,15 @@ mod tests {
                 data: Vec::new()
             }
         );
-        section.biomes.set(13, 1);
+        section.block_biomes.set(13, 1);
         let expected: Vec<i32> = (0..BIOMES)
-            .map(|idx| {
-                let quart = (((idx >> 8) & 15) >> 2) * 16
-                    + (((idx >> 4) & 15) >> 2) * 4
-                    + ((idx & 15) >> 2);
-                if quart == 13 { 0 } else { 1 }
-            })
+            .map(|idx| if idx == 13 { 0 } else { 1 })
             .collect();
         assert_eq!(
             encoder.coder.biomes(&section),
             Paletted::from_values(&expected, Strategy::Biomes, 1)
         );
-        section.biomes.set(13, 0);
+        section.block_biomes.set(13, 0);
         assert_eq!(
             encoder.coder.biomes(&section),
             Paletted {
@@ -2253,8 +2242,8 @@ mod tests {
         );
         // An index past the table (a placeholder for a saved biome the world lacks) is sent as
         // plains, network id 1 here, not as whichever biome sorts first.
-        section.biomes =
-            sunrise_core::paletted::PalettedContainer::new(section.biomes.strategy(), 99);
+        section.block_biomes =
+            sunrise_core::paletted::PalettedContainer::new(section.block_biomes.strategy(), 99);
         assert_eq!(
             encoder.coder.biomes(&section),
             Paletted {

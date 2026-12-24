@@ -943,14 +943,9 @@ impl crate::game::ServerGame<'_> {
         } else {
             false
         };
-        let rabbit_variant = self.common.bred_rabbit_variant(
-            &mut lp.common,
-            lp.lv.streaming.biome_zoom,
-            p_key,
-            &p,
-            &p_base,
-            q.as_ref(),
-        );
+        let rabbit_variant =
+            self.common
+                .bred_rabbit_variant(&mut lp.common, p_key, &p, &p_base, q.as_ref());
         let axolotl = if p.species() == Species::Axolotl {
             let other = q.as_ref().map_or(p.extra.variant, |q| q.extra.variant);
             lp.common.lv.bodies.mobs.get_mut(p_key).map(|m| {

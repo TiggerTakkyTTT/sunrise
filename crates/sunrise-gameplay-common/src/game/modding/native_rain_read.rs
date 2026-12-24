@@ -19,15 +19,12 @@ pub fn rain_at(
     world: &World,
     facts: &sunrise_items::blocks::BlockFacts,
     biomes: &sunrise_level::biome::Biomes,
-    biome_zoom: sunrise_core::biome::BiomeZoom,
     behaviours: &sunrise_world::level::Behaviours,
     dim: Dim,
     game_time: i64,
     pos: BlockPos,
 ) -> bool {
-    rain_at_with_fallback(
-        world, facts, biomes, biome_zoom, behaviours, dim, game_time, pos, false,
-    )
+    rain_at_with_fallback(world, facts, biomes, behaviours, dim, game_time, pos, false)
 }
 
 /// `Level.isRainingAt` over `world`, selecting client plains fallback when the zoomed column is absent.
@@ -35,7 +32,6 @@ pub fn rain_at_with_fallback(
     world: &World,
     facts: &sunrise_items::blocks::BlockFacts,
     biomes: &sunrise_level::biome::Biomes,
-    biome_zoom: sunrise_core::biome::BiomeZoom,
     behaviours: &sunrise_world::level::Behaviours,
     dim: Dim,
     game_time: i64,
@@ -46,7 +42,6 @@ pub fn rain_at_with_fallback(
         world,
         facts,
         biomes,
-        biome_zoom,
         client_plains_fallback,
         dimension: dim.level(),
         raining: weather_flags(weather_for_world(world, dim == Dim::End)).0,
@@ -61,8 +56,6 @@ struct RainView<'a> {
     world: &'a World,
     facts: &'a sunrise_items::blocks::BlockFacts,
     biomes: &'a sunrise_level::biome::Biomes,
-    /// `BiomeManager`'s zoom of this level, for `LevelReader::getBiome`.
-    biome_zoom: sunrise_core::biome::BiomeZoom,
     client_plains_fallback: bool,
     dimension: LevelDimension,
     raining: bool,
@@ -103,7 +96,6 @@ impl LevelAccess for RainView<'_> {
     }
     fn biome_name(&self, pos: BlockPos) -> Option<&str> {
         self.world.biome_name_at_loaded_or(
-            self.biome_zoom,
             self.biomes,
             pos.x,
             pos.y,
@@ -256,14 +248,13 @@ mod tests {
     use super::*;
     use serde_json::json;
     use std::sync::Arc;
-    use sunrise_core::biome::{BiomeZoom, obfuscate_seed};
     use sunrise_core::fast_hash::FxHashMap;
     use sunrise_items::blocks::BlockFacts;
     use sunrise_level::biome::Biomes;
     use sunrise_level::chunk::Chunk;
 
     #[test]
-    fn rain_view_biome_name_follows_the_biome_zoom() {
+    fn rain_view_biome_name_uses_the_exact_block_biome() {
         let mut world = World::new(BlockStateId(0), 12345);
         for (cx, biome) in [(0, 0), (1, 1)] {
             let mut chunk = Chunk::empty(cx, 0);
@@ -290,18 +281,17 @@ mod tests {
             world: &world,
             facts: &facts,
             biomes: &biomes,
-            biome_zoom: BiomeZoom::new(obfuscate_seed(12345)),
             client_plains_fallback: true,
             dimension: LevelDimension::Overworld,
             raining: true,
             game_time: 0,
             random: LevelRandom::for_level(LegacyRandom::new(0)),
         };
-        // Block (16, 64, 8) lies in chunk (1, 0) (desert), but zoom picks chunk (0, 0) (plains).
+        // Vanilla 26.4 LevelReader.getBiome reads the block-resolution section palette.
         assert_eq!(world.noise_biome(16, 64, 8), Some(1));
         assert_eq!(
             view.biome_name(BlockPos::new(16, 64, 8)),
-            Some("minecraft:plains")
+            Some("minecraft:desert")
         );
         assert_eq!(
             view.biome_name(BlockPos::new(17, 64, 8)),
@@ -314,7 +304,6 @@ mod tests {
             world: &world,
             facts: &facts,
             biomes: &biomes,
-            biome_zoom: BiomeZoom::new(obfuscate_seed(12345)),
             client_plains_fallback: true,
             dimension: LevelDimension::Overworld,
             raining: true,
@@ -323,7 +312,7 @@ mod tests {
         };
         assert_eq!(
             client_view.biome_name(BlockPos::new(16, 64, 8)),
-            Some("minecraft:plains")
+            Some("minecraft:desert")
         );
     }
 }

@@ -285,13 +285,11 @@ impl crate::game::ServerGame<'_> {
         if !world.is_loaded_at(pos[0], pos[1], pos[2]) {
             return None;
         }
-        let zoom = self.native_level_biome_zoom(lp, level)?;
         self.level_is_raining(lp, level)?;
         Some(rain_at(
             world,
             self.common.res.facts(),
             world_biomes!(self),
-            zoom,
             self.common.res.behaviours(),
             Dim::try_from_id(level.dimension_id())?,
             self.common.level_data.game_time,

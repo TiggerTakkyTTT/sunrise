@@ -89,7 +89,6 @@ impl ClientGame<'_> {
             return;
         }
         if let Some(biome) = lp.common.lv.world.biome_name_at_loaded_or(
-            self.client.streaming.biome_zoom,
             sunrise_gameplay_common::world_biomes!(self.common),
             x,
             y,

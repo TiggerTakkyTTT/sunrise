@@ -93,6 +93,7 @@ impl ChunkFormat {
             let mut section = Section {
                 blocks,
                 biomes: PalettedContainer::new(BIOME_STRATEGY, 0),
+                block_biomes: PalettedContainer::new(Strategy::block_biomes(16), 0),
                 light: Light::Uniform(0xF0),
             };
             section.compact();
@@ -123,41 +124,51 @@ impl ChunkFormat {
             return;
         }
         let offset = (self.min_y - self.column.min_y()).div_euclid(16);
-        // Biome table index per quart cell of the dimension's own sections.
-        // 26.4 sends 16x16x16 biomes per section (`Strategy.createForBiomes`); sample the
-        // center of each 4x4x4 quart cell into Sunrise's internal 4x4x4 biome container.
-        let biome_cells: Vec<[u32; 64]> = biomes
+        // 26.4 sends 16x16x16 block-resolution biomes. Preserve every value
+        // for block queries and separately sample quart centers for noise APIs.
+        let biome_cells: Vec<([u32; 64], [u32; 4096])> = biomes
             .iter()
             .map(|b| {
-                std::array::from_fn(|j| {
-                    let qy = j >> 4;
-                    let qz = (j >> 2) & 3;
-                    let qx = j & 3;
-                    let wire_idx =
-                        (((qy << 2) + 2) << 8) | (((qz << 2) + 2) << 4) | ((qx << 2) + 2);
+                let resolved = |wire_idx| {
                     u32::from(
                         self.biome_map
                             .get(b.get(wire_idx) as usize)
                             .copied()
                             .unwrap_or(0),
                     )
-                })
+                };
+                let blocks = std::array::from_fn(resolved);
+                let quarts = std::array::from_fn(|j| {
+                    let qy = j >> 4;
+                    let qz = (j >> 2) & 3;
+                    let qx = j & 3;
+                    resolved((((qy << 2) + 2) << 8) | (((qz << 2) + 2) << 4) | ((qx << 2) + 2))
+                });
+                (quarts, blocks)
             })
             .collect();
         let last = biome_cells.len() - 1;
         for si in 0..self.column.sections() as i32 {
             let i = si - offset;
-            let cells = if (0..biome_cells.len() as i32).contains(&i) {
+            let (cells, block_cells) = if (0..biome_cells.len() as i32).contains(&i) {
                 biome_cells[i as usize]
             } else {
                 let (edge, layer) = if i < 0 { (0, 0) } else { (last, 3) };
-                std::array::from_fn(|j| biome_cells[edge][layer * 16 + j % 16])
+                let blocks = biome_cells[edge].1;
+                let quarts = std::array::from_fn(|j| biome_cells[edge].0[layer * 16 + j % 16]);
+                let source_y = if layer == 0 { 0 } else { 15 };
+                let block_layer = std::array::from_fn(|idx| blocks[(source_y << 8) | (idx & 255)]);
+                (quarts, block_layer)
             };
             let mut container = PalettedContainer::from_values(BIOME_STRATEGY, &cells);
             if let Some(v) = container.uniform() {
                 container = PalettedContainer::new(BIOME_STRATEGY, v);
             }
-            Arc::make_mut(&mut chunk.sections[si as usize]).biomes = container;
+            let block_biomes =
+                PalettedContainer::from_values(Strategy::block_biomes(16), &block_cells);
+            let section = Arc::make_mut(&mut chunk.sections[si as usize]);
+            section.biomes = container;
+            section.block_biomes = block_biomes;
         }
     }
 

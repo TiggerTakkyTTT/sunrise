@@ -187,18 +187,11 @@ impl crate::game::ServerGame<'_> {
             self.block_pos_arg(lp, ctx, "from")?,
             self.block_pos_arg(lp, ctx, "to")?,
         );
-        // Quantize to biome cells (`QuartPos`), then work with the box.
-        let q = |v: i32| (v >> 2) << 2;
-        let lo = [
-            q(a[0]).min(q(b[0])),
-            q(a[1]).min(q(b[1])),
-            q(a[2]).min(q(b[2])),
-        ];
-        let hi = [
-            q(a[0]).max(q(b[0])),
-            q(a[1]).max(q(b[1])),
-            q(a[2]).max(q(b[2])),
-        ];
+        // Vanilla 26.4's `ChunkAccess.fillBiomes` calls its resolver at every
+        // block position. The saved `biomes` palette is block-resolution now;
+        // do not quantize this region to noise-biome quart cells.
+        let lo = [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])];
+        let hi = [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])];
         let volume = i64::from(hi[0] - lo[0] + 1)
             * i64::from(hi[1] - lo[1] + 1)
             * i64::from(hi[2] - lo[2] + 1);
@@ -233,14 +226,17 @@ impl crate::game::ServerGame<'_> {
         }
         let mut changed = 0;
         let mut touched = std::collections::HashSet::new();
-        for z in (lo[2]..=hi[2]).step_by(4) {
-            for y in (lo[1]..=hi[1]).step_by(4) {
-                for x in (lo[0]..=hi[0]).step_by(4) {
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
+                if !lp.common.lv.world.shape.contains_y(y) {
+                    continue;
+                }
+                for x in lo[0]..=hi[0] {
                     let key = (x >> 4, z >> 4);
                     let Some(chunk) = lp.common.lv.world.chunks.get(&key) else {
                         continue;
                     };
-                    let current = chunk.biome(x, y, z);
+                    let current = chunk.block_biome(x, y, z);
                     let current_name = world_biomes!(self).name(current);
                     if let Some(f) = &filter
                         && !self.biome_matches(f, current_name)
@@ -250,11 +246,9 @@ impl crate::game::ServerGame<'_> {
                     if usize::from(current) == target {
                         continue;
                     }
-                    let qy = ((y - lp.common.lv.world.bottom_y()) >> 2)
-                        .clamp(0, lp.common.lv.world.layout().height() / 4 - 1);
                     if let Some(chunk) = lp.common.lv.world.chunks.get_mut(&key) {
                         let chunk = std::sync::Arc::make_mut(chunk);
-                        chunk.set_biome_cell((x & 15) >> 2, qy, (z & 15) >> 2, target as u16);
+                        chunk.set_block_biome(x, y, z, target as u16);
                     }
                     touched.insert(key);
                     changed += 1;

@@ -385,7 +385,9 @@ pub(super) fn encode_full(
                 Tag::LongArray(data.iter().map(|&w| w as i64).collect()),
             ));
         }
-        let biome_packed = section.biomes.pack();
+        // Minecraft 26.4 stores block-resolution `biomes` separately from
+        // the 4x4x4 `noise_biomes` used during generation.
+        let biome_packed = section.block_biomes.pack();
         let mut biome_tag = vec![(
             "palette",
             Tag::List(
@@ -402,9 +404,27 @@ pub(super) fn encode_full(
                 Tag::LongArray(data.iter().map(|&w| w as i64).collect()),
             ));
         }
+        let noise_packed = section.biomes.pack();
+        let mut noise_tag = vec![(
+            "palette",
+            Tag::List(
+                noise_packed
+                    .palette
+                    .iter()
+                    .map(|&b| string(&biomes.saved_name(b as u16)))
+                    .collect(),
+            ),
+        )];
+        if let Some(data) = &noise_packed.data {
+            noise_tag.push((
+                "data",
+                Tag::LongArray(data.iter().map(|&w| w as i64).collect()),
+            ));
+        }
         entries.extend([
             ("block_states", Tag::compound(states)),
             ("biomes", Tag::compound(biome_tag)),
+            ("noise_biomes", Tag::compound(noise_tag)),
         ]);
         sections.push(Tag::compound(entries));
     }
@@ -759,30 +779,67 @@ pub fn decode_readonly_full(
                     target.blocks = blocks;
                 }
             }
-            if let Some(b) = section.get("biomes")
-                && let Some(Tag::List(palette)) = b.get("palette")
-            {
-                let ids: Vec<u16> = palette
+            let saved_biome_container = |value: &Tag, strategy: Strategy| {
+                let Tag::List(palette) = value.get("palette")? else {
+                    return None;
+                };
+                let palette: Vec<u32> = palette
                     .iter()
                     .map(|p| match p {
-                        Tag::String(s) => biomes.saved_id(&s.to_string_lossy()),
+                        Tag::String(s) => u32::from(biomes.saved_id(&s.to_string_lossy())),
                         _ => 0,
                     })
                     .collect();
-                let data = match b.get("data") {
+                let data = match value.get("data") {
                     Some(Tag::LongArray(data)) => {
                         Some(data.iter().map(|&w| w as u64).collect::<Vec<_>>())
                     }
                     _ => None,
                 };
-                let palette: Vec<u32> = ids.iter().map(|&id| u32::from(id)).collect();
+                PalettedContainer::from_packed(strategy, palette, data.as_deref()).ok()
+            };
+            let block_biomes = section
+                .get("biomes")
+                .and_then(|b| saved_biome_container(b, Strategy::block_biomes(16)));
+            if let Some(block_biomes) = &block_biomes {
+                Arc::make_mut(&mut chunk.sections[si]).block_biomes = block_biomes.clone();
+            }
+            if let Some(noise_biomes) = section
+                .get("noise_biomes")
+                .and_then(|b| saved_biome_container(b, BIOME_STRATEGY))
+            {
+                Arc::make_mut(&mut chunk.sections[si]).biomes = noise_biomes;
+            } else if let Some(old_noise_biomes) = section
+                .get("biomes")
+                .and_then(|b| saved_biome_container(b, BIOME_STRATEGY))
+            {
+                // Before 26.4, saved sections carried only the 4x4x4 noise palette.
+                Arc::make_mut(&mut chunk.sections[si]).biomes = old_noise_biomes.clone();
+                let qy_base = si as i32 * 4;
+                for qy in 0..4 {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            let q = ((qy << 4) | (qz << 2) | qx) as usize;
+                            chunk.set_biome_cell(
+                                qx,
+                                qy_base + qy,
+                                qz,
+                                old_noise_biomes.get(q) as u16,
+                            );
+                        }
+                    }
+                }
+            } else if let Some(block_biomes) = block_biomes {
+                // A 26.4 block palette can be inspected without the optional noise palette.
                 let target = Arc::make_mut(&mut chunk.sections[si]);
-                if let Ok(container) =
-                    PalettedContainer::from_packed(BIOME_STRATEGY, palette.clone(), data.as_deref())
-                {
-                    target.biomes = container;
-                } else if let Some(&first) = palette.first() {
-                    target.biomes = PalettedContainer::new(BIOME_STRATEGY, first);
+                for qy in 0..4 {
+                    for qz in 0..4 {
+                        for qx in 0..4 {
+                            let block = crate::chunk::index(qx * 4 + 2, qy * 4 + 2, qz * 4 + 2);
+                            let quart = (qy << 4 | qz << 2 | qx) as usize;
+                            target.biomes.set(quart, block_biomes.get(block));
+                        }
+                    }
                 }
             }
         }
@@ -865,30 +922,69 @@ fn decode_column(
                 target.blocks = blocks;
             }
         }
-        if let Some(b) = section.get("biomes")
-            && let Some(Tag::List(palette)) = b.get("palette")
-        {
-            let ids: Vec<u16> = palette
+        let saved_biome_container = |value: &Tag, strategy: Strategy| {
+            let Tag::List(palette) = value.get("palette")? else {
+                return None;
+            };
+            let palette: Vec<u32> = palette
                 .iter()
                 .map(|p| match p {
-                    Tag::String(s) => biomes.saved_id(&s.to_string_lossy()),
+                    Tag::String(s) => u32::from(biomes.saved_id(&s.to_string_lossy())),
                     _ => 0,
                 })
                 .collect();
-            let data = match b.get("data") {
+            let data = match value.get("data") {
                 Some(Tag::LongArray(data)) => {
                     Some(data.iter().map(|&w| w as u64).collect::<Vec<_>>())
                 }
                 _ => None,
             };
-            let palette: Vec<u32> = ids.iter().map(|&id| u32::from(id)).collect();
+            PalettedContainer::from_packed(strategy, palette, data.as_deref()).ok()
+        };
+        let block_biomes = section
+            .get("biomes")
+            .and_then(|b| saved_biome_container(b, Strategy::block_biomes(16)));
+        if let Some(block_biomes) = &block_biomes {
+            Arc::make_mut(&mut chunk.sections[si]).block_biomes = block_biomes.clone();
+        }
+        if let Some(noise_biomes) = section
+            .get("noise_biomes")
+            .and_then(|b| saved_biome_container(b, BIOME_STRATEGY))
+        {
+            Arc::make_mut(&mut chunk.sections[si]).biomes = noise_biomes;
+        } else if let Some(old_noise_biomes) = section
+            .get("biomes")
+            .and_then(|b| saved_biome_container(b, BIOME_STRATEGY))
+        {
+            // Saves predating the 26.4 split stored the noise quart container
+            // in `biomes`. Preserve it and expand to block resolution.
+            Arc::make_mut(&mut chunk.sections[si]).biomes = old_noise_biomes.clone();
+            let qy_base = si as i32 * 4;
+            for qy in 0..4 {
+                for qz in 0..4 {
+                    for qx in 0..4 {
+                        let q = ((qy << 4) | (qz << 2) | qx) as usize;
+                        chunk.set_biome_cell(qx, qy_base + qy, qz, old_noise_biomes.get(q) as u16);
+                    }
+                }
+            }
+        } else if let Some(block_biomes) = block_biomes {
+            // A 26.4 block-resolution palette may be present without the
+            // optional saved noise palette. Reconstruct each noise sample
+            // from the center of its 4x4x4 block cell, as level queries do.
+            // Write only the noise container; block-resolution entries remain
+            // untouched.
             let target = Arc::make_mut(&mut chunk.sections[si]);
-            if let Ok(container) =
-                PalettedContainer::from_packed(BIOME_STRATEGY, palette.clone(), data.as_deref())
-            {
-                target.biomes = container;
-            } else if let Some(&first) = palette.first() {
-                target.biomes = PalettedContainer::new(BIOME_STRATEGY, first);
+            for qy in 0..4 {
+                for qz in 0..4 {
+                    for qx in 0..4 {
+                        let block_index = crate::chunk::index(qx * 4 + 2, qy * 4 + 2, qz * 4 + 2);
+                        let quart_index = (qy << 4 | qz << 2 | qx) as usize;
+                        target
+                            .biomes
+                            .set(quart_index, block_biomes.get(block_index));
+                    }
+                }
             }
         }
     }

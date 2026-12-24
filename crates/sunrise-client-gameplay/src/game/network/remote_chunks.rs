@@ -580,6 +580,11 @@ mod tests {
                         }
                     }
                 }
+                if i == 4 {
+                    // One block-resolution override that does not move the
+                    // quart-center noise sample for this biome cell.
+                    cells[(6 << 8) | (7 << 4) | 9] = 2;
+                }
                 Paletted::from_values(&cells, Wiring::Biomes, 2)
             })
             .collect();
@@ -587,6 +592,9 @@ mod tests {
         format.replace_biomes(&mut chunk, &data).unwrap();
         assert_eq!(chunk.get(3, 70, 4), 5);
         assert_eq!(chunk.biome(8, 70, 8), 7);
+        assert_eq!(chunk.block_biome(9, 70, 7), 9);
+        assert_eq!(chunk.block_biome(8, 70, 7), 7);
+        assert_eq!(chunk.biome(9, 70, 7), 7, "noise quart stays separate");
         assert_eq!(chunk.biome(0, 0, 0), 9);
         assert_eq!(chunk.biome(4, 0, 0), 7);
         assert_eq!(chunk.biome(15, 255, 15), 9);
