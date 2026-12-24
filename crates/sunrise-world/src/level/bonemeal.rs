@@ -482,7 +482,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                     && self.is_empty_block(up)
                     && self.is_inside_build_height(up.y)
             }
-            Kind::TallFlower | Kind::FlowerBed | Kind::SmallDripleaf | Kind::ShortDryGrass => true,
+            Kind::TallFlower | Kind::FlowerBed | Kind::ShortDryGrass => true,
+            Kind::SmallDripleaf => {
+                let half = b.table.text(state, p.half);
+                let (other_pos, other_half) = match half {
+                    "lower" => (up, "upper"),
+                    "upper" => (below(pos), "lower"),
+                    _ => return false,
+                };
+                let other = self.state(other_pos);
+                b.block(other) == b.block(state) && b.table.text(other, p.half) == other_half
+            }
             Kind::SpreadingBush => self.spreadable_neighbour(pos, state, false).is_some(),
             Kind::TallDryGrass => {
                 let Some(short) = self.block_named("minecraft:short_dry_grass") else {

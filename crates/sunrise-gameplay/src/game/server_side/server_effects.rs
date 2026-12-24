@@ -125,6 +125,8 @@ impl ServerGame<'_> {
                 position: at,
                 volume,
                 pitch,
+                fixed_range: None,
+                direct: false,
                 seed,
                 entity: None,
                 except_entity: None,
@@ -180,9 +182,56 @@ impl ServerGame<'_> {
                 position: at,
                 volume,
                 pitch,
+                fixed_range: None,
+                direct: false,
                 seed: None,
                 entity: Some(emitter),
                 except_entity: except,
+            });
+        }
+    }
+
+    pub(in crate::game) fn server_play_sound_on_fixed_range(
+        &mut self,
+        source: usize,
+        event: &str,
+        at: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        fixed_range: f32,
+    ) {
+        self.server_play_sound_on_direct(source, event, at, volume, pitch, Some(fixed_range));
+    }
+
+    /// Queue a sound with Vanilla's inline `SoundEvent` holder, which may be
+    /// direct even when its name also exists in the synchronized registry.
+    pub(in crate::game) fn server_play_sound_on_direct(
+        &mut self,
+        source: usize,
+        event: &str,
+        at: [f64; 3],
+        volume: f32,
+        pitch: f32,
+        fixed_range: Option<f32>,
+    ) {
+        assert!(
+            self.is_logical_server(),
+            "server_play_sound_on_direct called on Client role"
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        self.record_test_positional_sound(event);
+        if self.server.audio_capture_active {
+            self.server.pending_sounds.push(ServerSound {
+                event: event.to_owned(),
+                source,
+                position: at,
+                volume,
+                pitch,
+                fixed_range,
+                direct: true,
+                seed: None,
+                entity: None,
+                except_entity: None,
             });
         }
     }

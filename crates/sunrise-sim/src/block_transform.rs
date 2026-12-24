@@ -1118,6 +1118,11 @@ fn build_guide_hints(
 }
 
 impl Transformers {
+    /// Whether `id` is a bound registry holder, including appended transforms.
+    pub fn contains(&self, id: &str) -> bool {
+        self.transformers.contains_key(id) || self.extra.contains_key(id)
+    }
+
     /// `BlockTransformer.DIRECT_CODEC` over one pack file's value, as the registry load decodes it:
     /// any error refuses the load. Blocks and their states are checked against the block
     /// registry by [`Self::build`].

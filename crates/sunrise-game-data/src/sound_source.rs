@@ -128,6 +128,10 @@ pub struct ServerSound {
     pub position: [f64; 3],
     pub volume: f32,
     pub pitch: f32,
+    /// `SoundEvent.fixedRange` for an inline holder, if the caller supplied one.
+    pub fixed_range: Option<f32>,
+    /// Whether this is an inline `SoundEvent` holder, including the form with no fixed range.
+    pub direct: bool,
     pub seed: Option<i64>,
     pub entity: Option<u32>,
     pub except_entity: Option<u32>,
@@ -141,6 +145,8 @@ impl ServerSound {
             position,
             volume,
             pitch,
+            fixed_range: None,
+            direct: false,
             seed: None,
             entity: None,
             except_entity: None,

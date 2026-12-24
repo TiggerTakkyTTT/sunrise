@@ -80,6 +80,8 @@ fn a_trident_joining_after_tracking_is_paired_before_its_throw_sound() {
             entity: Some(37),
             except_entity: None,
             seed: None,
+            fixed_range: None,
+            direct: false,
         },
         None,
         &slab,
@@ -183,6 +185,8 @@ fn a_captured_sound_reaches_the_client_before_its_emitter_is_removed() {
         entity: Some(37),
         except_entity: None,
         seed: None,
+        fixed_range: None,
+        direct: false,
     };
     let mut sounds = vec![sound];
     hub.prepare_captured_sounds(level, &mut sounds, &fx.keys(), &fx, &slab);
@@ -284,6 +288,8 @@ fn a_new_pair_does_not_reorder_sounds_or_remove_an_old_emitter_early() {
                 entity: Some(37),
                 except_entity: None,
                 seed: None,
+                fixed_range: None,
+                direct: false,
             };
             let fresh_sound = sunrise_game_data::sound_source::ServerSound {
                 event: "minecraft:entity.ghastling.spawn".into(),
@@ -401,6 +407,8 @@ fn direct_removals_split_the_sound_emitters_and_do_not_leak_into_the_next_batch(
             entity: Some(38),
             except_entity: None,
             seed: None,
+            fixed_range: None,
+            direct: false,
         };
         let mut sounds = vec![
             sound.clone(),
@@ -457,6 +465,8 @@ fn captured_entity_sound_routes_by_player_dimension_range_and_exclusion() {
         entity: Some(37),
         except_entity: None,
         seed: None,
+        fixed_range: None,
+        direct: false,
     };
     parts_of(&hub, &mut slab, 0).body.set_position([0.0; 3]);
     // The server broadcasts by distance even if this player does not track
@@ -541,6 +551,8 @@ fn captured_and_direct_sounds_share_the_server_seed_stream_and_synced_registry()
         entity: Some(37),
         except_entity: None,
         seed: None,
+        fixed_range: None,
+        direct: false,
     };
     hub.sound(
         level,

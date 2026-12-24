@@ -1,1 +1,7 @@
 sunrise-gameplay game::server_side::dispenser::dispense_behavior_264_tests::pack_dispense_behaviors_run_in_order_and_dropper_ignores_them lib daily resources
+sunrise-gameplay game::server_side::dispenser::sulfur_cube_dispenser_tests::flint_and_steel_falls_through_on_tnt_sulfur_cube_when_tnt_explodes_is_false lib daily resources
+sunrise-gameplay game::server_side::dispenser::dispense_behavior_264_tests::carved_pumpkin_behavior_builds_golem_or_falls_through_without_mutation lib daily resources
+sunrise-gameplay game::server_side::dispenser::dispense_behavior_264_tests::wither_skull_behavior_builds_or_falls_through_without_mutation lib daily resources
+sunrise-gameplay game::server_side::dispenser::dispense_behavior_264_tests::ordered_container_block_and_mob_behaviors_match_vanilla_outcomes lib daily resources
+sunrise-gameplay game::server_side::dispenser::dispense_behavior_264_tests::water_potion_converts_tagged_dirt_or_falls_through_without_mutation lib daily resources
+sunrise-world level::growth_tests::small_dripleaf_needs_a_matching_other_half_for_bone_meal lib daily resources

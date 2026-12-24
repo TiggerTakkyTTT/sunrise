@@ -9,7 +9,6 @@ const REMOVED: &str = "!minecraft:dispense_behavior";
 #[derive(Clone)]
 struct RegistryEntry {
     list: Arc<[Behavior]>,
-    overridden: bool,
 }
 
 #[derive(Clone, Default)]
@@ -24,9 +23,7 @@ impl Registry {
                 let id =
                     Identifier::parse(&key.to_string_lossy()).map_err(|error| error.to_string())?;
                 let bound = self.entries.get(id.as_str());
-                if legacy_stock
-                    && (self.entries.is_empty() || bound.is_some_and(|entry| !entry.overridden))
-                {
+                if legacy_stock && self.entries.is_empty() {
                     return Ok(None);
                 }
                 bound
@@ -54,7 +51,7 @@ impl Items {
             entries: Arc::new(
                 entries
                     .into_iter()
-                    .map(|(id, list, overridden)| (id, RegistryEntry { list, overridden }))
+                    .map(|(id, list, _overridden)| (id, RegistryEntry { list }))
                     .collect(),
             ),
         };
@@ -116,6 +113,24 @@ mod tests {
     }
 
     #[test]
+    fn stock_holder_runs_ordered_behavior_when_vanilla_registry_is_installed() {
+        let mut items = Items::default();
+        items.install_dispense_behaviors([(
+            "minecraft:spawn_egg".to_owned(),
+            Arc::<[Behavior]>::from([Behavior::SpawnMob]),
+            false,
+        )]);
+        let mut stack = ItemStack::new("minecraft:pig_spawn_egg", 1);
+        stack
+            .data_mut()
+            .set_other(REGISTRY, Some(Tag::String("minecraft:spawn_egg".into())));
+        assert!(matches!(
+            items.dispense_behaviors(&stack).unwrap().unwrap().as_ref(),
+            [Behavior::SpawnMob]
+        ));
+    }
+
+    #[test]
     fn dispense_behavior_component_ingress_preserves_holder_forms_and_rejects_bad_lists() {
         use crate::item_nbt::item_from_snbt;
         let item = |component| {
@@ -132,6 +147,38 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(actual.as_ref(), [Behavior::DropItem]));
+        let fill_bucket = item(r#"[{type:"fill_bucket"}]"#).unwrap();
+        let actual = Items::default()
+            .dispense_behaviors(&fill_bucket)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(actual.as_ref(), [Behavior::FillBucket]));
+        let equip_chest = item(r#"[{type:"equip_chest"}]"#).unwrap();
+        let actual = Items::default()
+            .dispense_behaviors(&equip_chest)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(actual.as_ref(), [Behavior::EquipChest]));
+        let ignite = item(r#"[{type:"ignite"}]"#).unwrap();
+        let actual = Items::default()
+            .dispense_behaviors(&ignite)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(actual.as_ref(), [Behavior::Ignite]));
+        let projectile = item(
+            r#"[{type:"shoot_projectile",offset:[0,0,0],scale:1,uncertainty:0,power:1,sound:{sound:{sound_id:"test:shot",range:24},volume:1,pitch:1}}]"#,
+        )
+        .unwrap();
+        let actual = Items::default()
+            .dispense_behaviors(&projectile)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            actual.as_ref(),
+            [Behavior::ShootProjectile(projectile)]
+                if projectile.sound.as_ref().is_some_and(|sound|
+                    sound.event.as_str() == "test:shot" && sound.fixed_range == Some(24.0))
+        ));
         for invalid in [
             "12",
             "{}",

@@ -198,8 +198,25 @@ impl crate::game::ServerGame<'_> {
         let mut out = std::io::BufWriter::new(std::fs::File::create(output)?);
         for (index, line) in text.lines().enumerate() {
             let case: Value = serde_json::from_str(line)?;
+            // The isolated fixture level has no opened world's registry snapshots. Only
+            // sulfur-cube cases need those resource-root tables. Keep their snapshot scoped
+            // to the case so it cannot change later ordinary spawn controls.
+            let install_sulfur_tables = fixture_needs_sulfur_registry(&case);
+            let previous_transformers =
+                install_sulfur_tables.then(|| self.common.res.transformers());
+            if install_sulfur_tables {
+                self.install_root_registry_snapshots();
+            }
             writeln!(out, "case {index}")?;
-            match self.dispense_case(lp, &case) {
+            let result = self.dispense_case(lp, &case);
+            if install_sulfur_tables {
+                sunrise_sim::mobs::sulfur_cube::install(Vec::new());
+                sunrise_sim::mobs::trial_spawner::install(Default::default());
+                if let Some(transformers) = previous_transformers {
+                    self.common.res.set_transformers(transformers);
+                }
+            }
+            match result {
                 Ok(lines) => {
                     for l in lines {
                         writeln!(out, "{l}")?;
@@ -667,7 +684,8 @@ impl crate::game::ServerGame<'_> {
             }
         }
         for (i, t) in targets.iter().enumerate() {
-            out.push(self.fixture_describe(lp, i, t));
+            let kind = case["entities"][i]["type"].as_str().unwrap_or("unknown");
+            out.push(self.fixture_describe(lp, i, t, kind));
             self.fixture_vehicle_items(lp, i, t, &mut out);
         }
         // Each level event's sound right after the event, as the oracle frames its log.
@@ -1755,6 +1773,7 @@ impl crate::game::ServerGame<'_> {
         lp: &crate::game::server_side::ServerTurn,
         index: usize,
         target: &Target,
+        known_kind: &str,
     ) -> String {
         let mut line = format!("T {index} ");
         match *target {
@@ -1795,7 +1814,7 @@ impl crate::game::ServerGame<'_> {
                 let Some((key, m)) = entity_key(lp, id)
                     .and_then(|key| Some((key, lp.common.lv.bodies.mobs.get(key)?)))
                 else {
-                    return line + "removed";
+                    return line + known_kind + " removed";
                 };
                 let synced = mob_synced_ref(&lp.common.lv.store, key);
                 let departed = lp.common.lv.store.base(key).is_none_or(|b| b.is_removed());
@@ -1991,6 +2010,27 @@ impl crate::game::ServerGame<'_> {
             out.push(line(kind, centre(f.bounds()), [0.0; 3], ""));
         }
     }
+}
+
+fn fixture_needs_sulfur_registry(case: &Value) -> bool {
+    case.get("entities")
+        .and_then(Value::as_array)
+        .is_some_and(|entities| {
+            entities.iter().any(|entity| {
+                entity.get("type").and_then(Value::as_str) == Some("minecraft:sulfur_cube")
+            })
+        })
+        || case
+            .get("items")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items.iter().any(|slot| {
+                    slot.as_array()
+                        .and_then(|slot| slot.get(4))
+                        .and_then(Value::as_str)
+                        .is_some_and(|item| item.contains("minecraft:sulfur_cube"))
+                })
+            })
 }
 
 use sunrise_gameplay_common::game::tables::GameItems as _;

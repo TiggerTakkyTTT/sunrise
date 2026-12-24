@@ -333,7 +333,8 @@ fn code_leaf<O: Ops>(kind: i32, r: &mut Reader, names: &dyn Names) -> Option<O::
         | kind::DEBUG_STICK_STATE
         | kind::RECIPES
         | kind::LOCK
-        | kind::CONTAINER_LOOT => {
+        | kind::CONTAINER_LOOT
+        | kind::DISPENSE_BEHAVIOR => {
             O::saved_component(persistent::component_name(kind)?, &r.nbt().ok()?)?
         }
         kind::MINIMUM_ATTACK_CHARGE | kind::POTION_DURATION_SCALE => float_with::<O>(r)?,
@@ -1259,5 +1260,18 @@ mod tests {
             assert_eq!(r.remaining(), 0, "{name}");
             assert_eq!(c.hash(14, &Pinned), Some(expected), "{name}");
         }
+    }
+
+    #[test]
+    fn dispense_behavior_component_hashes_as_persistent_nbt() {
+        let mut w = sunrise_core::vanilla_bytes::Writer::new();
+        w.nbt(&Tag::String("minecraft:dropper".into()));
+        let mut r = Reader::new(&w.data);
+        let c = Component::read(kind::DISPENSE_BEHAVIOR, &mut r).unwrap();
+        assert_eq!(r.remaining(), 0);
+        assert!(
+            c.hash(kind::DISPENSE_BEHAVIOR, &Pinned).is_some(),
+            "minecraft:dispense_behavior must hash as persistent NBT"
+        );
     }
 }

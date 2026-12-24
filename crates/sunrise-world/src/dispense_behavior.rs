@@ -16,6 +16,22 @@ pub enum Behavior {
     GrowPlant,
     Shear,
     ShootProjectile(Box<Projectile>),
+    PlaceArmorStand,
+    FillBucket,
+    EquipChest,
+    Ignite,
+    BrushArmadillo,
+    EmptyBucket,
+    PlaceBoat,
+    PlaceMinecart,
+    FillBottle,
+    SpawnGolemFromCarvedPumpkin,
+    ConvertToMud,
+    SpawnWitherFromWitherSkeletonSkull,
+    InsertIntoContainer,
+    PlaceBlock,
+    SpawnMob,
+    TransformBlock(Identifier),
     /// A Vanilla behavior whose independent execution contract has not been ported.
     Unported(Identifier),
 }
@@ -32,6 +48,10 @@ pub struct Projectile {
 #[derive(Debug)]
 pub struct ProjectileSound {
     pub event: Identifier,
+    /// `SoundEvent.CODEC` holder form: inline event IDs stay direct even when
+    /// the same name is present in the synchronized sound registry.
+    pub direct: bool,
+    pub fixed_range: Option<f32>,
     pub volume: FloatProvider,
     pub pitch: FloatProvider,
 }
@@ -70,22 +90,29 @@ fn decode(entry: &Value) -> Result<Behavior, String> {
         "minecraft:shoot_projectile" => {
             Behavior::ShootProjectile(Box::new(Projectile::decode(entry)?))
         }
-        "minecraft:brush_armadillo"
-        | "minecraft:convert_to_mud"
-        | "minecraft:empty_bucket"
-        | "minecraft:equip_chest"
-        | "minecraft:fill_bottle"
-        | "minecraft:fill_bucket"
-        | "minecraft:ignite"
-        | "minecraft:insert_into_container"
-        | "minecraft:place_armor_stand"
-        | "minecraft:place_boat"
-        | "minecraft:place_minecart"
-        | "minecraft:place_block"
-        | "minecraft:spawn_golem_from_carved_pumpkin"
-        | "minecraft:spawn_mob"
-        | "minecraft:spawn_wither_from_wither_skeleton_skull"
-        | "minecraft:transform_block" => Behavior::Unported(kind),
+        "minecraft:place_armor_stand" => Behavior::PlaceArmorStand,
+        "minecraft:fill_bucket" => Behavior::FillBucket,
+        "minecraft:equip_chest" => Behavior::EquipChest,
+        "minecraft:ignite" => Behavior::Ignite,
+        "minecraft:brush_armadillo" => Behavior::BrushArmadillo,
+        "minecraft:empty_bucket" => Behavior::EmptyBucket,
+        "minecraft:place_boat" => Behavior::PlaceBoat,
+        "minecraft:place_minecart" => Behavior::PlaceMinecart,
+        "minecraft:fill_bottle" => Behavior::FillBottle,
+        "minecraft:spawn_golem_from_carved_pumpkin" => Behavior::SpawnGolemFromCarvedPumpkin,
+        "minecraft:convert_to_mud" => Behavior::ConvertToMud,
+        "minecraft:spawn_wither_from_wither_skeleton_skull" => {
+            Behavior::SpawnWitherFromWitherSkeletonSkull
+        }
+        "minecraft:insert_into_container" => Behavior::InsertIntoContainer,
+        "minecraft:place_block" => Behavior::PlaceBlock,
+        "minecraft:spawn_mob" => Behavior::SpawnMob,
+        "minecraft:transform_block" => Behavior::TransformBlock(identifier(
+            entry
+                .get("transformer")
+                .and_then(Value::as_str)
+                .ok_or("transform_block: expected transformer holder")?,
+        )?),
         _ => return Err(format!("unknown type {kind}")),
     })
 }
@@ -127,11 +154,24 @@ impl Projectile {
 impl ProjectileSound {
     fn decode(entry: &Value) -> Result<Self, String> {
         let sound = &entry["sound"];
-        let event = identifier(
-            sound
-                .as_str()
-                .ok_or("sound requires a sound-event registry id")?,
-        )?;
+        let (event, direct, fixed_range) = match sound {
+            Value::String(id) => (identifier(id)?, false, None),
+            Value::Object(sound) => {
+                let id = sound
+                    .get("sound_id")
+                    .and_then(Value::as_str)
+                    .ok_or("sound.sound_id: expected a sound-event registry id")?;
+                // SoundEvent.DIRECT_CODEC's lenientOptionalFieldOf("range")
+                // treats a malformed optional field as absent.
+                let range = sound
+                    .get("range")
+                    .and_then(Value::as_f64)
+                    .map(|n| n as f32)
+                    .filter(|n| n.is_finite());
+                (identifier(id)?, true, range)
+            }
+            _ => return Err("sound: expected a registry id or inline sound event".into()),
+        };
         let provider = |field: &str| {
             let value = entry
                 .get(field)
@@ -140,8 +180,89 @@ impl ProjectileSound {
         };
         Ok(Self {
             event,
+            direct,
+            fixed_range,
             volume: provider("volume")?,
             pitch: provider("pitch")?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Behavior, decode_list};
+
+    #[test]
+    fn boat_and_minecart_are_known_ordered_behaviors() {
+        let list = decode_list(&serde_json::json!([
+            {"type":"minecraft:place_boat"},
+            {"type":"minecraft:place_minecart"},
+            {"type":"minecraft:spawn_golem_from_carved_pumpkin"}
+        ]))
+        .unwrap();
+        assert!(matches!(list[0], Behavior::PlaceBoat));
+        assert!(matches!(list[1], Behavior::PlaceMinecart));
+        assert!(matches!(list[2], Behavior::SpawnGolemFromCarvedPumpkin));
+        let wither = decode_list(&serde_json::json!([
+            {"type":"minecraft:spawn_wither_from_wither_skeleton_skull"}
+        ]))
+        .unwrap();
+        assert!(matches!(
+            wither[0],
+            Behavior::SpawnWitherFromWitherSkeletonSkull
+        ));
+        let remaining = decode_list(&serde_json::json!([
+            {"type":"minecraft:insert_into_container"},
+            {"type":"minecraft:place_block"},
+            {"type":"minecraft:spawn_mob"},
+            {"type":"minecraft:transform_block", "transformer":"minecraft:honeycomb"}
+        ]))
+        .unwrap();
+        assert!(matches!(remaining[0], Behavior::InsertIntoContainer));
+        assert!(matches!(remaining[1], Behavior::PlaceBlock));
+        assert!(matches!(remaining[2], Behavior::SpawnMob));
+        assert!(matches!(
+            &remaining[3],
+            Behavior::TransformBlock(kind) if kind.as_str() == "minecraft:honeycomb"
+        ));
+        assert!(
+            decode_list(&serde_json::json!([
+                {"type":"minecraft:transform_block"}
+            ]))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn projectile_sound_keeps_inline_holder_form_and_ignores_invalid_optional_range() {
+        let list = decode_list(&serde_json::json!([{
+            "type":"minecraft:shoot_projectile",
+            "offset":[0.0, 0.0, 0.0], "scale":1.0,
+            "uncertainty":0.0, "power":1.0,
+            "sound":{
+                "sound":{"sound_id":"test:asset", "range":"not-a-float"},
+                "volume":1.0, "pitch":1.0
+            }
+        }]))
+        .unwrap();
+        let Behavior::ShootProjectile(projectile) = &list[0] else {
+            panic!("projectile behavior")
+        };
+        let sound = projectile.sound.as_ref().unwrap();
+        assert_eq!(sound.event.as_str(), "test:asset");
+        assert!(sound.direct);
+        assert_eq!(sound.fixed_range, None);
+
+        let named = decode_list(&serde_json::json!([{
+            "type":"minecraft:shoot_projectile",
+            "offset":[0.0, 0.0, 0.0], "scale":1.0,
+            "uncertainty":0.0, "power":1.0,
+            "sound":{"sound":"test:asset", "volume":1.0, "pitch":1.0}
+        }]))
+        .unwrap();
+        let Behavior::ShootProjectile(projectile) = &named[0] else {
+            panic!("projectile behavior")
+        };
+        assert!(!projectile.sound.as_ref().unwrap().direct);
     }
 }

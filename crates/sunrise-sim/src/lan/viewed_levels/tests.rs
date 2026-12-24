@@ -1167,6 +1167,8 @@ fn a_viewed_sound_reaches_a_viewer_holding_its_chunk_within_its_distance() {
             entity: Some(40),
             except_entity: None,
             seed: None,
+            fixed_range: None,
+            direct: false,
         },
         None,
         &hub.slab,

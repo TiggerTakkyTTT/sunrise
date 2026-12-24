@@ -312,11 +312,11 @@ impl crate::game::ServerGame<'_> {
 
     /// For tests that boot a game without opening a world: the registry snapshots a world open
     /// publishes ([`Self::install_registry_snapshots`]), from the resource root's own block
-    /// transformers, trial spawner configs and sulfur cube archetypes alone. Each kind is staged
-    /// through its world-open codec and published by the same step; no other registry, pack, mod
-    /// hook or world file is read.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn install_root_registry_snapshots(&self) {
+    /// For component fixtures and tests that boot a server without opening a world: stage the
+    /// prepared resource root's block transformers, trial spawner configs and sulfur cube
+    /// archetypes alone. Each kind is staged through its world-open codec and published by the
+    /// same step; no other registry, pack, mod hook or world file is read.
+    pub(crate) fn install_root_registry_snapshots(&self) {
         let items = self.common.res.items();
         let sound_exists = |id: &str| {
             items

@@ -41,7 +41,7 @@ import net.minecraft.world.level.levelgen.LegacyRandomSource;
  */
 public final class VanillaDispenserOracle {
     /** The sound LevelEventHandler plays for a level event a dispenser can cause, or null. */
-    static String eventSound(int id, int data) {
+    static String eventSound(int id, int data, VanillaBlockUpdateOracle.World level) {
         return switch (id) {
             case 1000 -> "minecraft:block.dispenser.dispense";
             case 1001 -> "minecraft:block.dispenser.fail";
@@ -57,7 +57,11 @@ public final class VanillaDispenserOracle {
             case 1009 -> data == 0 ? "minecraft:block.fire.extinguish" : data == 1 ? "minecraft:block.generic.extinguish_fire" : null;
             case 2001 -> {
                 BlockState state = Block.stateById(data);
-                yield state.isAir() ? null : state.getSoundType().getBreakSound().location().toString();
+                yield state.isAir()
+                    ? null
+                    : state.getSounds(level).breakSound()
+                        .map(holder -> holder.value().location().toString())
+                        .orElse(null);
             }
             default -> null;
         };
@@ -289,8 +293,8 @@ public final class VanillaDispenserOracle {
         Entity ent = type.create(w, EntitySpawnReason.COMMAND);
         var p = e.getAsJsonArray("pos");
         ent.snapTo(p.get(0).getAsDouble(), p.get(1).getAsDouble(), p.get(2).getAsDouble(), e.has("yaw") ? e.get("yaw").getAsFloat() : 0f, 0f);
-        if (e.has("baby") && ent instanceof AgeableMob ageable) ageable.setAge(-24000);
-        if (e.has("tame")) {
+        if (e.has("baby") && ent instanceof AgeableMob ageable) ageable.setAge(e.get("baby").getAsBoolean() ? -24000 : 0);
+        if (e.has("tame") && e.get("tame").getAsBoolean()) {
             if (ent instanceof net.minecraft.world.entity.animal.equine.AbstractHorse horse) horse.setTamed(true);
             if (ent instanceof TamableAnimal tamable) tamable.setTame(true, false);
         }
@@ -571,7 +575,7 @@ public final class VanillaDispenserOracle {
             result.add(s);
             if (s.startsWith("L ")) {
                 String[] p = s.split(" ");
-                String sound = eventSound(Integer.parseInt(p[1]), Integer.parseInt(p[3]));
+                String sound = eventSound(Integer.parseInt(p[1]), Integer.parseInt(p[3]), w);
                 if (sound != null) result.add("S " + p[2] + " " + sound);
             }
         }
@@ -1110,8 +1114,9 @@ public final class VanillaDispenserOracle {
     }
 
     static String describe(int index, Entity e) {
-        StringBuilder line = new StringBuilder("T " + index + " " + BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()));
-        if (e.isRemoved()) line.append(" removed");
+        StringBuilder line = new StringBuilder("T " + index);
+        line.append(' ').append(BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()));
+        if (e.isRemoved()) return line.append(" removed").toString();
         if (e instanceof Container container) {
             for (int i = 0; i < container.getContainerSize(); i++) {
                 if (!container.getItem(i).isEmpty()) line.append(" slot").append(i).append('=').append(ParityData.canon(container.getItem(i)));
@@ -1126,7 +1131,11 @@ public final class VanillaDispenserOracle {
         boolean listed = e instanceof net.minecraft.world.entity.animal.sheep.Sheep || e instanceof net.minecraft.world.entity.animal.cow.MushroomCow
             || e instanceof net.minecraft.world.entity.monster.skeleton.Bogged || e instanceof net.minecraft.world.entity.animal.golem.SnowGolem
             || e instanceof net.minecraft.world.entity.animal.golem.CopperGolem;
-        if (listed && e instanceof Shearable shearable) line.append(shearable.readyForShearing() ? " ready" : " unready");
+        // Once a sheared entity has been discarded, its stale readyForShearing
+        // value is not part of the resulting world state. Sunrise removes the
+        // old body and only retains the replacement entity, so report readiness
+        // only for entities that remain in the level.
+        if (!e.isRemoved() && listed && e instanceof Shearable shearable) line.append(shearable.readyForShearing() ? " ready" : " unready");
         if (e instanceof net.minecraft.world.entity.animal.equine.AbstractChestedHorse chested && chested.hasChest()) line.append(" chest");
         if (e instanceof Leashable leashable && leashable.isLeashed()) line.append(" leashed");
         return line.toString();

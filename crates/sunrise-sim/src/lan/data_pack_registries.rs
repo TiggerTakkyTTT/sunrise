@@ -718,8 +718,8 @@ impl PackRegistryDefinitions {
                 entries.insert(key, None);
             }
         }
-        // RegistryDataLoader.validateRegistry: every test_environment, world_clock and timeline
-        // holder a winning test_environment or test_instance names is bound.
+        // RegistryDataLoader.validateRegistry: each cross-registry holder named by a
+        // winning definition is bound after all registry roots have been staged.
         let held = |registry: &str| -> BTreeSet<String> {
             definitions
                 .entries
@@ -732,10 +732,12 @@ impl PackRegistryDefinitions {
         };
         let held_environments = held("minecraft:test_environment");
         let held_timelines = held("minecraft:timeline");
+        let held_transformers = held("minecraft:block_transformer");
         for reference in decoder.holder_references {
             let bound = match reference.target_registry {
                 "minecraft:test_environment" => &held_environments,
                 "minecraft:world_clock" => &held_clocks,
+                "minecraft:block_transformer" => &held_transformers,
                 _ => &held_timelines,
             };
             if !bound.contains(&reference.target_id) {
@@ -2051,16 +2053,30 @@ fn decode_block_transformer(
 /// `DispenseBehavior.LIST_CODEC`: the ordered list, kept typed for execution.
 fn decode_dispense_behavior(
     decoder: &mut Decoder<'_>,
-    _: &str,
+    id: &str,
     value: Value,
 ) -> Result<Definition, String> {
     let list = dispense_behavior::decode_list(&value)?;
     for behavior in &list {
-        if let dispense_behavior::Behavior::ShootProjectile(projectile) = behavior
-            && let Some(sound) = &projectile.sound
-            && !(decoder.sound_exists)(sound.event.as_str())
-        {
-            return Err(format!("unknown sound holder {}", sound.event));
+        match behavior {
+            dispense_behavior::Behavior::ShootProjectile(projectile) => {
+                if let Some(sound) = &projectile.sound
+                    && !sound.direct
+                    && !(decoder.sound_exists)(sound.event.as_str())
+                {
+                    return Err(format!("unknown sound holder {}", sound.event));
+                }
+            }
+            dispense_behavior::Behavior::TransformBlock(transformer) => {
+                decoder.holder_references.push(HolderReference {
+                    referring_registry: "minecraft:dispense_behavior",
+                    referring_id: id.to_owned(),
+                    referring_file: "dispense_behavior".to_owned(),
+                    target_registry: "minecraft:block_transformer",
+                    target_id: transformer.to_string(),
+                });
+            }
+            _ => {}
         }
     }
     let wire = json_to_nbt(&value);
@@ -3034,6 +3050,65 @@ mod tests {
             refused
                 .unwrap_err()
                 .contains("unknown holder minecraft:item.hoe.till")
+        );
+    }
+
+    #[test]
+    fn dispense_transformer_holders_bind_and_inline_projectile_sounds_stay_direct() {
+        let transformer = json!([{
+            "block_state_provider": {"id": "minecraft:dirt"}
+        }]);
+        let behavior = json!([
+            {"type":"minecraft:transform_block", "transformer":"test:hammer"},
+            {
+                "type":"minecraft:shoot_projectile",
+                "offset":[0.0, 0.0, 0.0], "scale":1.0,
+                "uncertainty":0.0, "power":1.0,
+                "sound":{
+                    "sound":{"sound_id":"test:inline_not_in_registry", "range":"bad"},
+                    "volume":1.0, "pitch":1.0
+                }
+            }
+        ]);
+        let (staged, result) = stage(
+            &[
+                pack("block_transformer/test:hammer", transformer),
+                pack("dispense_behavior/test:ordered", behavior.clone()),
+            ],
+            |_| true,
+        );
+        result.unwrap();
+        assert_eq!(staged.validated("minecraft:dispense_behavior").len(), 1);
+
+        let (_, unbound) = stage(
+            &[pack(
+                "dispense_behavior/test:ordered",
+                json!([{"type":"minecraft:transform_block", "transformer":"test:missing"}]),
+            )],
+            |_| true,
+        );
+        assert!(
+            unbound
+                .unwrap_err()
+                .contains("unknown block_transformer test:missing")
+        );
+
+        let (_, missing_sound) = stage(
+            &[pack(
+                "dispense_behavior/test:sound",
+                json!([{
+                    "type":"minecraft:shoot_projectile",
+                    "offset":[0.0, 0.0, 0.0], "scale":1.0,
+                    "uncertainty":0.0, "power":1.0,
+                    "sound":{"sound":"test:missing", "volume":1.0, "pitch":1.0}
+                }]),
+            )],
+            |_| false,
+        );
+        assert!(
+            missing_sound
+                .unwrap_err()
+                .contains("unknown sound holder test:missing")
         );
     }
 

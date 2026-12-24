@@ -363,13 +363,28 @@ impl crate::game::ServerGame<'_> {
             }
             None => ("minecraft:block.dispenser.launch", 1.0, 1.2),
         };
-        self.server_play_sound_on(
-            SoundSource::Blocks.index(),
-            event,
-            Self::dispense_position(pos, facing, 0.5, [0.0; 3]).components(),
-            volume,
-            pitch,
-        );
+        let at = Self::dispense_position(pos, facing, 0.5, [0.0; 3]).components();
+        if let Some(sound) = sound.filter(|sound| sound.direct) {
+            self.server_play_sound_on_direct(
+                SoundSource::Blocks.index(),
+                event,
+                at,
+                volume,
+                pitch,
+                sound.fixed_range,
+            );
+        } else if let Some(range) = sound.and_then(|sound| sound.fixed_range) {
+            self.server_play_sound_on_fixed_range(
+                SoundSource::Blocks.index(),
+                event,
+                at,
+                volume,
+                pitch,
+                range,
+            );
+        } else {
+            self.server_play_sound_on(SoundSource::Blocks.index(), event, at, volume, pitch);
+        }
     }
 
     /// `IgniteDispenseBehavior.playSuccessSound` and its default smoke animation.
@@ -821,7 +836,7 @@ impl crate::game::ServerGame<'_> {
                 dispensed
             }
             "minecraft:armor_stand" => self.dispense_armor_stand(lp, pos, facing, stack),
-            "minecraft:chest" => self.dispense_chest(lp, pos, facing, stack),
+            "minecraft:chest" => self.dispense_chest(lp, pos, facing, stack, true),
             "minecraft:lava_bucket"
             | "minecraft:water_bucket"
             | "minecraft:powder_snow_bucket"
@@ -843,11 +858,11 @@ impl crate::game::ServerGame<'_> {
             "minecraft:bone_meal" => self.dispense_bone_meal(lp, pos, facing, stack)?,
             "minecraft:tnt" => self.dispense_tnt(lp, pos, facing, stack),
             "minecraft:wither_skeleton_skull" => {
-                self.dispense_wither_skull(lp, pos, facing, stack)?
+                self.dispense_wither_skull(lp, pos, facing, stack, true)?
             }
             "minecraft:carved_pumpkin" => self.dispense_carved_pumpkin(lp, pos, facing, stack)?,
             "minecraft:glass_bottle" => {
-                let dispensed = self.dispense_glass_bottle(lp, pos, facing, stack)?;
+                let dispensed = self.dispense_glass_bottle(lp, pos, facing, stack, true)?;
                 bottle_fill_sound = dispensed.1 == CLICK;
                 dispensed
             }
@@ -862,10 +877,10 @@ impl crate::game::ServerGame<'_> {
                 self.dispense_filled_bucket(lp, pos, facing, stack)?
             }
             _ if sunrise_gameplay_common::game::boats_common::any_boat_wood(&item).is_some() => {
-                self.dispense_boat(lp, pos, facing, stack)
+                self.dispense_boat(lp, pos, facing, stack, true)
             }
             _ if super::minecarts::CartKind::from_id(&item).is_some() => {
-                self.dispense_minecart(lp, pos, facing, stack)
+                self.dispense_minecart(lp, pos, facing, stack, true)
             }
             _ => self.dispense_default_method(lp, pos, facing, stack)?,
         };
@@ -916,6 +931,9 @@ impl crate::game::ServerGame<'_> {
         let item = stack.item.clone();
         let mut terminal = false;
         let mut sound = None;
+        let mut ignite_sound = false;
+        let mut bottle_fill_sound = false;
+        let mut suppress_feedback = false;
         let (left, event) = run_ordered_dispense_behaviors(
             behaviors,
             stack,
@@ -1004,6 +1022,446 @@ impl crate::game::ServerGame<'_> {
                             DispenseResult::Failure
                         }
                     }
+                    Behavior::PlaceArmorStand => {
+                        let (remaining, event) =
+                            self.dispense_armor_stand(lp, pos, facing, stack.clone());
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::FillBucket => {
+                        let target = Self::pos_of(offset(pos, facing));
+                        let picked = self.with_level(lp, |b, level, ticks| {
+                            b.bucket_pickup(level, ticks, target, false)
+                        });
+                        self.server_process_level_events(lp)?;
+                        if let Some(filled) = picked {
+                            let sound = match filled {
+                                "minecraft:lava_bucket" => "minecraft:item.bucket.fill_lava",
+                                "minecraft:powder_snow_bucket" => {
+                                    "minecraft:item.bucket.fill_powder_snow"
+                                }
+                                _ => "minecraft:item.bucket.fill",
+                            };
+                            self.server_play_sound_on(
+                                SoundSource::Blocks.index(),
+                                sound,
+                                Self::center((target.x, target.y, target.z)),
+                                1.0,
+                                1.0,
+                            );
+                            self.post_block_game_event(
+                                lp,
+                                "minecraft:fluid_pickup",
+                                [target.x, target.y, target.z],
+                                None,
+                                None,
+                            );
+                            let filled = ItemStack::new(filled, 1);
+                            DispenseResult::success(self.consume_with_remainder(
+                                lp,
+                                pos,
+                                facing,
+                                stack.clone(),
+                                filled,
+                            ))
+                        } else {
+                            DispenseResult::Failure
+                        }
+                    }
+                    Behavior::EquipChest => {
+                        let (remaining, event) =
+                            self.dispense_chest(lp, pos, facing, stack.clone(), false);
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::Ignite => {
+                        let (remaining, event) =
+                            self.dispense_flint_and_steel(lp, pos, facing, stack.clone())?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            ignite_sound = true;
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::SpawnWitherFromWitherSkeletonSkull => {
+                        let (remaining, event) =
+                            self.dispense_wither_skull(lp, pos, facing, stack.clone(), false)?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::BrushArmadillo => {
+                        let (remaining, event) =
+                            self.dispense_brush(lp, pos, facing, stack.clone());
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::EmptyBucket => {
+                        let (remaining, event) =
+                            self.dispense_filled_bucket_ordered(lp, pos, facing, stack.clone())?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::PlaceBoat => {
+                        let (remaining, event) =
+                            self.dispense_boat(lp, pos, facing, stack.clone(), false);
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::PlaceMinecart => {
+                        let (remaining, event) =
+                            self.dispense_minecart(lp, pos, facing, stack.clone(), false);
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::FillBottle => {
+                        let (remaining, event) =
+                            self.dispense_glass_bottle(lp, pos, facing, stack.clone(), false)?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            bottle_fill_sound = true;
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::SpawnGolemFromCarvedPumpkin => {
+                        let target = offset(pos, facing);
+                        if !self.common.res.facts().is_air(self.block_at(lp, target))
+                            || !self.can_spawn_golem(lp, [target.0, target.1, target.2])
+                        {
+                            DispenseResult::Failure
+                        } else {
+                            let pumpkin = self
+                                .common
+                                .pack
+                                .assets
+                                .registry
+                                .default_state("minecraft:carved_pumpkin")
+                                .ok_or("missing carved pumpkin default state")?;
+                            self.set_golem_head(lp, [target.0, target.1, target.2], pumpkin)?;
+                            self.post_block_game_event(
+                                lp,
+                                "minecraft:block_place",
+                                [target.0, target.1, target.2],
+                                None,
+                                Some(pumpkin),
+                            );
+                            DispenseResult::success(shrink(stack.clone()))
+                        }
+                    }
+                    Behavior::ConvertToMud => {
+                        let target = offset(pos, facing);
+                        if stack.potion() != Some("minecraft:water")
+                            || !self.in_block_tag(
+                                "minecraft:convertible_to_mud",
+                                &self.dispenser_block_name(lp, target),
+                            )
+                        {
+                            DispenseResult::Failure
+                        } else {
+                            for _ in 0..5 {
+                                let (x, z) = {
+                                    let random = lp.common.lv.world.random.get_mut();
+                                    (
+                                        f64::from(pos.0) + random.next_double(),
+                                        f64::from(pos.2) + random.next_double(),
+                                    )
+                                };
+                                self.server_send_particles(
+                                    sunrise_sim::lan::server_effects::ServerQueuedParticle {
+                                        dimension: lp.common.lv.dim().id(),
+                                        particle: sunrise_sim::lan::server_effects::ServerParticle::simple(
+                                            sunrise_level::particle_options::ParticleType::Splash,
+                                        ),
+                                        at: [x, f64::from(pos.1) + 1.0, z],
+                                        spread: [0.0; 3],
+                                        speed: [1.0; 3],
+                                        count: 1,
+                                        randomization: 0,
+                                        except: None,
+                                    },
+                                    lp,
+                                );
+                            }
+                            self.server_play_sound_on(
+                                SoundSource::Blocks.index(),
+                                "minecraft:item.bottle.empty",
+                                Self::center(pos),
+                                1.0,
+                                1.0,
+                            );
+                            self.post_block_game_event(
+                                lp,
+                                "minecraft:fluid_place",
+                                [pos.0, pos.1, pos.2],
+                                None,
+                                None,
+                            );
+                            let mud = self
+                                .common
+                                .pack
+                                .assets
+                                .registry
+                                .default_state("minecraft:mud")
+                                .ok_or("missing mud default state")?;
+                            self.level_set(lp, [target.0, target.1, target.2], mud)?;
+                            DispenseResult::success(self.consume_with_remainder(
+                                lp,
+                                pos,
+                                facing,
+                                stack.clone(),
+                                ItemStack::new("minecraft:glass_bottle", 1),
+                            ))
+                        }
+                    }
+                    Behavior::InsertIntoContainer => {
+                        let target = offset(pos, facing);
+                        let Some(view) = self.containers(lp).hopper_insertion_view(target) else {
+                            return Ok(DispenseResult::Failure);
+                        };
+                        let one = ItemStack {
+                            count: 1,
+                            ..stack.clone()
+                        };
+                        let remaining =
+                            self.add_item(lp, None, &view, one, Some(facing.opposite()));
+                        suppress_feedback = true;
+                        if remaining.is_none() {
+                            DispenseResult::Success {
+                                remaining: shrink(stack.clone()),
+                                sound_event: 0,
+                            }
+                        } else {
+                            // Vanilla's InsertIntoContainerDispenseBehavior is terminal when
+                            // the one-item remainder does not fit, and overrides both sounds
+                            // and the animation to no-ops.
+                            DispenseResult::StoppingFailure { sound_event: 0 }
+                        }
+                    }
+                    Behavior::PlaceBlock => {
+                        let front = offset(pos, facing);
+                        let below_empty = self
+                            .common
+                            .res
+                            .facts()
+                            .is_air(self.block_at(lp, (front.0, front.1 - 1, front.2)));
+                        let context = Self::directional_place_context(
+                            front,
+                            facing,
+                            below_empty,
+                            stack.item.to_string(),
+                        );
+                        let placed = self.place_item_block(lp, &context, false, stack)?;
+                        self.server_process_level_events(lp)?;
+                        if placed.is_some() {
+                            DispenseResult::success(shrink(stack.clone()))
+                        } else {
+                            DispenseResult::Failure
+                        }
+                    }
+                    Behavior::SpawnMob => {
+                        let (remaining, event) =
+                            self.dispense_spawn_mob(lp, pos, facing, stack.clone())?;
+                        if event == FAIL {
+                            DispenseResult::Failure
+                        } else {
+                            DispenseResult::success(remaining)
+                        }
+                    }
+                    Behavior::TransformBlock(transformer_id) => {
+                        use sunrise_sim::block_transform::Around;
+                        use sunrise_world::worldgen::anchor::WorldGenerationContext;
+
+                        let target = offset(pos, facing);
+                        let target_block = Self::pos_of(target);
+                        let registry = self.common.pack.assets.registry;
+                        struct Column<'a> {
+                            world: &'a sunrise_level::world::World,
+                            registry: &'a sunrise_world::registry::BlockRegistry,
+                            origin: [i32; 3],
+                            sea_level: i32,
+                        }
+                        impl Around for Column<'_> {
+                            fn state(&self, offset: [i32; 3]) -> sunrise_world::chunk::BlockState {
+                                let air = || sunrise_world::chunk::BlockState {
+                                    name: "minecraft:air".into(),
+                                    properties: Default::default(),
+                                };
+                                let Some(x) = self.origin[0].checked_add(offset[0]) else {
+                                    return air();
+                                };
+                                let Some(y) = self.origin[1].checked_add(offset[1]) else {
+                                    return air();
+                                };
+                                let Some(z) = self.origin[2].checked_add(offset[2]) else {
+                                    return air();
+                                };
+                                self.registry
+                                    .state(self.world.block(x, y, z))
+                                    .cloned()
+                                    .unwrap_or_else(air)
+                            }
+                            fn origin(&self) -> [i32; 3] {
+                                self.origin
+                            }
+                            fn bounds(&self) -> WorldGenerationContext {
+                                let layout = self.world.layout();
+                                WorldGenerationContext::new(
+                                    layout.min_y(),
+                                    layout.height(),
+                                    self.sea_level,
+                                )
+                            }
+                        }
+
+                        let around = Column {
+                            world: &lp.common.lv.world,
+                            registry,
+                            origin: [target.0, target.1, target.2],
+                            sea_level: lp.common.lv.dim().sea_level(),
+                        };
+                        let [dx, dy, dz] = step(facing);
+                        let face_name = match (-dx, -dy, -dz) {
+                            (0, -1, 0) => "down",
+                            (0, 1, 0) => "up",
+                            (0, 0, -1) => "north",
+                            (0, 0, 1) => "south",
+                            (-1, 0, 0) => "west",
+                            _ => "east",
+                        };
+                        let Some(transformers) = self
+                            .server_world_tables()
+                            .map(|tables| std::sync::Arc::clone(&tables.transformers))
+                        else {
+                            return Ok(DispenseResult::Failure);
+                        };
+                        if !transformers.contains(transformer_id.as_str()) {
+                            return Ok(DispenseResult::stopping_failure());
+                        }
+                        let mut random = lp.common.lv.world.random.get().clone();
+                        let candidate = transformers.apply_with_random(
+                            self.items(),
+                            registry,
+                            transformer_id.as_str(),
+                            face_name,
+                            &around,
+                            &mut random,
+                        );
+                        *lp.common.lv.world.random.get_mut() = random;
+                        let Some((_, transform, new)) = candidate else {
+                            // Vanilla returns PASS here. Keep both the world and stack untouched
+                            // so a later behavior in this ordered list can run.
+                            return Ok(DispenseResult::Failure);
+                        };
+                        let new = registry
+                            .resolve(&new)
+                            .map_err(|error| format!("transform_block result: {error}"))?;
+                        let new = if transform.update_from_neighbors {
+                            self.with_level(lp, |blocks, level, ticks| {
+                                blocks.update_from_neighbour_shapes(level, ticks, target_block, new)
+                            })
+                        } else {
+                            new
+                        };
+                        let old = self.block_at(lp, target);
+                        if let Some(table) = &transform.loot {
+                            let drops = self.interact_loot_at(
+                                lp,
+                                table,
+                                [target.0, target.1, target.2],
+                                old,
+                                None,
+                                Some(stack),
+                            );
+                            for drop in drops {
+                                if transform.drop_strategy == "clicked_face" {
+                                    self.pop_resource_from_face(
+                                        lp,
+                                        [target.0, target.1, target.2],
+                                        step(facing.opposite()),
+                                        drop,
+                                    );
+                                } else {
+                                    self.pop_resource(lp, [target.0, target.1, target.2], drop);
+                                }
+                            }
+                        }
+                        let items = self.items();
+                        let info = items.get(&stack.item);
+                        let damageable = items.stack_max_damage(stack) > 0;
+                        let stackable = stack.effective_max_stack_size(info).unwrap_or(1) > 1
+                            && (!damageable || stack.damage == 0);
+                        let remaining = if stackable {
+                            if transform.consume_on_use {
+                                shrink(stack.clone())
+                            } else {
+                                Some(stack.clone())
+                            }
+                        } else if transform.damage > 0 {
+                            self.hurt_and_break(lp, stack.clone(), transform.damage)
+                        } else {
+                            Some(stack.clone())
+                        };
+                        self.level_set_with_flags(
+                            lp,
+                            [target.0, target.1, target.2],
+                            new,
+                            sunrise_world::level::flags::UPDATE_ALL_IMMEDIATE,
+                        )?;
+                        if !transform.sound.is_empty() {
+                            self.server_play_sound_on(
+                                SoundSource::Blocks.index(),
+                                &transform.sound,
+                                Self::center(target),
+                                1.0,
+                                1.0,
+                            );
+                        }
+                        if !transform.particle.is_empty() {
+                            self.transform_particle(
+                                lp,
+                                &transform.particle,
+                                [target.0, target.1, target.2],
+                            );
+                        }
+                        self.post_block_game_event(
+                            lp,
+                            "minecraft:block_change",
+                            [target.0, target.1, target.2],
+                            None,
+                            Some(new),
+                        );
+                        if transform.transform_type == "copper_chest" {
+                            self.transform_copper_chest_neighbour(
+                                lp,
+                                [target.0, target.1, target.2],
+                                old,
+                                &transform.particle,
+                            );
+                        }
+                        DispenseResult::success(remaining)
+                    }
                     Behavior::Unported(kind) => {
                         log::warn!(
                             "dispense behavior {kind} has no independent implementation at {pos:?}"
@@ -1024,10 +1482,18 @@ impl crate::game::ServerGame<'_> {
             );
         }
         if terminal {
-            self.dispenser_event(lp, 2000, pos, data_value(facing));
-            if let Some(sound) = sound {
+            if suppress_feedback {
+                // InsertIntoContainerDispenseBehavior overrides success and failure sound and
+                // animation to no-ops, including its terminal stopping failure.
+            } else if ignite_sound {
+                self.after_commit(lp, After::IgniteDispenserFeedback { pos, facing });
+            } else if bottle_fill_sound {
+                self.after_commit(lp, After::BottleFillDispenserFeedback { pos, facing });
+            } else if let Some(sound) = sound {
+                self.dispenser_event(lp, 2000, pos, data_value(facing));
                 self.after_commit(lp, After::OrderedProjectileSound { pos, facing, sound });
             } else {
+                self.dispenser_event(lp, 2000, pos, data_value(facing));
                 self.dispenser_event(lp, event, pos, 0);
             }
         } else {
@@ -1405,17 +1871,43 @@ impl crate::game::ServerGame<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Result<Dispensed> {
+        self.dispense_spawn_mob_inner(lp, pos, facing, stack, false)
+    }
+
+    /// Vanilla 26.4 `SpawnMobDispenseBehavior`: failures fall through the ordered
+    /// behavior list without dropping or otherwise changing the original stack.
+    fn dispense_spawn_mob(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+    ) -> Result<Dispensed> {
+        self.dispense_spawn_mob_inner(lp, pos, facing, stack, true)
+    }
+
+    fn dispense_spawn_mob_inner(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        ordered: bool,
+    ) -> Result<Dispensed> {
         let items = self.common.res.shared_items();
         let Some(data) = sunrise_sim::block_entity_item::item_entity_data(&stack, &items) else {
+            if ordered {
+                return Ok((Some(stack), FAIL));
+            }
             // Without effective ENTITY_DATA, DispenserBlock selects the ordinary drop.
             return Ok((self.default_execute(lp, pos, facing, stack), CLICK));
         };
         if !self.common.spawn_egg_allowed(&data.kind) {
-            return Ok((Some(stack), CLICK));
+            return Ok((Some(stack), if ordered { FAIL } else { CLICK }));
         }
         let front = offset(pos, facing);
         let Some(id) = self.spawn_mob_at(lp, &data.kind, front, facing != Direction::Up) else {
-            return Ok((Some(stack), CLICK));
+            return Ok((Some(stack), if ordered { FAIL } else { CLICK }));
         };
         // EntityType.create: `finalizeSpawn` first, the egg's components after.
         let variants = world_variants!(self);
@@ -1691,6 +2183,7 @@ impl crate::game::ServerGame<'_> {
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
+        drop_on_failure: bool,
     ) -> Dispensed {
         let front = offset(pos, facing);
         for target in self.targets_at(lp, front) {
@@ -1733,18 +2226,41 @@ impl crate::game::ServerGame<'_> {
                 return (shrink(stack), CLICK);
             }
         }
-        (
-            self.default_execute(lp, pos, facing, stack),
-            optional_event("chest"),
-        )
+        if drop_on_failure {
+            (
+                self.default_execute(lp, pos, facing, stack),
+                optional_event("chest"),
+            )
+        } else {
+            (Some(stack), FAIL)
+        }
     }
     /// `BoatDispenseItemBehavior`.
+    fn dispense_spawn_failure(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        drop_on_failure: bool,
+    ) -> Dispensed {
+        if drop_on_failure {
+            (
+                self.dispense_default_in_level(lp, pos, facing, stack),
+                CLICK,
+            )
+        } else {
+            (Some(stack), FAIL)
+        }
+    }
+
     pub(in crate::game::server_side) fn dispense_boat(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
+        drop_on_failure: bool,
     ) -> Dispensed {
         if sunrise_gameplay_common::game::boats_common::registered_boat_item(
             &stack.item,
@@ -1752,25 +2268,16 @@ impl crate::game::ServerGame<'_> {
         )
         .is_none()
         {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         }
         let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(&stack) else {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         };
         let Some((wood, chest)) = sunrise_gameplay_common::game::boats_common::registered_boat(
             &entity_type,
             &self.common.res.items().component_registry,
         ) else {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         };
         let wood = wood.to_owned();
         let front = offset(pos, facing);
@@ -1791,10 +2298,7 @@ impl crate::game::ServerGame<'_> {
         {
             0.0
         } else {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         };
         let at = Vec3::new(x, y + y_offset, z);
         let mut boat =
@@ -1831,26 +2335,18 @@ impl crate::game::ServerGame<'_> {
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
+        drop_on_failure: bool,
     ) -> Dispensed {
         if super::minecarts::CartKind::from_id(&stack.item)
             .is_none_or(|k| k == super::minecarts::CartKind::Spawner)
         {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         }
         let Some(entity_type) = self.common.res.items().vehicle_entity_data_type(&stack) else {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         };
         let Some(kind) = super::minecarts::CartKind::from_id(&entity_type) else {
-            return (
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            );
+            return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
         };
         let s = step(facing);
         let c = Self::center(pos);
@@ -1864,17 +2360,11 @@ impl crate::game::ServerGame<'_> {
             if rail.shape.is_slope() { 0.6 } else { 0.1 }
         } else {
             if !self.common.res.facts().is_air(self.block_at(lp, front)) {
-                return (
-                    self.dispense_default_in_level(lp, pos, facing, stack),
-                    CLICK,
-                );
+                return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
             }
             let below = (front.0, front.1 - 1, front.2);
             let Some(rail) = self.rail(lp, None, below.0, below.1, below.2) else {
-                return (
-                    self.dispense_default_in_level(lp, pos, facing, stack),
-                    CLICK,
-                );
+                return Self::dispense_spawn_failure(self, lp, pos, facing, stack, drop_on_failure);
             };
             if facing != Direction::Down && rail.shape.is_slope() {
                 -0.4
@@ -1979,8 +2469,9 @@ impl crate::game::ServerGame<'_> {
                 _ => None,
             });
         if let Some(key) = cube {
-            // primeTime(false): the fuse is lit only while TNT explodes; the
-            // ignition counts either way.
+            // IgniteDispenseBehavior.tryIgniteExplosiveEntities -> SulfurCube.primeTime(false):
+            // only returns true (consuming durability and playing success) when TNT_EXPLODES is on
+            // and the cube is actually primed; otherwise fall through to block ignition.
             let lv = &mut lp.common.lv;
             if self
                 .common
@@ -1998,8 +2489,8 @@ impl crate::game::ServerGame<'_> {
                 let events = std::mem::take(&mut m.outbox);
                 self.commit_base(lp, key, &base);
                 self.handle_mob_events(lp, events)?;
+                return Ok((self.hurt_and_break(lp, stack, 1), CLICK));
             }
-            return Ok((self.hurt_and_break(lp, stack, 1), CLICK));
         }
         // getToolModifiedState(FIRESTARTER_LIGHT) on a hit at the target's centre, from the
         // dispenser's side, with no player, asked only where no fire can be placed.
@@ -2108,6 +2599,7 @@ impl crate::game::ServerGame<'_> {
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
+        drop_on_failure: bool,
     ) -> Result<Dispensed> {
         let target = offset(pos, facing);
         let free = self.common.res.facts().is_air(self.block_at(lp, target))
@@ -2153,12 +2645,16 @@ impl crate::game::ServerGame<'_> {
                 return Ok((shrink(stack), CLICK));
             }
         }
-        let mut stack = stack;
-        let equipped = self.dispense_equipment(lp, pos, facing, &mut stack);
-        Ok((
-            Some(stack).filter(|s| s.count > 0),
-            if equipped { CLICK } else { FAIL },
-        ))
+        if drop_on_failure {
+            let mut stack = stack;
+            let equipped = self.dispense_equipment(lp, pos, facing, &mut stack);
+            Ok((
+                Some(stack).filter(|s| s.count > 0),
+                if equipped { CLICK } else { FAIL },
+            ))
+        } else {
+            Ok((Some(stack), FAIL))
+        }
     }
     /// `WitherSkullBlock.getOrCreateWitherBase().find(level, pos)`: a soul
     /// sand T for the skull row, in any orientation.
@@ -2206,8 +2702,8 @@ impl crate::game::ServerGame<'_> {
             if equipped { CLICK } else { FAIL },
         ))
     }
-    /// `ShulkerBoxDispenseBehavior`: place it like a `DirectionalPlaceContext`.
-    pub(in crate::game::server_side) fn shulker_box_place_context(
+    /// Vanilla's `DirectionalPlaceContext`, used by block and shulker-box dispense behaviors.
+    pub(in crate::game::server_side) fn directional_place_context(
         front: Pos,
         facing: Direction,
         below_empty: bool,
@@ -2243,7 +2739,7 @@ impl crate::game::ServerGame<'_> {
             .facts()
             .is_air(self.block_at(lp, (front.0, front.1 - 1, front.2)));
         let ctx =
-            Self::shulker_box_place_context(front, facing, below_empty, stack.item.to_string());
+            Self::directional_place_context(front, facing, below_empty, stack.item.to_string());
         // DirectionalPlaceContext places at the front block or nowhere. A shulker box is
         // neither a slab nor snow, so `canPlace` always has an answer here.
         if self.with_level(lp, |b, level, ticks| {
@@ -2268,6 +2764,7 @@ impl crate::game::ServerGame<'_> {
         pos: Pos,
         facing: Direction,
         stack: ItemStack,
+        drop_on_failure: bool,
     ) -> Result<Dispensed> {
         let target = offset(pos, facing);
         let state = self.block_at(lp, target);
@@ -2312,7 +2809,11 @@ impl crate::game::ServerGame<'_> {
                 CLICK,
             ));
         }
-        Ok((self.default_execute(lp, pos, facing, stack), FAIL))
+        Ok(if drop_on_failure {
+            (self.default_execute(lp, pos, facing, stack), FAIL)
+        } else {
+            (Some(stack), FAIL)
+        })
     }
     pub(in crate::game::server_side) fn dispense_shears(
         &mut self,
@@ -2687,7 +3188,7 @@ pub mod tests {
     fn shulker_box_dispenser_builds_directional_place_context() {
         use sunrise_core::{geometry::Vec3, position::BlockPos};
         for facing in Direction::ALL {
-            let over_air = crate::game::ServerGame::shulker_box_place_context(
+            let over_air = crate::game::ServerGame::directional_place_context(
                 (10, 64, 5),
                 facing,
                 true,
@@ -2704,7 +3205,7 @@ pub mod tests {
             assert_eq!(over_air.item, "minecraft:shulker_box");
             assert!(!over_air.can_use_game_master_blocks);
 
-            let over_solid = crate::game::ServerGame::shulker_box_place_context(
+            let over_solid = crate::game::ServerGame::directional_place_context(
                 (10, 64, 5),
                 facing,
                 false,
@@ -2784,6 +3285,10 @@ impl crate::game::ServerGame<'_> {
             let who = sunrise_sim::mobs::Who::Mob(mob_id);
             let ctx = self.who_context(lp, Some(who), None);
             self.post_game_event(lp, "minecraft:entity_interact", [at.x, at.y, at.z], ctx);
+            // OptionalDispenseItemBehavior keeps its success flag on the
+            // behaviour instance. A previous failed brush must not make this
+            // successful brush play the dispenser failure sound.
+            set_success("brush", true);
             return (self.hurt_and_break(lp, stack, 16), optional_event("brush"));
         }
         set_success("brush", false);
@@ -3609,6 +4114,55 @@ use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;
 mod sulfur_cube_dispenser_tests {
     use super::*;
 
+    /// #8173 / #8232: IgniteDispenseBehavior.tryIgniteExplosiveEntities -> SulfurCube.primeTime(false)
+    /// returns false when `tnt_explodes` is disabled, falling through instead of damaging flint and steel.
+    #[test]
+    #[ignore = "daily"]
+    fn flint_and_steel_falls_through_on_tnt_sulfur_cube_when_tnt_explodes_is_false() {
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.install_root_registry_snapshots();
+        game.with_turn(|game, lp| {
+            crate::game::native_entity_refs::tests::fixture_resident_column(
+                &mut lp.common.lv.world,
+                (0, 0),
+            );
+            let id = game
+                .spawn_mob_raw(lp, "minecraft:sulfur_cube", [0.5, 64.0, 1.5], false)
+                .unwrap();
+            let key = game.mob_key_by_id(lp, id).unwrap();
+            if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
+                m.extra.size = 2;
+                m.extra
+                    .set_body_stack(Some(ItemStack::new("minecraft:tnt", 1)));
+            }
+            // Place a solid block at (0, 64, 1) so fallback fire placement cannot succeed either.
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            lp.common.lv.world.set(0, 64, 1, stone).unwrap();
+            assert!(game.common.ui.rules.set(
+                "minecraft:tnt_explodes",
+                sunrise_game_data::gamerules::Value::Bool(false),
+            ));
+            let flint = ItemStack::new("minecraft:flint_and_steel", 1);
+            let (left, event) = game
+                .dispense_flint_and_steel(lp, (0, 64, 0), Direction::South, flint)
+                .unwrap();
+            assert_eq!(event, FAIL, "tnt_explodes=false must fail ignition");
+            let left = left.expect("flint and steel preserved");
+            assert_eq!(left.damage, 0, "flint and steel must not lose durability");
+            assert!(
+                !sulfur_cube::primed(lp.common.lv.bodies.mobs.get(key).unwrap()),
+                "sulfur cube must remain unprimed"
+            );
+        });
+    }
+
     /// #8232 (MC-311681): dispensers must neither shear TNT out of a primed sulfur cube nor
     /// swap its TNT for another swallowable block; unprimed cubes still shear and swap normally.
     #[test]
@@ -3854,13 +4408,401 @@ mod dispense_behavior_264_tests {
     }
 
     #[test]
+    fn brush_success_clears_reused_optional_failure_state() {
+        set_success("brush", false);
+        assert_eq!(optional_event("brush"), FAIL);
+
+        // Vanilla's registered brush behavior is reused, so a subsequent
+        // successful adult brush must reset the flag left by a baby failure.
+        set_success("brush", true);
+        assert_eq!(optional_event("brush"), CLICK);
+    }
+
+    #[test]
     fn dispense_behavior_codec_rejects_malformed_entries() {
         assert!(decode_list(&json!({})).is_err());
         assert!(decode_list(&json!([{}])).is_err());
         assert!(decode_list(&json!([{"type": ""}])).is_err());
         let ok = decode_list(&json!([{"type": "drop_item"}])).unwrap();
         assert!(matches!(ok[0], Behavior::DropItem));
+        let stand = decode_list(&json!([{"type": "minecraft:place_armor_stand"}])).unwrap();
+        assert!(matches!(stand[0], Behavior::PlaceArmorStand));
+        let wither = decode_list(&json!([{
+            "type": "minecraft:spawn_wither_from_wither_skeleton_skull"
+        }]))
+        .unwrap();
+        assert!(matches!(
+            wither[0],
+            Behavior::SpawnWitherFromWitherSkeletonSkull
+        ));
+        let brush = decode_list(&json!([{"type": "minecraft:brush_armadillo"}])).unwrap();
+        assert!(matches!(brush[0], Behavior::BrushArmadillo));
+        let empty_bucket = decode_list(&json!([{"type": "minecraft:empty_bucket"}])).unwrap();
+        assert!(matches!(empty_bucket[0], Behavior::EmptyBucket));
+        let fill_bottle = decode_list(&json!([{"type": "minecraft:fill_bottle"}])).unwrap();
+        assert!(matches!(fill_bottle[0], Behavior::FillBottle));
+        let mud = decode_list(&json!([{"type": "minecraft:convert_to_mud"}])).unwrap();
+        assert!(matches!(mud[0], Behavior::ConvertToMud));
         assert!(decode_list(&json!([{"type": "test:unknown"}])).is_err());
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn carved_pumpkin_behavior_builds_golem_or_falls_through_without_mutation() {
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            crate::game::native_entity_refs::tests::fixture_resident_column(
+                &mut lp.common.lv.world,
+                (0, 0),
+            );
+            let set = |game: &mut ServerGame<'_>,
+                       lp: &mut crate::game::server_side::ServerTurn,
+                       p,
+                       block: &str| {
+                let state = game.pack.assets.registry.default_state(block).unwrap();
+                game.level_set(lp, p, state).unwrap();
+                state
+            };
+            set(game, lp, [0, 63, 0], "minecraft:snow_block");
+            set(game, lp, [0, 62, 0], "minecraft:snow_block");
+            let pumpkin = ItemStack::new("minecraft:carved_pumpkin", 1);
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (0, 64, 1),
+                    Direction::North,
+                    pumpkin,
+                    &[Behavior::SpawnGolemFromCarvedPumpkin],
+                )
+                .unwrap();
+            assert!(left.as_ref().is_none_or(|stack| stack.count == 0));
+            assert!(lp.common.lv.bodies.mobs.iter().any(|(key, mob)| {
+                mob.kind.id == "minecraft:snow_golem"
+                    && lp
+                        .common
+                        .lv
+                        .store
+                        .base(key)
+                        .is_some_and(|base| !base.is_removed())
+            }));
+            assert!(
+                game.common
+                    .res
+                    .facts()
+                    .is_air(game.block_at(lp, (0, 64, 0)))
+            );
+
+            let stone = set(game, lp, [4, 64, 0], "minecraft:stone");
+            let before_items = lp.common.lv.bodies.items.iter().count();
+            let pumpkin = ItemStack::new("minecraft:carved_pumpkin", 1);
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (4, 64, 1),
+                    Direction::North,
+                    pumpkin,
+                    &[Behavior::SpawnGolemFromCarvedPumpkin, Behavior::DropItem],
+                )
+                .unwrap();
+            assert!(
+                left.as_ref().is_none_or(|stack| stack.count == 0),
+                "drop_item consumes the fallback stack"
+            );
+            assert_eq!(game.block_at(lp, (4, 64, 0)), stone);
+            assert_eq!(lp.common.lv.bodies.items.iter().count(), before_items + 1);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn water_potion_converts_tagged_dirt_or_falls_through_without_mutation() {
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            crate::game::native_entity_refs::tests::fixture_resident_column(
+                &mut lp.common.lv.world,
+                (0, 0),
+            );
+            let dirt = game
+                .common
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:dirt")
+                .unwrap();
+            game.level_set(lp, [0, 64, 1], dirt).unwrap();
+            let potion = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
+            assert_eq!(potion.potion(), Some("minecraft:water"));
+            let target_name = game.dispenser_block_name(lp, (0, 64, 1));
+            assert_eq!(target_name.as_ref(), "minecraft:dirt");
+            assert!(game.in_block_tag("minecraft:convertible_to_mud", &target_name));
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (0, 64, 2),
+                    Direction::North,
+                    potion,
+                    &[Behavior::ConvertToMud],
+                )
+                .unwrap();
+            assert_eq!(
+                left.as_ref().map(|stack| stack.item.as_ref()),
+                Some("minecraft:glass_bottle"),
+                "water potion conversion leaves its Vanilla bottle remainder"
+            );
+            assert_eq!(
+                game.dispenser_block_name(lp, (0, 64, 1)).as_ref(),
+                "minecraft:mud"
+            );
+
+            let stone = game
+                .common
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.level_set(lp, [4, 64, 1], stone).unwrap();
+            let before_items = lp.common.lv.bodies.items.iter().count();
+            let potion = ItemStack::new("minecraft:potion", 1).with_potion("minecraft:water");
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (4, 64, 2),
+                    Direction::North,
+                    potion,
+                    &[Behavior::ConvertToMud, Behavior::DropItem],
+                )
+                .unwrap();
+            assert!(left.as_ref().is_none_or(|stack| stack.count == 0));
+            assert_eq!(game.block_at(lp, (4, 64, 1)), stone);
+            assert_eq!(lp.common.lv.bodies.items.iter().count(), before_items + 1);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn ordered_container_block_and_mob_behaviors_match_vanilla_outcomes() {
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            crate::game::native_entity_refs::tests::fixture_resident_column(
+                &mut lp.common.lv.world,
+                (0, 0),
+            );
+            let set = |game: &mut ServerGame<'_>,
+                       lp: &mut crate::game::server_side::ServerTurn,
+                       p,
+                       block: &str| {
+                let state = game.pack.assets.registry.default_state(block).unwrap();
+                game.level_set(lp, p, state).unwrap();
+                state
+            };
+
+            // HopperBlockEntity.addItem: one item enters the adjacent container.
+            set(game, lp, [1, 64, 0], "minecraft:chest");
+            lp.common
+                .lv
+                .world
+                .block_entities
+                .insert((1, 64, 0), BlockEntity::Chest(vec![None; 27]));
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (0, 64, 0),
+                    Direction::East,
+                    ItemStack::new("minecraft:diamond", 2),
+                    &[Behavior::InsertIntoContainer],
+                )
+                .unwrap();
+            assert_eq!(left.unwrap().count, 1);
+            assert_eq!(
+                lp.common
+                    .lv
+                    .world
+                    .block_entities
+                    .get(&(1, 64, 0))
+                    .unwrap()
+                    .slots()[0]
+                    .as_ref()
+                    .map(|stack| (stack.item.as_ref(), stack.count)),
+                Some(("minecraft:diamond", 1))
+            );
+
+            // A full incompatible container is a terminal failure: it keeps the
+            // original item and does not run the following drop_item fallback.
+            if let BlockEntity::Chest(slots) = lp
+                .common
+                .lv
+                .world
+                .block_entities
+                .get_mut(&(1, 64, 0))
+                .unwrap()
+            {
+                slots.fill(Some(ItemStack::new("minecraft:stone", 64)));
+            }
+            let before_items = lp.common.lv.bodies.items.iter().count();
+            let original = ItemStack::new("minecraft:diamond", 1);
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (0, 64, 0),
+                    Direction::East,
+                    original.clone(),
+                    &[Behavior::InsertIntoContainer, Behavior::DropItem],
+                )
+                .unwrap();
+            assert_eq!(left, Some(original));
+            assert_eq!(lp.common.lv.bodies.items.iter().count(), before_items);
+
+            // PlaceBlock uses the common BlockItem directional placement path.
+            let stone = set(game, lp, [4, 63, 3], "minecraft:stone");
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (4, 64, 4),
+                    Direction::North,
+                    ItemStack::new("minecraft:stone", 2),
+                    &[Behavior::PlaceBlock],
+                )
+                .unwrap();
+            assert_eq!(left.unwrap().count, 1);
+            assert_eq!(game.block_at(lp, (4, 64, 3)), stone);
+
+            let blocked = set(game, lp, [8, 64, 8], "minecraft:stone");
+            let before_items = lp.common.lv.bodies.items.iter().count();
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (8, 64, 9),
+                    Direction::North,
+                    ItemStack::new("minecraft:stone", 1),
+                    &[Behavior::PlaceBlock, Behavior::DropItem],
+                )
+                .unwrap();
+            assert!(left.is_none());
+            assert_eq!(game.block_at(lp, (8, 64, 8)), blocked);
+            assert_eq!(lp.common.lv.bodies.items.iter().count(), before_items + 1);
+
+            // SpawnMob uses the entity type on the stack and places one mob.
+            set(game, lp, [11, 63, 8], "minecraft:stone");
+            let before_mobs = lp.common.lv.bodies.mobs.iter().len();
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (10, 64, 8),
+                    Direction::East,
+                    ItemStack::new("minecraft:pig_spawn_egg", 2),
+                    &[Behavior::SpawnMob],
+                )
+                .unwrap();
+            assert_eq!(left.unwrap().count, 1);
+            assert_eq!(lp.common.lv.bodies.mobs.iter().len(), before_mobs + 1);
+            assert!(
+                lp.common
+                    .lv
+                    .bodies
+                    .mobs
+                    .iter()
+                    .any(|(_, mob)| mob.kind.id == "minecraft:pig")
+            );
+
+            // Missing typed entity data fails without a spawn or stack mutation,
+            // allowing the explicitly ordered vanilla drop fallback.
+            let before_items = lp.common.lv.bodies.items.iter().count();
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (14, 64, 8),
+                    Direction::East,
+                    ItemStack::new("minecraft:stone", 1),
+                    &[Behavior::SpawnMob, Behavior::DropItem],
+                )
+                .unwrap();
+            assert!(left.is_none());
+            assert_eq!(lp.common.lv.bodies.items.iter().count(), before_items + 1);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn wither_skull_behavior_builds_or_falls_through_without_mutation() {
+        let mut resources = None;
+        let mut fixture = crate::game::game_tests::tests::server_game(&mut resources);
+        let game = fixture.game_mut();
+        game.with_turn(|game, lp| {
+            game.common.ui.difficulty = 2;
+            crate::game::native_entity_refs::tests::fixture_resident_column(
+                &mut lp.common.lv.world,
+                (0, 0),
+            );
+            let set = |game: &mut ServerGame<'_>,
+                       lp: &mut crate::game::server_side::ServerTurn,
+                       p,
+                       block: &str| {
+                let state = game.pack.assets.registry.default_state(block).unwrap();
+                game.level_set(lp, p, state).unwrap();
+                state
+            };
+            // Vanilla WITHER_BASE is a 3-block soul-sand row with one centered
+            // block below it; the skull is placed directly above the center.
+            for x in 2..=4 {
+                set(game, lp, [x, 64, 8], "minecraft:soul_sand");
+            }
+            set(game, lp, [3, 63, 8], "minecraft:soul_sand");
+            let skull = ItemStack::new("minecraft:wither_skeleton_skull", 2);
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (3, 65, 9),
+                    Direction::North,
+                    skull,
+                    &[Behavior::SpawnWitherFromWitherSkeletonSkull],
+                )
+                .unwrap();
+            assert_eq!(left.unwrap().count, 1);
+            let head = game.block_at(lp, (3, 65, 8));
+            assert_eq!(
+                &*game.common.res.facts().get(head).name,
+                "minecraft:wither_skeleton_skull"
+            );
+            assert!(
+                !lp.common
+                    .lv
+                    .bodies
+                    .mobs
+                    .iter()
+                    .any(|(_, mob)| { mob.kind.id == "minecraft:wither" })
+            );
+
+            // A failed pattern is a nonterminal Failure: the explicit fallback
+            // receives the untouched skull and drops it instead of consuming it.
+            let before = lp.common.lv.bodies.items.iter().count();
+            let left = game
+                .dispense_ordered(
+                    lp,
+                    (8, 65, 9),
+                    Direction::North,
+                    ItemStack::new("minecraft:wither_skeleton_skull", 1),
+                    &[
+                        Behavior::SpawnWitherFromWitherSkeletonSkull,
+                        Behavior::DropItem,
+                    ],
+                )
+                .unwrap();
+            assert!(left.is_none_or(|stack| stack.count == 0));
+            assert_eq!(lp.common.lv.bodies.items.iter().count(), before + 1);
+            assert!(
+                game.common
+                    .res
+                    .facts()
+                    .is_air(game.block_at(lp, (8, 65, 8)))
+            );
+        });
     }
 
     #[test]
@@ -3896,6 +4838,62 @@ mod dispense_behavior_264_tests {
                 { "type": "drop_item", "power": -1 }
             ]))
             .is_ok()
+        );
+    }
+
+    #[test]
+    fn shoot_projectile_inline_sound_holder_preserves_fixed_range() {
+        let projectile = |sound| {
+            json!({
+                "type": "minecraft:shoot_projectile",
+                "offset": [0.0, 0.0, 0.0],
+                "scale": 1.0,
+                "uncertainty": 0.0,
+                "power": 1.0,
+                "sound": {
+                    "sound": sound,
+                    "volume": 1.0,
+                    "pitch": 1.0,
+                },
+            })
+        };
+        let decoded = decode_list(&json!([projectile(json!({
+            "sound_id": "minecraft:entity.arrow.shoot",
+            "range": 24.5
+        }))]))
+        .unwrap();
+        let Behavior::ShootProjectile(value) = &decoded[0] else {
+            panic!("projectile behavior")
+        };
+        assert_eq!(
+            value.sound.as_ref().and_then(|sound| sound.fixed_range),
+            Some(24.5)
+        );
+        assert!(value.sound.as_ref().is_some_and(|sound| sound.direct));
+
+        let decoded =
+            decode_list(&json!([projectile(json!("minecraft:entity.arrow.shoot"))])).unwrap();
+        let Behavior::ShootProjectile(value) = &decoded[0] else {
+            panic!("projectile behavior")
+        };
+        assert_eq!(
+            value.sound.as_ref().and_then(|sound| sound.fixed_range),
+            None
+        );
+        assert!(!value.sound.as_ref().unwrap().direct);
+
+        let decoded = decode_list(&json!([projectile(json!({
+            "sound_id": "minecraft:entity.arrow.shoot",
+            "range": "far"
+        }))]))
+        .unwrap();
+        let Behavior::ShootProjectile(value) = &decoded[0] else {
+            panic!("projectile behavior")
+        };
+        assert!(value.sound.as_ref().is_some_and(|sound| sound.direct));
+        assert_eq!(
+            value.sound.as_ref().and_then(|sound| sound.fixed_range),
+            None
         );
     }
 
@@ -3938,6 +4936,9 @@ mod dispense_behavior_264_tests {
                     let dropper = game.common.with_props(default("minecraft:dropper"), &[("facing", "east")]).unwrap();
                     let full_anchor = game.common.with_props(default("minecraft:respawn_anchor"), &[("charges", "4")]).unwrap();
                     let air = default("minecraft:air");
+                    let copper = default("minecraft:copper_block");
+                    let waxed_copper = default("minecraft:waxed_copper_block");
+                    let stone = default("minecraft:stone");
                     lp.common.lv.world.set(pos.x, pos.y, pos.z, dispenser).unwrap();
                     lp.common.lv.world.set(front.0, front.1, front.2, full_anchor).unwrap();
                     lp.common.lv.world.block_entities.insert(key, BlockEntity::Chest(vec![None; 9]));
@@ -3990,9 +4991,21 @@ mod dispense_behavior_264_tests {
                     assert_eq!(dispense(game, lp, ItemStack::new("minecraft:stone", 2), dispenser).0, 1);
                     assert_eq!(storage(lp), 3);
 
+                    lp.common.lv.world.set(front.0, front.1, front.2, copper).unwrap();
+                    let wax_behavior = r#"[{type:"transform_block",transformer:"minecraft:honeycomb"}]"#;
+                    assert_eq!(dispense(game, lp, item("honeycomb", wax_behavior), dispenser).0, 1);
+                    assert_eq!(game.block_at(lp, front), waxed_copper);
+                    assert_eq!(storage(lp), 3);
+
+                    lp.common.lv.world.set(front.0, front.1, front.2, stone).unwrap();
+                    let wax_then_drop = r#"[{type:"transform_block",transformer:"minecraft:honeycomb"},{type:"drop_item"}]"#;
+                    assert_eq!(dispense(game, lp, item("honeycomb", wax_then_drop), dispenser).0, 1);
+                    assert_eq!(game.block_at(lp, front), stone);
+                    assert_eq!(storage(lp), 4);
+
                     lp.common.lv.world.set(pos.x, pos.y, pos.z, dropper).unwrap();
                     assert_eq!(dispense(game, lp, item("stone", "[]"), dropper).0, 1);
-                    assert_eq!(storage(lp), 4);
+                    assert_eq!(storage(lp), 5);
                 })
                 });
             });

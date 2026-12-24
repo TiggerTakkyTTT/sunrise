@@ -290,7 +290,8 @@ def egg_and_pickup_cases(states, only):
                     cells.append([dx, dy - 1, dz, states.get('stone')])
                 yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
                            items=[[0, 0, 0, 0, item]],
-                           expected_spawn=['minecraft:' + spawned] if spawned else ['minecraft:item'])
+                           expected_spawn=(['minecraft:' + spawned] if spawned else
+                                           [] if patch and '!minecraft:entity_data' in patch else ['minecraft:item']))
     if not only or only in 'minecraft:shears mooshroom_pickup':
         for kind, brown in [('mooshroom', False), ('mooshroom', True), ('sheep', False)]:
             for baby in (False, True):
@@ -310,6 +311,229 @@ def egg_and_pickup_cases(states, only):
 def cases(facts, count, seed, only):
     rng = random.Random(seed)
     states = States(facts)
+    # Vanilla 26.4's data-driven fill_bucket behavior is terminal only when
+    # pickup succeeds; a following drop_item is the ordered fallback otherwise.
+    if not only or only in 'minecraft:fill_bucket':
+        behavior_item = '{id:"minecraft:bucket",count:2,components:{"minecraft:dispense_behavior":[{type:"fill_bucket"}]}}'
+        fallback_item = '{id:"minecraft:bucket",count:2,components:{"minecraft:dispense_behavior":[{type:"fill_bucket"},{type:"drop_item"}]}}'
+        for item, front in ((behavior_item, 'water'), (behavior_item, 'stone'), (fallback_item, 'stone')):
+            cells = [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]]
+            if front != 'air':
+                cells.append([0, 0, -1, states.get(front)])
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:equip_chest':
+        for tame, behaviors in ((True, '[{type:"equip_chest"}]'), (False, '[{type:"equip_chest"}]'),
+                                (False, '[{type:"equip_chest"},{type:"drop_item"}]')):
+            behavior_item = ('{id:"minecraft:chest",count:2,components:{"minecraft:dispense_behavior":'
+                             + behaviors + '}}')
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                       cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]],
+                       items=[[0, 0, 0, 0, behavior_item]],
+                       entities=[dict(type='minecraft:donkey', pos=[0.5, 0.0, -0.5], yaw=0.0, tame=tame)])
+    if not only or only in 'minecraft:ignite':
+        igniter = '{id:"minecraft:flint_and_steel",count:2,components:{"minecraft:dispense_behavior":[{type:"ignite"}]}}'
+        fallback = '{id:"minecraft:flint_and_steel",count:2,components:{"minecraft:dispense_behavior":[{type:"ignite"},{type:"drop_item"}]}}'
+        for item, cells in (
+            (igniter, [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                       [0, -1, -1, states.get('stone')]]),
+            (fallback, [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                        [0, 0, -1, states.get('stone')]]),
+        ):
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:place_armor_stand':
+        place = '{id:"minecraft:armor_stand",count:2,components:{"minecraft:dispense_behavior":[{type:"place_armor_stand"}]}}'
+        fallback = ('{id:"minecraft:armor_stand",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"place_armor_stand"},{type:"drop_item"}]}}')
+        for item, front in ((place, 'air'), (place, 'stone'), (fallback, 'stone')):
+            cells = [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]]
+            if front != 'air':
+                cells.append([0, 0, -1, states.get(front)])
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:place_boat':
+        boat = '{id:"minecraft:oak_boat",count:2,components:{"minecraft:dispense_behavior":[{type:"place_boat"}]}}'
+        boat_fallback = ('{id:"minecraft:oak_boat",count:2,components:{"minecraft:dispense_behavior":'
+                         '[{type:"place_boat"},{type:"drop_item"}]}}')
+        for item, front in ((boat, 'water'), (boat_fallback, 'stone')):
+            cells = [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                     [0, 0, -1, states.get(front)]]
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:place_minecart':
+        cart = '{id:"minecraft:minecart",count:2,components:{"minecraft:dispense_behavior":[{type:"place_minecart"}]}}'
+        cart_fallback = ('{id:"minecraft:minecart",count:2,components:{"minecraft:dispense_behavior":'
+                         '[{type:"place_minecart"},{type:"drop_item"}]}}')
+        for item, front in ((cart, 'rail'), (cart_fallback, 'stone')):
+            cells = [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                     [0, 0, -1, states.get(front)]]
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:brush_armadillo':
+        brush = '{id:"minecraft:brush",count:2,components:{"minecraft:dispense_behavior":[{type:"brush_armadillo"}]}}'
+        brush_fallback = ('{id:"minecraft:brush",count:2,components:{"minecraft:dispense_behavior":'
+                          '[{type:"brush_armadillo"},{type:"drop_item"}]}}')
+        for item, baby in ((brush, False), (brush_fallback, True)):
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                       cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]],
+                       items=[[0, 0, 0, 0, item]],
+                       # EntityType#create leaves living health at zero until
+                       # spawn finalization. Vanilla's ENTITY_STILL_ALIVE
+                       # selector rejects that uninitialized entity; give the
+                       # oracle the normal live adult health explicitly.
+                       entities=[dict(type='minecraft:armadillo', pos=[0.5, 0.5, -0.5], yaw=0.0,
+                                      baby=baby, health=12.0)])
+    if not only or only in 'minecraft:empty_bucket':
+        bucket = '{id:"minecraft:water_bucket",count:2,components:{"minecraft:dispense_behavior":[{type:"empty_bucket"}]}}'
+        bucket_fallback = ('{id:"minecraft:water_bucket",count:2,components:{"minecraft:dispense_behavior":'
+                           '[{type:"empty_bucket"},{type:"drop_item"}]}}')
+        for item, front in ((bucket, 'air'), (bucket_fallback, 'stone')):
+            cells = [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]]
+            if front != 'air':
+                cells.append([0, 0, -1, states.get(front)])
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:fill_bottle':
+        bottle = '{id:"minecraft:glass_bottle",count:2,components:{"minecraft:dispense_behavior":[{type:"fill_bottle"}]}}'
+        bottle_fallback = ('{id:"minecraft:glass_bottle",count:2,components:{"minecraft:dispense_behavior":'
+                           '[{type:"fill_bottle"},{type:"drop_item"}]}}')
+        for item, front in ((bottle, 'water'), (bottle, 'beehive'), (bottle_fallback, 'stone')):
+            front_block_state = states.get(front, honey_level='5', facing='north') if front == 'beehive' else states.get(front)
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                       cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                              [0, 0, -1, front_block_state]],
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:convert_to_mud':
+        mud_potion = ('{id:"minecraft:potion",count:2,components:{"minecraft:potion_contents":'
+                      '{potion:"minecraft:water"},"minecraft:dispense_behavior":[{type:"convert_to_mud"}]}}')
+        mud_fallback = ('{id:"minecraft:potion",count:2,components:{"minecraft:potion_contents":'
+                        '{potion:"minecraft:water"},"minecraft:dispense_behavior":'
+                        '[{type:"convert_to_mud"},{type:"drop_item"}]}}')
+        non_water = ('{id:"minecraft:potion",count:2,components:{"minecraft:potion_contents":'
+                     '{potion:"minecraft:healing"},"minecraft:dispense_behavior":[{type:"convert_to_mud"}]}}')
+        for item, front in ((mud_potion, 'dirt'), (non_water, 'dirt'), (mud_fallback, 'stone')):
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                       cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                              [0, 0, -1, states.get(front)]],
+                       items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:spawn_golem_from_carved_pumpkin':
+        spawn = ('{id:"minecraft:carved_pumpkin",count:2,components:{"minecraft:dispense_behavior":'
+                 '[{type:"spawn_golem_from_carved_pumpkin"}]}}')
+        fallback = ('{id:"minecraft:carved_pumpkin",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"spawn_golem_from_carved_pumpkin"},{type:"drop_item"}]}}')
+        cases = (
+            (spawn, [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                     [0, 63, -1, states.get('snow_block')], [0, 62, -1, states.get('snow_block')]]),
+            (fallback, [[0, 0, 0, states.get('dispenser', facing='north', triggered='false')],
+                        [0, 0, -1, states.get('stone')]]),
+        )
+        for item, cells in cases:
+            cells[0] = [0, 64, 0, states.get('dispenser', facing='north', triggered='false')]
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0], cells=cells,
+                       items=[[0, 64, 0, 0, item]])
+    if not only or only in 'minecraft:spawn_wither_from_wither_skeleton_skull':
+        spawn = ('{id:"minecraft:wither_skeleton_skull",count:2,components:{"minecraft:dispense_behavior":'
+                 '[{type:"spawn_wither_from_wither_skeleton_skull"}]}}')
+        fallback = ('{id:"minecraft:wither_skeleton_skull",count:1,components:{"minecraft:dispense_behavior":'
+                    '[{type:"spawn_wither_from_wither_skeleton_skull"},{type:"drop_item"}]}}')
+        cases = (
+            (spawn, [[0, 65, 0, states.get('dispenser', facing='north', triggered='false')],
+                     [-1, 64, -1, states.get('soul_sand')], [0, 64, -1, states.get('soul_sand')],
+                     [1, 64, -1, states.get('soul_sand')], [0, 63, -1, states.get('soul_sand')]]),
+            (fallback, [[0, 65, 0, states.get('dispenser', facing='north', triggered='false')],
+                        [0, 0, -1, states.get('stone')]]),
+        )
+        for item, cells in cases:
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 65, 0], cells=cells,
+                       items=[[0, 65, 0, 0, item]])
+    if not only or only in 'minecraft:insert_into_container':
+        insert = ('{id:"minecraft:diamond",count:2,components:{"minecraft:dispense_behavior":'
+                  '[{type:"insert_into_container"}]}}')
+        insert_fallback = ('{id:"minecraft:diamond",count:2,components:{"minecraft:dispense_behavior":'
+                           '[{type:"insert_into_container"},{type:"drop_item"}]}}')
+        chest_cells = [[0, 64, 0, states.get('dispenser', facing='east', triggered='false')],
+                       [1, 64, 0, states.get('chest')]]
+        yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0], cells=chest_cells,
+                   items=[[0, 64, 0, 0, insert]])
+        full = [[1, 64, 0, slot, plain('stone', 64)] for slot in range(27)]
+        yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0], cells=chest_cells,
+                   items=[[0, 64, 0, 0, insert_fallback], *full])
+    if not only or only in 'minecraft:place_block':
+        place = ('{id:"minecraft:stone",count:2,components:{"minecraft:dispense_behavior":'
+                 '[{type:"place_block"}]}}')
+        fallback = ('{id:"minecraft:stone",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"place_block"},{type:"drop_item"}]}}')
+        for item, target in ((place, 'air'), (fallback, 'stone')):
+            cells = [[0, 64, 0, states.get('dispenser', facing='north', triggered='false')],
+                     [0, 63, -1, states.get('stone')]]
+            if target != 'air':
+                cells.append([0, 64, -1, states.get(target)])
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0], cells=cells,
+                       items=[[0, 64, 0, 0, item]])
+    if not only or only in 'minecraft:spawn_mob':
+        spawn = ('{id:"minecraft:pig_spawn_egg",count:2,components:{"minecraft:dispense_behavior":'
+                 '[{type:"spawn_mob"}]}}')
+        fallback = ('{id:"minecraft:stone",count:1,components:{"minecraft:dispense_behavior":'
+                    '[{type:"spawn_mob"},{type:"drop_item"}]}}')
+        yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0],
+                   cells=[[0, 64, 0, states.get('dispenser', facing='north', triggered='false')],
+                          [0, 63, -1, states.get('stone')]],
+                   items=[[0, 64, 0, 0, spawn]])
+        yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0],
+                   cells=[[0, 64, 0, states.get('dispenser', facing='north', triggered='false')]],
+                   items=[[0, 64, 0, 0, fallback]])
+    if not only or only in 'minecraft:transform_block':
+        transform = ('{id:"minecraft:honeycomb",count:2,components:{"minecraft:dispense_behavior":'
+                     '[{type:"transform_block",transformer:"minecraft:honeycomb"}]}}')
+        fallback = ('{id:"minecraft:honeycomb",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"transform_block",transformer:"minecraft:honeycomb"},{type:"drop_item"}]}}')
+        for item, front in ((transform, 'copper_block'), (fallback, 'stone')):
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0],
+                       cells=[[0, 64, 0, states.get('dispenser', facing='north', triggered='false')],
+                              [0, 64, -1, states.get(front)]],
+                       items=[[0, 64, 0, 0, item]])
+    if not only or only in 'minecraft:shoot_projectile':
+        item = ('{id:"minecraft:snowball",count:1,components:{"minecraft:dispense_behavior":'
+                '[{type:"shoot_projectile",offset:[0,0,0],scale:0.7,uncertainty:6,power:1.1,'
+                'sound:{sound:{sound_id:"minecraft:block.dispenser.launch",range:7.5},volume:1,pitch:1.2}}]}}')
+        yield dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0],
+                   cells=[[0, 0, 0, states.get('dispenser', facing='north', triggered='false')]],
+                   items=[[0, 0, 0, 0, item]])
+    if not only or only in 'minecraft:charge_respawn_anchor':
+        charge = ('{id:"minecraft:glowstone",count:2,components:{"minecraft:dispense_behavior":'
+                  '[{type:"charge_respawn_anchor"}]}}')
+        terminal = ('{id:"minecraft:glowstone",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"charge_respawn_anchor"},{type:"drop_item"}]}}')
+        for item, charges in ((charge, 3), (terminal, 4)):
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0],
+                       cells=[[0, 64, 0, states.get('dispenser', facing='north', triggered='false')],
+                              [0, 64, -1, states.get('respawn_anchor', charges=str(charges))]],
+                       items=[[0, 64, 0, 0, item]])
+    if not only or only in 'minecraft:grow_plant':
+        grow = ('{id:"minecraft:bone_meal",count:2,components:{"minecraft:dispense_behavior":'
+                '[{type:"grow_plant"}]}}')
+        fallback = ('{id:"minecraft:bone_meal",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"grow_plant"},{type:"drop_item"}]}}')
+        for item, crop in ((grow, True), (fallback, False)):
+            cells = [[0, 64, 0, states.get('dispenser', facing='north', triggered='false')]]
+            if crop:
+                cells.extend([[0, 64, -1, states.get('wheat', age='0')],
+                              [0, 63, -1, states.get('farmland')]])
+            else:
+                cells.append([0, 64, -1, states.get('stone')])
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0], cells=cells,
+                       items=[[0, 64, 0, 0, item]])
+    if not only or only in 'minecraft:spawn_tnt':
+        spawn = ('{id:"minecraft:tnt",count:2,components:{"minecraft:dispense_behavior":'
+                 '[{type:"spawn_tnt"}]}}')
+        fallback = ('{id:"minecraft:tnt",count:2,components:{"minecraft:dispense_behavior":'
+                    '[{type:"spawn_tnt"},{type:"drop_item"}]}}')
+        for item, allowed in ((spawn, True), (fallback, False)):
+            yield dict(seed=1, time=0, mode='dispense', pos=[0, 64, 0],
+                       cells=[[0, 64, 0, states.get('dispenser', facing='north', triggered='false')]],
+                       items=[[0, 64, 0, 0, item]],
+                       rules={'tnt_explodes': allowed} if not allowed else {})
     if not only or only in 'minecraft:stick':
         # A stick starts with neither durability component. Check explicit zero,
         # already worn stacks, missing components, unbreakable and creative.
@@ -341,7 +565,8 @@ def cases(facts, count, seed, only):
             case = dict(seed=1, time=0, mode='dispense', pos=[0, 0, 0], cells=cells,
                         items=[[0, 0, 0, 0, '{id:"minecraft:%s",count:1,components:{%s}}' % (tool, components)]])
             if tool == 'brush':
-                case['entities'] = [{'type': 'minecraft:armadillo', 'pos': [0.5, 0.0, -0.5], 'yaw': 0.0}]
+                case['entities'] = [{'type': 'minecraft:armadillo', 'pos': [0.5, 0.0, -0.5], 'yaw': 0.0,
+                                     'baby': False, 'health': 12.0}]
             yield case
     dragon_egg = plain('ender_dragon_spawn_egg')
     if not only or only in dragon_egg:
@@ -529,6 +754,11 @@ def same(java, rust):
 
 def main():
     parser = h.argument_parser(__doc__)
+    parser.add_argument(
+        "--skip-blocking-wear",
+        action="store_true",
+        help="omit the separate blocks-attacks player-use probes from this dispenser run",
+    )
     args = parser.parse_args()
     if args.count == 40000:
         args.count = 6000
@@ -538,6 +768,11 @@ def main():
     work = lab.LOCAL / 'dispenser-parity'
     work.mkdir(parents=True, exist_ok=True)
     all_cases = list(cases(facts, args.count, args.seed, args.only))
+    if args.skip_blocking_wear:
+        # These player-use probes are not dispenser activations and require a
+        # guest player record; keep the default corpus unchanged while letting
+        # the dispenser-only cases run in the component probe.
+        all_cases = [case for case in all_cases if "blocking_wear" not in case]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in all_cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)
@@ -591,7 +826,9 @@ def main():
             if 'blocking_wear' in case:
                 groups.setdefault('blocking wear', []).append((case, a, b))
                 continue
-            item = next(i[4] for i in case['items'] if i[:3] == [0, 0, 0])
+            # Deterministic cases may place the dispenser above y=0; the first
+            # inventory entry is the item this activation exercises.
+            item = case['items'][0][4]
             block = facts.states[case['cells'][0][3]][0].split(':')[1]
             groups.setdefault(f'{block} {item.split(chr(34))[1]}', []).append((case, a, b))
     for kind, entries in sorted(errors.items(), key=lambda e: -len(e[1])):

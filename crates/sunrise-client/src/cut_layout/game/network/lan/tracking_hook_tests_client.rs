@@ -36,6 +36,8 @@ fn a_stop_waiting_for_a_sound_is_heard_after_its_removal() {
                 seed: Some(0),
                 entity: Some(entity),
                 except_entity: None,
+                fixed_range: None,
+                direct: false,
             };
             game.start_audio_capture();
             game.server.pending_sounds = vec![sound(fresh), sound(near)];

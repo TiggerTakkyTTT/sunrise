@@ -268,6 +268,49 @@ fn lone_dark_oak_sapling_cannot_grow() {
     w.put(BlockPos::new(0, 64, 0), sapling);
     assert!(!w.bone_meal(BlockPos::new(0, 64, 0)));
 }
+
+#[test]
+#[ignore = "daily"]
+fn small_dripleaf_needs_a_matching_other_half_for_bone_meal() {
+    let f = fixture();
+    let mut w = World::new(f, 1);
+    let pos = BlockPos::new(0, 64, 0);
+    let lower = w.id(
+        "small_dripleaf",
+        &[
+            ("facing", "north"),
+            ("half", "lower"),
+            ("waterlogged", "false"),
+        ],
+    );
+    let upper = w.id(
+        "small_dripleaf",
+        &[
+            ("facing", "north"),
+            ("half", "upper"),
+            ("waterlogged", "false"),
+        ],
+    );
+    w.put(pos, lower);
+    assert!(
+        !f.behaviours
+            .is_valid_bonemeal_target(&mut w.level, pos, false)
+            .is_valid()
+    );
+    assert!(!w.bone_meal(pos), "an unpaired lower leaf is not a target");
+
+    w.put(pos.offset(0, 1, 0), upper);
+    assert!(
+        f.behaviours
+            .is_valid_bonemeal_target(&mut w.level, pos, false)
+            .is_valid()
+    );
+    assert!(
+        w.bone_meal(pos),
+        "a valid double-block leaf consumes the meal"
+    );
+    assert_ne!(w.name(pos), "minecraft:small_dripleaf");
+}
 /// `BlockGrowFeatureEvent`'s feature is nullable: a lone dark oak sapling's
 /// random tick reaches `TreeGrower.growTree` with no feature, the event still
 /// asks, and a feature a mod supplies grows. With none supplied it stays.

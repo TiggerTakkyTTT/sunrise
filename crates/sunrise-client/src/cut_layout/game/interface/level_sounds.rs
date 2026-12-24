@@ -442,6 +442,8 @@ pub(crate) mod tests {
                                 entity: None,
                                 except_entity: None,
                                 seed: None,
+                                fixed_range: None,
+                                direct: false,
                             }
                         }),
                     );

@@ -1082,9 +1082,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
         let feature = field("feature")
             .and_then(Value::as_str)
             .or_else(|| {
-                field("treeGrower")
-                    .and_then(|g| g.get("name"))
-                    .and_then(Value::as_str)
+                field("treeGrower").and_then(|g| tree_grower_feature_name(g, json["name"].as_str()))
             })
             .map(|s| interned(&mut strings, s));
         let growth_direction = match field("growthDirection").and_then(Value::as_str) {
@@ -2049,4 +2047,40 @@ mod fluid_tag_tests {
         // Empty outline covers nothing.
         assert_eq!(wall_cover_of_boxes(&[]).unwrap(), 0);
     }
+
+    #[test]
+    fn tree_grower_without_name_falls_back_to_sapling_and_propagule_block_names() {
+        let with_name = serde_json::json!({ "name": "oak" });
+        assert_eq!(
+            tree_grower_feature_name(&with_name, Some("minecraft:oak_sapling")),
+            Some("oak")
+        );
+        let v26_4_spruce = serde_json::json!({ "shortestTreeType": "minecraft:spruce" });
+        assert_eq!(
+            tree_grower_feature_name(&v26_4_spruce, Some("minecraft:spruce_sapling")),
+            Some("spruce")
+        );
+        let v26_4_mega_only = serde_json::json!({});
+        assert_eq!(
+            tree_grower_feature_name(&v26_4_mega_only, Some("minecraft:dark_oak_sapling")),
+            Some("dark_oak")
+        );
+        assert_eq!(
+            tree_grower_feature_name(&v26_4_mega_only, Some("minecraft:mangrove_propagule")),
+            Some("mangrove")
+        );
+        assert_eq!(
+            tree_grower_feature_name(&v26_4_mega_only, Some("minecraft:stone")),
+            None
+        );
+    }
+}
+
+fn tree_grower_feature_name<'a>(grower: &'a Value, block_name: Option<&'a str>) -> Option<&'a str> {
+    grower.get("name").and_then(Value::as_str).or_else(|| {
+        let base = block_name?;
+        let base = base.strip_prefix("minecraft:").unwrap_or(base);
+        base.strip_suffix("_sapling")
+            .or_else(|| base.strip_suffix("_propagule"))
+    })
 }

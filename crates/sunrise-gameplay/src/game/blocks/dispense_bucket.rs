@@ -27,6 +27,29 @@ impl ServerGame<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Result<Dispensed> {
+        self.dispense_filled_bucket_with_fallback(lp, pos, facing, stack, true)
+    }
+
+    /// Ordered `EmptyBucketDispenseBehavior`: failed placement falls through
+    /// without dropping or consuming the original stack.
+    pub(in crate::game) fn dispense_filled_bucket_ordered(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+    ) -> Result<Dispensed> {
+        self.dispense_filled_bucket_with_fallback(lp, pos, facing, stack, false)
+    }
+
+    fn dispense_filled_bucket_with_fallback(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: Pos,
+        facing: Direction,
+        stack: ItemStack,
+        drop_on_failure: bool,
+    ) -> Result<Dispensed> {
         let target = offset(pos, facing);
         let slots = |lp: &crate::game::server_side::ServerTurn| {
             let entity = lp.common.lv.world.block_entities.get(&pos);
@@ -52,10 +75,14 @@ impl ServerGame<'_> {
             Ok(None) => self.empty_bucket_contents(lp, target, &stack)?,
         };
         if !emptied {
-            return Ok((
-                self.dispense_default_in_level(lp, pos, facing, stack),
-                CLICK,
-            ));
+            return Ok(if drop_on_failure {
+                (
+                    self.dispense_default_in_level(lp, pos, facing, stack),
+                    CLICK,
+                )
+            } else {
+                (Some(stack), FAIL)
+            });
         }
         let bucket = ItemStack::new("minecraft:bucket", 1);
         Ok((

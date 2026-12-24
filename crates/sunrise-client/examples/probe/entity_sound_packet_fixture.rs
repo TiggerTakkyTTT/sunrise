@@ -26,6 +26,8 @@ pub fn main() {
                 .then(|| c["entity"].as_i64().unwrap() as u32),
             except_entity: None,
             seed: None,
+            fixed_range: None,
+            direct: false,
         };
         let (packet, range) = captured_sound_packet(
             &sound,

@@ -57,6 +57,49 @@ fn canonical_saved_adventure_predicates(components: &mut Tag) {
     }
 }
 
+/// Vanilla's registry-backed dispenser codec writes every ID in its default namespace.
+/// Item patches can enter from SNBT with bare IDs, so normalize those fields only in the
+/// fresh saved representation, leaving the live component value unchanged.
+fn canonical_saved_dispense_behavior(components: &mut Tag) {
+    fn id(value: &mut Tag) {
+        if let Tag::String(name) = value {
+            *name = sunrise_world::datafix::dynamic::namespaced(&name.to_string_lossy())
+                .as_str()
+                .into();
+        }
+    }
+    if let Some(value) = components.get_mut("minecraft:dispense_behavior") {
+        match value {
+            Tag::String(_) => id(value),
+            Tag::List(entries) => {
+                for entry in entries.iter_mut() {
+                    if let Some(kind) = entry.get_mut("type") {
+                        id(kind);
+                    }
+                    if let Some(transformer) = entry.get_mut("transformer") {
+                        id(transformer);
+                    }
+                    if let Some(sound) = entry
+                        .get_mut("sound")
+                        .and_then(|sound| sound.get_mut("sound"))
+                    {
+                        match sound {
+                            Tag::String(_) => id(sound),
+                            Tag::Compound(sound) => {
+                                if let Some(sound_id) = sound.get_mut(&"sound_id".into()) {
+                                    id(sound_id);
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn stack_fields(
     stack: &crate::items::ItemStack,
     components: Option<Tag>,
@@ -77,6 +120,7 @@ pub fn encode_item(
 ) -> Vec<(&'static str, Tag)> {
     let components = crate::item_data::encode_components(stack, items).map(|mut components| {
         canonical_saved_adventure_predicates(&mut components);
+        canonical_saved_dispense_behavior(&mut components);
         components
     });
     stack_fields(stack, components)
@@ -869,6 +913,60 @@ mod h285_saved_adventure_tests {
                 entry("attack_damage", "base_attack_damage"),
                 entry("minecraft:armor", "mod:x"),
             ]))
+        );
+    }
+
+    #[test]
+    fn dispenser_behavior_ids_are_namespaced_only_in_saved_item_data() {
+        let source = item(
+            "minecraft:dispense_behavior",
+            parse(
+                r#"[{type:"transform_block",transformer:"honeycomb",sound:{sound:{sound_id:"item.trident.throw",range:24.0},volume:1.0,pitch:1.0}}]"#,
+            ),
+        );
+        let stack = item_from_nbt(&source).expect("valid dispenser behavior component");
+        let live_tag = stack
+            .data()
+            .unwrap()
+            .other("minecraft:dispense_behavior")
+            .unwrap();
+        let Tag::List(live_entries) = live_tag else {
+            panic!("inline behavior list")
+        };
+        let live_behavior = &live_entries[0];
+        assert_eq!(live_behavior.get("type"), Some(&string("transform_block")));
+
+        let saved = item_to_nbt(&stack, &Default::default());
+        let Tag::List(saved_entries) = saved
+            .get("components")
+            .unwrap()
+            .get("minecraft:dispense_behavior")
+            .unwrap()
+        else {
+            panic!("saved inline behavior list")
+        };
+        let behavior = &saved_entries[0];
+        assert_eq!(
+            behavior.get("type"),
+            Some(&string("minecraft:transform_block"))
+        );
+        assert_eq!(
+            behavior.get("transformer"),
+            Some(&string("minecraft:honeycomb"))
+        );
+        assert_eq!(
+            behavior
+                .get("sound")
+                .unwrap()
+                .get("sound")
+                .unwrap()
+                .get("sound_id"),
+            Some(&string("minecraft:item.trident.throw"))
+        );
+        assert_eq!(
+            stack.data().unwrap().other("minecraft:dispense_behavior"),
+            Some(live_tag),
+            "save normalization must not mutate the live component"
         );
     }
 }
