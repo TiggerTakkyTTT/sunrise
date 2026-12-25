@@ -68,14 +68,19 @@ impl LevelAccess for GameLevel<'_> {
             side: &self.side,
             coefficient: &|_| None,
         };
+        let (own, _) = self.facts.sound_properties(state);
         let sound = sunrise_sim::block_sounds::native_sound_type(
             level,
             pos,
             state,
             placer.map(|id| (id, "minecraft:player")),
             cause,
-            &self.facts.get(state).sounds,
-        )?;
+            &own,
+        )
+        .or_else(|| match own {
+            std::borrow::Cow::Borrowed(_) => None,
+            std::borrow::Cow::Owned(resolved) => Some(resolved),
+        })?;
         Some(sunrise_world::level::data::BlockSound::from_type(
             &sound, cause,
         ))

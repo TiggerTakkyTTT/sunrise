@@ -2247,6 +2247,7 @@ pub(in crate::game) mod terrain_source_tests {
             air: sunrise_world::registry::BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         let parse = |text: &str, kind: &str| {
             BlockIds::parse_kind(&Properties::parse(text, &Macros::standard()), kind)

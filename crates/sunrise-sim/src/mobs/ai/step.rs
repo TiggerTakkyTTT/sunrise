@@ -120,7 +120,8 @@ pub fn inherited_step_sound(
         _ => {
             // Entity.playStepSound: the block's sound type, as its parts answer.
             // Vanilla 26.4 `BlockSoundSet.stepSound` is optional: skip silent/omitted slots cleanly.
-            let sounds = w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
+            let (sounds, _) =
+                w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
             if sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.step) {
                 return None;
             }

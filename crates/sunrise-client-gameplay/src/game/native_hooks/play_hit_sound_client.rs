@@ -29,8 +29,8 @@ impl crate::game::ClientGame<'_> {
         if cancel {
             return;
         }
-        let sounds = &self.common.res.facts().get(state).sounds;
-        if sunrise_world::level::data::BlockSound::from_type(sounds, mod_api::BlockSoundCause::Dig)
+        let (sounds, _) = self.common.res.facts().sound_properties(state);
+        if sunrise_world::level::data::BlockSound::from_type(&sounds, mod_api::BlockSoundCause::Dig)
             .is_silent()
         {
             return;

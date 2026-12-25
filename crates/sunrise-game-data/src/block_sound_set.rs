@@ -311,6 +311,24 @@ impl BlockSoundSetRegistry {
         self.sets.is_empty()
     }
 
+    /// Assemble the admitted world definitions and the tags bound to their holders.
+    pub fn from_bound_entries<'a>(
+        entries: impl IntoIterator<Item = (&'a str, &'a Value)>,
+        tags: impl IntoIterator<Item = (String, Vec<String>)>,
+    ) -> Result<Self, String> {
+        let mut registry = Self::default();
+        for (id, value) in entries {
+            registry.insert_set(
+                id,
+                BlockSoundSet::from_json(value).map_err(|err| format!("{id}: {err}"))?,
+            )?;
+        }
+        for (tag, members) in tags {
+            registry.insert_tag(&tag, members)?;
+        }
+        Ok(registry)
+    }
+
     /// Inserts or replaces a sound set entry.
     pub fn insert_set(&mut self, id: impl AsRef<str>, set: BlockSoundSet) -> Result<(), String> {
         let canonical = canonical_id(id.as_ref())

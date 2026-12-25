@@ -64,6 +64,8 @@ pub struct StateFacts {
     pub sounds: BlockSoundType,
     /// Membership in the block sound set tag used by horse hoofsteps.
     pub sounds_wooden: bool,
+    /// The holder key exported by the block state.
+    pub sound_set: Option<Arc<str>>,
     pub fluid: Fluid,
     /// Fluid amount 1..=8 (8 = source/falling surface), 0 when there is no fluid.
     pub fluid_level: u8,
@@ -352,7 +354,12 @@ pub struct BlockFacts {
     pub woods: FxHashMap<Arc<str>, Arc<str>>, // LOOKUP
     /// The text a new sign of a content block starts with, for the signs that declare it.
     pub sign_texts: FxHashMap<Arc<str>, SignTextDefaults>, // LOOKUP
+    /// The open world's sound projection, shared with the integrated client.
+    pub world_sounds: Arc<std::sync::RwLock<Option<WorldBlockSounds>>>,
 }
+/// Immutable sound projection of a world's definitions and bound tags.
+pub type WorldBlockSounds = Arc<[(BlockSoundType, bool)]>;
+
 impl BlockFacts {
     pub fn load(root: &Path, registry: &BlockRegistry) -> Result<Self> {
         let behaviours: Value =
@@ -671,6 +678,7 @@ impl BlockFacts {
                 ),
                 sounds,
                 sounds_wooden,
+                sound_set: sound_set.map(&mut intern),
                 fluid,
                 fluid_level,
                 fluid_falling,
@@ -693,6 +701,7 @@ impl BlockFacts {
                     .ok_or("missing air")?,
                 woods,
                 sign_texts,
+                world_sounds: Default::default(),
             },
             extra,
         ))
@@ -720,6 +729,53 @@ impl BlockFacts {
         )
     }
 
+    /// Projects the world's registry once, before making it visible to gameplay.
+    pub fn project_world_sounds(
+        &self,
+        registry: &sunrise_game_data::block_sound_set::BlockSoundSetRegistry,
+    ) -> WorldBlockSounds {
+        self.states
+            .iter()
+            .map(|state| {
+                let id = state.sound_set.as_deref();
+                let set = registry.resolve(id);
+                (
+                    set.to_block_sound_type(state.sounds.identity),
+                    id.is_some_and(|id| registry.sounds_wooden(id)),
+                )
+            })
+            .collect()
+    }
+
+    pub fn set_world_sounds(&self, sounds: Option<WorldBlockSounds>) {
+        *self
+            .world_sounds
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = sounds;
+    }
+
+    /// Returns the selected world's sound type and its wooden tag membership.
+    pub fn sound_properties(
+        &self,
+        state: BlockStateId,
+    ) -> (std::borrow::Cow<'_, BlockSoundType>, bool) {
+        let selected = self
+            .world_sounds
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((sounds, wooden)) = selected
+            .as_ref()
+            .and_then(|table| table.get(state.0 as usize))
+        {
+            return (std::borrow::Cow::Owned(sounds.clone()), *wooden);
+        }
+        let state = self.get(state);
+        (
+            std::borrow::Cow::Borrowed(&state.sounds),
+            state.sounds_wooden,
+        )
+    }
+
     /// Resolves the playable block sound for `state` and `cause`, returning `None` when
     /// the optional sound event slot is omitted/silent.
     pub fn sound_for_cause(
@@ -727,7 +783,7 @@ impl BlockFacts {
         state: BlockStateId,
         cause: BlockSoundCause,
     ) -> Option<BlockSound> {
-        BlockSound::try_from_type(&self.get(state).sounds, cause)
+        BlockSound::try_from_type(&self.sound_properties(state).0, cause)
     }
 }
 
@@ -818,6 +874,34 @@ mod block_sound_sets_tests {
             ),
             (1.0, 1.0)
         );
+        let selected = serde_json::json!({"pitch": 1.25, "step_sound": "demo:step"});
+        let world = sunrise_game_data::block_sound_set::BlockSoundSetRegistry::from_bound_entries(
+            [("custom:silent_pad", &selected)],
+            [(
+                "minecraft:sounds_wooden".into(),
+                vec!["custom:silent_pad".into()],
+            )],
+        )
+        .unwrap();
+        facts.set_world_sounds(Some(facts.project_world_sounds(&world)));
+        assert!(
+            facts
+                .sound_for_cause(tagged, BlockSoundCause::Step)
+                .is_none()
+        );
+        let step = facts
+            .sound_for_cause(silent, BlockSoundCause::Step)
+            .unwrap();
+        assert_eq!(step.event.as_str(), "demo:step");
+        assert_eq!((step.volume, step.pitch), (1.0, 1.25));
+        assert!(facts.sound_properties(silent).1);
+        facts.set_world_sounds(None);
+        assert!(
+            facts
+                .sound_for_cause(silent, BlockSoundCause::Step)
+                .is_none()
+        );
+        assert!(facts.sound_properties(tagged).1);
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -840,41 +924,48 @@ mod block_sound_sets_tests {
         let exported: decode::Gameplay<'_> = serde_json::from_slice(&bytes).unwrap();
         let entries = exported.states.0.unwrap();
         assert_eq!(entries.len(), registry.len());
-        for (i, state) in entries.iter().enumerate() {
-            let sound = &state.sound;
-            let id = BlockStateId(i as u32);
-            let resolved = facts.get(id);
-            assert_eq!(
-                (resolved.sounds.volume, resolved.sounds.pitch),
-                (sound.volume as f32, sound.pitch as f32),
-                "state {i}"
-            );
-            for (cause, expected) in [
-                (BlockSoundCause::Break, &sound.r#break),
-                (BlockSoundCause::Step, &sound.step),
-                (BlockSoundCause::Place, &sound.place),
-                (BlockSoundCause::Dig, &sound.hit),
-                (BlockSoundCause::Fall, &sound.fall),
-            ] {
-                let actual = facts.sound_for_cause(id, cause);
+        let sets = sunrise_game_data::block_sound_set::BlockSoundSetRegistry::load_data_root(
+            &root.join("data"),
+        )
+        .unwrap();
+        for snapshot in [None, Some(facts.project_world_sounds(&sets))] {
+            facts.set_world_sounds(snapshot);
+            for (i, state) in entries.iter().enumerate() {
+                let sound = &state.sound;
+                let id = BlockStateId(i as u32);
+                let (resolved, _) = facts.sound_properties(id);
                 assert_eq!(
-                    actual.as_ref().map(|sound| sound.event.as_str()),
-                    expected.id.as_deref(),
-                    "state {i}, {cause:?}"
+                    (resolved.volume, resolved.pitch),
+                    (sound.volume as f32, sound.pitch as f32),
+                    "state {i}"
+                );
+                for (cause, expected) in [
+                    (BlockSoundCause::Break, &sound.r#break),
+                    (BlockSoundCause::Step, &sound.step),
+                    (BlockSoundCause::Place, &sound.place),
+                    (BlockSoundCause::Dig, &sound.hit),
+                    (BlockSoundCause::Fall, &sound.fall),
+                ] {
+                    let actual = facts.sound_for_cause(id, cause);
+                    assert_eq!(
+                        actual.as_ref().map(|sound| sound.event.as_str()),
+                        expected.id.as_deref(),
+                        "state {i}, {cause:?}"
+                    );
+                }
+            }
+            for (block, wooden) in [
+                ("minecraft:oak_planks", true),
+                ("minecraft:stone", false),
+                ("minecraft:snow", false),
+            ] {
+                assert_eq!(
+                    facts
+                        .sound_properties(registry.default_state(block).unwrap())
+                        .1,
+                    wooden
                 );
             }
-        }
-        for (block, wooden) in [
-            ("minecraft:oak_planks", true),
-            ("minecraft:stone", false),
-            ("minecraft:snow", false),
-        ] {
-            assert_eq!(
-                facts
-                    .get(registry.default_state(block).unwrap())
-                    .sounds_wooden,
-                wooden
-            );
         }
     }
 }
@@ -920,6 +1011,7 @@ mod pane_tests {
                 fall: sound,
             },
             sounds_wooden: false,
+            sound_set: None,
             fluid: Fluid::None,
             fluid_level: 0,
             fluid_falling: false,

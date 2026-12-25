@@ -167,6 +167,10 @@ pub const REGISTRY_KINDS: &[RegistryKind] = &[
         decode: decode_block_state_provider,
     },
     RegistryKind {
+        key: "minecraft:block_sound_set",
+        decode: decode_block_sound_set,
+    },
+    RegistryKind {
         key: "minecraft:timeline",
         decode: decode_timeline,
     },
@@ -782,6 +786,7 @@ impl PackRegistryDefinitions {
                 | "minecraft:sulfur_cube_archetype"
                 | "minecraft:decorated_pot_pattern"
                 | "minecraft:block_transformer"
+                | "minecraft:block_sound_set"
                 | "minecraft:test_environment"
                 | "minecraft:test_instance"
                 | "minecraft:timeline"
@@ -1843,6 +1848,36 @@ fn decode_sound_event_holder(
         }
         _ => Err(format!("{field}: a sound event id or object is required")),
     }
+}
+
+/// The same direct codec serves both the world loader and Registry Data.
+fn decode_block_sound_set(
+    decoder: &mut Decoder<'_>,
+    _: &str,
+    value: Value,
+) -> Result<Definition, String> {
+    let set = sunrise_game_data::block_sound_set::BlockSoundSet::from_json(&value)?;
+    let mut fields = Compound::new();
+    for (key, level) in [("volume", set.volume), ("pitch", set.pitch)] {
+        if level != 1.0 {
+            fields.insert(key.into(), Tag::Float(level.to_bits()));
+        }
+    }
+    for key in [
+        "break_sound",
+        "step_sound",
+        "place_sound",
+        "hit_sound",
+        "fall_sound",
+    ] {
+        if let Some(event) = value.get(key).filter(|event| !event.is_null()) {
+            let (_, holder) = decode_sound_event_holder(decoder, key, event)?;
+            fields.insert(key.into(), holder);
+        }
+    }
+    let wire = Tag::Compound(fields);
+    check_network_nbt(&wire)?;
+    Ok(Definition::Validated(value, Some(wire)))
 }
 
 /// `WolfVariant.DIRECT_CODEC` on disk, `WolfVariant.NETWORK_CODEC` on the wire.

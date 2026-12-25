@@ -1147,6 +1147,7 @@ fn content_id(file: &str) -> Option<String> {
         | "enchantment"
         | "enchantment_provider"
         | "jukebox_song"
+        | "block_sound_set"
         | "instrument"
         | "painting_variant"
         | "banner_pattern"
@@ -1285,6 +1286,7 @@ impl DataStore {
         let kinds: Vec<_> = [
             "advancement",
             "banner_pattern",
+            "block_sound_set",
             "cat_sound_variant",
             "cat_variant",
             "chat_type",

@@ -284,6 +284,8 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game) fn install_registry_snapshots(&self) {
         if let Some(tables) = self.server.world_tables.0.as_ref() {
             self.publish_registry_snapshots(tables);
+        } else {
+            self.common.res.facts().set_world_sounds(None);
         }
     }
 
@@ -292,6 +294,10 @@ impl crate::game::ServerGame<'_> {
         self.common
             .res
             .set_transformers(tables.transformers.clone());
+        self.common
+            .res
+            .facts()
+            .set_world_sounds(tables.block_sounds.clone());
         publish_mob_registry_snapshots(&tables.packed_registries, &tables.items.item_tags);
     }
 
@@ -606,6 +612,7 @@ impl crate::game::ServerGame<'_> {
         let gameplay_tags = WorldTables::PACK_TAG_REGISTRIES
             .into_iter()
             .chain(sunrise_sim::neoforge_mob_maps::MAPS.map(|definition| definition.directory))
+            .chain(["block_sound_set"])
             .filter(|directory| !matches!(*directory, "item" | "entity_type" | "damage_type"))
             .collect::<std::collections::BTreeSet<_>>();
         let mut timeline_tags = std::collections::BTreeMap::new(); // LOOKUP
@@ -955,6 +962,24 @@ impl crate::game::ServerGame<'_> {
             items.retain_unbound_tags(self.items());
         }
         let transformers = transformers?;
+        let sound_entries = packed_registry_definitions.validated("minecraft:block_sound_set");
+        let block_sounds = if sound_entries.is_empty() {
+            None
+        } else {
+            let registry =
+                sunrise_game_data::block_sound_set::BlockSoundSetRegistry::from_bound_entries(
+                    sound_entries
+                        .iter()
+                        .map(|(id, value)| (id.as_str(), *value)),
+                    pack_tags
+                        .get("block_sound_set")
+                        .into_iter()
+                        .flatten()
+                        .map(|(tag, members)| (tag.clone(), members.iter().cloned().collect())),
+                )
+                .map_err(|error| format!("block_sound_set: {error}"))?;
+            Some(self.common.res.facts().project_world_sounds(&registry))
+        };
         let sources = sources?;
         let (candidate, context) = loot?;
         let tag_generation = Arc::new(bind_tag_generation(
@@ -1172,6 +1197,7 @@ impl crate::game::ServerGame<'_> {
                 packed_registries: packed_registry_definitions,
                 painting_variants,
                 transformers,
+                block_sounds,
                 variants,
                 providers,
                 biomes,

@@ -50,6 +50,20 @@ impl ClientGame<'_> {
         self.install_remote_registry_snapshots();
     }
 
+    /// Stage the remote world's sound table before changing the active registry snapshot.
+    pub(in crate::game) fn stage_remote_block_sounds(
+        &self,
+        registries: &sunrise_protocol::registry::Dynamic,
+    ) -> Result<Option<sunrise_items::blocks::WorldBlockSounds>, String> {
+        sunrise_sim::block_sounds::synced_registry(&self.common.options.resources, registries).map(
+            |registry| {
+                registry
+                    .as_ref()
+                    .map(|registry| self.common.res.facts().project_world_sounds(registry))
+            },
+        )
+    }
+
     /// The synchronized registries gameplay and drawing read, from the server's registry packet:
     /// the block transformers, the sulfur cube archetypes and the decorated pot patterns. An
     /// entry the server sent without data (a known pack's) is the resource root's own file.

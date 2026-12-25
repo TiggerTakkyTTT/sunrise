@@ -965,6 +965,7 @@ mod tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         let level = ReadOnlyLevel {
             world: &world,

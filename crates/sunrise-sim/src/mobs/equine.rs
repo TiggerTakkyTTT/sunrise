@@ -770,11 +770,8 @@ pub fn play_step(
     let above = w.world.block(pos[0], pos[1] + 1, pos[2]);
     let snow_above = &*w.facts.get(above).name == "minecraft:snow";
     let state = if snow_above { above } else { state };
-    let sound_type = w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
-    let sounds_wooden = match &sound_type {
-        std::borrow::Cow::Owned(answer) => is_wood_sound_type(answer.identity),
-        std::borrow::Cow::Borrowed(_) => w.facts.get(state).sounds_wooden,
-    };
+    let (sound_type, sounds_wooden) =
+        w.block_sound_type(m, base, pos, state, mod_api::BlockSoundCause::Step);
     emit_horse_step_sound(
         m,
         base,
@@ -841,9 +838,7 @@ fn emit_horse_step_sound(
 }
 /// `AbstractHorse.isWoodSoundType`: WOOD, NETHER_WOOD, STEM, CHERRY_WOOD and
 /// BAMBOO_WOOD (not HARD_CROP, which only shares WOOD's step).
-fn is_wood_sound_type(identity: mod_api::BlockSoundTypeIdentity) -> bool {
-    sunrise_game_data::block_sound_set::is_legacy_wood_identity(identity)
-}
+
 /// The mount takes its rider's input (`getRiddenInput`, `tickRidden`).
 pub fn ridden_step(
     m: &mut Mob,

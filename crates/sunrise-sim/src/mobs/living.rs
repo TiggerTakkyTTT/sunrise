@@ -2127,7 +2127,7 @@ impl Mob {
             let pos = self.on_pos(base, 0.2);
             let state = w.block_at(pos[0], pos[1], pos[2]);
             if !w.facts.is_air(state) {
-                let sounds =
+                let (sounds, _) =
                     w.block_sound_type(self, base, pos, state, mod_api::BlockSoundCause::Fall);
                 // Vanilla 26.4 `BlockSoundSet.fallSound` is optional: skip silent/omitted slots cleanly.
                 if !sunrise_game_data::block_sound_set::is_silent_sound_event(&sounds.fall) {

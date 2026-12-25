@@ -394,7 +394,7 @@ impl<'a> BlockTables<'a> {
     /// stepping on, placing, hitting and falling on it. None for an unknown state.
     pub fn block_state_sound(&self, state: BlockStateId) -> Option<BlockSoundType> {
         self.pack.assets.registry.state(state)?;
-        Some(self.res.facts().get(state).sounds.clone())
+        Some(self.res.facts().sound_properties(state).0.into_owned())
     }
     /// `BlockState.hasBlockEntity()`. None for an unknown state.
     pub fn block_state_has_block_entity(&self, state: BlockStateId) -> Option<bool> {

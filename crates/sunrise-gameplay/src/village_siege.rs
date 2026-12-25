@@ -223,6 +223,7 @@ mod tests {
                     air: BlockStateId(0),
                     woods: Default::default(),
                     sign_texts: Default::default(),
+                    world_sounds: Default::default(),
                 },
                 spawned: 0,
                 checks: 0,

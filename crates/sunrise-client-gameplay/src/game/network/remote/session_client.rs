@@ -161,6 +161,7 @@ impl crate::game::ClientGame<'_> {
         lp.common.pl.stats = Default::default();
         self.common.score.replace_board(Default::default());
         self.common.server_items = None;
+        self.common.res.facts().set_world_sounds(None);
         self.common.recipe_tables.clear_session();
         self.reset_client_recipe_book(lp);
         self.refresh_recipe_property_context();

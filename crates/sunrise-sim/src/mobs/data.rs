@@ -748,6 +748,7 @@ mod tests {
                     fall: sound,
                 },
                 sounds_wooden: false,
+                sound_set: None,
                 fluid,
                 fluid_level: 0,
                 fluid_falling: false,
@@ -791,6 +792,7 @@ mod tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         // Even if stale reserved bits exist in memory, populate_adjacent_flags replaces them.
         mobs.states[0].flags |= ADJACENT_BERRY_BUSH | ADJACENT_BURNING | ADJACENT_MODDED_FLUID;

@@ -1429,6 +1429,7 @@ pub struct WorldTables {
     pub painting_variants: crate::painting_variants::PaintingVariants,
     /// `block_transformer`, bound to the block registry.
     pub transformers: Arc<sunrise_sim::block_transform::Transformers>,
+    pub block_sounds: Option<sunrise_items::blocks::WorldBlockSounds>,
     /// Frozen `minecraft:timeline` entries and their bound tags, read by `Environment` and `/time`.
     pub timelines: sunrise_level::environment::TimelineTable,
     /// Data-driven mob variant and sound-variant registries, frozen at world open.

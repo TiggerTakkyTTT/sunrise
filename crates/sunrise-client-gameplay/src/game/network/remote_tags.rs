@@ -182,6 +182,22 @@ impl ClientGame<'_> {
             };
             (staged.registries, staged.generation, tables)
         };
+        let block_sounds = if self.client.integrated.is_none()
+            && tags
+                .registries
+                .iter()
+                .any(|tag| tag.registry == "minecraft:block_sound_set")
+        {
+            match self.stage_remote_block_sounds(&candidate) {
+                Ok(snapshot) => Some(snapshot),
+                Err(error) => {
+                    log::warn!("Sunrise: client UpdateTags block sound registry refused: {error}");
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let Some(r) = self.client.remote.as_mut() else {
             return;
         };
@@ -246,6 +262,9 @@ impl ClientGame<'_> {
                 r.datapacks.replace_received(bound);
                 r.datapack_vanilla_values = values;
             }
+        }
+        if let Some(block_sounds) = block_sounds {
+            self.common.res.facts().set_world_sounds(block_sounds);
         }
         self.install_server_items();
         self.client_refresh_infiniburn(lp);

@@ -337,6 +337,7 @@ mod tests {
                 air: BlockStateId(0),
                 woods: Default::default(),
                 sign_texts: Default::default(),
+                world_sounds: Default::default(),
             },
             world: World::new(BlockStateId(0), 0),
             uuids_asked: Vec::new(),

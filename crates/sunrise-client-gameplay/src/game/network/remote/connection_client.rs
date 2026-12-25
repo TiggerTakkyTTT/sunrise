@@ -386,6 +386,14 @@ impl crate::game::ClientGame<'_> {
     ) -> Result<()> {
         let builtin = self.client.remote.as_ref().map(|r| r.builtin.as_ref());
         let enchantments = self.bind_remote_enchantments(&registries, builtin)?;
+        let block_sounds = if self.client.integrated.is_none() {
+            Some(
+                self.stage_remote_block_sounds(&registries)
+                    .map_err(|error| format!("refused block sound registry: {error}"))?,
+            )
+        } else {
+            None
+        };
         let world_biomes = if self.client.integrated.is_none() {
             Some(
                 registries
@@ -454,6 +462,9 @@ impl crate::game::ClientGame<'_> {
             r.biome_keys = biome_keys;
             r.resolve_clocks();
             r.level_environments.clear();
+            if let Some(block_sounds) = block_sounds {
+                self.common.res.facts().set_world_sounds(block_sounds);
+            }
             self.install_server_items();
             self.reset_creative_contents();
             self.refresh_creative_search_tags();
@@ -475,6 +486,14 @@ impl crate::game::ClientGame<'_> {
         let enchantments = self
             .bind_remote_enchantments(&registries, Some(&builtin))
             .map_err(|error| ConfigurationRefusal::Registry(error.to_string()))?;
+        let block_sounds = if self.client.integrated.is_none() {
+            Some(
+                self.stage_remote_block_sounds(&registries)
+                    .map_err(ConfigurationRefusal::Registry)?,
+            )
+        } else {
+            None
+        };
         let world_biomes = if self.client.integrated.is_none() {
             Some(
                 registries
@@ -592,6 +611,9 @@ impl crate::game::ClientGame<'_> {
                 r.datapacks = datapacks;
                 r.datapack_vanilla_values = None;
             }
+        }
+        if let Some(block_sounds) = block_sounds {
+            self.common.res.facts().set_world_sounds(block_sounds);
         }
         self.install_server_items();
         self.reset_creative_contents();

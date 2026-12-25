@@ -1,2 +1,3 @@
 sunrise-items blocks::block_sound_sets_tests::runtime_block_sounds_match_vanilla_state_export lib daily resources
 sunrise-sim mobs::equine::follow_mommy_tests::horse_hoofsteps_use_the_runtime_sound_set_tag lib daily resources
+sunrise-gameplay game::server_side::levels::level_open_tests::block_sound_sets_follow_world_open_reload_and_close lib daily resources

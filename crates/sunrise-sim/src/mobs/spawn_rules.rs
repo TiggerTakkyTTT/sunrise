@@ -1123,6 +1123,7 @@ mod mod_spawn_rule_tests {
                 fall: sound,
             },
             sounds_wooden: false,
+            sound_set: None,
             fluid: Fluid::None,
             fluid_level: 0,
             fluid_falling: false,
@@ -1168,6 +1169,7 @@ mod mod_spawn_rule_tests {
                 air: AIR,
                 woods: Default::default(),
                 sign_texts: Default::default(),
+                world_sounds: Default::default(),
             };
             let mut data = data::MobData::fallback(&facts);
             data.vanilla_spawn_placements = Some(

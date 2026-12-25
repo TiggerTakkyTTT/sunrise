@@ -349,3 +349,113 @@ fn read_raids_for_loads_target_dimension_raids_while_placeholder_is_active() {
         });
     });
 }
+
+/// World registry definitions stay frozen during /reload, but their tags rebind.
+#[test]
+#[ignore = "daily"]
+fn block_sound_sets_follow_world_open_reload_and_close() {
+    use crate::game::{native_entity_refs::tests::with_game, world_loading::WorldRequest};
+    use mod_api::BlockSoundCause;
+
+    let root = tempfile::tempdir().unwrap();
+    let plain = tempfile::tempdir().unwrap();
+    let write_pack = |volume: f32, wooden: bool| {
+        let pack = root.path().join("datapacks/sounds");
+        let write = |path: &str, value: serde_json::Value| {
+            let path = pack.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, value.to_string()).unwrap();
+        };
+        let (major, minor) = sunrise_core::version::DATA_PACK_FORMAT;
+        write(
+            "pack.mcmeta",
+            serde_json::json!({"pack":{
+                "description":"Sound set fixture", "pack_format":major,
+                "min_format":[major,minor], "max_format":[major,minor]
+            }}),
+        );
+        write(
+            "data/minecraft/block_sound_set/stone.json",
+            serde_json::json!({
+                "volume": volume, "pitch": 1.25,
+                "step_sound": "minecraft:block.wood.step",
+            }),
+        );
+        let values = if wooden {
+            vec!["minecraft:stone"]
+        } else {
+            vec![]
+        };
+        write(
+            "data/minecraft/tags/block_sound_set/sounds_wooden.json",
+            serde_json::json!({"replace":true, "values":values}),
+        );
+    };
+    let open = |game: &mut crate::game::ServerGame<'_>,
+                lp: &mut crate::game::server_side::ServerTurn,
+                save_root: &std::path::Path| {
+        let mut flat = sunrise_sim::world_options::WorldOptions {
+            world_type: sunrise_sim::save::WorldPreset::Flat,
+            flat_settings: Some(sunrise_sim::world_options::FlatSettings {
+                structure_overrides: Vec::new(),
+                ..Default::default()
+            }),
+            structures: false,
+            ..Default::default()
+        };
+        if save_root.join("datapacks/sounds").is_dir() {
+            flat.data_packs.push("file/sounds".into());
+        }
+        let mut request = WorldRequest::new(
+            "sound_registry",
+            Some("sound_registry"),
+            Some(1),
+            true,
+            Some(&flat),
+            game.common.level.rule_registry.clone(),
+        )
+        .unwrap();
+        request.save_root = save_root.to_owned();
+        let prepared = game.prepare_world_and_rules(request).unwrap();
+        game.finish_open_world(lp, prepared).unwrap();
+    };
+    let verify = |game: &crate::game::ServerGame<'_>, event: &str, volume, pitch, wooden| {
+        let state = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        let facts = game.common.res.facts();
+        let step = facts.sound_for_cause(state, BlockSoundCause::Step).unwrap();
+        assert_eq!(step.event.as_str(), event);
+        assert_eq!((step.volume, step.pitch), (volume, pitch));
+        assert_eq!(facts.sound_properties(state).1, wooden);
+    };
+
+    write_pack(0.5, true);
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            open(game, lp, root.path());
+            verify(game, "minecraft:block.wood.step", 0.5, 1.25, true);
+            write_pack(1.5, false);
+            game.set_allow_commands(true);
+            assert!(game.run_command(lp, "reload"));
+            verify(game, "minecraft:block.wood.step", 0.5, 1.25, false);
+            game.finish_server_save(lp, false, false).unwrap();
+            verify(game, "minecraft:block.stone.step", 1.0, 1.0, false);
+        })
+    });
+    assert!(root.path().join("level.dat").is_file());
+
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            open(game, lp, root.path());
+            verify(game, "minecraft:block.wood.step", 1.5, 1.25, false);
+            game.finish_server_save(lp, false, false).unwrap();
+            open(game, lp, plain.path());
+            verify(game, "minecraft:block.stone.step", 1.0, 1.0, false);
+            game.finish_server_save(lp, false, false).unwrap();
+        })
+    });
+}

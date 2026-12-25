@@ -285,6 +285,7 @@ mod tests {
             air: BlockStateId(0),
             woods: FxHashMap::default(),      // LOOKUP
             sign_texts: FxHashMap::default(), // LOOKUP
+            world_sounds: Default::default(),
         };
         let view = RainView {
             world: &world,

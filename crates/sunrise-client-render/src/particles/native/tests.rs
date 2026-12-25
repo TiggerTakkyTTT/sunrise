@@ -70,6 +70,7 @@ impl Scene {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         Self {
             world: World::new(BlockStateId(0), 0),

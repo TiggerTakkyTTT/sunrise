@@ -56,6 +56,7 @@ pub const SYNCHRONIZED: &[&str] = &[
     "minecraft:decorated_pot_pattern",
     "minecraft:block_transformer",
     "minecraft:worldgen/block_state_provider",
+    "minecraft:block_sound_set",
 ];
 
 /// Append validated load declarations after vanilla, preserving its numeric IDs.
@@ -1458,6 +1459,13 @@ impl SyncData {
         keys.sort_unstable();
         keys.dedup();
         let mut registries = Vec::new();
+        let sound_tags: Option<sunrise_world::loot::RegistryTags> = world_tags
+            .and_then(|tags| tags.pack_tags.get("block_sound_set"))
+            .map(|tags| {
+                tags.iter()
+                    .map(|(id, members)| (id.clone(), members.iter().cloned().collect()))
+                    .collect()
+            });
         for key in keys {
             if let Some((kept, rebuild_biomes)) = same_files
                 && (!rebuild_biomes || key != BIOME_REGISTRY)
@@ -1470,7 +1478,12 @@ impl SyncData {
             let Some(names) = Self::registry_names(builtin, dynamic, key) else {
                 continue;
             };
-            let tags = if let Some(bound) = world_tags.and_then(|tags| tags.for_registry(key)) {
+            let bound = if key == "minecraft:block_sound_set" {
+                sound_tags.as_ref()
+            } else {
+                world_tags.and_then(|tags| tags.for_registry(key))
+            };
+            let tags = if let Some(bound) = bound {
                 let bound: BTreeMap<_, _> = bound.iter().collect();
                 bound
                     .into_iter()
@@ -2477,6 +2490,144 @@ mod tests {
     }
 
     #[test]
+    fn world_pack_block_sound_sets_reach_clients() {
+        use serde_json::json;
+        assert_pack_holder_sync(
+            "block_sound_set",
+            "sounds_wooden",
+            json!({"step_sound":"minecraft:item.goat_horn.sound.0"}),
+            "step_sound",
+            json!({"sound_id":"demo:low"}),
+            json!({"sound_id":"demo:high","range":12.5}),
+            Tag::compound([
+                ("sound_id", Tag::String("demo:high".into())),
+                ("range", Tag::Float(12.5_f32.to_bits())),
+            ]),
+        );
+    }
+
+    #[test]
+    fn block_sound_registry_freezes_definitions_until_reopen_and_rebinds_tags_on_reload() {
+        use sunrise_world::{item_defaults, loot::PackOverlay};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::write(root.join("items.json"), "{}").unwrap();
+        std::fs::write(root.join("registries.json"), "{}").unwrap();
+        let defaults = item_defaults::read(root).unwrap();
+        let sources = crate::crafting::ResolvedSources::default();
+        let key = "minecraft:block_sound_set";
+        let initial = vec![
+            (
+                "block_sound_set/demo:surface".into(),
+                vec![br#"{"volume":0.5}"#.to_vec()],
+            ),
+            (
+                "tags/minecraft:block_sound_set/sounds_wooden".into(),
+                vec![br#"{"values":["demo:surface"]}"#.to_vec()],
+            ),
+        ];
+        let first = SyncData::load(
+            root,
+            &PackOverlay::new(&initial),
+            &defaults,
+            &sources,
+            default_generation(),
+            &NoSources,
+        )
+        .unwrap();
+        let changed = vec![
+            (
+                "block_sound_set/demo:surface".into(),
+                vec![br#"{"volume":1.5}"#.to_vec()],
+            ),
+            (
+                "tags/minecraft:block_sound_set/sounds_wooden".into(),
+                vec![br#"{"replace":true,"values":[]}"#.to_vec()],
+            ),
+        ];
+        let next = SyncData::reload(
+            root,
+            &PackOverlay::new(&changed),
+            &first,
+            &defaults,
+            &sources,
+            default_generation(),
+            &NoSources,
+            &Arc::new(Tree::load_with(
+                &root.join("data"),
+                &PackOverlay::new(&changed),
+                default_generation(),
+                &NoSources,
+            )),
+            None,
+        )
+        .unwrap();
+        let reopened = SyncData::load(
+            root,
+            &PackOverlay::new(&changed),
+            &defaults,
+            &sources,
+            default_generation(),
+            &NoSources,
+        )
+        .unwrap();
+        let volume = |sync: &SyncData| {
+            let packets = sync.registry_packets(false, &LevelShapes::VANILLA);
+            packets
+                .iter()
+                .find(|packet| packet.registry == key)
+                .unwrap()
+                .entries
+                .iter()
+                .find(|entry| entry.id == "demo:surface")
+                .unwrap()
+                .data
+                .as_ref()
+                .unwrap()
+                .get("volume")
+                .cloned()
+        };
+        let is_wooden = |sync: &SyncData| {
+            sync.tags
+                .registries
+                .iter()
+                .find(|registry| registry.registry == key)
+                .and_then(|registry| {
+                    registry
+                        .tags
+                        .iter()
+                        .find(|tag| tag.name == "minecraft:sounds_wooden")
+                })
+                .is_some_and(|tag| tag.ids.contains(&sync.id(key, "demo:surface").unwrap()))
+        };
+        assert_eq!(volume(&first), Some(Tag::Float(0.5_f32.to_bits())));
+        assert_eq!(volume(&next), volume(&first));
+        assert_eq!(volume(&reopened), Some(Tag::Float(1.5_f32.to_bits())));
+        assert!(is_wooden(&first));
+        assert!(!is_wooden(&next));
+        assert!(!is_wooden(&reopened));
+        for (snapshot, expected_volume, expected_wooden) in [
+            (&first, 0.5, true),
+            (&next, 0.5, false),
+            (&reopened, 1.5, false),
+        ] {
+            let mut peer = Dynamic::default();
+            for packet in snapshot.registry_packets(true, &LevelShapes::VANILLA) {
+                peer.add(packet);
+            }
+            peer.add_tags(&snapshot.tags);
+            let registry = crate::block_sounds::synced_registry(root, &peer)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                registry.get("demo:surface").unwrap().volume,
+                expected_volume
+            );
+            assert_eq!(registry.sounds_wooden("demo:surface"), expected_wooden);
+        }
+    }
+
+    #[test]
     fn world_pack_paintings_reach_clients() {
         use serde_json::json;
         assert_pack_holder_sync(
@@ -2871,6 +3022,10 @@ mod tests {
                 r#"{"type":"minecraft:simple_state_provider","state":{"Name":"minecraft:stone"}}"#,
             ),
             (
+                "block_sound_set",
+                r#"{"volume":0.5,"step_sound":{"sound_id":"demo:step","range":12.5}}"#,
+            ),
+            (
                 "test_environment",
                 r#"{"type":"minecraft:all_of","definitions":[]}"#,
             ),
@@ -2936,7 +3091,7 @@ mod tests {
         )
         .unwrap();
         let packets = sync.registry_packets(true, &LevelShapes::VANILLA);
-        assert_eq!(SYNCHRONIZED.len(), 32);
+        assert_eq!(SYNCHRONIZED.len(), 33);
         for &registry in SYNCHRONIZED {
             let entry = packets
                 .iter()

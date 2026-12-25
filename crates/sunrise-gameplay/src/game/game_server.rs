@@ -518,6 +518,7 @@ impl crate::game::ServerGame<'_> {
         self.server.server_loot.0.set(None);
         self.common.server_items = None;
         self.server.world_tables.0 = None;
+        self.common.res.facts().set_world_sounds(None);
         sunrise_sim::data_map_net::serve(None);
         let released = self.server.session.0.release();
         self.server.world_adopted = false;

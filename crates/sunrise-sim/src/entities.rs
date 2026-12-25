@@ -3491,6 +3491,7 @@ mod destroyed_bundle_environment_tests {
                 fall: mod_api::SoundEventKey::parse("minecraft:intentionally_empty").unwrap(),
             },
             sounds_wooden: false,
+            sound_set: None,
             fluid: Fluid::None,
             fluid_level: 0,
             fluid_falling: false,
@@ -3512,6 +3513,7 @@ mod destroyed_bundle_environment_tests {
             air: air_id,
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         let world = World::new(facts.air, 1);
         (world, facts, registry)
@@ -4447,6 +4449,7 @@ mod slime_bounce_tests {
             air: sunrise_world::registry::BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         item.tick_settle(
             &world,

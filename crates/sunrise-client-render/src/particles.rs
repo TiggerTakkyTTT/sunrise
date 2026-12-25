@@ -5272,6 +5272,7 @@ mod tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         let world = World::new(BlockStateId(0), 0);
         test(&ParticleLevel {
@@ -6184,6 +6185,7 @@ mod tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         let world = World::new(BlockStateId(0), 0);
         let level = ParticleLevel {
@@ -6283,6 +6285,7 @@ mod tests {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         };
         let world = World::new(BlockStateId(0), 0);
         let level = ParticleLevel {

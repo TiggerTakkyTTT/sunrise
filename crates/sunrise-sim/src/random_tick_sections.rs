@@ -1012,6 +1012,7 @@ mod tick_parity {
                     fall: sound,
                 },
                 sounds_wooden: false,
+                sound_set: None,
                 fluid: Fluid::None,
                 fluid_level: 0,
                 fluid_falling: false,
@@ -1029,6 +1030,7 @@ mod tick_parity {
             air: BlockStateId(0),
             woods: Default::default(),
             sign_texts: Default::default(),
+            world_sounds: Default::default(),
         }
     }
 
