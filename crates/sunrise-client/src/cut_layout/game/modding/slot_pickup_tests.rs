@@ -1722,6 +1722,157 @@ fn a_drag_and_a_creative_clone_never_ask_the_pickup_rule() {
 
 #[test]
 #[ignore = "daily"]
+fn quick_craft_drag_accepts_native_slots_and_skips_creative_display_cells() {
+    use crate::game::native_hooks::base::screen_widgets_tests::{
+        input_routing::with_input_game, move_mouse, send_mouse_button,
+    };
+    use sunrise_client::creative::Creative;
+    use sunrise_gameplay_common::game::{Screen, inventory_slots::MOD_MENU_SLOT_BASE};
+    use sunrise_level::containers::with_mod_menu_types;
+    use winit::event::MouseButton;
+
+    const INPUT_MENU: &str = "pot:quick_craft_input";
+    with_mod_menu_types(
+        [(
+            INPUT_MENU.into(),
+            "pot".into(),
+            2,
+            0,
+            Vec::new(),
+            vec![0, 1],
+            None,
+            None,
+            false,
+            None,
+        )],
+        || {
+            with_input_game(|game, id, _| {
+                game.with_here(|game, lp| {
+                    let pos = (0, 0, 0);
+                    lp.common
+                        .lv
+                        .world
+                        .chunks
+                        .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                    let state = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:stone")
+                        .unwrap();
+                    lp.common.lv.world.set(pos.0, pos.1, pos.2, state).unwrap();
+                    let state = lp.common.lv.world.block(pos.0, pos.1, pos.2).0;
+                    lp.common.lv.world.block_entities.set_mod_containers(
+                        [(
+                            state,
+                            Arc::new(ModContainer {
+                                slots: 2,
+                                inputs: vec![0, 1],
+                                ..Default::default()
+                            }),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    );
+                    lp.common.lv.world.block_entities.insert(
+                        pos,
+                        BlockEntity::Mod(Box::new(ModBlockEntity::new(
+                            INPUT_MENU.into(),
+                            ModBlockEntityFields {
+                                items: vec![None; 2],
+                                ..Default::default()
+                            },
+                        ))),
+                    );
+                    lp.common.pl.container = Some(pos);
+                    game.client
+                        .remote
+                        .as_mut()
+                        .unwrap()
+                        .menu
+                        .set(Some((1, INPUT_MENU.to_owned())));
+                    game.open_player_inventory(lp);
+                    lp.common.pl.carried = Some(ItemStack::new("minecraft:stick", 8));
+
+                    let batch = game.gui_batch().unwrap();
+                    let layout = game.built_container(&batch).unwrap();
+                    let point = |slot| {
+                        let &(_, [x, y, ..]) =
+                            layout.slots.iter().find(|(i, _)| *i == slot).unwrap();
+                        (f64::from(x + 5.0), f64::from(y + 5.0))
+                    };
+                    let first = MOD_MENU_SLOT_BASE;
+                    let second = MOD_MENU_SLOT_BASE + 1;
+                    assert!(first >= Creative::DISPLAY && second >= Creative::DISPLAY);
+                    let first_point = point(first);
+                    let second_point = point(second);
+                    move_mouse(game, lp, id, first_point.0, first_point.1);
+                    send_mouse_button(game, lp, id, MouseButton::Right, true);
+                    assert_eq!(game.client.inv_drag, Some((1, vec![first])));
+                    move_mouse(game, lp, id, second_point.0, second_point.1);
+                    assert_eq!(game.client.inv_drag, Some((1, vec![first, second])));
+                    send_mouse_button(game, lp, id, MouseButton::Right, false);
+                    assert_eq!(game.slot_view(lp, first).as_ref().map(|s| s.count), Some(1));
+                    assert_eq!(
+                        game.slot_view(lp, second).as_ref().map(|s| s.count),
+                        Some(1)
+                    );
+                    assert_eq!(lp.common.pl.carried.as_ref().map(|s| s.count), Some(6));
+
+                    lp.common.pl.container = None;
+                    game.client.remote.as_mut().unwrap().menu.set(None);
+                    lp.common.pl.creative = true;
+                    game.client.screen = Screen::Creative;
+                    game.refresh_creative_tabs(lp);
+                    let item_tab = game
+                        .client
+                        .creative_screen
+                        .0
+                        .tabs
+                        .iter()
+                        .position(|tab| !tab.inventory && !tab.search && !tab.items.is_empty())
+                        .expect("creative item tab");
+                    game.client.creative_screen.0.select(item_tab);
+                    assert!(game.creative_tab_open());
+                    lp.common.pl.carried = Some(ItemStack::new("minecraft:stick", 8));
+                    let batch = game.gui_batch().unwrap();
+                    let layout = game.built_container(&batch).unwrap();
+                    let display_points: Vec<_> = layout
+                        .slots
+                        .iter()
+                        .filter(|(slot, _)| *slot >= Creative::DISPLAY)
+                        .take(2)
+                        .map(|(slot, [x, y, ..])| (*slot, f64::from(x + 5.0), f64::from(y + 5.0)))
+                        .collect();
+                    assert_eq!(display_points.len(), 2);
+                    let (_, x0, y0) = display_points[0];
+                    let (_, x1, y1) = display_points[1];
+
+                    move_mouse(game, lp, id, x0, y0);
+                    send_mouse_button(game, lp, id, MouseButton::Right, true);
+                    assert_eq!(game.client.inv_drag, Some((1, Vec::new())));
+                    move_mouse(game, lp, id, x1, y1);
+                    assert_eq!(game.client.inv_drag, Some((1, Vec::new())));
+                    send_mouse_button(game, lp, id, MouseButton::Right, false);
+                    assert_eq!(game.client.inv_drag, None);
+                    assert_eq!(lp.common.pl.carried.as_ref().map(|s| s.count), Some(8));
+
+                    move_mouse(game, lp, id, x0, y0);
+                    send_mouse_button(game, lp, id, MouseButton::Middle, true);
+                    assert_eq!(game.client.inv_drag, Some((2, Vec::new())));
+                    move_mouse(game, lp, id, x1, y1);
+                    assert_eq!(game.client.inv_drag, Some((2, Vec::new())));
+                    send_mouse_button(game, lp, id, MouseButton::Middle, false);
+                    assert_eq!(game.client.inv_drag, None);
+                    assert_eq!(lp.common.pl.carried.as_ref().map(|s| s.count), Some(8));
+                });
+            });
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
 fn quick_move_and_live_rules_see_the_same_prepared_result_until_the_grid_changes() {
     with_pot(|game, rx| {
         game.with_turn(|game, lp| {

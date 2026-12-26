@@ -326,7 +326,7 @@ impl crate::game::ClientGame<'_> {
             && slot != 200
         {
             // An item tab's display slots take no drags or PICKUP_ALL.
-            let display = slot >= Creative::DISPLAY;
+            let display = slot >= Creative::DISPLAY && self.creative_tab_open();
             let double = double
                 && !shift
                 && !right
@@ -386,7 +386,7 @@ impl crate::game::ClientGame<'_> {
         if let Some(slot) =
             self.slot_at_in(lp, frame.size(), self.client.cursor.0, self.client.cursor.1)
             && slot != 200
-            && slot < Creative::DISPLAY
+            && (slot < Creative::DISPLAY || !self.creative_tab_open())
             && !slots.contains(&slot)
             && self.quick_craft_accepts(lp, slot, ty, slots.len())
             && let Some((_, slots)) = self.client.inv_drag.as_mut()
@@ -658,7 +658,9 @@ impl crate::game::ClientGame<'_> {
             (None, _) if !was_crafting && self.client.inv_clicks.quick_crafting().is_some() => {
                 // Item tab display slots take no drags.
                 let first = slot.filter(|&s| {
-                    s != 200 && s < Creative::DISPLAY && self.quick_craft_accepts(lp, s, 2, 0)
+                    s != 200
+                        && (s < Creative::DISPLAY || !self.creative_tab_open())
+                        && self.quick_craft_accepts(lp, s, 2, 0)
                 });
                 self.client.inv_drag = Some((2, first.into_iter().collect()));
             }
