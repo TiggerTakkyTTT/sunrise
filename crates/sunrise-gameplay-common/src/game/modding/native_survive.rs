@@ -38,6 +38,13 @@ super::super::native_tags::impl_tags!(
 );
 
 impl<'g, G: crate::game::SideGame<'g>> LevelHost for SurvivalReadLevel<'_, 'g, G> {
+    fn has_fluid_capability(
+        &self,
+        pos: [i32; 3],
+        side: Option<mod_api::Direction>,
+    ) -> Option<bool> {
+        self.read.has_fluid_capability(pos, side)
+    }
     fn block_states(&self) -> mod_api::BlockStates<'_> {
         LevelHost::block_states(&self.read)
     }
@@ -178,6 +185,9 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for SurvivalReadLevel<'_, 'g, G
 impl<'g, G: crate::game::SideGame<'g>> FireOddsBase for SurvivalReadLevel<'_, 'g, G> {
     fn fire_world(&self) -> &World {
         self.read.world()
+    }
+    fn fire_registry(&self) -> &sunrise_world::registry::BlockRegistry {
+        self.read.game.pack.assets.registry
     }
     fn fire_behaviours(&self) -> &sunrise_world::level::Behaviours {
         self.read.game.res.behaviours()

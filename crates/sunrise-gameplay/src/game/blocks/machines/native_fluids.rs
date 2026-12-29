@@ -2,7 +2,7 @@
 //! mod block declared through `native_block_entity_fluids`, and a cauldron, read through a
 //! side, filled and drained in millibuckets. They act where the world is simulated, never on a
 //! client's copy, and only on the handle's own level, installed or parked.
-use super::cauldron_contents::{self, CauldronContent, CauldronContents, EMPTY_CAULDRON};
+use super::cauldron_contents::{CauldronContent, CauldronContents, EMPTY_CAULDRON};
 use crate::game::ServerGame;
 use mod_api::{BlockSide, FluidStack, TransactionContext};
 use std::sync::Arc;
@@ -16,8 +16,8 @@ use sunrise_level::world::World;
 /// (`CauldronFluids`). An empty cauldron is fillable; a cauldron block with no
 /// content in the table holds none: powder snow is not a fluid (`FluidKind`
 /// has none), so a powder snow cauldron has no content.
-enum FluidAt {
-    Mod(Arc<ModFluidTanks>),
+enum FluidAt<'a> {
+    Mod(&'a ModFluidTanks),
     Cauldron(CauldronFluids),
 }
 /// A cauldron: the table of contents, and what it holds, a content's index
@@ -89,7 +89,7 @@ fn side_tanks(tanks: &ModFluidTanks, side: Option<Direction>) -> impl Iterator<I
 /// so they take vanilla's fluids and a mod's own, without components. A cauldron takes only
 /// the fluids that have a content (water, lava, and the mods'), discarding their components:
 /// the one place a fluid's components are dropped, and what comes out of a cauldron is plain.
-fn game_holds(fluid: &FluidStack, at: &FluidAt) -> bool {
+fn game_holds(fluid: &FluidStack, at: &FluidAt<'_>) -> bool {
     match at {
         FluidAt::Mod(_) => {
             !fluid.has_components()
@@ -177,32 +177,26 @@ fn write_tanks(nbt: &mut Compound, tanks: &[Tank]) {
 // Native mods use these; nothing in Sunrise does.
 impl ServerGame<'_> {
     /// What holds fluids at `pos` in `world`: a mod block's tanks, or a cauldron.
-    fn native_fluid_at(&self, world: &World, pos: [i32; 3]) -> Option<FluidAt> {
+    fn native_fluid_at<'w>(&self, world: &'w World, pos: [i32; 3]) -> Option<FluidAt<'w>> {
+        use sunrise_gameplay_common::game::machine_containers::{FluidTarget, fluid_target};
+
         if !self.native_simulates() {
             return None;
         }
-        let key = (pos[0], pos[1], pos[2]);
-        let state = world.block(pos[0], pos[1], pos[2]);
-        if let Some(tanks) = world.block_entities.mod_fluids(state.0) {
-            return matches!(
-                world.block_entities.get(&key),
-                Some(sunrise_level::containers::BlockEntity::Mod(_))
-            )
-            .then(|| FluidAt::Mod(Arc::clone(tanks)));
+        let [x, y, z] = pos;
+        match fluid_target(
+            world,
+            self.common.pack.assets.registry,
+            pos,
+            world.block(x, y, z),
+            false,
+            false,
+        )? {
+            FluidTarget::Mod(tanks) => Some(FluidAt::Mod(tanks)),
+            FluidTarget::Cauldron { contents, held } => {
+                Some(FluidAt::Cauldron(CauldronFluids { contents, held }))
+            }
         }
-        let info = self.common.pack.assets.registry.state(state)?;
-        let contents = cauldron_contents::current();
-        let held = if info.name == EMPTY_CAULDRON {
-            None
-        } else {
-            let (index, content) = contents.of_block(&info.name)?;
-            let level = match &content.level {
-                Some((property, _)) => info.properties.get(property.as_str())?.parse().ok()?,
-                None => 1,
-            };
-            Some((index, level))
-        };
-        Some(FluidAt::Cauldron(CauldronFluids { contents, held }))
     }
     /// The cauldron at `pos` set to hold what `to` holds. Whether it changed.
     fn cauldron_set(
@@ -310,11 +304,11 @@ impl ServerGame<'_> {
         }
     }
     /// The tanks the game's own fluid capability reaches at `at`, in the handle's level.
-    fn capability_tanks(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
+    fn capability_tanks<'w>(
+        &'w self,
+        lp: &'w crate::game::server_side::ServerTurn,
         at: BlockSide,
-    ) -> Option<FluidAt> {
+    ) -> Option<FluidAt<'w>> {
         let parts = self.handle_parts(lp, at.level).ok()?;
         self.native_fluid_at(&parts.common.world, at.pos)
     }
@@ -327,7 +321,7 @@ impl ServerGame<'_> {
         at: BlockSide,
     ) -> Option<usize> {
         match self.capability_tanks(lp, at)? {
-            FluidAt::Mod(tanks) => Some(side_tanks(&tanks, at.side).count()),
+            FluidAt::Mod(tanks) => Some(side_tanks(tanks, at.side).count()),
             FluidAt::Cauldron(_) => Some(1),
         }
     }
@@ -342,7 +336,7 @@ impl ServerGame<'_> {
         let world = &parts.common.world;
         match self.native_fluid_at(world, at.pos)? {
             FluidAt::Mod(tanks) => {
-                let real = side_tanks(&tanks, at.side).nth(tank)?;
+                let real = side_tanks(tanks, at.side).nth(tank)?;
                 let (fluid, amount) = self.tank_entry(world, at.pos, real)?;
                 let amount = u32::try_from(amount).ok().filter(|&amount| amount > 0)?;
                 let id = &fluid?.0;
@@ -377,7 +371,7 @@ impl ServerGame<'_> {
     ) -> i64 {
         match self.capability_tanks(lp, at) {
             Some(at) if fluid.is_some_and(|fluid| !game_holds(fluid, &at)) => 0,
-            Some(FluidAt::Mod(tanks)) => side_tanks(&tanks, at.side)
+            Some(FluidAt::Mod(tanks)) => side_tanks(tanks, at.side)
                 .nth(tank)
                 .filter(|real| tanks.inputs.contains(real))
                 .map_or(0, |real| i64::from(tanks.tanks[real].max(0).unsigned_abs())),
@@ -433,7 +427,7 @@ impl ServerGame<'_> {
         match self.capability_tanks(lp, at) {
             Some(at) if !game_holds(fluid, &at) => 0,
             Some(FluidAt::Mod(tanks)) => {
-                let real = side_tanks(&tanks, at.side)
+                let real = side_tanks(tanks, at.side)
                     .nth(tank)
                     .filter(|real| tanks.inputs.contains(real));
                 let Some(real) = real else {
@@ -504,7 +498,7 @@ impl ServerGame<'_> {
     ) -> Option<FluidStack> {
         match self.capability_tanks(lp, at)? {
             FluidAt::Mod(tanks) => {
-                let real = side_tanks(&tanks, at.side)
+                let real = side_tanks(tanks, at.side)
                     .nth(tank)
                     .filter(|real| tanks.outputs.contains(real))?;
                 let (name, amount) = self.tank_entry(&lp.common.lv.world, at.pos, real)?;
@@ -754,6 +748,21 @@ mod tests {
                 let flags = BlockUpdateFlags::NEIGHBORS;
                 assert_eq!(game.level_set_block(lp, level, from, full, flags), Ok(true));
                 assert_eq!(game.level_set_block(lp, level, to, one, flags), Ok(true));
+                let read = sunrise_gameplay_common::game::native_level_signals::ReadLevel::new(
+                    lp,
+                    &*game,
+                    level,
+                    &lp.common.lv.world,
+                );
+                use mod_api::LevelHost as _;
+                assert_eq!(read.has_fluid_capability(from, None), Some(true));
+                assert_eq!(
+                    read.has_fluid_capability(to, Some(Direction::Down)),
+                    Some(true)
+                );
+                assert_eq!(read.has_fluid_capability([1, 64, 0], None), Some(false));
+                assert_eq!(read.has_fluid_capability([16, 64, 0], None), None);
+                assert_eq!(read.has_fluid_capability([0, i32::MAX, 0], None), None);
                 // The source probes a bucket; the target accepts two levels, which the source
                 // can extract exactly.
                 let mut at = crate::game::server_side::ServerAt {
@@ -812,7 +821,8 @@ mod tests {
             }
         };
         let cauldron = FluidAt::Cauldron(empty);
-        let tank = FluidAt::Mod(Arc::default());
+        let tanks = ModFluidTanks::default();
+        let tank = FluidAt::Mod(&tanks);
         for fluid in ["minecraft:water", "minecraft:lava"] {
             assert!(game_holds(&potion(fluid), &cauldron), "{fluid}");
             assert!(

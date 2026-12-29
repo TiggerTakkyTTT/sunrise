@@ -10,6 +10,10 @@ pub fn block_fluids(block: &str) -> Option<crate::ModFluidTanks> {
         block,
     )
 }
+/// Borrow this block's first enabled fluid-tank declaration.
+pub fn block_fluid_declaration(block: &str) -> Option<&'static crate::ModFluidTanks> {
+    crate::parts::default_capabilities::declared_block_fluids(block)
+}
 /// This block's first enabled energy-buffer declaration.
 pub fn block_energy(block: &str) -> Option<crate::ModEnergyBuffer> {
     crate::parts::DefaultCapabilitiesCapabilityProviders::block_energy(

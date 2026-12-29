@@ -359,6 +359,28 @@ impl<'g, G: crate::game::SideGame<'g>> LevelHost for ReadLevel<'_, 'g, G> {
         mod_api::__private::energy_capability_present(self, site, game)
     }
     #[inline]
+    fn has_fluid_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool> {
+        let site = self.capability_site(mod_api::BlockSide {
+            level: self.level,
+            pos,
+            side,
+        })?;
+        let world = self.world();
+        let [x, y, z] = pos;
+        let game = crate::game::machine_containers::fluid_target(
+            world,
+            self.game.pack.assets.registry,
+            pos,
+            world.block(x, y, z),
+            false,
+            !self.game.is_logical_server(),
+        )
+        .is_some();
+        Some(mod_api::__private::fluid_capability_present(
+            self, site, game,
+        ))
+    }
+    #[inline]
     fn container_size(&self, at: mod_api::BlockSide) -> Option<usize> {
         if at.level != self.level || !self.world().is_loaded_at(at.pos[0], at.pos[1], at.pos[2]) {
             return None;

@@ -939,6 +939,25 @@ impl crate::LevelHost for FakeHost {
         .ok()?;
         answer
     }
+    fn has_fluid_capability(&self, pos: [i32; 3], side: Option<crate::Direction>) -> Option<bool> {
+        let at = BlockSide {
+            level: self.level.level(),
+            pos,
+            side,
+        };
+        let mut answer = None;
+        crate::prelude::LevelBlocksBackend::level_with_capability_site(
+            self,
+            at,
+            &mut |view, site| {
+                let game =
+                    crate::prelude::FluidsEnergyBackend::fluid_tank_count(self, at).is_some();
+                answer = Some(crate::__private::fluid_capability_present(view, site, game));
+            },
+        )
+        .ok()?;
+        answer
+    }
 }
 impl crate::prelude::LevelBlocksBackend for FakeHost {
     fn level_block(&self, level: LevelRef, pos: [i32; 3]) -> Option<crate::BlockKey> {

@@ -327,6 +327,17 @@ pub const FLUIDS: CapabilityKey<dyn ResourceHandler<FluidResource>> = Capability
     handler: PhantomData,
 };
 
+/// Project the first [`FLUIDS`] answer without constructing a handler.
+pub fn fluid_capability_present(
+    view: &dyn crate::LevelHost,
+    site: crate::BlockCapabilitySite,
+    game: bool,
+) -> bool {
+    crate::BlockProviders::at(&FLUIDS, site).map_or(game, |providers| {
+        !matches!(providers.presence(view, game), crate::Answer::Nobody)
+    })
+}
+
 /// The game's own [`FLUIDS`]: a mod block's tanks `.side` reaches by its table, and cauldrons.
 struct GameFluids(BlockSide);
 impl ResourceHandler<FluidResource> for GameFluids {

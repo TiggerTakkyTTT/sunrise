@@ -80,7 +80,7 @@ impl DefaultCapabilitiesCapabilityProviders for InstalledProviders {
         declared_block_container(block).cloned()
     }
     fn block_fluids(&self, block: &str) -> Option<crate::ModFluidTanks> {
-        first_enabled(installed()?.keys.default_block_fluids.get(block)?).cloned()
+        declared_block_fluids(block).cloned()
     }
     fn block_energy(&self, block: &str) -> Option<crate::ModEnergyBuffer> {
         first_enabled(installed()?.keys.default_block_energy.get(block)?).cloned()
@@ -89,6 +89,10 @@ impl DefaultCapabilitiesCapabilityProviders for InstalledProviders {
 
 pub(super) fn declared_block_container(block: &str) -> Option<&'static crate::ModContainer> {
     first_enabled(installed()?.keys.default_block_containers.get(block)?)
+}
+
+pub(super) fn declared_block_fluids(block: &str) -> Option<&'static crate::ModFluidTanks> {
+    first_enabled(installed()?.keys.default_block_fluids.get(block)?)
 }
 
 fn first_enabled<T>(declarations: &[(usize, T)]) -> Option<&T> {

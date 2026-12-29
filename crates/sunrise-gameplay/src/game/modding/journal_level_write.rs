@@ -325,6 +325,7 @@ impl LevelHost for JournalLevelWrite<'_, '_> {
         fn block_entity(&self, pos: [i32; 3]) -> Option<BlockEntityRef>;
         fn has_item_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool>;
         fn has_energy_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool>;
+        fn has_fluid_capability(&self, pos: [i32; 3], side: Option<Direction>) -> Option<bool>;
         fn container_size(&self, at: BlockSide) -> Option<usize>;
         fn lend_container_stack(&self, at: BlockSide, slot: usize, read: &mut dyn for<'a> FnMut(ItemStackView<'a>));
         fn block_entity_part_snapshot(&self, entity: BlockEntityRef, namespace: &str, name: &str) -> Result<AttachmentBatch, PartStateError>;

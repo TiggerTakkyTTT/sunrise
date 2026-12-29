@@ -1,0 +1,3 @@
+ids = ["method:LevelHost::has_fluid_capability"]
+why = "A read-only level, including a client placement view, can check whether a neighboring block offers fluids when it chooses a facing."
+migrate = "Call level.has_fluid_capability(pos, side) for a resident-only FLUIDS presence check without constructing a handler. It returns Some(true) when a provider answers, Some(false) when none answers, and None when the position or level view is unavailable. Custom LevelHost implementations can keep the default None."

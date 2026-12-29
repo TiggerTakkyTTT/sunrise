@@ -1,5 +1,5 @@
 pub(in crate::game) use sunrise_gameplay::cauldron_contents::{
-    CauldronContent, CauldronContents, EMPTY_CAULDRON, current,
+    CauldronContent, CauldronContents, EMPTY_CAULDRON,
 };
 
 #[cfg(any(test, feature = "test-support"))]

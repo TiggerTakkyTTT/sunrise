@@ -1965,6 +1965,16 @@ pub trait LevelHost {
     fn has_energy_capability(&self, _pos: [i32; 3], _side: Option<Direction>) -> Option<bool> {
         None
     }
+    /// Whether the first provider for [`crate::FLUIDS`] at `pos` and `side` answers, as in
+    /// NeoForge's `Level.getCapability(Capabilities.Fluid.BLOCK, pos, side)`. A side of
+    /// `None` is an unsided query. Empty cauldrons and handlers with no tanks on the queried
+    /// face can answer. Returns `Some(false)` for a resident block with no answer and `None`
+    /// for an unavailable view, unloaded chunk or invalid position. Clients use their resident
+    /// blocks, block entities and installed providers. Does not construct a handler, load chunks,
+    /// write to the level or query the server.
+    fn has_fluid_capability(&self, _pos: [i32; 3], _side: Option<Direction>) -> Option<bool> {
+        None
+    }
     /// The number of slots on this side, using local resident storage on client views.
     /// Never generates loot or loads chunks. None for unloaded positions or
     /// unsupported storage. Owning game thread only, never in worker hook bodies.

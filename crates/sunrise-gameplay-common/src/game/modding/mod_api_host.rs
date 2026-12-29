@@ -157,6 +157,13 @@ impl mod_api::LevelHost for super::native_hooks::LevelView<'_> {
     ) -> Option<bool> {
         mod_api::LevelHost::has_energy_capability(self.level, pos, side)
     }
+    fn has_fluid_capability(
+        &self,
+        pos: [i32; 3],
+        side: Option<mod_api::Direction>,
+    ) -> Option<bool> {
+        mod_api::LevelHost::has_fluid_capability(self.level, pos, side)
+    }
     fn container_size(&self, at: mod_api::BlockSide) -> Option<usize> {
         mod_api::LevelHost::container_size(self.level, at)
     }
@@ -288,6 +295,7 @@ pub trait FireOddsBase:
     SidedLevel + sunrise_world::level::LevelAccess + mod_api::LevelHost
 {
     fn fire_world(&self) -> &sunrise_level::world::World;
+    fn fire_registry(&self) -> &sunrise_world::registry::BlockRegistry;
     fn fire_behaviours(&self) -> &sunrise_world::level::Behaviours;
     fn fire_collision(&self) -> &sunrise_world::block_collision::BlockCollisionRegistry<'_>;
     fn fire_api_level(&self) -> Option<mod_api::LevelRef>;
@@ -301,6 +309,9 @@ pub trait FireOddsBase:
 impl FireOddsBase for super::GameLevel<'_> {
     fn fire_world(&self) -> &sunrise_level::world::World {
         self.world
+    }
+    fn fire_registry(&self) -> &sunrise_world::registry::BlockRegistry {
+        self.registry
     }
     fn fire_behaviours(&self) -> &sunrise_world::level::Behaviours {
         self.behaviours
@@ -412,6 +423,32 @@ impl mod_api::LevelHost for FireOddsLevel<'_> {
             side,
         );
         mod_api::__private::energy_capability_present(self, site, game)
+    }
+    #[inline]
+    fn has_fluid_capability(
+        &self,
+        pos: [i32; 3],
+        side: Option<mod_api::Direction>,
+    ) -> Option<bool> {
+        let level = self.base.fire_api_level()?;
+        let removed = self.block_entity_removed(pos);
+        let site = self
+            .base
+            .fire_capability_site(mod_api::BlockSide { level, pos, side }, removed)?;
+        let world = self.base.fire_world();
+        let [x, y, z] = pos;
+        let game = crate::game::machine_containers::fluid_target(
+            world,
+            self.base.fire_registry(),
+            pos,
+            world.block(x, y, z),
+            removed,
+            self.client_side(),
+        )
+        .is_some();
+        Some(mod_api::__private::fluid_capability_present(
+            self, site, game,
+        ))
     }
     #[inline]
     fn block_entity(&self, pos: [i32; 3]) -> Option<mod_api::BlockEntityRef> {
@@ -577,6 +614,33 @@ impl mod_api::LevelHost for super::GameLevel<'_> {
         let game =
             crate::game::machine_containers::builtin_energy(self.world, pos, state, false, side);
         mod_api::__private::energy_capability_present(self, site, game)
+    }
+    #[inline]
+    fn has_fluid_capability(
+        &self,
+        pos: [i32; 3],
+        side: Option<mod_api::Direction>,
+    ) -> Option<bool> {
+        let level = self.api_level?;
+        let [x, y, z] = pos;
+        let state = self.world.block(x, y, z);
+        let site = self.containers().capability_site(
+            mod_api::BlockSide { level, pos, side },
+            state,
+            false,
+        )?;
+        let game = crate::game::machine_containers::fluid_target(
+            self.world,
+            self.registry,
+            pos,
+            state,
+            false,
+            self.client_side(),
+        )
+        .is_some();
+        Some(mod_api::__private::fluid_capability_present(
+            self, site, game,
+        ))
     }
     #[inline]
     fn block_entity(&self, pos: [i32; 3]) -> Option<mod_api::BlockEntityRef> {
@@ -1267,6 +1331,33 @@ impl<
             side,
         );
         mod_api::__private::energy_capability_present(self, site, game)
+    }
+    fn has_fluid_capability(
+        &self,
+        pos: [i32; 3],
+        side: Option<mod_api::Direction>,
+    ) -> Option<bool> {
+        let level = self.level.api_level?;
+        let [x, y, z] = pos;
+        let preview = self.previewed(BlockPos::new(x, y, z));
+        let state = preview.unwrap_or_else(|| self.level.world.block(x, y, z));
+        let site = self.level.containers().capability_site(
+            mod_api::BlockSide { level, pos, side },
+            state,
+            preview.is_some(),
+        )?;
+        let game = crate::game::machine_containers::fluid_target(
+            self.level.world,
+            self.level.registry,
+            pos,
+            state,
+            preview.is_some(),
+            self.level.client_side(),
+        )
+        .is_some();
+        Some(mod_api::__private::fluid_capability_present(
+            self, site, game,
+        ))
     }
     fn block_entity(&self, pos: [i32; 3]) -> Option<mod_api::BlockEntityRef> {
         // A block the preview changed has no block entity left.

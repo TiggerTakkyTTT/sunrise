@@ -554,8 +554,40 @@ fn placement_and_prediction_choose_from_their_local_item_providers() {
                 },
                 |view| assert_eq!(view.has_item_capability(PORT, None), Some(false)),
             );
-            // A staged replacement also removes the previous provider through the placement view.
+            // The client's view can see a cauldron without a server or a block entity.
+            let cauldron = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:cauldron")
+                .unwrap();
+            let target = BlockPos::new(6, 65, 4);
+            lp.common
+                .lv
+                .world
+                .set(target.x, target.y, target.z, cauldron)
+                .unwrap();
             let air = lp.common.lv.world.air;
+            game.with_level(lp, |_, level, ticks| {
+                let view = level.view(ticks);
+                assert_eq!(
+                    view.has_fluid_capability([6, 65, 4], Some(Direction::Down)),
+                    Some(true)
+                );
+                assert_eq!(view.has_fluid_capability([16, 65, 4], None), None);
+                let changes = sunrise_world::level::PreviewBlocks::from([(target, air)]);
+                assert_eq!(
+                    view.previewing(Some(&changes))
+                        .has_fluid_capability([6, 65, 4], None),
+                    Some(false)
+                );
+            });
+            assert_eq!(
+                lp.common.lv.world.block(target.x, target.y, target.z),
+                cauldron
+            );
+
+            // A staged replacement also removes the previous provider through the placement view.
             game.with_level(lp, |_, level, ticks| {
                 let changes =
                     sunrise_world::level::PreviewBlocks::from([(BlockPos::new(5, 65, 4), air)]);

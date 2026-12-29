@@ -10,6 +10,7 @@ use mod_api::{BlockCapabilitySite, BlockSide, ItemStackView, StorageSlot};
 use std::{borrow::Cow, sync::Arc};
 use sunrise_core::{geometry::Direction, nbt::Tag, position::BlockPos};
 use sunrise_gameplay_common::{
+    cauldron_contents::{self, CauldronContents, EMPTY_CAULDRON},
     chests::is_shulker_box,
     hoppers::{Pos, cat_sitting_above, room},
 };
@@ -18,12 +19,14 @@ use sunrise_items::{
     items::{ItemStack, Items},
 };
 use sunrise_level::{
-    containers::{BlockEntity, ModBlockEntity, ModContainer, ModEnergyBuffer},
+    containers::{BlockEntity, ModBlockEntity, ModContainer, ModEnergyBuffer, ModFluidTanks},
     world::World,
 };
 use sunrise_sim::save;
 use sunrise_world::{
-    item_defaults::VANILLA_STACK_CEILING, level::Behaviours, registry::BlockStateId,
+    item_defaults::VANILLA_STACK_CEILING,
+    level::Behaviours,
+    registry::{BlockRegistry, BlockStateId},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -899,6 +902,63 @@ pub fn builtin_energy(
         false => world.block_entities.get(&(x, y, z)),
     };
     Some(mod_energy_buffer(world, state, entity, side)?.is_some())
+}
+
+/// The game's fluid provider, resolved from the same local state for presence and acquisition.
+pub enum FluidTarget<'a> {
+    Mod(&'a ModFluidTanks),
+    Cauldron {
+        contents: Arc<CauldronContents>,
+        held: Option<(usize, u32)>,
+    },
+}
+
+/// Resolve a resident block's fluid provider. The server uses its installed tank table. A
+/// client has only its resident block entities and its local tank declarations. A tank provider
+/// also answers on faces that expose no tanks, as the server's tank-count query returns zero.
+pub fn fluid_target<'a>(
+    world: &'a World,
+    registry: &BlockRegistry,
+    pos: [i32; 3],
+    state: BlockStateId,
+    entity_removed: bool,
+    client_side: bool,
+) -> Option<FluidTarget<'a>> {
+    let [x, y, z] = pos;
+    let tanks = world
+        .block_entities
+        .mod_fluids(state.0)
+        .map(Arc::as_ref)
+        .or_else(|| {
+            if client_side {
+                mod_api::__private::parts_installation::block_fluid_declaration(
+                    &registry.state(state)?.name,
+                )
+            } else {
+                None
+            }
+        });
+    if let Some(tanks) = tanks {
+        return (!entity_removed
+            && matches!(
+                world.block_entities.get(&(x, y, z)),
+                Some(BlockEntity::Mod(_))
+            ))
+        .then_some(FluidTarget::Mod(tanks));
+    }
+    let info = registry.state(state)?;
+    let contents = cauldron_contents::current();
+    let held = if info.name == EMPTY_CAULDRON {
+        None
+    } else {
+        let (index, content) = contents.of_block(&info.name)?;
+        let level = match &content.level {
+            Some((property, _)) => info.properties.get(property.as_str())?.parse().ok()?,
+            None => 1,
+        };
+        Some((index, level))
+    };
+    Some(FluidTarget::Cauldron { contents, held })
 }
 
 impl Containers<'_> {

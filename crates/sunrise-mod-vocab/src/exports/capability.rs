@@ -4,6 +4,7 @@ pub(crate) use item::capability::BlockCapabilityDefault;
 pub use item::capability::BlockCapabilitySite;
 pub use item::capability::{BlockCapabilityOffer, BlockSide, Capability, CapabilityKey, ITEMS};
 mod __private {
+    pub use crate::block::fluid_capability::fluid_capability_present;
     pub use crate::item::capability::item_capability_present;
     pub use crate::item::energy_capability::energy_capability_present;
 }

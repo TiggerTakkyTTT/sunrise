@@ -1575,6 +1575,57 @@ pub mod tests {
     }
 
     #[test]
+    fn fluid_capability_presence_obeys_the_provider_face_without_constructing() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+
+        struct FluidPort(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl Hooks for FluidPort {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let key = r
+                    .register_attachment_type(AttachmentDescriptor::new(
+                        "test:fluid_port",
+                        StackList::<FluidResource>::new,
+                    ))
+                    .unwrap();
+                let port = r.block_key("test:fluid_port");
+                let builds = self.0.clone();
+                r.block_capability(&FLUIDS, &port, move |_, at, _, _, offer| {
+                    if at.side == Some(Direction::North) {
+                        offer.offer(|| {
+                            builds.fetch_add(1, Ordering::Relaxed);
+                            Box::new(AttachedFluids::new(&key, SPARSE_HOLDER, 0, 0, |_| true))
+                        });
+                    }
+                });
+            }
+        }
+
+        let builds = Arc::new(AtomicUsize::new(0));
+        let mods: Mods = vec![ModEntry::new("test", Box::new(FluidPort(builds.clone())))].into();
+        crate::testing::with_mods(mods.clone(), || {
+            install_parts_fixture(&mods).unwrap();
+            let mut host = FakeHost::new();
+            let level = host.level.level();
+            host.level.set_block(SPARSE_POS, "test:fluid_port");
+            assert_eq!(host.has_fluid_capability(SPARSE_POS, None), Some(false));
+            assert_eq!(
+                host.has_fluid_capability(SPARSE_POS, Some(Direction::North)),
+                Some(true)
+            );
+            assert_eq!(builds.load(Ordering::Relaxed), 0);
+            let handler = level
+                .capability(&mut host, &FLUIDS, SPARSE_POS, Some(Direction::North))
+                .unwrap();
+            assert_eq!(handler.size(&mut host), 0);
+            assert_eq!(builds.load(Ordering::Relaxed), 1);
+        });
+    }
+
+    #[test]
     fn sparse_items_provider_adapts_to_bulk_storage() {
         use crate::prelude::ItemsHost;
         use std::ops::ControlFlow;
