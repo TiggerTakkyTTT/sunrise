@@ -1,7 +1,7 @@
 use super::*;
 use crate::mobs::{
     MobRows, TestMob, WireRides, aquatic::test_rows::Rows, riders, teams::TeamsView,
-    world::with_built_test_world,
+    world::with_prepared_built_test_world,
 };
 use crate::store::base::BaseFlags;
 use std::sync::Arc;
@@ -85,7 +85,7 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
                 }
             }
         };
-        assert!(with_built_test_world(&[], build, |w, types| {
+        with_prepared_built_test_world(&[], build, |w, types| {
             let kind = Arc::new(types.types["minecraft:villager"].clone());
             let butcher = w.professions.resolve("minecraft:butcher").unwrap();
             let villager = |id, x, z, profession, age, job| {
@@ -211,7 +211,7 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
                 (case == "mounted near").then_some((true, false)),
                 receiver.then_some(site),
             ));
-        }));
+        });
     }
     for (observed, java) in actual.iter().zip(&expected) {
         println!(
