@@ -3665,9 +3665,9 @@ impl crate::game::ServerGame<'_> {
                         self.break_leash(lp, rider, true, false);
                     }
                 }
-                // The borrowed tick has already applied these fish events,
-                // including settling each sting before the next event.
-                MobEvent::StartFollowing { .. }
+                // The borrowed tick has already applied these events to their recipients.
+                MobEvent::VillagerJobSite { .. }
+                | MobEvent::StartFollowing { .. }
                 | MobEvent::SchoolSize { .. }
                 | MobEvent::PufferfishSting { .. } => {}
                 MobEvent::LeashBreak { mob, drop, sound } => {

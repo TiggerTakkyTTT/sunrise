@@ -2057,6 +2057,13 @@ pub enum MobEvent {
         kind: DamageKind,
         amount: f32,
     },
+    /// Updates a candidate's navigation and transfers the reservation if its path reached.
+    VillagerJobSite {
+        mob: u32,
+        searched_target: Option<[i32; 3]>,
+        reach: i32,
+        handoff: Option<[i32; 3]>,
+    },
     /// Two villagers are close: swap gossip and share food and wares.
     VillagerMeet {
         mob: u32,
@@ -3284,6 +3291,17 @@ pub fn apply_brain_events_until_hurt(
                 if let Some(m) = mob_by_id(mobs, mob) {
                     animal_brain::lock_gaze(m, partner);
                     villager_brain::lock_gaze_half(m, Who::Mob(partner));
+                }
+                events.remove(i);
+            }
+            MobEvent::VillagerJobSite {
+                mob,
+                searched_target,
+                reach,
+                handoff,
+            } => {
+                if let Some(m) = mob_by_id(mobs, mob) {
+                    villager_brain::receive_job_site(m, searched_target, reach, handoff);
                 }
                 events.remove(i);
             }

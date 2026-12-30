@@ -1838,13 +1838,33 @@ pub fn main() -> sunrise_client::Result<()> {
                 #[cfg(feature = "rng-trace")]
                 sunrise_core::random::trace::set(true);
                 // The stabs land inside the attacker's tick, before its `aiStep`.
-                let alive = match m.tick_until_stab(
-                    base,
-                    synced,
-                    &w,
-                    &mut test_level.level().with_variants(&variants),
-                    &mut events,
-                ) {
+                let mut tick = |turn: &mut MobTurn<'_>, live_mobs: Option<&dyn LiveMobs>| {
+                    let w = MobWorld {
+                        live_mobs,
+                        ..w.clone()
+                    };
+                    turn.mob.tick_until_stab(
+                        turn.base,
+                        turn.synced,
+                        &w,
+                        &mut test_level.level().with_variants(&variants),
+                        &mut events,
+                    )
+                };
+                let progress = if m.species() == Species::Villager {
+                    mobs.with_rest(Rows::key(i), None, |turn, _, live| tick(turn, Some(live)))
+                        .expect("ticking villager row")
+                } else {
+                    tick(
+                        &mut MobTurn {
+                            mob: m,
+                            base,
+                            synced,
+                        },
+                        None,
+                    )
+                };
+                let alive = match progress {
                     UntilStab::Complete(alive) => alive,
                     UntilStab::Stabbed { events: raised } => {
                         let stabs = events.len() - raised;

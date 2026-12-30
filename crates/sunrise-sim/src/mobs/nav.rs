@@ -390,13 +390,37 @@ impl Mob {
         match self.query_path_raw(base, synced, w, targets, reach, max_len)? {
             NavQueryResult::Reused(path) => Some(path),
             NavQueryResult::Searched(path) => {
-                self.ai.nav.target_pos = Some(path.target);
-                self.ai.nav.reach_range = reach;
-                self.ai.nav.reset_stuck_timeout();
+                self.remember_path_search(path.target, reach);
                 Some(path)
             }
         }
     }
+    pub(super) fn remember_path_search(&mut self, target: [i32; 3], reach: i32) {
+        self.ai.nav.target_pos = Some(target);
+        self.ai.nav.reach_range = reach;
+        self.ai.nav.reset_stuck_timeout();
+    }
+
+    /// Searches from the recipient's navigation. The caller applies the search
+    /// state to the recipient after the donor's turn, even for a partial path.
+    pub(super) fn probe_job_site_path(
+        &self,
+        base: &EntityBase,
+        synced: MobSyncedRef<'_>,
+        w: &MobWorld,
+        site: [i32; 3],
+        reach: i32,
+    ) -> (bool, Option<[i32; 3]>) {
+        let Some(target) = self.prepare_path_target(w, site) else {
+            return (false, None);
+        };
+        match self.query_path_raw(base, synced, w, &[target], reach, self.max_path_length()) {
+            Some(NavQueryResult::Reused(path)) => (path.reached, None),
+            Some(NavQueryResult::Searched(path)) => (path.reached, Some(path.target)),
+            None => (false, None),
+        }
+    }
+
     /// PathNavigation.createPath(BlockPos, reach) with the ground surface search.
     pub fn create_path_to(
         &mut self,

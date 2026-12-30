@@ -1249,12 +1249,12 @@ pub fn rotations(m: &Mob, base: &EntityBase, alpha: f32, body: f32) -> Option<gl
     }
 }
 #[cfg(test)]
-mod test_rows {
+pub(in crate::mobs) mod test_rows {
     use super::*;
     use crate::mobs::{LiveMobs, MobRead, MobRows, MobTurn, Seen};
     use crate::store::key::EntityKey;
 
-    pub(super) struct Rows(pub Vec<(EntityKey, Mob, EntityBase, MobSyncedWork)>);
+    pub(in crate::mobs) struct Rows(pub Vec<(EntityKey, Mob, EntityBase, MobSyncedWork)>);
 
     struct Others<'a>(Vec<MobRead<'a>>);
 
@@ -1298,7 +1298,7 @@ mod test_rows {
             (mob, base, synced)
         }
 
-        pub(super) fn seen_at(&self, slot: usize) -> Seen {
+        pub(in crate::mobs) fn seen_at(&self, slot: usize) -> Seen {
             let (_, mob, base, synced) = &self.0[slot];
             mob.seen(
                 base,
