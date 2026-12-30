@@ -5237,9 +5237,12 @@ impl crate::game::ServerGame<'_> {
                         _ => return None,
                     },
                 };
-                self.mob_object(lp, id)
-                    .filter(|cause| sunrise_sim::mobs::doors::is_zombie(cause.species()))
-                    .map(|_| id)
+                self.in_target_level(lp, super::commands::Target::Mob(id), |g, lp| {
+                    g.mob_object(lp, id)
+                        .is_some_and(|cause| sunrise_sim::mobs::doors::is_zombie(cause.species()))
+                })
+                .filter(|is_zombie| *is_zombie)
+                .map(|_| id)
             })
         } else {
             None

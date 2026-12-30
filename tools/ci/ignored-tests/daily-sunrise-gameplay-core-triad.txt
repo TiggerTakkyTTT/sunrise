@@ -90,6 +90,6 @@ sunrise-gameplay game::server_side::server_lifecycle::interrupted_turn_tests::st
 sunrise-gameplay game::server_side::spill::loot_context_tests::weather_check_through_the_game_roll_picks_the_vanilla_drop lib daily child-process
 sunrise-gameplay game::server_side::transfer::tests::transferring_a_leashed_boat_stamps_boat_domain_on_source_and_dest lib daily resources
 sunrise-gameplay game::server_side::vehicle_teleport::tests::carried_general_rider_keeps_base_and_row_angles_across_two_rotated_teleports lib daily resources
-sunrise-gameplay game::server_side::zombie_villagers::tests::a_zombies_lethal_command_damage_converts_the_villager_once lib daily resources
+sunrise-gameplay game::server_side::zombie_villagers::tests::a_zombies_lethal_damage_converts_the_villager_once lib daily resources
 sunrise-gameplay game::server_side::zombie_villagers::tests::the_cure_discards_the_zombie_villager_once lib daily resources
 sunrise-gameplay game::server_side::zombie_villagers::tests::the_cure_moves_the_vehicle_and_the_first_passenger_to_the_villager lib daily resources

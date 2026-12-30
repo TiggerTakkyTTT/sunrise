@@ -937,7 +937,7 @@ impl crate::game::ServerGame<'_> {
         tick_count: u32,
         killer: Option<Option<u32>>,
     ) -> Text {
-        self.format_mob_death_message(lp, m, synced, tick_count, killer, false)
+        self.format_mob_death_message(lp, m, synced, tick_count, killer, None)
     }
 
     /// The source's message for the villager death log.
@@ -948,8 +948,9 @@ impl crate::game::ServerGame<'_> {
         synced: sunrise_sim::mobs::MobSyncedRef<'_>,
         tick_count: u32,
         killer: Option<Option<u32>>,
+        display: Text,
     ) -> Text {
-        self.format_mob_death_message(lp, m, synced, tick_count, killer, true)
+        self.format_mob_death_message(lp, m, synced, tick_count, killer, Some(display))
     }
 
     fn format_mob_death_message(
@@ -959,7 +960,7 @@ impl crate::game::ServerGame<'_> {
         synced: sunrise_sim::mobs::MobSyncedRef<'_>,
         tick_count: u32,
         killer: Option<Option<u32>>,
-        source_only: bool,
+        source_display: Option<Text>,
     ) -> Text {
         use sunrise_sim::mobs::{DamageKind, Who};
         let me = mob_name(m, synced);
@@ -984,7 +985,7 @@ impl crate::game::ServerGame<'_> {
         };
         // The cause's display name: a mob that is gone (a creeper that blew
         // up) is still named by its blast.
-        let name = |g: &Self, who: Who| {
+        let name = |g: &Self, lp: &crate::game::server_side::ServerTurn, who: Who| {
             match who {
             Who::Player => player.clone(),
             Who::Mob(id) => g
@@ -1027,17 +1028,20 @@ impl crate::game::ServerGame<'_> {
         } else {
             m.ai.last_hurt_by
                 .filter(|_| tick_count as i32 - m.ai.last_hurt_by_time <= 100)
-                .and_then(|w| name(self, w))
+                .and_then(|w| name(self, lp, w))
         };
-        if source_only {
+        if let Some(display) = source_display {
             let damage = m.last_damage;
             let source = damage.and_then(|hit| hit.source);
-            let registered = &self.common.health_resources.damage;
+            let catalog = &self.common.health_resources.damage;
             let message_id = damage
-                .and_then(|hit| registered.id(sunrise_sim::health::source_damage_type(hit.damage)))
-                .and_then(|id| registered.definition(id))
-                .map_or("generic", |definition| definition.message_id.as_str());
-            let name_by_wire = |wire| {
+                .and_then(|hit| catalog.id(sunrise_sim::health::source_damage_type(hit.damage)))
+                .and_then(|id| catalog.definition(id))
+                .map_or_else(
+                    || "generic".into(),
+                    |definition| definition.message_id.clone(),
+                );
+            let mut name_by_wire = |wire| {
                 use super::lan_actions_server::CombatPlayer;
                 let id = mod_api::EntityId::from_wire(wire)?.get();
                 Some(match self.combat_player(lp, id) {
@@ -1048,14 +1052,28 @@ impl crate::game::ServerGame<'_> {
                     Some(CombatPlayer::Home { row: None, .. }) => {
                         (id, self.target_name(lp, Target::Player))
                     }
-                    None => name(self, Who::Mob(id))?,
+                    None => {
+                        let resident = self.side_server_resident_entity(lp, id);
+                        if let Some(resident) = resident {
+                            (
+                                id,
+                                self.in_open_level(lp, resident.dim, |g, lp| {
+                                    g.target_name(lp, resident.target)
+                                })?,
+                            )
+                        } else {
+                            name(self, lp, Who::Mob(id))?
+                        }
+                    }
                 })
             };
-            let cause = match source {
-                Some(source) => name_by_wire(source.causing),
-                None => damage.and_then(|hit| name(self, hit.damage.attacker?)),
+            let (cause, direct) = match source {
+                Some(source) => (name_by_wire(source.causing), name_by_wire(source.direct)),
+                None => (
+                    damage.and_then(|hit| name(self, lp, hit.damage.attacker?)),
+                    None,
+                ),
             };
-            let direct = source.and_then(|hit| name_by_wire(hit.direct));
             let cause = cause.as_ref().map(|(id, name)| {
                 use super::lan_actions_server::CombatPlayer;
                 let item = match self.combat_player(lp, *id) {
@@ -1070,14 +1088,20 @@ impl crate::game::ServerGame<'_> {
                         player_item.clone()
                     }
                     None => self
-                        .mob_main_hand_name(lp, *id)
-                        .or_else(|| self.stand_main_hand_custom_name(lp, *id)),
+                        .side_server_resident_entity(lp, *id)
+                        .and_then(|resident| {
+                            self.in_open_level(lp, resident.dim, |g, lp| {
+                                g.mob_main_hand_name(lp, *id)
+                                    .or_else(|| g.stand_main_hand_custom_name(lp, *id))
+                            })
+                        })
+                        .flatten(),
                 };
                 (name, item)
             });
             return localized_damage_death(
-                message_id,
-                me,
+                &message_id,
+                display,
                 cause,
                 direct.as_ref().map(|(_, name)| name),
                 credit.as_ref().map(|(_, name)| name),
@@ -1088,7 +1112,7 @@ impl crate::game::ServerGame<'_> {
             .entries
             .iter()
             .map(|e| {
-                let attacker = e.source.attacker.and_then(|w| name(self, w));
+                let attacker = e.source.attacker.and_then(|w| name(self, lp, w));
                 let item = (e.source.attacker == Some(Who::Player))
                     .then(|| player_item.clone())
                     .flatten();
