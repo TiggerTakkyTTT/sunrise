@@ -35,52 +35,52 @@ fn infects(difficulty: Difficulty, coin: impl FnOnce() -> bool) -> bool {
 }
 
 impl crate::game::ServerGame<'_> {
-    /// `Zombie.killedEntity`: a villager killed by a zombie may rise as a zombie villager with its trades and gossip.
+    /// `Zombie.killedEntity`: a villager killed by a zombie may rise as a zombie villager with its trades and gossip. Returns whether it converted.
     pub(in crate::game) fn zombie_killed(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         killer: u32,
         victim: u32,
-    ) {
+    ) -> bool {
         let (Some(k), Some(v)) = (
             self.mob_key_by_id(lp, killer),
             self.mob_key_by_id(lp, victim),
         ) else {
-            return;
+            return false;
         };
         let (Some((killer_mob, _)), Some((victim_mob, victim_base))) =
             (mob_body(lp, k), mob_body(lp, v))
         else {
-            return;
+            return false;
         };
         let Some(victim_synced) = mob_synced_ref(&lp.common.lv.store, v) else {
-            return;
+            return false;
         };
         if !is_zombie(killer_mob.species())
             || victim_mob.species() != Species::Villager
             || victim_synced.alive()
             || victim_base.is_removed()
         {
-            return;
+            return false;
         }
         let difficulty = self.level_data.health_rules.difficulty;
         let infected = {
             let Some(killer_mob) = lp.common.lv.bodies.mobs.get_mut(k) else {
-                return;
+                return false;
             };
             let random = &mut killer_mob.random;
             infects(difficulty, || random.next_boolean())
         };
         if !infected {
-            return;
+            return false;
         }
         // The villager is gone without dying: no drops, no death animation.
         let Some((victim_mob, victim_base)) = mob_body(lp, v) else {
-            return;
+            return false;
         };
         let (old, old_base) = (victim_mob.clone(), *victim_base);
         let Some(old_synced) = lend_mob_synced(&lp.common.lv.store, v) else {
-            return;
+            return false;
         };
         let Some(joined) = self
             .create_mob_reason(
@@ -95,7 +95,7 @@ impl crate::game::ServerGame<'_> {
             )
             .and_then(|mob| self.insert_spawned_mob(lp, mob))
         else {
-            return;
+            return false;
         };
         let id = joined.id;
         let (old, old_base, old_synced) = match self.mob_key_by_id(lp, victim) {
@@ -112,16 +112,16 @@ impl crate::game::ServerGame<'_> {
             None => (old, old_base, old_synced),
         };
         let Some(zkey) = self.mob_key_by_id(lp, id) else {
-            return;
+            return false;
         };
         let Some(mut zombie_base) = lp.common.lv.store.base(zkey).copied() else {
-            return;
+            return false;
         };
         let Some(mut zombie_synced) = lend_mob_synced(&lp.common.lv.store, zkey) else {
-            return;
+            return false;
         };
         let Some(zombie) = lp.common.lv.bodies.mobs.get_mut(zkey) else {
-            return;
+            return false;
         };
         convert_to_zombie_villager(
             &old,
@@ -153,6 +153,7 @@ impl crate::game::ServerGame<'_> {
                 0,
             );
         }
+        true
     }
 
     /// `ZombieVillager.mobInteract`: a golden apple on a weakened zombie villager starts the cure; whether the click was used.
@@ -882,35 +883,135 @@ mod tests {
         });
     }
 
-    /// `Zombie.killedEntity` on Hard discards the infected villager, so a repeated kill notice finds no victim.
+    /// Java 26.3 dispatches from the damage source's causing entity, then
+    /// skips ordinary death if the zombie converts the villager.
     #[test]
     #[ignore = "daily"]
-    fn the_infection_discards_the_villager_once() {
+    fn a_zombies_lethal_command_damage_converts_the_villager_once() {
         use crate::game::native_entity_refs::tests::with_resident_game;
-        use sunrise_gameplay_common::game::creatures::SpawnSite;
+        use sunrise_core::random::LegacyRandom;
+        use sunrise_gameplay_common::game::{
+            chat_common::ChatCommonGameExt1 as _, creatures::SpawnSite,
+        };
         with_resident_game(|game| {
             game.with_turn(|game, lp| {
-                game.level_data.health_rules.difficulty = Difficulty::Hard;
-                let at = [0.5, 64.0, 0.5];
-                let killer = game
-                    .spawn_mob(lp, "minecraft:zombie", at, true, SpawnSite::Raw)
-                    .unwrap();
-                let victim = game
-                    .spawn_mob(lp, "minecraft:villager", at, true, SpawnSite::Raw)
-                    .unwrap();
-                let key = game.mob_key_by_id(lp, victim).unwrap();
-                game.with_mob_synced(lp, key, |w| w.set_health(0.0));
-                game.zombie_killed(lp, killer, victim);
-                assert!(game.mob_key_by_id(lp, victim).is_none());
-                assert!(!lp.common.lv.store.is_live(key));
-                assert_eq!(count_of(lp, Species::Villager), 0);
-                assert_eq!(count_of(lp, Species::ZombieVillager), 1);
-                game.zombie_killed(lp, killer, victim);
-                assert_eq!(
-                    count_of(lp, Species::ZombieVillager),
-                    1,
-                    "no second zombie villager"
-                );
+                game.ensure_datapacks(lp);
+                game.build_registries();
+                game.common.ui.registries.permission = 4;
+                for (row, (difficulty, seed, kind, direct, cause, converts)) in [
+                    (Difficulty::Hard, 0, "mob_attack", "zombie", None, true),
+                    (
+                        Difficulty::Hard,
+                        0,
+                        "arrow",
+                        "armor_stand",
+                        Some("zombie"),
+                        true,
+                    ),
+                    (
+                        Difficulty::Hard,
+                        0,
+                        "arrow",
+                        "zombie",
+                        Some("armor_stand"),
+                        false,
+                    ),
+                    (Difficulty::Normal, 0, "mob_attack", "zombie", None, false),
+                    (Difficulty::Normal, 4096, "mob_attack", "zombie", None, true),
+                    (Difficulty::Easy, 0, "mob_attack", "zombie", None, false),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    game.level_data.health_rules.difficulty = difficulty;
+                    let x = 1.5 + 2.0 * row as f64;
+                    let at = [x, 64.0, 0.5];
+                    let zombie = game
+                        .spawn_mob(lp, "minecraft:zombie", at, true, SpawnSite::Raw)
+                        .unwrap();
+                    let victim = game
+                        .spawn_mob(lp, "minecraft:villager", at, true, SpawnSite::Raw)
+                        .unwrap();
+                    let command = |game: &mut crate::game::ServerGame<'_>,
+                                   lp: &mut crate::game::server_side::ServerTurn,
+                                   line: &str| {
+                        let source = game.server_source_in(lp, lp.common.lv.dim());
+                        let result = game.execute_line(lp, line, source);
+                        assert!(matches!(result, Ok(1)), "{line}: {result:?}");
+                    };
+                    if direct == "armor_stand" || cause == Some("armor_stand") {
+                        command(
+                            game,
+                            lp,
+                            &format!("summon minecraft:armor_stand {x} 64 0.5"),
+                        );
+                    }
+                    let selector = |kind| {
+                        format!(
+                            "@e[type=minecraft:{kind},x={x},y=64,z=0.5,distance=..0.25,limit=1]"
+                        )
+                    };
+                    let from =
+                        cause.map_or_else(String::new, |name| format!(" from {}", selector(name)));
+                    let zombie_key = game.mob_key_by_id(lp, zombie).unwrap();
+                    let victim_key = game.mob_key_by_id(lp, victim).unwrap();
+                    lp.common
+                        .lv
+                        .bodies
+                        .mobs
+                        .get_mut(zombie_key)
+                        .unwrap()
+                        .random
+                        .set_seed(seed);
+                    let previous = count_of(lp, Species::ZombieVillager);
+                    command(
+                        game,
+                        lp,
+                        &format!(
+                            "damage {} 1000 minecraft:{kind} by {}{from}",
+                            selector("villager"),
+                            selector(direct),
+                        ),
+                    );
+                    assert_eq!(
+                        count_of(lp, Species::ZombieVillager),
+                        previous + usize::from(converts),
+                        "conversion row {row}"
+                    );
+                    assert_eq!(
+                        lp.common.lv.store.is_live(victim_key),
+                        !converts,
+                        "row {row}"
+                    );
+                    if !converts {
+                        assert!(
+                            !mob_synced_ref(&lp.common.lv.store, victim_key)
+                                .unwrap()
+                                .alive()
+                        );
+                    }
+                    let mut expected_random = LegacyRandom::new(seed);
+                    if difficulty == Difficulty::Normal {
+                        assert_eq!(!expected_random.next_boolean(), converts);
+                    }
+                    assert_eq!(
+                        lp.common
+                            .lv
+                            .bodies
+                            .mobs
+                            .get(zombie_key)
+                            .unwrap()
+                            .random
+                            .state(),
+                        expected_random.state(),
+                        "conversion coin draw count for row {row}"
+                    );
+                    game.finish_mob_damage(lp, victim);
+                    assert_eq!(
+                        count_of(lp, Species::ZombieVillager),
+                        previous + usize::from(converts)
+                    );
+                }
             });
         });
     }

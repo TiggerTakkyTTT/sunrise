@@ -166,8 +166,11 @@ impl crate::game::ServerGame<'_> {
             _ => by.and_then(|t| self.target_position(lp, t)),
         };
         // Destruction can remove the target before its success message is built.
-        let discarded_name = matches!(target, Target::Item(_) | Target::Boat(_) | Target::Cart(_))
-            .then(|| self.target_name(lp, target));
+        let prior_name = matches!(
+            target,
+            Target::Item(_) | Target::Boat(_) | Target::Cart(_) | Target::Mob(_)
+        )
+        .then(|| self.target_name(lp, target));
         // `DamageCommand` hurts in the source's level, whose `broadcastDamageEvent` tracks no player elsewhere.
         let tracked = self.target_level(lp, target) == lp.common.lv.dim();
         let hurt =
@@ -175,7 +178,9 @@ impl crate::game::ServerGame<'_> {
         if !hurt {
             return Err(err("commands.damage.invulnerable", &[]));
         }
-        let name = discarded_name.unwrap_or_else(|| self.target_name(lp, target));
+        let name = prior_name
+            .filter(|_| !matches!(target, Target::Mob(id) if self.mob_key_by_id(lp, id).is_some()))
+            .unwrap_or_else(|| self.target_name(lp, target));
         self.feedback(
             lp,
             Text::translate(

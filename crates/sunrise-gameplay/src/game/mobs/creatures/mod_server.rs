@@ -5189,6 +5189,23 @@ impl crate::game::ServerGame<'_> {
     ) {
         self.spawn_mob_projectile(lp, p, velocity, own);
     }
+    fn award_mob_kill_credit(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        killer: Option<Option<u32>>,
+        m: &Mob,
+        base: &EntityBase,
+        synced: MobSyncedRef<'_>,
+    ) {
+        match killer {
+            Some(Some(conn)) if self.server.players.actor_conn() != Some(conn) => {
+                self.as_player(lp, conn, |g, lp| g.credit_kill(lp, m, base, synced));
+            }
+            Some(_) => self.credit_kill(lp, m, base, synced),
+            None => {}
+        }
+    }
+
     /// `LivingEntity.die` / `dropAllDeathLoot`. Does not finish a hurt.
     pub fn mob_die(
         &mut self,
@@ -5210,6 +5227,23 @@ impl crate::game::ServerGame<'_> {
         if self.mob_death_canceled(lp, id, m) {
             return;
         }
+        let zombie = if m.species() == Species::Villager {
+            self.log_villager_death(lp, m, base, synced, killer);
+            m.last_damage.and_then(|hit| {
+                let id = match hit.source {
+                    Some(source) => mod_api::EntityId::from_wire(source.causing)?.get(),
+                    None => match hit.damage.attacker {
+                        Some(Who::Mob(id)) => id,
+                        _ => return None,
+                    },
+                };
+                self.mob_object(lp, id)
+                    .filter(|cause| sunrise_sim::mobs::doors::is_zombie(cause.species()))
+                    .map(|_| id)
+            })
+        } else {
+            None
+        };
         // LivingEntity.die: a sleeper gets up, and its bed is free again.
         if let Some(bed) = sunrise_sim::mobs::villager::sleeping_pos(m) {
             self.wake_villager(lp, id);
@@ -5220,6 +5254,16 @@ impl crate::game::ServerGame<'_> {
         self.tell_owner_pet_died(lp, m, id, killer);
         if let Some(key) = self.mob_key_by_id(lp, id) {
             self.set_living_love(lp, key, None);
+        }
+        // LivingEntity.die calls the causing entity before ENTITY_DIE and loot.
+        // A conversion consumes this death and suppresses both.
+        if let Some(zombie) = zombie {
+            self.award_mob_kill_credit(lp, killer, m, base, synced);
+            if self.zombie_killed(lp, zombie, id) {
+                let player = killer.and_then(|conn| self.killer_uuid(lp, conn));
+                self.notify_mob_death(lp, m, base, source, player);
+                return;
+            }
         }
         let by_player = m.ai.last_hurt_by_player > 0;
         let mut dying = m.clone();
@@ -5275,14 +5319,8 @@ impl crate::game::ServerGame<'_> {
                 });
             }
         }
-        if let Some(killer) = killer {
-            // Only the resolved player receives statistics and advancements.
-            match killer {
-                Some(conn) if self.server.players.actor_conn() != Some(conn) => {
-                    self.as_player(lp, conn, |g, lp| g.credit_kill(lp, m, base, synced));
-                }
-                _ => self.credit_kill(lp, m, base, synced),
-            }
+        if zombie.is_none() {
+            self.award_mob_kill_credit(lp, killer, m, base, synced);
         }
         // The body keeps its scores until it is removed (`ServerLevel.
         // EntityCallbacks.onDestroyed` → `Scoreboard.entityRemoved`, run by
@@ -5614,7 +5652,6 @@ impl crate::game::ServerGame<'_> {
                 .mob_object(lp, id)
                 .map(|m| sunrise_sim::mobs::species::vanilla_id(m.species()));
         }
-        let mut killed = false;
         let mut settle = false;
         let mut hurt = false;
         let mut infested = Vec::new();
@@ -5711,7 +5748,6 @@ impl crate::game::ServerGame<'_> {
                     t.invulnerable = (t.invulnerable - 1).max(0);
                 }
                 if hit {
-                    killed = mob_synced_ref(&lv.store, tk).is_some_and(|s| !s.alive());
                     // The hurt or death sound the mob raised.
                     center = t.center(base).components();
                     for event in std::mem::take(&mut t.outbox) {
@@ -5737,8 +5773,6 @@ impl crate::game::ServerGame<'_> {
         }
         if settle && let Some(key) = target_key {
             self.finish_mob_damage_at(lp, key);
-            killed &= lp.common.lv.bodies.mobs.contains(key)
-                && mob_synced_ref(&lp.common.lv.store, key).is_some_and(|s| !s.alive());
         }
         for (at, velocities) in infested {
             self.spawn_infested(lp, at, velocities);
@@ -5750,9 +5784,6 @@ impl crate::game::ServerGame<'_> {
         {
             let at = base.position().components();
             self.server_play_sound("minecraft:entity.axolotl.attack", at, 1.0, 1.0);
-        }
-        if killed && let Some(Who::Mob(killer)) = source.attacker {
-            self.zombie_killed(lp, killer, target);
         }
         self.settle_mob_hurt(lp, target);
         hurt

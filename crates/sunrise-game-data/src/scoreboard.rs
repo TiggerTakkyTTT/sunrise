@@ -2182,9 +2182,7 @@ mod tests {
     }
 }
 
-/// `DamageSource.getLocalizedDeathMessage`: the cause's item with a custom
-/// name gets the `<id>.item` message, with the item's name as a third
-/// argument.
+/// Adds the custom item name and uses the item variant when the cause holds one.
 pub fn death_message_args(
     key: &str,
     victim: &Text,
@@ -2197,6 +2195,27 @@ pub fn death_message_args(
             vec![victim.clone(), cause.clone(), item.clone()],
         ),
         None => (key.to_owned(), vec![victim.clone(), cause.clone()]),
+    }
+}
+
+/// `DamageSource.getLocalizedDeathMessage` after resolving entity names and kill credit.
+pub fn localized_damage_death(
+    message_id: &str,
+    victim: Text,
+    cause: Option<(&Text, Option<Text>)>,
+    direct: Option<&Text>,
+    credit: Option<&Text>,
+) -> Text {
+    let key = format!("death.attack.{message_id}");
+    if let Some((name, item)) = cause {
+        let (key, args) = death_message_args(&key, &victim, name, item.as_ref());
+        Text::translate(&key, &args)
+    } else if let Some(name) = direct {
+        Text::translate(&key, &[victim, name.clone()])
+    } else if let Some(name) = credit {
+        Text::translate(&format!("{key}.player"), &[victim, name.clone()])
+    } else {
+        Text::translate(&key, &[victim])
     }
 }
 

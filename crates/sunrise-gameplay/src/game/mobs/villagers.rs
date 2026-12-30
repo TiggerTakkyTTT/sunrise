@@ -626,6 +626,30 @@ impl ServerGame<'_> {
             );
         }
     }
+    /// Villager.die logs the damage source's message before the ordinary death path.
+    pub(in crate::game::server_side) fn log_villager_death(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        m: &Mob,
+        base: &EntityBase,
+        synced: sunrise_sim::mobs::MobSyncedRef<'_>,
+        killer: Option<Option<u32>>,
+    ) {
+        let name = super::combat::mob_name(m, synced).plain();
+        let message = self
+            .mob_damage_source_death_message(lp, m, synced, base.tick_count, killer)
+            .plain();
+        let line = format!(
+            "Villager {name}/{} died, message: '{message}'",
+            base.id.get()
+        );
+        if self.common.is_dedicated_server() {
+            super::dedicated::log_outside_rcon_reply(self.server.rcon_source, &line);
+        } else {
+            log::info!("{line}");
+        }
+    }
+
     /// `Villager.tellWitnessesThatIWasMurdered`: the villagers that saw `killer` (None: the host) kill one remember it.
     pub fn villager_murdered(
         &mut self,

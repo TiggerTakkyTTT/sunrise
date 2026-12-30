@@ -24,6 +24,18 @@ impl crate::game::ServerGame<'_> {
             // CopperGolem.dropEquipment: the preserved equipment too.
             self.golem_drop_equipment(lp, dying, base.position());
         }
+        self.notify_mob_death(lp, m, base, source, credited_player);
+    }
+
+    /// LivingEntity.die's final notice also runs when conversion suppressed loot.
+    pub(super) fn notify_mob_death(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        m: &Mob,
+        base: &EntityBase,
+        source: Option<(&'static str, u32)>,
+        credited_player: Option<u128>,
+    ) {
         if !mod_api::__private::listened(mod_api::HookId::LivingDeathPost) {
             return;
         }
