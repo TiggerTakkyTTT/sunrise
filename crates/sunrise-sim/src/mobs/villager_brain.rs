@@ -1802,9 +1802,15 @@ pub fn take_item_scan(m: &mut Mob) -> bool {
 pub fn set_wanted_item(m: &mut Mob, at: Option<[f64; 3]>) {
     mem(m).nearest_wanted_item.set_opt(at);
 }
-/// What other villagers see of this one's brain.
+/// Memories retained before the villager has initialized its brain and sensors.
+fn stored_memories(m: &Mob) -> Option<&Memories> {
+    mem_ref(m).or_else(|| super::villager::ext(m)?.saved_memories.as_deref())
+}
+
+/// What other villagers see of this one's potential job site, including a
+/// reservation handed to a villager that has not initialized its brain yet.
 pub fn potential_job_site(m: &Mob) -> Option<[i32; 3]> {
-    mem_ref(m).and_then(|mm| mm.potential_job_site.value())
+    stored_memories(m).and_then(|mm| mm.potential_job_site.value())
 }
 /// The memories other villagers read: the interaction target, the path's
 /// nodes (while it is not done), whether a golem was seen lately and the

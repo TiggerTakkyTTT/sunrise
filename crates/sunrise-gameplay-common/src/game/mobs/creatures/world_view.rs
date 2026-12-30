@@ -116,6 +116,7 @@ pub trait WorldViewExt<'__sg>: crate::game::SideGame<'__sg> {
             player_selection: None,
             others,
             live_mobs: None,
+            job_site_mobs: None,
             dragon: self.dragon_target(lp),
             armor_stands: params.armor_stands,
             leash_boats: params.leash_boats,

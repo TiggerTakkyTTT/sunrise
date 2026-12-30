@@ -161,7 +161,7 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
     let Some(poi) = poi_at(cx.w, site[0], site[1], site[2]) else {
         return true;
     };
-    let Some(live) = cx.w.live_mobs else {
+    let Some(live) = cx.w.job_site_mobs else {
         return true;
     };
     let list = mem(m).mobs.value().unwrap_or_default();
@@ -173,11 +173,7 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
         {
             continue;
         }
-        let memories = mem_ref(peer.mob).or_else(|| {
-            crate::mobs::villager::ext(peer.mob)?
-                .saved_memories
-                .as_deref()
-        });
+        let memories = stored_memories(peer.mob);
         if memories.is_some_and(|mm| mm.potential_job_site.present()) {
             continue;
         }
@@ -186,12 +182,15 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
             held == site
         } else {
             let reach = poi.valid_range();
+            let owner = crate::mobs::riders::navigation_body(peer, cx.w, |id| live.find(id));
             let (reached, searched_target) =
-                peer.mob
-                    .probe_job_site_path(peer.base, peer.synced, cx.w, site, reach);
+                owner
+                    .mob
+                    .probe_job_site_path(owner.base, owner.synced, cx.w, site, reach);
             if reached || searched_target.is_some() {
                 cx.events.push(MobEvent::VillagerJobSite {
                     mob: id,
+                    navigation_owner: owner.base.id.get(),
                     searched_target,
                     reach,
                     handoff: reached.then_some(site),
@@ -211,22 +210,12 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
 }
 
 /// Applies the recipient's half of YieldJobSite before its next brain tick.
-pub fn receive_job_site(
-    m: &mut Mob,
-    searched_target: Option<[i32; 3]>,
-    reach: i32,
-    handoff: Option<[i32; 3]>,
-) {
-    if let Some(target) = searched_target {
-        m.remember_path_search(target, reach);
-    }
-    if let Some(site) = handoff {
-        edit_memories(m, |mm| {
-            mm.walk_target.set(WalkTarget::block(site, 0.5, 1));
-            mm.look_target.set(Tracker::Block(site));
-            mm.potential_job_site.set(site);
-        });
-    }
+pub fn receive_job_site(m: &mut Mob, site: [i32; 3]) {
+    edit_memories(m, |mm| {
+        mm.walk_target.set(WalkTarget::block(site, 0.5, 1));
+        mm.look_target.set(Tracker::Block(site));
+        mm.potential_job_site.set(site);
+    });
 }
 
 pub(super) fn reset_profession(m: &mut Mob, cx: &mut Bx) -> bool {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::mobs::{
-    MobRows, TestMob, aquatic::test_rows::Rows, teams::TeamsView, world::with_built_test_world,
+    MobRows, TestMob, WireRides, aquatic::test_rows::Rows, riders, teams::TeamsView,
+    world::with_built_test_world,
 };
 use crate::store::base::BaseFlags;
 use std::sync::Arc;
@@ -47,19 +48,30 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
         ),
         ("first reachable", false, false, None, true, false, true),
         ("baby donor", false, true, None, false, true, false),
+        ("mounted near", false, false, None, false, false, true),
+        ("mounted range", false, false, None, false, true, false),
     ] {
+        let mounted = matches!(case, "mounted near" | "mounted range");
+        let site = if case == "mounted range" {
+            [25, 100, 8]
+        } else {
+            SITE
+        };
         let build = |world: &mut crate::world::World, registry: &BlockRegistry| {
             world
                 .chunks
                 .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
             let stone = registry.default_state("minecraft:stone").unwrap();
-            for x in 2..15 {
+            world
+                .chunks
+                .insert((1, 0), Arc::new(crate::chunk::Chunk::empty(1, 0)));
+            for x in 2..28 {
                 for z in 2..15 {
                     world.set(x, 99, z, stone).unwrap();
                 }
             }
             let smoker = registry.default_state("minecraft:smoker").unwrap();
-            world.set(SITE[0], SITE[1], SITE[2], smoker).unwrap();
+            world.set(site[0], site[1], site[2], smoker).unwrap();
             if closed {
                 let glass = registry.default_state("minecraft:glass").unwrap();
                 for x in 5..=7 {
@@ -91,40 +103,62 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
                 neighbours.push(Who::Mob(3));
             }
             let mm = mem(&mut donor.0);
-            mm.potential_job_site.set(SITE);
-            mm.look_target.set(Tracker::Block(SITE));
-            mm.walk_target.set(WalkTarget::block(SITE, 0.5, 1));
+            mm.potential_job_site.set(site);
+            mm.look_target.set(Tracker::Block(site));
+            mm.walk_target.set(WalkTarget::block(site, 0.5, 1));
             mm.mobs.set_list(neighbours);
+            let pig_kind = Arc::new(types.types["minecraft:pig"].clone());
+            let mut pig = TestMob::new(4, pig_kind, Vec3::new(6.5, 100.0, 8.5), 0.0);
+            pig.base.flags.insert(BaseFlags::ON_GROUND);
+            let mut recipient = villager(2, 6.5, 8.5, butcher, 0, held);
+            if case == "free" {
+                // The recipient can accept the site before its first brain tick.
+                crate::mobs::villager::ext_mut(&mut recipient.0).brain = None;
+                recipient.2.set_no_ai(true);
+            }
             let mut rows: Rows = [
                 donor,
-                villager(2, 6.5, 8.5, butcher, 0, held),
+                recipient,
                 villager(3, 8.5, 10.5, butcher, 0, None),
+                (pig.mob, pig.base, pig.synced),
             ]
             .into_iter()
             .collect();
-            let seen = [rows.seen_at(1), rows.seen_at(2)];
+            let seen = [rows.seen_at(1), rows.seen_at(2), rows.seen_at(3)];
+            let rides = WireRides(if mounted { vec![(2, 4)] } else { Vec::new() });
+            let w = MobWorld {
+                others: &seen,
+                rides: &rides,
+                ..w.clone()
+            };
             let mut level = crate::health::TestLevel::new(0);
             let mut level = level.level();
             let mut events = Vec::new();
             let donor_key = rows.key_of(1).unwrap();
-            rows.with_rest(donor_key, None, |donor, _, live| {
-                let w = MobWorld {
-                    others: &seen,
-                    live_mobs: Some(live),
-                    ..w.clone()
-                };
-                let mut cx = Bx {
-                    w: &w,
-                    base: donor.base,
-                    synced: donor.synced,
-                    level: &mut level,
-                    events: &mut events,
-                    now: w.game_time,
-                    refresh: false,
-                };
-                assert_eq!(yield_job_site(donor.mob, &mut cx), !baby);
-            })
-            .unwrap();
+            // The server calls this same loan setup before it ticks the brain.
+            riders::tick_with(
+                &mut rows,
+                donor_key,
+                &w,
+                &mut level,
+                &mut events,
+                |mob, base, synced, w, level, events| {
+                    assert!(
+                        w.live_mobs.is_none(),
+                        "job-site reads leave the pushing view alone"
+                    );
+                    let mut cx = Bx {
+                        w,
+                        base,
+                        synced,
+                        level,
+                        events,
+                        now: w.game_time,
+                        refresh: false,
+                    };
+                    assert_eq!(yield_job_site(mob, &mut cx), !baby);
+                },
+            );
             crate::mobs::apply_brain_events(
                 &mut rows,
                 &mut level,
@@ -132,8 +166,23 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
                 0,
                 TeamsView::empty(),
             );
+            let mount_navigation = (case == "mounted near").then(|| {
+                let target = |id| {
+                    rows.row(rows.key_of(id).unwrap())
+                        .unwrap()
+                        .mob
+                        .ai
+                        .nav
+                        .target_pos
+                        .is_some()
+                };
+                (target(4), target(2))
+            });
             let read = |id| {
-                let mm = mem_ref(rows.row(rows.key_of(id).unwrap()).unwrap().mob).unwrap();
+                let mob = rows.row(rows.key_of(id).unwrap()).unwrap().mob;
+                let Some(mm) = stored_memories(mob) else {
+                    return memory(None, None);
+                };
                 SiteMemories {
                     potential: mm.potential_job_site.value(),
                     job: mm.job_site.value(),
@@ -141,17 +190,27 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
                     look: mm.look_target.value(),
                 }
             };
-            actual.push((case, [read(1), read(2), read(3)]));
-            let mut donor = memory(keeps.then_some(SITE), None);
-            let mut first = memory(receiver.then_some(SITE), held);
+            actual.push((
+                case,
+                [read(1), read(2), read(3)],
+                mount_navigation,
+                rows.seen_at(1).potential_job,
+            ));
+            let mut donor = memory(keeps.then_some(site), None);
+            let mut first = memory(receiver.then_some(site), held);
             for target in [keeps.then_some(&mut donor), receiver.then_some(&mut first)]
                 .into_iter()
                 .flatten()
             {
-                target.walk = Some(WalkTarget::block(SITE, 0.5, 1));
-                target.look = Some(Tracker::Block(SITE));
+                target.walk = Some(WalkTarget::block(site, 0.5, 1));
+                target.look = Some(Tracker::Block(site));
             }
-            expected.push((case, [donor, first, memory(None, None)]));
+            expected.push((
+                case,
+                [donor, first, memory(None, None)],
+                (case == "mounted near").then_some((true, false)),
+                receiver.then_some(site),
+            ));
         }));
     }
     for (observed, java) in actual.iter().zip(&expected) {

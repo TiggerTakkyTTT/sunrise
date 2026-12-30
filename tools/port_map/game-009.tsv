@@ -32,7 +32,7 @@ WorkAtPoi.checkExtraStartConditions	inline	crates/sunrise-sim/src/mobs/villager_
 WorkAtPoi.canStillUse	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::B::tick_or_stop	WorkAtPoi arm: job site still within 1.73
 YieldJobSite.create	inline	crates/sunrise-sim/src/mobs/villager_jobs.rs::yield_job_site	hands the first eligible recipient the potential job site and walk and look targets while retaining the POI ticket
 YieldJobSite.nearbyWantsJobsite	inline	crates/sunrise-sim/src/mobs/villager_jobs.rs::yield_job_site	matches held job-site predicates and checks the recipient has no pending job and either holds this site or can reach it
-YieldJobSite.canReachPos	inline	crates/sunrise-sim/src/mobs/villager_jobs.rs::yield_job_site	the recipient creates a path at the POI valid range and the path must reach
+YieldJobSite.canReachPos	inline	crates/sunrise-sim/src/mobs/villager_jobs.rs::yield_job_site	the recipient's navigation owner creates a path at the POI valid range and the path must reach
 BehaviorBuilder.create	skip:java		declarative behaviour builder; Sunrise codes each behaviour as an arm of B
 BehaviorBuilder.sequence	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::B::try_start	RaidSequence arm is the only sequence the villager packages use
 BehaviorBuilder.triggerIf	skip:java		condition combinator; each use is ported in place (raid conditions in RaidSequence)

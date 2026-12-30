@@ -1013,26 +1013,38 @@ fn settle(
     progress
 }
 
-/// The mob whose navigation `key` borrows: the end of the chain of vehicles each steered by the mob below it.
-fn navigation_owner(mobs: &impl MobRows, key: EntityKey, w: &MobWorld) -> EntityKey {
-    let mut owner = key;
-    if mobs.row(key).is_none_or(|r| r.synced.no_ai()) {
-        return owner;
-    }
-    // Each hop is steered by the previous owner, so a mount cycle returns to `key` and stops.
-    while let Some(rider) = mobs.row(owner)
-        && let Some(vehicle_id) = w.rides.vehicle(rider.base.id.get())
-        && let Some(vehicle_key) = mobs.key_of(vehicle_id)
-        && vehicle_key != key
-        && let Some(vehicle) = mobs.row(vehicle_key)
-        && controller(vehicle_id, vehicle.synced, w).is_some_and(|r| r.id == rider.base.id.get())
+/// `Mob.getNavigation` follows each vehicle that the mob immediately below steers.
+pub(super) fn navigation_body<'a>(
+    rider: MobRead<'a>,
+    w: &MobWorld,
+    find: impl Fn(u32) -> Option<MobRead<'a>>,
+) -> MobRead<'a> {
+    let mut owner = rider;
+    // Each hop is steered by the previous owner, so a mount cycle returns to the rider.
+    while let Some(vehicle_id) = w.rides.vehicle(owner.base.id.get())
+        && vehicle_id != rider.base.id.get()
+        && let Some(vehicle) = find(vehicle_id)
+        && controller(vehicle_id, vehicle.synced, w).is_some_and(|r| r.id == owner.base.id.get())
     {
-        owner = vehicle_key;
+        owner = vehicle;
     }
     owner
 }
 
-fn tick_with<R>(
+fn navigation_owner(mobs: &impl MobRows, key: EntityKey, w: &MobWorld) -> EntityKey {
+    let Some(rider) = mobs.row(key).filter(|r| !r.synced.no_ai()) else {
+        return key;
+    };
+    let owner = navigation_body(rider, w, |id| mobs.row(mobs.key_of(id)?));
+    if owner.base.id == rider.base.id {
+        key
+    } else {
+        mobs.key_of(owner.base.id.get())
+            .expect("navigation owner is present")
+    }
+}
+
+pub(super) fn tick_with<R>(
     mobs: &mut impl MobRows,
     key: EntityKey,
     w: &MobWorld,
@@ -1048,14 +1060,15 @@ fn tick_with<R>(
     ) -> R,
 ) -> R {
     let owner = navigation_owner(mobs, key, w);
-    let species = mobs
-        .row(key)
-        .map(|r| r.mob.species())
-        .expect("tick key is present");
-    // The fast path has no live mob list, so resumed Creaking cramming would drop every pinned peer.
-    if species != Species::Creaking
-        && !mod_api::__private::listened(mod_api::HookId::LivingChangeTarget)
-    {
+    let row = mobs.row(key).expect("tick key is present");
+    let needs_live = row.mob.species() == Species::Creaking
+        || mod_api::__private::listened(mod_api::HookId::LivingChangeTarget);
+    // An adult jobless villager may acquire a potential site earlier in this turn.
+    let needs_handoff = row.mob.species() == Species::Villager
+        && !row.mob.is_baby()
+        && !row.synced.no_ai()
+        && row.mob.extra.profession.index() == Some(super::villager::NONE);
+    if !needs_live && !needs_handoff {
         if owner == key {
             let t = mobs.row_mut(key).expect("tick key is present");
             return step(t.mob, t.base, t.synced, w, level, events);
@@ -1079,7 +1092,12 @@ fn tick_with<R>(
         |rider, vehicle, live| {
             let Some(vehicle) = vehicle else {
                 let mut scoped = w.clone();
-                scoped.live_mobs = Some(live);
+                if needs_live {
+                    scoped.live_mobs = Some(live);
+                }
+                if needs_handoff {
+                    scoped.job_site_mobs = Some(live);
+                }
                 return step(
                     &mut *rider.mob,
                     &mut *rider.base,
@@ -1106,7 +1124,12 @@ fn tick_with<R>(
                 },
             };
             let mut scoped = w.clone();
-            scoped.live_mobs = Some(&live);
+            if needs_live {
+                scoped.live_mobs = Some(&live);
+            }
+            if needs_handoff {
+                scoped.job_site_mobs = Some(&live);
+            }
             step(
                 loan.rider,
                 &mut *rider.base,

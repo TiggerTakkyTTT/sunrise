@@ -367,6 +367,7 @@ mod tests {
             mob_maps: crate::neoforge_mob_maps::NeoForgeMobMaps::vanilla(),
             goal_host: None,
             live_mobs: None,
+            job_site_mobs: None,
             teams: crate::mobs::TeamsView::new(&board, &crate::mobs::teams::NoActors),
             professions: crate::mobs::villager::profession_table(),
             loop_context: crate::test_resources::server_loop_context(),

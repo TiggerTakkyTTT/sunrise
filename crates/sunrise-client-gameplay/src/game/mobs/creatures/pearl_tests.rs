@@ -67,6 +67,7 @@ fn a_pearl_feels_the_water_its_box_touches() {
         mob_maps: sunrise_sim::neoforge_mob_maps::NeoForgeMobMaps::vanilla(),
         goal_host: None,
         live_mobs: None,
+        job_site_mobs: None,
         teams: sunrise_sim::mobs::teams::TeamsView::empty(),
         professions: sunrise_sim::mobs::villager::profession_table(),
         loop_context: &sunrise_gameplay_common::game::test_server_load()

@@ -2079,6 +2079,7 @@ impl crate::game::ServerGame<'_> {
                     player_selection: None,
                     others: seen.rows(),
                     live_mobs: None,
+                    job_site_mobs: None,
                     dragon: inputs.dragon,
                     armor_stands: Some(at),
                     leash_boats: &self.server.leash_boats,

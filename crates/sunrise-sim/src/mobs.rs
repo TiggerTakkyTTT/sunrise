@@ -2060,6 +2060,7 @@ pub enum MobEvent {
     /// Updates a candidate's navigation and transfers the reservation if its path reached.
     VillagerJobSite {
         mob: u32,
+        navigation_owner: u32,
         searched_target: Option<[i32; 3]>,
         reach: i32,
         handoff: Option<[i32; 3]>,
@@ -3296,12 +3297,20 @@ pub fn apply_brain_events_until_hurt(
             }
             MobEvent::VillagerJobSite {
                 mob,
+                navigation_owner,
                 searched_target,
                 reach,
                 handoff,
             } => {
-                if let Some(m) = mob_by_id(mobs, mob) {
-                    villager_brain::receive_job_site(m, searched_target, reach, handoff);
+                if let Some(target) = searched_target
+                    && let Some(owner) = mob_by_id(mobs, navigation_owner)
+                {
+                    owner.remember_path_search(target, reach);
+                }
+                if let Some(site) = handoff
+                    && let Some(recipient) = mob_by_id(mobs, mob)
+                {
+                    villager_brain::receive_job_site(recipient, site);
                 }
                 events.remove(i);
             }
@@ -3652,6 +3661,8 @@ pub struct MobWorld<'a> {
     pub rides: &'a dyn MobRides,
     /// Disjoint live mob state, available only while an actor is ticked.
     pub live_mobs: Option<&'a dyn LiveMobs>,
+    /// Villagers considering a handoff read the recipient and its navigation owner.
+    pub job_site_mobs: Option<&'a dyn LiveMobs>,
     /// The separately simulated dragon, visible to revenge and melee goals.
     pub dragon: Option<(u32, TargetInfo)>,
     /// The separately simulated armor stands (`LivingEntity` causes for `Warden.hurtServer`).
