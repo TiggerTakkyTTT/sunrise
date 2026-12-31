@@ -1516,11 +1516,7 @@ fn tracker(t: Tracker) -> String {
     match t {
         Tracker::Entity(e, _) => who(e),
         Tracker::Block(p) => pos(p),
-        Tracker::Point(v) => pos([
-            v[0].floor() as i32,
-            v[1].floor() as i32,
-            v[2].floor() as i32,
-        ]),
+        Tracker::Item { id, .. } => format!("e{}", id.get()),
     }
 }
 /// The active activities and the memories with values, as the mob AI oracle

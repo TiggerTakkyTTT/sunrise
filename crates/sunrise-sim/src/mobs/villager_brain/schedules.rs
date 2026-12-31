@@ -215,7 +215,14 @@ fn tick_sensors(
         match i {
             0 => sense_living(m, base, w),
             1 => sense_players(m, base, synced, w),
-            2 => brain_mut(m).scan_items = true,
+            2 => {
+                let wanted = w.side.dropped_items().zip(w.items).and_then(|(drops, items)| {
+                    drops.nearest_wanted(m, base, w, |stack| {
+                        super::villager::wants_item(m, stack, items, w.professions)
+                    })
+                });
+                mem(m).nearest_wanted_item.set_opt(wanted);
+            }
             3 => {
                 if let Ok(lr) = level.random() {
                     sense_bed(m, base, synced, w, lr);

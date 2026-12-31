@@ -765,7 +765,11 @@ impl B {
                     if mm.walk_target.present() {
                         return false;
                     }
-                    let Some(at) = mm.nearest_wanted_item.value() else {
+                    let Some(id) = mm.nearest_wanted_item.value() else {
+                        return false;
+                    };
+                    let target = Tracker::Item { id, eye: false };
+                    let Some(at) = target.position(cx.w) else {
                         return false;
                     };
                     // item.closerThan(body, 4); a villager can pick up loot.
@@ -778,11 +782,9 @@ impl B {
                         return false;
                     }
                     let mm = mem(m);
-                    // The item's eye height is 0.2125.
-                    mm.look_target
-                        .set(Tracker::Point([at[0], at[1] + 0.2125, at[2]]));
+                    mm.look_target.set(Tracker::Item { id, eye: true });
                     mm.walk_target.set(WalkTarget {
-                        target: Tracker::Point(at),
+                        target,
                         speed: 0.5,
                         close: 0,
                     });

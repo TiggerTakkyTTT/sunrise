@@ -270,7 +270,6 @@ impl crate::game::ServerGame<'_> {
             let mobs_present = !lp.common.lv.bodies.mobs.is_empty();
             if mobs_present {
                 self.tick_skeleton_traps(lp);
-                self.villager_item_sense(lp);
                 self.villager_pickups(lp);
             }
             self.deliver_walk_mob_outputs(lp)?;

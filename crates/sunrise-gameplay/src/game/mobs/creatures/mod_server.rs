@@ -6997,7 +6997,6 @@ impl crate::game::ServerGame<'_> {
         walked?;
         laps.lap("creature_ticks");
         self.tick_skeleton_traps(lp);
-        self.villager_item_sense(lp);
         self.villager_pickups(lp);
         laps.lap("creature_villagers");
         self.deliver_pending_mob_actions(lp)?;

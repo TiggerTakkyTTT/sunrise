@@ -350,93 +350,6 @@ impl ServerGame<'_> {
         self.lan_entity_event(lp, id as i32, event, at);
     }
 
-    /// `NearestItemSensor.doTick` for the villagers whose sensor is due: the nearest wanted dropped item in sight.
-    pub(in crate::game::server_side) fn villager_item_sense(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-    ) {
-        let no_items = lp.common.lv.bodies.items.is_empty();
-        let mut due = Vec::new();
-        {
-            let tick_pass = lp.lv.tick_pass;
-            let lv = &mut lp.common.lv;
-            let living = &lv.bodies.living;
-            lv.bodies
-                .mobs
-                .for_each_species_mut(Species::Villager, |key, m| {
-                    if living.get(key).is_some_and(|c| c.ticked_pass == tick_pass)
-                        && villager_brain::take_item_scan(m)
-                    {
-                        if no_items {
-                            villager_brain::set_wanted_item(m, None);
-                        } else {
-                            due.push(key);
-                        }
-                    }
-                });
-        }
-        if due.is_empty() {
-            return;
-        }
-        let picks_up = self
-            .common
-            .res
-            .items()
-            .item_tags
-            .get("minecraft:villager_picks_up")
-            .cloned();
-        let professions = self.stations().professions.clone();
-        let mob_at = crate::game::server_side::ServerAtRef {
-            g: &*self,
-            lp: &*lp,
-        };
-        let w = mob_at.mob_world_base(&[]);
-        let lv = &lp.common.lv;
-        let mut found = Vec::new();
-        for key in due {
-            let (Some(m), Some(base)) = (lv.bodies.mobs.get(key), lv.store.base(key)) else {
-                continue;
-            };
-            let pos = base.position();
-            let area = m.bounds(base).inflate(Vec3::new(32.0, 16.0, 32.0));
-            let requested = villager::requested_items(m, &professions);
-            let eye = Vec3::new(pos.x, m.eye_y(base), pos.z);
-            let mut best: Option<(f64, Vec3)> = None;
-            for item_key in crate::mob_level::dropped_in(&lv.store, &lv.bodies.items, area) {
-                let (Some(e), Some(item_base)) =
-                    (lv.bodies.items.get(item_key), lv.store.base(item_key))
-                else {
-                    continue;
-                };
-                let item_pos = item_base.position();
-                let d = item_pos.distance_squared(pos);
-                if best.is_some_and(|(b, _)| d >= b) || d >= 32.0 * 32.0 {
-                    continue;
-                }
-                let item = &e.stack.item;
-                let wants = e
-                    .stack
-                    .villager_food(world_items!(self).get(item))
-                    .is_some()
-                    || picks_up.as_ref().is_some_and(|t| t.contains(&**item))
-                    || requested.iter().any(|key| key == &**item);
-                let fits =
-                    villager::ext(m).is_none_or(|x| x.can_add(&e.stack, self.item_max_stack(item)));
-                // ItemEntity's eye height is 0.2125.
-                let at = Vec3::new(item_pos.x, item_pos.y + 0.2125, item_pos.z);
-                if wants && fits && w.line_of_sight(eye, at) {
-                    best = Some((d, item_pos));
-                }
-            }
-            found.push((key, best.map(|(_, p)| [p.x, p.y, p.z])));
-        }
-        drop(w);
-        for (key, at) in found {
-            if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
-                villager_brain::set_wanted_item(m, at);
-            }
-        }
-    }
     /// `Mob.aiStep` item pickup for villagers (`InventoryCarrier`): food, seeds and wares, from within a block.
     pub(in crate::game::server_side) fn villager_pickups(
         &mut self,
@@ -450,13 +363,6 @@ impl ServerGame<'_> {
         if lp.common.lv.bodies.items.is_empty() || (!griefing && !self.grief_hooked()) {
             return;
         }
-        let picks_up = self
-            .common
-            .res
-            .items()
-            .item_tags
-            .get("minecraft:villager_picks_up")
-            .cloned();
         let professions = self.stations().professions.clone();
         let villagers: Vec<EntityKey> = lp.common.lv.bodies.mobs.iter().map(|(k, _)| k).collect();
         for key in villagers {
@@ -480,7 +386,6 @@ impl ServerGame<'_> {
                 Vec3::new(pos.x - half, pos.y - 0.25, pos.z - half),
                 Vec3::new(pos.x + half, pos.y + top, pos.z + half),
             );
-            let requested = villager::requested_items(m, &professions);
             let candidates = crate::mob_level::dropped_in(
                 &lp.common.lv.store,
                 &lp.common.lv.bodies.items,
@@ -501,25 +406,17 @@ impl ServerGame<'_> {
                 if item_base.is_removed() || !near || e.pickup_delay > 0 {
                     continue;
                 }
-                let item = e.stack.item.clone();
-                let wants = e
-                    .stack
-                    .villager_food(world_items!(self).get(&item))
-                    .is_some()
-                    || picks_up.as_ref().is_some_and(|t| t.contains(&*item))
-                    || requested.iter().any(|key| key == &*item);
-                if !wants {
-                    continue;
-                }
-                let max = self.item_max_stack(&item);
-                let before = e.clone();
-                let stack = before.stack.clone();
-                let Some(mob) = lp.common.lv.bodies.mobs.get_mut(key) else {
+                let Some(mob) = lv.bodies.mobs.get(key) else {
                     break;
                 };
-                if !villager::ext_mut(mob).can_add(&stack, max) {
+                if !villager::wants_item(mob, &e.stack, world_items!(self), &professions) {
                     continue;
                 }
+                let max = world_items!(self)
+                    .get(&e.stack.item)
+                    .map_or(64, |item| item.max_stack);
+                let before = e.clone();
+                let stack = before.stack.clone();
                 self.mob_item_pickup_trigger(lp, key, &before);
                 let Some(mob) = lp.common.lv.bodies.mobs.get_mut(key) else {
                     break;

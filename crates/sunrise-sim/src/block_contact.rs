@@ -29,6 +29,10 @@ pub trait SideLevel {
     fn dropped_items(&self) -> Option<crate::mobs::item_sensor::DroppedItems<'_>> {
         None
     }
+    /// The piglin's server-side pickup preference, including item-part hooks.
+    fn piglin_wants_item(&self, _mob: &crate::mobs::Mob, _stack: &crate::items::ItemStack) -> bool {
+        false
+    }
     /// Borrow the equipment of the player whose movement this side is driving.
     fn player_equipment(&self) -> crate::health::PlayerEquipment<'_> {
         [None; 8]

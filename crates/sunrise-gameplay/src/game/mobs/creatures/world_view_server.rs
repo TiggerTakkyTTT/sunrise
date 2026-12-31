@@ -4,9 +4,9 @@ use sunrise_gameplay_common::game::creatures::world_view::*;
 use sunrise_gameplay_common::game::side_ops::{
     modapi_modding::ModapiModdingSideGameExt as _, world::WorldSideGameExt as _,
 };
-use sunrise_items::items::Items;
+use sunrise_items::items::{ItemStack, Items};
 use sunrise_level::world::World;
-use sunrise_sim::mobs::MobRides;
+use sunrise_sim::mobs::{Mob, MobRides};
 use sunrise_sim::motion::SideLevel;
 use sunrise_world::registry::BlockRegistry;
 
@@ -18,6 +18,10 @@ impl SideLevel for crate::game::server_side::ServerAtRef<'_, '_> {
             &lv.store,
             &lv.bodies.items,
         ))
+    }
+
+    fn piglin_wants_item(&self, mob: &Mob, stack: &ItemStack) -> bool {
+        self.g.piglin_wants(self.lp, mob, stack)
     }
 
     fn is_raining_at(&self, world: &World, pos: BlockPos) -> bool {

@@ -5,7 +5,7 @@
 pub enum Tracker {
     Entity(Who, bool),
     Block([i32; 3]),
-    Point([f64; 3]),
+    Item { id: mod_api::EntityId, eye: bool },
 }
 impl Tracker {
     /// `currentPosition`.
@@ -23,7 +23,7 @@ impl Tracker {
                 f64::from(p[1]) + 0.5,
                 f64::from(p[2]) + 0.5,
             ]),
-            Tracker::Point(v) => Some(v),
+            Tracker::Item { id, eye } => super::animal_brain::Tracker::Item { id, eye }.position(w),
         }
     }
     /// `currentBlockPosition`.
@@ -31,11 +31,7 @@ impl Tracker {
         match *self {
             Tracker::Entity(who, _) => w.target_info(who).map(|t| block_of(t.position)),
             Tracker::Block(p) => Some(p),
-            Tracker::Point(v) => Some([
-                v[0].floor() as i32,
-                v[1].floor() as i32,
-                v[2].floor() as i32,
-            ]),
+            Tracker::Item { id, eye } => super::animal_brain::Tracker::Item { id, eye }.block(w),
         }
     }
 }
@@ -109,7 +105,7 @@ pub struct Memories {
     pub hiding_place: Slot<[i32; 3]>,
     pub heard_bell_time: Slot<i64>,
     /// `NEAREST_VISIBLE_WANTED_ITEM`: where the item entity lies.
-    pub nearest_wanted_item: Slot<[f64; 3]>,
+    pub nearest_wanted_item: Slot<mod_api::EntityId>,
     pub cant_reach_walk_target_since: Slot<i64>,
     pub golem_detected_recently: Slot<bool>,
     pub last_slept: Slot<i64>,
@@ -230,8 +226,6 @@ pub struct Brain {
     baby: bool,
     /// Whether the nearest-bed sensor's batch cache is used (`NearestBedSensor`).
     bed_cache: Vec<([i32; 3], i64)>,
-    /// `NearestItemSensor` is due; the game, which knows the items, answers.
-    scan_items: bool,
 }
 #[derive(Clone, Debug)]
 struct Entry {
@@ -276,7 +270,6 @@ impl Brain {
             shuffle_seed,
             baby,
             bed_cache: Vec::new(),
-            scan_items: false,
         };
         b.list = packages(baby, shuffle_seed, farmer);
         b

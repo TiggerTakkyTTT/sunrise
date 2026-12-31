@@ -143,7 +143,7 @@ impl Tracker {
         }
     }
     /// `currentBlockPosition`.
-    fn block(&self, w: &MobWorld) -> Option<[i32; 3]> {
+    pub(super) fn block(&self, w: &MobWorld) -> Option<[i32; 3]> {
         match *self {
             Tracker::Entity { who, block_eye, .. } => w.target_info(who).map(|t| {
                 if block_eye {

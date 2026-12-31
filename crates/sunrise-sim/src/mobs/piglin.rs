@@ -137,6 +137,9 @@ pub struct Memories {
     /// until they scan again. Only a brain tick counts it down, so a skipped
     /// `Mob.serverAiStep` leaves it alone.
     pub sensor_wait: i32,
+    /// `NEAREST_ITEMS` has its own sensor timer and remembers a live entity.
+    item_sensor_wait: i32,
+    pub nearest_wanted_item: Option<mod_api::EntityId>,
     /// `NEAREST_VISIBLE_LIVING_ENTITIES` and the player sensor's memories exist: a piglin's
     /// sensors have scanned. One that never ran its brain (`NoAI`) sees nobody.
     pub scanned: bool,
@@ -307,8 +310,12 @@ pub(crate) fn brain_sensor_draws(m: &mut Mob) {
         Species::Hoglin => 4,
         _ => return,
     };
-    for _ in 0..sensors {
-        m.extra.piglin.sensor_wait = m.random.next_int_bound(SENSOR_RATE).unwrap_or(0);
+    for index in 0..sensors {
+        let wait = m.random.next_int_bound(SENSOR_RATE).unwrap_or(0);
+        if index == 2 && m.species() == Species::Piglin {
+            m.extra.piglin.item_sensor_wait = wait;
+        }
+        m.extra.piglin.sensor_wait = wait;
     }
 }
 /// `HoglinSpecificSensor.doTick`: the adult piglins and hoglins in sight,
@@ -2025,7 +2032,7 @@ impl Goal for LookAtLoved {
 #[derive(Clone, Debug)]
 struct Admire;
 /// `initAdmireItemActivity` for an item only seen: the idle and fight behaviours
-/// stand by while `GoToWantedItem` (the game sets the point) walks to it.
+/// stand by while `GoToWantedItem` follows the item remembered by the sensor.
 #[derive(Clone, Debug)]
 struct AdmireSeen;
 impl Goal for AdmireSeen {
@@ -2044,11 +2051,7 @@ impl Goal for AdmireSeen {
     }
     #[inline]
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        if let Some(p) = m.extra.point
-            && m.ai.nav.is_done()
-        {
-            m.nav_move_to(cx.base, cx.synced.read(), cx.w, p, 1.0);
-        }
+        walk_to_wanted_item(m, cx);
     }
 }
 impl Goal for Admire {
@@ -2115,7 +2118,29 @@ impl Goal for Celebrate {
         }
     }
 }
-/// `GoToWantedItem`: walk to the gold the game spotted.
+fn wanted_item_position(m: &Mob, cx: &Cx<'_, '_, '_>) -> Option<[f64; 3]> {
+    let id = m.extra.piglin.nearest_wanted_item?;
+    let position = super::animal_brain::Tracker::Item { id, eye: false }.position(cx.w)?;
+    (cx.base
+        .position()
+        .distance_squared(Vec3::new(position[0], position[1], position[2]))
+        < 81.0)
+        .then_some(position)
+}
+
+fn walk_to_wanted_item(m: &mut Mob, cx: &mut Cx) -> bool {
+    let Some(position) = wanted_item_position(m, cx) else {
+        return false;
+    };
+    if !m.ai.nav.is_done()
+        && m.ai.nav.target_pos == Some(block_of(Vec3::new(position[0], position[1], position[2])))
+    {
+        return true;
+    }
+    m.nav_move_to(cx.base, cx.synced.read(), cx.w, position, 1.0)
+}
+
+/// `GoToWantedItem`: follow the wanted item's current position.
 #[derive(Clone, Debug)]
 struct GoToWantedItem;
 impl Goal for GoToWantedItem {
@@ -2126,19 +2151,23 @@ impl Goal for GoToWantedItem {
     }
     #[inline]
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        let Some(p) = m.extra.point else {
-            return false;
-        };
-        !m.extra.piglin.held_admire.present()
-            && m.nav_move_to(cx.base, cx.synced.read(), cx.w, p, 1.0)
+        !m.extra.piglin.held_admire.present() && walk_to_wanted_item(m, cx)
     }
     #[inline]
-    fn can_continue(&mut self, m: &mut Mob, _: &mut Cx) -> bool {
-        m.extra.point.is_some() && !m.ai.nav.is_done()
+    fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        !m.ai.nav.is_done() && wanted_item_position(m, cx).is_some()
+    }
+    #[inline]
+    fn every_tick(&self) -> bool {
+        true
+    }
+    #[inline]
+    fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
+        walk_to_wanted_item(m, cx);
     }
     #[inline]
     fn stop(&mut self, m: &mut Mob, _: &mut Cx) {
-        m.extra.point = None;
+        m.nav_stop();
     }
 }
 /// `HoglinSpecificSensor.findNearestRepellent`: the nearest `#hoglin_repellents`
@@ -2194,6 +2223,9 @@ pub(crate) fn brain_start(
     events: &mut Vec<MobEvent>,
 ) {
     forget_outdated_memories(m, base, synced, w, events);
+    if synced.alive() && m.species() == Species::Piglin {
+        sense_wanted_item(m, base, w);
+    }
     // `Sensor.tick`: `--timeToTick <= 0` scans and starts the wait again.
     if synced.alive() && matches!(m.species(), Species::Piglin | Species::Hoglin) {
         m.extra.piglin.sensor_wait -= 1;
@@ -2211,6 +2243,19 @@ pub(crate) fn brain_start(
         }
     }
 }
+fn sense_wanted_item(m: &mut Mob, base: &EntityBase, w: &MobWorld<'_>) {
+    m.extra.piglin.item_sensor_wait -= 1;
+    if m.extra.piglin.item_sensor_wait <= 0 {
+        m.extra.piglin.item_sensor_wait = SENSOR_RATE;
+        let wanted = w.side.dropped_items().and_then(|drops| {
+            drops.nearest_wanted(m, base, w, |stack| {
+                w.can_grief(base.id.get()) && w.side.piglin_wants_item(m, stack)
+            })
+        });
+        m.extra.piglin.nearest_wanted_item = wanted;
+    }
+}
+
 /// `Brain.forgetOutdatedMemories` (`MemorySlot.tick`) for the piglin's, brute's and
 /// hoglin's countdowns: a memory whose time to live is already 0 goes, any other
 /// counts down and stays, so one on its last tick is still there for the goals and
@@ -3242,12 +3287,15 @@ mod sensor_start_tests {
                 m.mob = Mob::with_random(kind.clone(), 0.0, LegacyRandom::new(seed));
                 let mut own = LegacyRandom::new(seed);
                 let _yaw = own.next_float();
-                let mut wait = 0;
-                for _ in 0..sensors {
-                    wait = own.next_int_bound(20).unwrap();
+                let waits: Vec<_> = (0..sensors)
+                    .map(|_| own.next_int_bound(20).unwrap())
+                    .collect();
+                if species == Species::Piglin {
+                    assert_eq!(m.extra.piglin.item_sensor_wait, waits[2]);
                 }
                 assert_eq!(
-                    m.extra.piglin.sensor_wait, wait,
+                    m.extra.piglin.sensor_wait,
+                    waits[sensors - 1],
                     "{species:?}, id {id}, seed {seed}"
                 );
             }

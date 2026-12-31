@@ -2,7 +2,10 @@
 //! bartering when the admiring is over, and anger at players who open
 //! their chests or mine their gold.
 use crate::game::ServerGame;
-use sunrise_core::{geometry::Vec3, random::RandomSource};
+use sunrise_core::{
+    geometry::{Aabb, Vec3},
+    random::RandomSource,
+};
 use sunrise_sim::store::{base::EntityBase, key::EntityKey};
 use {
     sunrise_items::items::ItemStack, sunrise_sim::first_person_sim::SwingAnimation,
@@ -135,7 +138,7 @@ impl ServerGame<'_> {
     }
     /// `PiglinAi.wantsToPickup`: babies ignore their own item tag, but can
     /// pick up currency and other loved items just like adults.
-    fn piglin_wants(
+    pub(in crate::game) fn piglin_wants(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         m: &Mob,
@@ -326,9 +329,7 @@ impl ServerGame<'_> {
             .flatten()
             .any(|stack| answer(stack, tag.is_some_and(|t| t.contains(&*stack.item))))
     }
-    /// Piglins notice wanted items on the ground within 9 blocks (`PiglinAi.wantsToPickup`:
-    /// gold and other loved items, nuggets, food, gear), walk to them and
-    /// take them (`GoToWantedItem`, `Piglin.pickUpItem`).
+    /// `Piglin.pickUpItem`: take a wanted item in reach after mob movement.
     pub fn piglin_pickups(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         let griefing = self
             .common
@@ -358,67 +359,49 @@ impl ServerGame<'_> {
                 continue;
             }
             let pos = base.position();
-            // NearestItemSensor: the nearest wanted item within 32 in sight; GoToWantedItem walks 9.
-            let mob_at = crate::game::server_side::ServerAtRef {
-                g: &*self,
-                lp: &*lp,
-            };
-            let w = mob_at.mob_world_base(&[]);
-            let eye = Vec3::new(pos.x, m.eye_y(base), pos.z);
-            let area = m.bounds_at(pos).inflate(Vec3::new(32.0, 32.0, 32.0));
             let lv = &lp.common.lv;
-            let nearest = crate::mob_level::dropped_in(&lv.store, &lv.bodies.items, area)
-                .into_iter()
-                .filter_map(|k| {
-                    let at = lv.store.base(k)?.position();
-                    Some((k, at, at.distance_squared(pos)))
-                })
-                .filter(|(_, _, d)| *d < 32.0 * 32.0)
-                .filter(|&(k, ..)| {
-                    lv.bodies
-                        .items
-                        .get(k)
-                        .is_some_and(|e| self.piglin_wants(lp, m, &e.stack))
-                })
-                .filter(|&(_, at, _)| {
-                    // ItemEntity's eye height is 0.2125.
-                    w.line_of_sight(eye, Vec3::new(at.x, at.y + 0.2125, at.z))
-                })
-                .map(|(k, _, d)| (k, d))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let loved = nearest.is_some_and(|(k, _)| {
-                lv.bodies
-                    .items
-                    .get(k)
-                    .is_some_and(|e| self.piglin_loved(&e.stack.item))
+            let nearest = m.extra.piglin.nearest_wanted_item.and_then(|id| {
+                let item_key = lv.store.by_id(id)?.entity_key()?;
+                let item = lv.bodies.items.get(item_key)?;
+                let base = lv.store.base(item_key).filter(|base| !base.is_removed())?;
+                Some((
+                    pos.distance_squared(base.position()),
+                    self.piglin_loved(&item.stack.item),
+                ))
             });
-            self.admire_seen_item(lp, key, nearest.map(|(_, d)| d), loved);
-            let best = nearest.filter(|(_, d)| *d <= 81.0);
-            let Some((item_key, _)) = best else {
-                if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
-                    m.extra.point = None;
-                }
-                continue;
-            };
+            self.admire_seen_item(
+                lp,
+                key,
+                nearest.map(|(distance, _)| distance),
+                nearest.is_some_and(|(_, loved)| loved),
+            );
+            // Contact pickup can take an item that the brain has not seen yet,
+            // including when NoAI keeps the sensor from ticking.
+            let reach = Vec3::new(1.3, 1.0, 1.3);
+            let area = Aabb::new(pos, pos).inflate(reach);
             let lv = &lp.common.lv;
-            let (Some(e), Some(at)) = (
-                lv.bodies.items.get(item_key),
-                lv.store.base(item_key).map(EntityBase::position),
-            ) else {
+            let Some(m) = lv.bodies.mobs.get(key) else {
                 continue;
             };
-            let close = (at.x - pos.x).abs() <= 1.3
-                && (at.z - pos.z).abs() <= 1.3
-                && (at.y - pos.y).abs() <= 1.0;
-            if !close || e.pickup_delay > 0 {
-                if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
-                    m.extra.point = Some([at.x, at.y, at.z]);
-                }
+            let Some((item_key, item)) =
+                crate::mob_level::dropped_in(&lv.store, &lv.bodies.items, area)
+                    .into_iter()
+                    .find_map(|key| {
+                        let item = lv.bodies.items.get(key)?;
+                        let base = lv.store.base(key).filter(|base| !base.is_removed())?;
+                        let at = base.position();
+                        let close = (at.x - pos.x).abs() <= reach.x
+                            && (at.y - pos.y).abs() <= reach.y
+                            && (at.z - pos.z).abs() <= reach.z;
+                        (close && item.pickup_delay == 0 && self.piglin_wants(lp, m, &item.stack))
+                            .then_some((key, item))
+                    })
+            else {
                 continue;
-            }
+            };
             // Nuggets come whole, anything else one at a time.
-            let taken_item = e.clone();
-            let item = e.stack.item.clone();
+            let taken_item = item.clone();
+            let item = item.stack.item.clone();
             self.server_mob_take_item(lp, item_key, &taken_item, id);
             // LivingEntity.onItemPickup, before PiglinAi.pickUpItem splits the stack.
             self.mob_item_pickup_trigger(lp, key, &taken_item);
@@ -515,7 +498,6 @@ impl ServerGame<'_> {
         sunrise_sim::mobs::piglin::hold_in_offhand(m, stack);
         // `admireGoldItem`: `ADMIRING_ITEM` for `ADMIRE` ticks.
         m.extra.piglin.held_admire.set(ADMIRE);
-        m.extra.point = None;
         m.nav_stop();
         // The admiring grunt is `PiglinAi.updateActivity`'s: `piglin::brain_step`
         // plays it when the activity changes.

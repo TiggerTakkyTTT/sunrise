@@ -584,6 +584,23 @@ pub fn requested_items<'a>(m: &Mob, table: &'a ResolvedProfessions) -> &'a [Stri
         .and_then(|i| table.entry(i))
         .map_or(&[], |p| p.requested.as_slice())
 }
+/// The villager's pickup preference, used both by its item sensor and at pickup.
+pub fn wants_item(
+    m: &Mob,
+    stack: &ItemStack,
+    items: &Items,
+    professions: &ResolvedProfessions,
+) -> bool {
+    let item = stack.item.as_ref();
+    let definition = items.get(item);
+    (stack.villager_food(definition).is_some()
+        || items.item_in_tag("minecraft:villager_picks_up", item)
+        || requested_items(m, professions).iter().any(|id| id == item))
+        && ext(m).is_none_or(|inventory| {
+            inventory.can_add(stack, definition.map_or(64, |item| item.max_stack))
+        })
+}
+
 pub(crate) fn is_farmer(m: &Mob) -> bool {
     profession(m.extra.profession.index().unwrap_or(0))
         .id

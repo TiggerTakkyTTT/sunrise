@@ -1652,11 +1652,7 @@ fn tracker(t: Tracker) -> String {
     match t {
         Tracker::Entity(e, _) => who(e),
         Tracker::Block(p) => pos(p),
-        Tracker::Point(v) => pos([
-            v[0].floor() as i32,
-            v[1].floor() as i32,
-            v[2].floor() as i32,
-        ]),
+        Tracker::Item { id, .. } => format!("e{}", id.get()),
     }
 }
 /// The active activities and the memories with values, as the oracle
@@ -1788,14 +1784,6 @@ pub fn heard_bell(m: &mut Mob, now: i64) {
     if brain(m).is_some() {
         mem(m).heard_bell_time.set(now);
     }
-}
-/// Whether `NearestItemSensor` is due for this villager (it is then reset).
-pub fn take_item_scan(m: &mut Mob) -> bool {
-    brain(m).is_some() && std::mem::take(&mut brain_mut(m).scan_items)
-}
-/// `NearestItemSensor.doTick`: the nearest wanted item in sight, or none.
-pub fn set_wanted_item(m: &mut Mob, at: Option<[f64; 3]>) {
-    mem(m).nearest_wanted_item.set_opt(at);
 }
 /// What other villagers see of this one's brain.
 pub fn potential_job_site(m: &Mob) -> Option<[i32; 3]> {
