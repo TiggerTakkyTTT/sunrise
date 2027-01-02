@@ -424,7 +424,11 @@ mod tests {
         fn noise_biome(&mut self, _: [i32; 3]) -> crate::worldgen::biome::BiomeId {
             unreachable!("a pool chain asks no biome")
         }
-        fn noise_biomes(&mut self, _: &[[i32; 3]]) -> Vec<crate::worldgen::biome::BiomeId> {
+        fn noise_biomes(
+            &mut self,
+            _: &[[i32; 3]],
+            _: [i32; 3],
+        ) -> Vec<crate::worldgen::biome::BiomeId> {
             unreachable!("a pool chain asks no biome")
         }
         fn set_valid_biomes(&mut self, _: Option<&BTreeSet<crate::worldgen::biome::BiomeId>>) {}

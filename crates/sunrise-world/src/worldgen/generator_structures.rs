@@ -94,7 +94,7 @@ impl RingWork {
     fn help<'a>(
         &self,
         preferred: impl Fn(usize) -> &'a BTreeSet<BiomeId>,
-        biomes: &mut dyn FnMut(&[[i32; 3]]) -> Vec<BiomeId>,
+        biomes: &mut dyn FnMut(&[[i32; 3]], [i32; 3]) -> Vec<BiomeId>,
     ) {
         loop {
             let i = self.next.fetch_add(1, Ordering::Relaxed);
@@ -429,8 +429,8 @@ impl StructureState {
         }
         let work = self.ring_work(context);
         let registry = &self.registry;
-        work.help(|set| registry.ring_biomes(set), &mut |quarts| {
-            context.noise_biomes(quarts)
+        work.help(|set| registry.ring_biomes(set), &mut |quarts, extents| {
+            context.noise_biomes(quarts, extents)
         });
         self.rings
             .get_or_init(|| work.rings(|set| registry.sets[set].name.clone()))
@@ -1404,7 +1404,7 @@ mod tests {
                 // Preferred biomes on one quart at a time, in turn at each
                 // corner of the square, else nowhere (the ring chunk).
                 let corner = (b % 5) as i32;
-                let biomes = |quarts: &[[i32; 3]]| -> Vec<BiomeId> {
+                let biomes = |quarts: &[[i32; 3]], _| -> Vec<BiomeId> {
                     let (first, last) = (quarts[0], quarts[quarts.len() - 1]);
                     let pick = match corner {
                         0 => first,
@@ -1433,7 +1433,7 @@ mod tests {
     #[test]
     fn ring_work_shared_between_threads_matches_serial_search() {
         let preferred: BTreeSet<BiomeId> = (0..20).map(|b| BiomeId(b * 3)).collect();
-        let biomes = |quarts: &[[i32; 3]]| -> Vec<BiomeId> {
+        let biomes = |quarts: &[[i32; 3]], _| -> Vec<BiomeId> {
             quarts
                 .iter()
                 .map(|q| {

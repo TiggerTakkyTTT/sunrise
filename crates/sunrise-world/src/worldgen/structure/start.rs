@@ -1030,8 +1030,9 @@ pub trait StartContext: JigsawContext {
     fn biome_key(&self, biome: BiomeId) -> mod_api::BiomeKey;
     /// Noise biomes of `quarts` in order through one resolver, as
     /// BiomeSource.findBiomeHorizontal samples: each climate lookup starts
-    /// from the previous result, which a tie keeps.
-    fn noise_biomes(&mut self, quarts: &[[i32; 3]]) -> Vec<BiomeId>;
+    /// from the previous result, which a tie keeps. A ring search supplies a
+    /// complete horizontal grid in z-major order, with x changing fastest.
+    fn noise_biomes(&mut self, quarts: &[[i32; 3]], extents: [i32; 3]) -> Vec<BiomeId>;
     /// `GenerationContext.validBiome`'s set: `None` is the `biome -> true`
     /// predicate `/place structure` passes, so every biome counts as valid.
     fn set_valid_biomes(&mut self, biomes: Option<&BTreeSet<BiomeId>>);

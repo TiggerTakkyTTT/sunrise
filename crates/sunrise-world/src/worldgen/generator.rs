@@ -1680,7 +1680,7 @@ where
         if let Some(&id) = self.worker.structure_biomes.get(&quart) {
             return id;
         }
-        let id = self.noise_biomes(&[quart])[0];
+        let id = self.noise_biomes(&[quart], [1, 1, 1])[0];
         if self.worker.structure_biomes.len() >= 1 << 16 {
             self.worker.structure_biomes.clear();
         }
@@ -1690,16 +1690,32 @@ where
     fn biome_key(&self, biome: BiomeId) -> mod_api::BiomeKey {
         self.pipeline.data.biome_keys[biome.0 as usize].clone()
     }
-    fn noise_biomes(&mut self, quarts: &[[i32; 3]]) -> Vec<BiomeId> {
+    fn noise_biomes(&mut self, quarts: &[[i32; 3]], extents: [i32; 3]) -> Vec<BiomeId> {
         let mut resolver = self.pipeline.source.resolver(
             &self.pipeline.climate,
             self.pipeline.router.get(RouterField::Erosion).as_ref(),
         );
+        let context = &mut self.worker.carver_context;
+        // RingSearch visits the whole horizontal rectangle, with x changing
+        // fastest. Prepare its climate together, then visit the index in the
+        // same order so each nearest-neighbor tie sees the same previous leaf.
+        let volume = if let [first, _, ..] = quarts {
+            context.reset();
+            match resolver.prepare_volume(context, *first, extents) {
+                Ok(volume) => volume,
+                Err(_) => {
+                    context.reset();
+                    None
+                }
+            }
+        } else {
+            None
+        };
         quarts
             .iter()
             .map(|&quart| {
                 resolver
-                    .sample(&mut self.worker.carver_context, quart)
+                    .sample_prepared(context, volume.as_ref(), quart)
                     .ok()
                     .and_then(|name| self.pipeline.data.biome_id(name))
                     .unwrap_or(BiomeId(0))

@@ -17,6 +17,7 @@ use {
 
 /// ChunkGeneratorStructureState.generateRingPositions with
 /// BiomeSource.findBiomeHorizontal (radius 112, step 1, not closest).
+/// The callback receives the grid extents along x, y and z.
 /// `biomes` samples a search's quarts in order, as one caching resolver.
 pub fn ring_positions(
     seed: i64,
@@ -24,7 +25,7 @@ pub fn ring_positions(
     spread: i32,
     count: i32,
     preferred: &BTreeSet<BiomeId>, // LOOKUP
-    biomes: &mut dyn FnMut(&[[i32; 3]]) -> Vec<BiomeId>,
+    biomes: &mut dyn FnMut(&[[i32; 3]], [i32; 3]) -> Vec<BiomeId>,
 ) -> Vec<ChunkPos> {
     ring_searches(seed, distance, spread, count)
         .iter()
@@ -64,11 +65,11 @@ impl RingSearch {
     pub fn find_fixed(
         &self,
         preferred: &BTreeSet<BiomeId>, // LOOKUP
-        biomes: &mut dyn FnMut(&[[i32; 3]]) -> Vec<BiomeId>,
+        biomes: &mut dyn FnMut(&[[i32; 3]], [i32; 3]) -> Vec<BiomeId>,
     ) -> ChunkPos {
         let mut search = self.random.clone();
         let (cx, cz) = (self.x * 16 + 8, self.z * 16 + 8);
-        let allowed = biomes(&[[cx >> 2, 0, cz >> 2]])
+        let allowed = biomes(&[[cx >> 2, 0, cz >> 2]], [1, 1, 1])
             .first()
             .is_some_and(|biome| preferred.contains(biome));
         if !allowed {
@@ -82,7 +83,7 @@ impl RingSearch {
     pub fn find(
         &self,
         preferred: &BTreeSet<BiomeId>, // LOOKUP
-        biomes: &mut dyn FnMut(&[[i32; 3]]) -> Vec<BiomeId>,
+        biomes: &mut dyn FnMut(&[[i32; 3]], [i32; 3]) -> Vec<BiomeId>,
     ) -> ChunkPos {
         let mut search = self.random.clone();
         let (cx, cz) = ((self.x * 16 + 8) >> 2, (self.z * 16 + 8) >> 2);
@@ -92,7 +93,8 @@ impl RingSearch {
             .collect();
         let mut found = 0;
         let mut result = None;
-        for (quart, biome) in quarts.iter().zip(biomes(&quarts)) {
+        let width = 2 * r + 1;
+        for (quart, biome) in quarts.iter().zip(biomes(&quarts, [width, 1, width])) {
             if preferred.contains(&biome) {
                 if result.is_none() || search.next_int_bound(found + 1).unwrap_or(1) == 0 {
                     result = Some((quart[0] << 2, quart[2] << 2));
