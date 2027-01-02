@@ -135,30 +135,19 @@ fn yield_job_site_uses_recipient_path_and_sensor_order() {
             let mut level = level.level();
             let mut events = Vec::new();
             let donor_key = rows.key_of(1).unwrap();
-            // The server calls this same loan setup before it ticks the brain.
-            riders::tick_with(
-                &mut rows,
-                donor_key,
-                &w,
-                &mut level,
-                &mut events,
-                |mob, base, synced, w, level, events| {
-                    assert!(
-                        w.live_mobs.is_none(),
-                        "job-site reads leave the pushing view alone"
-                    );
-                    let mut cx = Bx {
-                        w,
-                        base,
-                        synced,
-                        level,
-                        events,
-                        now: w.game_time,
-                        refresh: false,
-                    };
-                    assert_eq!(yield_job_site(mob, &mut cx), !baby);
-                },
-            );
+            // The server uses tick_until_consumption from its normal borrowed mob tick.
+            let mut movement = None;
+            assert!(matches!(
+                riders::tick_until_consumption(
+                    &mut rows,
+                    donor_key,
+                    &w,
+                    &mut level,
+                    &mut events,
+                    &mut movement,
+                ),
+                crate::mobs::ai::TickProgress::Complete(_)
+            ));
             crate::mobs::apply_brain_events(
                 &mut rows,
                 &mut level,
