@@ -460,6 +460,7 @@ pub struct LivingRenderState {
     pub has_red_overlay: bool,
     pub pose: Pose,
     pub bed_orientation: Option<Direction>,
+    pub snow_golem_has_pumpkin: Option<bool>,
 }
 impl From<LivingRenderState> for super::LivingRenderState {
     fn from(v: LivingRenderState) -> Self {
@@ -478,6 +479,7 @@ impl From<LivingRenderState> for super::LivingRenderState {
             has_red_overlay,
             pose,
             bed_orientation,
+            snow_golem_has_pumpkin,
         } = v;
         Self {
             body_rot,
@@ -494,6 +496,7 @@ impl From<LivingRenderState> for super::LivingRenderState {
             has_red_overlay,
             pose,
             bed_orientation,
+            snow_golem_has_pumpkin,
         }
     }
 }

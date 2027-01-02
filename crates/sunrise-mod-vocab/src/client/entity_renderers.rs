@@ -329,6 +329,9 @@ pub struct LivingRenderState {
     pub pose: crate::Pose,
     /// `bedOrientation`: the way the bed it sleeps in faces, while it sleeps in one.
     pub bed_orientation: Option<crate::Direction>,
+    /// `SnowGolemRenderState.hasPumpkin`, read from the client’s synced golem flags.
+    /// `None` for other living entities.
+    pub snow_golem_has_pumpkin: Option<bool>,
 }
 
 /// What a painting's frame adds to [`EntityRenderState`]: the way it faces out from the

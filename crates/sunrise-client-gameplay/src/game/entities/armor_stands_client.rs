@@ -1527,6 +1527,7 @@ fn armor_stand_render_state(
         has_red_overlay: false,
         pose: mod_api::Pose::Standing,
         bed_orientation: None,
+        snow_golem_has_pumpkin: None,
     };
     mod_api::EntityRenderStateBuilder::new(wire, partial, at, camera.to_array())
         .age(game_time as f32 + partial)

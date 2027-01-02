@@ -163,6 +163,8 @@ pub fn entity_render_state(
         bed_orientation: (m.species() == Species::Villager || render::avatar(m))
             .then(|| villager::bed_orientation(m))
             .flatten(),
+        snow_golem_has_pumpkin: (m.species() == Species::SnowGolem)
+            .then(|| !synced.species().and_then(|s| s.sheared()).unwrap_or(false)),
     };
     let equipment = if anim::extracts_humanoid(m) {
         use sunrise_core::equipment_slot::EquipmentSlot;
@@ -847,6 +849,40 @@ mod tests {
     }
 
     #[test]
+    fn entity_render_state_reads_the_synced_snow_golem_pumpkin() {
+        let mut kind = sunrise_sim::mobs::sensor_scan_tests::kind();
+        let k = std::sync::Arc::make_mut(&mut kind);
+        k.id = "minecraft:snow_golem".into();
+        k.type_key = mod_api::__private::entity_types::SNOW_GOLEM;
+        k.species = Species::SnowGolem;
+        k.anim = sunrise_sim::mobs::anim::Anim::SnowGolem;
+        let mob = Mob::new(kind, 0.0);
+        let mut at = standing_at(sunrise_core::geometry::Vec3::ZERO);
+        at.kind = mod_api::__private::entity_types::SNOW_GOLEM;
+        let base = base_of(&mob, &at);
+        let mut synced = sunrise_sim::mobs::MobSyncedWork::for_mob(&mob, None);
+        for sheared in [false, true] {
+            assert!(synced.species_mut().unwrap().set_sheared(sheared));
+            let frame = entity_render_state(
+                &mob,
+                &base,
+                old_of(&at),
+                synced.read(),
+                11,
+                None,
+                false,
+                &at,
+                0.0,
+                DVec3::ZERO,
+            );
+            assert_eq!(
+                frame.living().unwrap().snow_golem_has_pumpkin,
+                Some(!sheared)
+            );
+        }
+    }
+
+    #[test]
     fn entity_render_state_extracts_worn_equipment_and_omits_when_unequipped() {
         sunrise_gameplay_common::game::api_values::prepare_stack_boundary_tests();
         let mut kind = sunrise_sim::mobs::sensor_scan_tests::kind();
@@ -870,6 +906,7 @@ mod tests {
             0.0,
             DVec3::ZERO,
         );
+        assert_eq!(bare.living().unwrap().snow_golem_has_pumpkin, None);
         assert!(bare.head_equipment().is_none());
         assert!(bare.chest_equipment().is_none());
         assert!(bare.legs_equipment().is_none());
