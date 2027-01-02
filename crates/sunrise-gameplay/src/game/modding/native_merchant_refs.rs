@@ -162,7 +162,8 @@ impl crate::game::ServerGame<'_> {
 
     /// `AbstractVillager.getOffers`, as they are now (a copy). Offers not
     /// rolled yet read as empty: they are rolled when a player first trades,
-    /// or by `add_offer`; reading never draws a random.
+    /// when a villager works at its job site, or by `add_offer`; reading
+    /// never draws a random.
     pub(in crate::game) fn merchant_offers(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -263,7 +264,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// `Villager.setVillagerData` with a new profession: a different one
-    /// forgets the offers, which roll again on the next trade. Clients see the
+    /// forgets the offers, which roll again on the next trade or work. Clients see the
     /// new profession through entity data. False for an unknown id, a wandering
     /// trader, or a villager with a trading screen open.
     pub(in crate::game) fn merchant_set_profession(

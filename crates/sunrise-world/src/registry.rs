@@ -99,6 +99,11 @@ fn state_key(state: &BlockState) -> u64 {
     }
     hasher.finish()
 }
+fn alias_target(name: &str) -> Option<&'static str> {
+    use sunrise_core::registry_aliases::{AliasRegistry, target};
+    target(AliasRegistry::Block, name)
+}
+
 impl BlockRegistry {
     pub fn from_nbt(tag: &Tag) -> io::Result<Self> {
         if tag.get("DataVersion") != Some(&Tag::Int(DATA_VERSION)) {
@@ -231,19 +236,18 @@ impl BlockRegistry {
     pub fn state(&self, id: BlockStateId) -> Option<&BlockState> {
         self.data.states.get(id.0 as usize)
     }
+    /// The ID of `state`, or of the same state of the block a registry alias its name stands for.
     pub fn id(&self, state: &BlockState) -> Option<BlockStateId> {
-        self.data.id(state)
+        self.data.id(state).or_else(|| {
+            self.data.id(&BlockState {
+                name: alias_target(&state.name)?.to_owned(),
+                properties: state.properties.clone(),
+            })
+        })
     }
 
-    /// The id a saved palette entry resolves to, with `decode_column`'s rules:
-    /// a missing or unknown property takes the block's default, an entry that
-    /// does not parse at all is air (`None`). Memoized by the entry's own NBT,
-    /// so a repeated state costs one hash of its name and properties and one
-    /// comparison, with no `String`, no `Debug` and no UTF-16 decoding.
-    ///
-    /// Equal entries always resolve alike; entries the old parsed-state cache
-    /// would have merged but that differ in NBT (an ignored extra key, or two
-    /// spellings of one string) simply get their own entries with the same id.
+    /// The ID a saved palette entry resolves to ([`Self::codec_state`]), memoized by the entry's own NBT:
+    /// a repeated state costs one hash and one comparison, with no `String` and no UTF-16 decoding.
     pub fn saved_state_id(&self, tag: &Tag) -> Option<BlockStateId> {
         let cacheable = cacheable_saved_state(tag);
         if cacheable
@@ -255,19 +259,7 @@ impl BlockRegistry {
         {
             return hit;
         }
-        let id = BlockState::from_nbt(tag).ok().and_then(|state| {
-            self.id(&state).or_else(|| {
-                // Missing properties take the block's defaults.
-                let default = self.default_state(&state.name)?;
-                let mut full = self.state(default)?.clone();
-                for (key, value) in &state.properties {
-                    if full.properties.contains_key(key) {
-                        full.properties.insert(key.clone(), value.clone());
-                    }
-                }
-                self.id(&full).or(Some(default))
-            })
-        });
+        let id = self.codec_state(tag);
         if cacheable {
             let mut cache = self.saved_states.write().unwrap_or_else(|e| e.into_inner());
             if !cache.contains_key(tag) && reserve_saved_state_slot() {
@@ -276,8 +268,13 @@ impl BlockRegistry {
         }
         id
     }
+    /// The default state of the block `name`, or of the block a registry alias `name` stands for.
     pub fn default_state(&self, name: &str) -> Option<BlockStateId> {
-        self.data.defaults.get(name).copied()
+        let defaults = &self.data.defaults;
+        defaults
+            .get(name)
+            .or_else(|| defaults.get(alias_target(name)?))
+            .copied()
     }
 
     /// The values `property` takes on `block`, in `Property.getPossibleValues`
@@ -285,6 +282,7 @@ impl BlockRegistry {
     /// by name, values in their own order), so a value's first appearance is
     /// that order.
     pub fn property_values(&self, block: &str, property: &str) -> Vec<&str> {
+        let block = alias_target(block).unwrap_or(block);
         let mut values: Vec<&str> = Vec::new();
         for state in self
             .data
@@ -366,6 +364,7 @@ impl BlockRegistry {
     }
 
     fn is_integer_property(&self, block: &str, property: &str) -> bool {
+        let block = alias_target(block).unwrap_or(block);
         self.integer_properties
             .get_or_init(|| {
                 let mut map: BTreeMap<String, BTreeSet<String>> = BTreeMap::new(); // LOOKUP
@@ -500,7 +499,6 @@ impl<'r> BlockTableFile<'r> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
     use sunrise_core::nbt::{Compound, JavaString};
 
     fn state(name: &str, properties: &[(&str, &str)]) -> Tag {
@@ -559,96 +557,114 @@ mod tests {
         Tag::Compound(map)
     }
 
-    /// `decode_column`'s per-column cache and resolution, unchanged, as the
-    /// reference the new path must agree with.
-    fn old_state_id(
-        registry: &BlockRegistry,
-        tag: &Tag,
-        cache: &mut HashMap<String, u32>,
-        air: u32,
-    ) -> u32 {
-        let state = BlockState::from_nbt(tag).ok();
-        let key = state
-            .as_ref()
-            .map(|s| format!("{}{:?}", s.name, s.properties))
-            .unwrap_or_default();
-        *cache.entry(key).or_insert_with(|| {
-            state
-                .and_then(|s| {
-                    registry.id(&s).or_else(|| {
-                        let default = registry.default_state(&s.name)?;
-                        let mut full = registry.state(default)?.clone();
-                        for (k, v) in &s.properties {
-                            if full.properties.contains_key(k) {
-                                full.properties.insert(k.clone(), v.clone());
-                            }
-                        }
-                        registry.id(&full).or(Some(default))
-                    })
-                })
-                .map_or(air, |id| id.0)
-        })
-    }
-
     #[test]
-    fn saved_palette_entries_resolve_as_the_per_column_cache_did() {
+    fn saved_palette_entries_resolve_as_the_block_state_codec_does() {
         let registry = registry();
-        let air = registry.default_state("minecraft:air").unwrap().0;
-        let tags = [
-            // Known states, with and without the properties they carry.
-            state("minecraft:stone", &[]),
-            Tag::String("minecraft:stone".into()),
-            state("test:log", &[("axis", "z")]),
-            state("test:log", &[]),
-            state("test:door", &[("facing", "north"), ("open", "false")]),
-            state("test:door", &[("open", "true"), ("facing", "north")]),
-            state("test:door", &[("open", "true")]),
-            state("test:door", &[("facing", "east")]),
-            // Missing properties take the defaults, unknown names are ignored,
-            // an unknown value falls back to the default state, and an entry
-            // with an ignored extra key still has its own cache slot.
-            state("test:log", &[("bogus", "x")]),
-            state("test:log", &[("axis", "bogus")]),
-            state("test:log", &[("axis", "")]),
-            state("minecraft:stone", &[("bogus", "x")]),
-            materialized("test:log", &[]),
-            Tag::compound([
-                ("id", Tag::String("minecraft:stone".into())),
-                ("extra", Tag::Int(7)),
-            ]),
-            // Entries `from_nbt` rejects, which resolve to air.
-            Tag::compound([("Name", Tag::String("minecraft:stone".into()))]),
-            Tag::compound([("id", Tag::Int(1))]),
-            Tag::compound([
-                ("id", Tag::String("test:log".into())),
-                ("properties", Tag::String("axis=y".into())),
-            ]),
-            materialized("test:log", &[("axis", Tag::Int(5))]),
-            Tag::String(JavaString(vec![0xd800])),
-            Tag::Compound(Compound::new()),
-            // An unknown block name.
-            state("minecraft:nope", &[]),
+        let entries = [
+            (state("minecraft:stone", &[]), Some(1)),
+            (Tag::String("minecraft:stone".into()), Some(1)),
+            (state("test:log", &[("axis", "z")]), Some(4)),
+            (state("test:log", &[]), Some(3)),
+            (
+                state("test:door", &[("facing", "north"), ("open", "false")]),
+                Some(5),
+            ),
+            (
+                state("test:door", &[("open", "true"), ("facing", "north")]),
+                Some(7),
+            ),
+            // A missing, unknown or invalid property takes the block's default.
+            (state("test:door", &[("open", "true")]), Some(7)),
+            (state("test:door", &[("facing", "east")]), Some(6)),
+            (
+                state("test:door", &[("facing", "up"), ("open", "true")]),
+                Some(7),
+            ),
+            (
+                state("test:door", &[("facing", "east"), ("open", "maybe")]),
+                Some(6),
+            ),
+            (state("test:log", &[("bogus", "x")]), Some(3)),
+            (state("test:log", &[("axis", "bogus")]), Some(3)),
+            (state("test:log", &[("axis", "")]), Some(3)),
+            (state("minecraft:stone", &[("bogus", "x")]), Some(1)),
+            (
+                materialized(
+                    "test:door",
+                    &[
+                        ("facing", Tag::Int(5)),
+                        ("open", Tag::String("true".into())),
+                    ],
+                ),
+                Some(7),
+            ),
+            (
+                Tag::compound([
+                    ("id", Tag::String("test:log".into())),
+                    ("properties", Tag::String("axis=y".into())),
+                ]),
+                Some(3),
+            ),
+            // An ignored extra key.
+            (
+                Tag::compound([
+                    ("id", Tag::String("minecraft:stone".into())),
+                    ("extra", Tag::Int(7)),
+                ]),
+                Some(1),
+            ),
+            // No block at all.
+            (
+                Tag::compound([("Name", Tag::String("minecraft:stone".into()))]),
+                None,
+            ),
+            (Tag::compound([("id", Tag::Int(1))]), None),
+            (Tag::String(JavaString(vec![0xd800])), None),
+            (Tag::Compound(Compound::new()), None),
+            (state("minecraft:nope", &[]), None),
         ];
-        // The old cache was per column; the new one lives in the registry, so
-        // repeat the whole palette (a column's worth of entries) three times.
+        // The first round resolves each entry, the others read the cache.
         for round in 0..3 {
-            let mut cache = HashMap::new();
-            for (i, tag) in tags.iter().enumerate() {
-                let new = registry.saved_state_id(tag).map_or(air, |id| id.0);
-                let old = old_state_id(&registry, tag, &mut cache, air);
-                assert_eq!(new, old, "round {round} entry {i}: {tag:?}");
+            for (tag, expected) in &entries {
+                let id = registry.saved_state_id(tag).map(|id| id.0);
+                assert_eq!(id, *expected, "round {round}: {tag:?}");
             }
         }
-        // A few ids stated independently of both implementations.
-        let id = |tag: &Tag| registry.saved_state_id(tag).map_or(air, |id| id.0);
-        assert_eq!(id(&state("minecraft:stone", &[])), 1);
-        assert_eq!(id(&Tag::String("minecraft:stone".into())), 1);
-        assert_eq!(id(&state("test:log", &[("axis", "z")])), 4);
-        assert_eq!(id(&state("test:log", &[])), 3);
-        assert_eq!(id(&state("test:log", &[("axis", "bogus")])), 3);
-        assert_eq!(id(&state("test:door", &[("open", "true")])), 7);
-        assert_eq!(id(&state("test:door", &[("facing", "east")])), 6);
-        assert_eq!(id(&Tag::String(JavaString(vec![0xd800]))), air);
+    }
+    #[test]
+    fn an_aliased_saved_state_keeps_every_property_value_its_block_allows() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let mut states = Vec::new();
+        for facing in ["north", "south"] {
+            for powered in ["true", "false"] {
+                states.push(state(
+                    "minecraft:lever",
+                    &[("facing", facing), ("powered", powered)],
+                ));
+            }
+        }
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(crate::DATA_VERSION)),
+            ("states", Tag::List(states)),
+            (
+                "defaults",
+                Tag::compound([("minecraft:lever", Tag::Int(1))]),
+            ),
+        ]))
+        .unwrap();
+        let _aliases = scope(&[(AliasRegistry::Block, "demo:old_switch", "minecraft:lever")]);
+        for (properties, expected) in [
+            ([("facing", "up"), ("powered", "true")], 0),
+            ([("facing", "south"), ("powered", "maybe")], 3),
+            ([("facing", "south"), ("powered", "true")], 2),
+            ([("facing", "up"), ("powered", "maybe")], 1),
+        ] {
+            assert_eq!(
+                registry.saved_state_id(&state("demo:old_switch", &properties)),
+                Some(BlockStateId(expected)),
+                "{properties:?}"
+            );
+        }
     }
     #[test]
     fn saved_cache_is_bounded_and_registry_local_under_concurrency() {

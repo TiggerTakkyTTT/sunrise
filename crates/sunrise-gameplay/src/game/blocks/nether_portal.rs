@@ -2,16 +2,16 @@
 //! `Entity.setAsInsidePortal` / `handlePortal` with `PortalProcessor`,
 //! `NetherPortalBlock.getPortalTransitionTime` and `getPortalDestination`
 //! (`PortalForcer` through `sunrise_world::level::portal_travel`), and
-//! `LocalPlayer.handlePortalTransitionEffect`. Items and mobs also go through
-//! End portals here (`EndPortalBlock.entityInside` / `getPortalDestination`);
-//! the player's End portals are game/world/end.rs's.
+//! `LocalPlayer.handlePortalTransitionEffect`. The other entities also meet
+//! End portals and End gateways here (`entityInside` / `Entity.handlePortal`);
+//! the player's End portals, and where a gateway leads, are game/world/end.rs's.
 use super::actors::ActorRef;
 use super::server_travel::TravelCause;
 use super::{Dim, Result};
-use crate::game::entity_server::ServerEntity as _;
+use crate::game::entity_server::{PortalMoves, ServerEntity as _};
 use crate::game::server_side::transfer::{TransferCause, TransferIntent};
 use crate::game::{server_side::levels::LevelId, state_seam::LevelWrite};
-use mod_api::EntityId;
+use mod_api::{__private::entity_types, EntityId};
 use std::collections::BTreeSet;
 use sunrise_core::{
     geometry::{Aabb, Axis, Vec3},
@@ -19,16 +19,25 @@ use sunrise_core::{
 };
 use sunrise_gameplay::teleport_transition::{TeleportMotion, Transition, cart_known_movement_with};
 use sunrise_gameplay_common::game::block_props::BlockPropsGameExt2 as _;
+use sunrise_gameplay_common::game::end_state::GatewayArrival;
 use sunrise_gameplay_common::game::entity::Entity as _;
 use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
 use sunrise_level::fast_hash::{FxHashMap, FxHashSet};
 use sunrise_level::world::{EntityReadGen, LoadedEntityChunk};
+use sunrise_sim::block_contact::{InsideShape, InsideWalk, StepCollector, sweep_movements};
+use sunrise_sim::end_gateway::GatewayContact;
 use sunrise_sim::mobs::{Species, spawn_rules};
-use sunrise_sim::nether_portal::{ENTITY_DELAY, PLAYER_DELAY, PortalState};
+use sunrise_sim::nether_portal::{ENTITY_DELAY, PLAYER_DELAY, PortalBlock, PortalState};
 use sunrise_sim::store::{
-    base::EntityBase, family::Family, key::EntityKey, occupant::ServerOccupant, owner::ServerTarget,
+    base::{BaseFlags, EntityBase},
+    family::Family,
+    key::EntityKey,
+    occupant::ServerOccupant,
+    owner::ServerTarget,
 };
+use sunrise_world::entity_move::MovementRecord;
 use sunrise_world::level::flags as level_flags;
+use sunrise_world::registry::BlockStateId;
 use {
     sunrise_core::nbt::Tag,
     sunrise_world::level::portal_travel::{
@@ -37,38 +46,162 @@ use {
     },
 };
 
-/// Maps `$f` over the live body of `$key` when its family is one the portal passes read through `ServerEntity`.
+/// A portal is only noted while the walk goes on, so its steps queue nothing.
+struct NoSteps;
+
+impl StepCollector for NoSteps {
+    fn advance_step(&mut self, _step: i32) {}
+}
+
+/// An entity's view of the shared inside walk for the portal blocks alone.
+struct PortalWalk<'a, 'g> {
+    game: &'a crate::game::ServerGame<'g>,
+    lp: &'a crate::game::server_side::ServerTurn,
+    size: (f32, f32),
+    /// Whether a portal to another level counts.
+    crosses_levels: bool,
+    box_end: BlockPos,
+    found: Vec<PortalContact>,
+}
+
+impl InsideWalk for PortalWalk<'_, '_> {
+    type Error = std::convert::Infallible;
+    type Effects = NoSteps;
+    const DEFLATE: f64 = 1.0e-5_f32 as f64;
+    fn bounds_at(&self, at: Vec3) -> Aabb {
+        let half = f64::from(self.size.0) / 2.0;
+        Aabb::new(
+            Vec3::new(at.x - half, at.y, at.z - half),
+            Vec3::new(at.x + half, at.y + f64::from(self.size.1), at.z + half),
+        )
+    }
+    fn is_alive(&self) -> bool {
+        true
+    }
+    fn block(&self, at: BlockPos) -> BlockStateId {
+        self.lp.common.lv.world.block(at.x, at.y, at.z)
+    }
+    fn is_air(&self, state: BlockStateId) -> bool {
+        !self.game.is_portal_state(state.0)
+    }
+    fn inside_shape(&mut self, state: BlockStateId, at: BlockPos) -> InsideShape {
+        if self.game.is_end_portal(state) {
+            InsideShape::Boxes(vec![end_portal_slab(at)])
+        } else {
+            InsideShape::Full
+        }
+    }
+    fn box_end(&mut self, end: BlockPos) {
+        self.box_end = end;
+    }
+    fn entity_inside(
+        &mut self,
+        pos: BlockPos,
+        state: BlockStateId,
+        _step: i32,
+        _precise: bool,
+        _effects: &mut NoSteps,
+    ) -> std::result::Result<(), Self::Error> {
+        let portal = if self.game.is_end_gateway(state) {
+            PortalBlock::Gateway
+        } else if self.crosses_levels {
+            PortalBlock::Dimension
+        } else {
+            return Ok(());
+        };
+        self.found.push(PortalContact {
+            portal,
+            pos,
+            event: self.box_end,
+        });
+        Ok(())
+    }
+}
+
+/// Maps `$f` over the live body of `$key` when its family is one the portal passes read through `ServerEntity`, or an end crystal.
 macro_rules! server_entity {
     ($bodies:expr, $store:expr, $family:expr, $key:expr, |$e:ident| $out:expr) => {{
         let bodies = $bodies;
         let store = $store;
         let key = $key;
-        sunrise_gameplay_common::level_body!(
-            walked,
-            get,
-            bodies,
-            $family,
-            key,
-            mob = own(sunrise_sim::mobs::mob_read(&bodies.mobs, store, key)),
-            $e => $out
-        )
+        match $family {
+            Family::Crystal => bodies.crystals.get(key).map(|$e| $out),
+            family => sunrise_gameplay_common::level_body!(
+                walked,
+                get,
+                bodies,
+                family,
+                key,
+                mob = own(sunrise_sim::mobs::mob_read(&bodies.mobs, store, key)),
+                $e => $out
+            ),
+        }
     }};
 }
 
-/// The portal reads of a mob row beside its base and synced slots, which `server_entity!` takes in place of a `ServerEntity` body.
+/// The portal reads of a body `server_entity!` takes in place of a `ServerEntity`: a mob row beside its base and synced slots, and an end crystal.
 trait MobPortal {
     fn is_vehicle(&self) -> bool;
     fn portal_after_move(&self) -> bool;
     fn portal_from(&self) -> Option<Vec3>;
     fn portal_sweeps(&self, base: &EntityBase) -> bool;
+    fn portal_moves(&self, from: Vec3, to: Vec3) -> PortalMoves;
+    fn base_ticked(&self) -> bool;
+    fn portal_in_move(&self) -> bool;
     fn portal_size(&self) -> Option<(f32, f32)>;
     fn sweeps_portals(&self) -> bool;
+    fn crosses_levels(&self) -> bool;
     fn can_use_portal(
         &self,
         base: &EntityBase,
         lp: &crate::game::server_side::ServerTurn,
         game: &crate::game::ServerGame<'_>,
+        _passenger: bool,
     ) -> bool;
+}
+
+/// `EndCrystal.tick` meets its blocks and handles its portal one after the other.
+impl MobPortal for sunrise_gameplay_common::game::dragon_common::Crystal {
+    fn is_vehicle(&self) -> bool {
+        false
+    }
+    fn portal_after_move(&self) -> bool {
+        true
+    }
+    fn portal_from(&self) -> Option<Vec3> {
+        Some(self.previous)
+    }
+    fn portal_sweeps(&self, _base: &EntityBase) -> bool {
+        true
+    }
+    fn portal_moves(&self, from: Vec3, to: Vec3) -> PortalMoves {
+        smallvec::smallvec![MovementRecord::straight(from, to)]
+    }
+    fn base_ticked(&self) -> bool {
+        true
+    }
+    fn portal_in_move(&self) -> bool {
+        false
+    }
+    fn portal_size(&self) -> Option<(f32, f32)> {
+        let [width, height, _] = Self::DIMENSIONS;
+        Some((width, height))
+    }
+    fn sweeps_portals(&self) -> bool {
+        true
+    }
+    fn crosses_levels(&self) -> bool {
+        true
+    }
+    fn can_use_portal(
+        &self,
+        _base: &EntityBase,
+        _lp: &crate::game::server_side::ServerTurn,
+        _game: &crate::game::ServerGame<'_>,
+        passenger: bool,
+    ) -> bool {
+        !passenger
+    }
 }
 
 impl MobPortal for sunrise_sim::mobs::MobRead<'_> {
@@ -84,10 +217,31 @@ impl MobPortal for sunrise_sim::mobs::MobRead<'_> {
     fn portal_sweeps(&self, _base: &EntityBase) -> bool {
         true
     }
+    fn portal_moves(&self, from: Vec3, to: Vec3) -> PortalMoves {
+        let mut moves: PortalMoves = self.mob.moves.walked().copied().collect();
+        // The recorded moves, closed to where the mob is.
+        match moves.last().map(|last| last.to) {
+            None => moves.push(MovementRecord::straight(from, to)),
+            Some(last) if last.distance_squared(to) > f64::from(9.999_999_4e-11_f32) => {
+                moves.push(MovementRecord::straight(last, to));
+            }
+            Some(_) => {}
+        }
+        moves
+    }
+    fn base_ticked(&self) -> bool {
+        true
+    }
+    fn portal_in_move(&self) -> bool {
+        false
+    }
     fn portal_size(&self) -> Option<(f32, f32)> {
         Some((self.mob.width(), self.mob.height()))
     }
     fn sweeps_portals(&self) -> bool {
+        true
+    }
+    fn crosses_levels(&self) -> bool {
         true
     }
     fn can_use_portal(
@@ -95,6 +249,7 @@ impl MobPortal for sunrise_sim::mobs::MobRead<'_> {
         _base: &EntityBase,
         lp: &crate::game::server_side::ServerTurn,
         game: &crate::game::ServerGame<'_>,
+        _passenger: bool,
     ) -> bool {
         game.mob_portal_eligible(lp, *self)
     }
@@ -124,6 +279,44 @@ fn entity_key_here(lp: &crate::game::server_side::ServerTurn, id: u32) -> Option
         ServerOccupant::Entity(key) => Some(key),
         ServerOccupant::Player(_) => None,
     }
+}
+
+/// Drops the portal state of each entity that died or unloaded: vanilla's ends with the entity.
+pub(in crate::game::server_side) fn forget_departed(lp: &mut crate::game::server_side::ServerTurn) {
+    let store = &lp.common.lv.store;
+    // ORDER-FREE: each entry is kept or dropped on its own
+    lp.lv.portal_states.entities.retain(|&id, _| {
+        let at = EntityId::new(id).and_then(|id| store.by_id(id));
+        at.and_then(ServerOccupant::entity_key)
+            .and_then(|key| store.base(key))
+            .is_some_and(|base| !base.is_removed())
+    });
+}
+
+/// Sort `entries` as the level ticks their entities: in the order they joined.
+fn sort_by_tick_order<T>(
+    lp: &crate::game::server_side::ServerTurn,
+    entries: &mut [T],
+    key: impl Fn(&T) -> EntityKey,
+) {
+    if entries.len() > 1 {
+        let list = lp.common.lv.store.tick_list();
+        entries.sort_by_cached_key(|entry| list.index_of(ServerOccupant::Entity(key(entry))));
+    }
+}
+
+/// Whether entity `id` of the level in place rides another.
+pub(in crate::game::server_side) fn is_passenger(
+    lp: &crate::game::server_side::ServerTurn,
+    id: u32,
+) -> bool {
+    let store = &lp.common.lv.store;
+    entity_key_here(lp, id).is_some_and(|key| {
+        store
+            .riding()
+            .vehicle_of(ServerOccupant::Entity(key))
+            .is_some()
+    })
 }
 
 /// `VehicleEntity.getDimensionChangingDelay`: boats and minecarts.
@@ -343,6 +536,10 @@ struct TransferNote {
 pub struct PortalLevelState {
     /// Items and mobs, by entity id.
     pub entities: FxHashMap<u32, PortalState>, // LOOKUP
+    /// The entities that went through an End gateway, waiting for its exit.
+    pub gateway_arrivals: Vec<GatewayArrival>,
+    /// The chunks kept loaded for End gateway travel.
+    pub gateway_areas: Vec<(i32, i32)>,
 }
 
 /// The server's entity portal state.
@@ -350,7 +547,7 @@ pub struct PortalLevelState {
 pub struct Portals {
     /// Positions before this tick's moves, by entity id.
     pub(in crate::game) before: FxHashMap<u32, Vec3>, // LOOKUP
-    /// Set for an entity walk over a level with no portal or End gateway, which sweeps nothing.
+    /// Set for an entity walk over a level with no portal, which sweeps nothing.
     skip_before: bool,
     pub pending: Vec<PendingPortal>,
     pub legacy_arrivals: Vec<LegacyPortalArrival>,
@@ -380,7 +577,30 @@ pub struct Portals {
     /// (`vehicle_plan`), as vanilla's is, not from where its rider's own tick
     /// has moved it on to since.
     pub(in crate::game) carried_at: FxHashMap<u32, Vec3>, // LOOKUP
-    pub(in crate::game) present: FxHashSet<u32>, // LOOKUP
+}
+
+/// One portal block an entity's walk went into.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::game::server_side) struct PortalContact {
+    portal: PortalBlock,
+    pos: BlockPos,
+    /// Where the block event of a gateway's cooldown runs ([`GatewayContact::event`]).
+    event: BlockPos,
+}
+
+/// The portal blocks entity `id` met on its last move, and the cooldown it takes while it still has one.
+struct PortalsMet {
+    id: u32,
+    contacts: Vec<PortalContact>,
+    delay: i32,
+}
+
+/// Where a falling block's portal sends it.
+pub(in crate::game::server_side) enum FallingExit {
+    /// Into this level, once the transfer drains.
+    Level(Dim),
+    /// Through the End gateway here, once the block's own move is stored.
+    Gateway(BlockPos),
 }
 
 impl Portals {
@@ -714,21 +934,12 @@ pub(in crate::game::server_side) fn is_arrow(p: &sunrise_sim::projectiles::Proje
             | sunrise_sim::projectiles::ProjectileKind::SpectralArrow { .. }
     )
 }
-/// The projectiles besides arrows that a portal sends on: the thrown items
-/// and fireballs a chunk saves. A pearl has its own rules (it keeps its owner's
-/// dimension) and a wind charge is not saved, so both stay.
+/// The projectiles that meet the portals they fly through: every kind whose
+/// tick applies block effects, so all but llama spit.
 pub(in crate::game::server_side) fn is_portal_projectile(
     p: &sunrise_sim::projectiles::Projectile,
 ) -> bool {
-    use sunrise_sim::projectiles::ProjectileKind;
-    !is_arrow(p)
-        && !matches!(
-            p.kind,
-            ProjectileKind::EnderPearl
-                | ProjectileKind::WindCharge
-                | ProjectileKind::BreezeWindCharge
-        )
-        && sunrise_sim::entity_nbt::saved_with_chunk(p)
+    is_arrow(p) || p.applies_block_effects()
 }
 /// Width and height of a projectile that goes through a portal.
 pub(in crate::game::server_side) fn projectile_box(
@@ -747,27 +958,13 @@ pub(in crate::game::server_side) fn projectile_box(
 pub fn doubles(values: [f64; 3]) -> Tag {
     Tag::List(values.iter().map(|v| Tag::Double(v.to_bits())).collect())
 }
-/// Whether a `width` by `height` box moving from `from` to `to` meets the End
-/// portal at `pos`: `Entity.collidedWithShapeMovingFrom` against its
-/// entity-inside shape, y 6/16..12/16 of the block.
-pub(in crate::game::server_side) fn touches_end_portal(
-    from: Vec3,
-    to: Vec3,
-    width: f32,
-    height: f32,
-    pos: BlockPos,
-) -> bool {
-    let half = f64::from(width) / 2.0;
-    let start = Aabb::new(
-        Vec3::new(from.x - half, from.y, from.z - half),
-        Vec3::new(from.x + half, from.y + f64::from(height), from.z + half),
-    );
+/// An End portal's entity-inside shape at `pos`: y 6/16..12/16 of the block.
+fn end_portal_slab(pos: BlockPos) -> Aabb {
     let (x, y, z) = (f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
-    let shape = Aabb::new(
+    Aabb::new(
         Vec3::new(x, y + 0.375, z),
         Vec3::new(x + 1.0, y + 0.75, z + 1.0),
-    );
-    start.collided_along_vector(to.subtract(from), &[shape])
+    )
 }
 /// `PositionMoveRotation.calculateAbsolute` for an End portal's transition
 /// of an entity facing `[yaw, pitch]`: into the End it faces west and keeps
@@ -1075,6 +1272,9 @@ impl crate::game::ServerGame<'_> {
     ) -> bool {
         &*self.common.res.facts().get(state).name == "minecraft:end_portal"
     }
+    fn is_end_gateway(&self, state: sunrise_world::registry::BlockStateId) -> bool {
+        &*self.common.res.facts().get(state).name == "minecraft:end_gateway"
+    }
     /// Where an item or mob through an End portal lands once `plan`'s level
     /// has loaded around it: the bottom centre of the End's spawn point,
     /// above the platform built below it (`EndPlatformFeature.createEndPlatform`);
@@ -1334,7 +1534,7 @@ impl crate::game::ServerGame<'_> {
     pub fn handle_vehicle_portals(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         self.handle_portals(lp, true, false);
     }
-    /// `Entity.handlePortal` for one pass of the entity-ticking entities in store order: `vehicles` takes the boats and minecarts, `after_move` the kinds that meet blocks before their base tick.
+    /// `Entity.handlePortal` for one pass of the entity-ticking entities in tick order: `vehicles` takes the boats and minecarts, `after_move` the kinds that meet blocks before their base tick.
     pub fn handle_portals(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1349,15 +1549,10 @@ impl crate::game::ServerGame<'_> {
             self.server.portals.before.clear();
         }
         let entity_ticking = self.entity_ticking_area(lp);
-        let mut present = std::mem::take(&mut self.server.portals.present);
-        present.clear();
-        let mut keys = Vec::new();
+        let (mut keys, mut in_portals) = (Vec::new(), Vec::new());
         let tracked = &lp.lv.portal_states.entities;
         for (key, base) in lp.common.lv.store.iter_live_bases() {
-            let id = base.id.get();
-            if tracked.contains_key(&id) {
-                present.insert(id);
-            }
+            let in_portal = tracked.contains_key(&base.id.get());
             let Some(family) = family_of(base) else {
                 continue;
             };
@@ -1370,20 +1565,22 @@ impl crate::game::ServerGame<'_> {
                 |e| { e.is_vehicle() == vehicles && e.portal_after_move() == after_move }
             );
             if in_pass == Some(true) && entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
-                keys.push(key);
+                if in_portal {
+                    in_portals.push(key);
+                } else {
+                    keys.push(key);
+                }
             }
         }
-        lp.lv
-            .portal_states
-            .entities
-            .retain(|id, _| present.contains(id));
-        present.clear();
-        self.server.portals.present = present;
+        // The first traveller in tick order builds a missing Nether exit portal, which the others then find.
+        sort_by_tick_order(lp, &mut in_portals, |&key| key);
+        keys.append(&mut in_portals);
+        forget_departed(lp);
         for key in keys {
             self.handle_entity_portal(lp, key);
         }
     }
-    /// The `handlePortal` step of `Entity.baseTick` for one occupant of the tick walk; a player's portal is its trip's, and the kinds that meet blocks before their base tick are handled after the sweep (`find_entity_portals`).
+    /// The `handlePortal` step of `Entity.baseTick` for one occupant of the tick walk; a player's portal is its trip's, and the kinds that meet blocks before their base tick are handled once they have (`meet_portals_in_turn`).
     pub(in crate::game) fn base_handle_portal(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1397,8 +1594,47 @@ impl crate::game::ServerGame<'_> {
             self.handle_entity_portal(lp, key);
         }
     }
+    /// `applyEffectsFromBlocks` for the portals, in `key`'s own turn of the tick walk: the first entity the level ticks takes a gateway.
+    pub(in crate::game) fn meet_portals_in_turn(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+    ) {
+        if !self.common.is_logical_server() {
+            return;
+        }
+        if !self.server.portals.skip_before {
+            let mut portal_sections = std::mem::take(&mut lp.common.lv.portal_sections);
+            let met = self.portals_met(lp, key, false, &mut portal_sections);
+            lp.common.lv.portal_sections = portal_sections;
+            // A vehicle a server player rides moves with its rider (`find_ridden_vehicle_portals`).
+            if let Some(met) = met
+                && !self.guest_vehicles(lp).contains(&met.id)
+            {
+                self.enter_portals(lp, met);
+            }
+        }
+        // AbstractArrow, ThrowableProjectile and AbstractHurtingProjectile apply block effects
+        // before Entity.tick, so their new portal or refreshed cooldown is handled in this tick.
+        if self.meets_portal_after_move(lp, key) || self.bullet_in_portal(lp, key) {
+            self.import_legacy_portal_arrivals();
+            self.handle_entity_portal(lp, key);
+        }
+    }
+    /// Whether `key` is a shulker bullet whose move ended its tick in a portal: it handles that portal at once, after
+    /// the step of its base tick.
+    fn bullet_in_portal(&self, lp: &crate::game::server_side::ServerTurn, key: EntityKey) -> bool {
+        use sunrise_sim::projectiles::ProjectileKind;
+        let bullet = (lp.common.lv.bodies.projectiles.get(key))
+            .is_some_and(|p| matches!(p.kind, ProjectileKind::ShulkerBullet { .. }));
+        bullet
+            && (lp.common.lv.store.base(key))
+                .and_then(|base| lp.lv.portal_states.entities.get(&base.id.get()))
+                .and_then(|state| state.process)
+                .is_some_and(|process| process.inside)
+    }
     /// Whether the live entity `key` meets blocks before its base tick (`AbstractArrow`, `ThrowableProjectile`, `AbstractHurtingProjectile`).
-    fn meets_portal_after_move(
+    pub(in crate::game::server_side) fn meets_portal_after_move(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         key: EntityKey,
@@ -1414,14 +1650,13 @@ impl crate::game::ServerGame<'_> {
             |e| e.portal_after_move()
         ) == Some(true)
     }
-    /// Starts the level's entity walk: whether it holds a portal block (an End level may hold a gateway, which no palette scan sees) decides if entities record where their tick starts.
+    /// Starts the level's entity walk: whether it holds a portal block decides if entities record where their tick starts.
     pub(in crate::game) fn begin_level_entity_walk(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
     ) {
         let mut portal_sections = std::mem::take(&mut lp.common.lv.portal_sections);
-        let may_sweep =
-            lp.common.lv.dim() == Dim::End || self.level_may_hold_portal(lp, &mut portal_sections);
+        let may_sweep = self.level_may_hold_portal(lp, &mut portal_sections);
         lp.common.lv.portal_sections = portal_sections;
         self.server.portals.begin_entity_walk(may_sweep);
     }
@@ -1438,12 +1673,19 @@ impl crate::game::ServerGame<'_> {
         let Some(family) = family_of(base) else {
             return;
         };
-        let Some((sweeps, from_before)) = server_entity!(
+        let Some((sweeps, from_before, base_ticked, in_move)) = server_entity!(
             &lp.common.lv.bodies,
             &lp.common.lv.store,
             family,
             key,
-            |e| { (e.sweeps_portals(), e.portal_from().is_none()) }
+            |e| {
+                (
+                    e.sweeps_portals(),
+                    e.portal_from().is_none(),
+                    e.base_ticked(),
+                    e.portal_in_move(),
+                )
+            }
         ) else {
             // The kinds no portal takes here still count down (`Entity.processPortalCooldown`).
             if counts_portal_cooldown(family)
@@ -1459,7 +1701,7 @@ impl crate::game::ServerGame<'_> {
         if sweeps && from_before {
             self.server.portals.note_before(id, at);
         }
-        if !lp.lv.portal_states.entities.contains_key(&id) {
+        if !base_ticked || !lp.lv.portal_states.entities.contains_key(&id) {
             return;
         }
         // SulfurCube.tickFuse runs first: a cube it removed neither counts down nor travels.
@@ -1475,25 +1717,27 @@ impl crate::game::ServerGame<'_> {
         }
         let allowed = {
             let (game, turn): (&Self, &crate::game::server_side::ServerTurn) = (&*self, &*lp);
-            sweeps
-                && server_entity!(
-                    &turn.common.lv.bodies,
-                    &turn.common.lv.store,
-                    family,
-                    key,
-                    |e| e.can_use_portal(base, turn, game)
-                ) == Some(true)
+            sweeps && game.can_use_portal(turn, key, base)
         };
         let delay = self.dimension_changing_delay(lp, id);
         let Some(state) = lp.lv.portal_states.entities.get_mut(&id) else {
             return;
         };
+        let portal = state.process.map(|process| process.portal);
         let leaving = state.handle(allowed, 0, delay);
         if state.cooldown == 0 && state.process.is_none() {
             lp.lv.portal_states.entities.remove(&id);
         }
-        if let Some(entry) = leaving {
-            self.leave_through_portal(lp, key, id, entry);
+        match (leaving, portal) {
+            (Some(entry), Some(PortalBlock::Gateway)) => {
+                self.send_through_gateway(lp, id, entry);
+                // Its move sent it, still in this level, and its base tick counts the new cooldown down at once.
+                if in_move && let Some(state) = lp.lv.portal_states.entities.get_mut(&id) {
+                    state.handle(false, 0, delay);
+                }
+            }
+            (Some(entry), _) => self.leave_through_portal(lp, key, id, entry),
+            (None, _) => {}
         }
     }
     /// `Entity.teleportCrossDimension` carries the passengers: a vehicle server players ride waits for their trips, any other entity crosses with its riders.
@@ -1689,26 +1933,6 @@ impl crate::game::ServerGame<'_> {
             _ => ENTITY_DELAY,
         }
     }
-    /// `Entity.setAsInsidePortal` on an entity that is still on its portal
-    /// cooldown, whatever the portal: the cooldown restarts and it stays.
-    pub(in crate::game::server_side) fn restart_portal_cooldown(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        id: u32,
-    ) -> bool {
-        if lp
-            .lv
-            .portal_states
-            .entities
-            .get(&id)
-            .is_some_and(|state| state.cooldown > 0)
-        {
-            self.set_portal_cooldown(lp, id);
-            true
-        } else {
-            false
-        }
-    }
     /// `Entity.setPortalCooldown`: assign the passenger-dependent delay,
     /// leaving the existing portal process intact.
     pub fn set_portal_cooldown(&mut self, lp: &mut crate::game::server_side::ServerTurn, id: u32) {
@@ -1779,34 +2003,34 @@ impl crate::game::ServerGame<'_> {
             self.set_portal_cooldown(lp, id);
         }
     }
-    /// `Entity.canUsePortal(false)` for a primed TNT: it carries no mob.
-    pub(in crate::game::server_side) fn tnt_can_use_portal(
+    /// `Entity.canUsePortal(false)` of the live entity `key`: nobody's passenger unless its class overrides that, and carrying no player this side cannot move.
+    pub(in crate::game::server_side) fn can_use_portal(
         &self,
         lp: &crate::game::server_side::ServerTurn,
-        id: u32,
+        key: EntityKey,
+        base: &EntityBase,
     ) -> bool {
-        entity_key_here(lp, id).is_some_and(|key| {
-            lp.common
-                .lv
-                .store
-                .riding()
-                .passengers_of(ServerOccupant::Entity(key))
-                .is_empty()
-        })
-    }
-    /// `canUsePortal(false)` of a boat or minecart: it is nobody's passenger;
-    /// the mobs riding it, and on a server the players, cross with it.
-    pub(in crate::game::server_side) fn vehicle_can_use_portal(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        id: u32,
-    ) -> bool {
-        // The window's player is moved by its own trip, not by the vehicle's.
-        if self.server_acting_vehicle_id(lp) == Some(id) {
+        let Some(family) = family_of(base) else {
             return false;
+        };
+        let (at, riding) = (ServerOccupant::Entity(key), lp.common.lv.store.riding());
+        if riding.has_passengers(at) {
+            let id = base.id.get();
+            // The window's player is moved by its own trip, not by the vehicle's.
+            if self.server_acting_vehicle_id(lp) == Some(id)
+                || (self.ridden_by_guest(lp, id) && !self.common.carries_riders())
+            {
+                return false;
+            }
         }
-        // Mob riders always go along; server players only on a server.
-        !self.ridden_by_guest(lp, id) || self.common.carries_riders()
+        let passenger = riding.is_passenger(at);
+        server_entity!(
+            &lp.common.lv.bodies,
+            &lp.common.lv.store,
+            family,
+            key,
+            |e| e.can_use_portal(base, lp, self, passenger)
+        ) == Some(true)
     }
     /// The vehicles that went through a portal in `dim` with server players
     /// on them.
@@ -1853,15 +2077,11 @@ impl crate::game::ServerGame<'_> {
             .unwrap_or(base.position());
         Some(self.entity_plan(lp, entry, at, width, height, true))
     }
-    /// `NetherPortalBlock.entityInside` and `EndPortalBlock.entityInside`
-    /// for the items, mobs, empty boats and minecarts, and arrows that moved
-    /// this tick: the portal blocks their box swept through (an End portal's
-    /// transition time is 0 too).
+    /// The portals of every entity after a move no tick walk made, for tests that
+    /// run its phases apart; a level tick meets them in each entity's own turn.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn find_entity_portals(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         self.find_portals(lp, None);
-        // AbstractArrow, ThrowableProjectile and AbstractHurtingProjectile apply
-        // block effects before calling Entity.tick, so their refreshed cooldown
-        // is decremented (or their new portal handled) in this same tick.
         self.handle_portals(lp, false, true);
     }
     /// The same for the vehicles server players ride, once `tick_guests` has
@@ -1898,110 +2118,156 @@ impl crate::game::ServerGame<'_> {
         }
         // Only the entities in entity-ticking chunks move, so only they can have swept into a portal.
         let entity_ticking = self.entity_ticking_area(lp);
-        let mut inside: Vec<(u32, BlockPos, i32)> = Vec::new();
-        let (game, turn): (&Self, &crate::game::server_side::ServerTurn) = (&*self, &*lp);
-        for (key, base) in turn.common.lv.store.iter_live_bases() {
-            let Some(family) = family_of(base) else {
-                continue;
-            };
-            let (id, to) = (base.id.get(), base.position());
-            if !entity_ticking(to.x.floor() as i32, to.z.floor() as i32) {
-                continue;
-            }
+        let mut keys = Vec::new();
+        for (key, base) in lp.common.lv.store.iter_live_bases() {
+            let (id, at) = (base.id.get(), base.position());
             let swept_later = match only {
                 Some(ids) => !ids.contains(&id),
                 None => ridden.contains(&id),
             };
-            if swept_later {
-                continue;
-            }
-            let swept = server_entity!(
-                &turn.common.lv.bodies,
-                &turn.common.lv.store,
-                family,
-                key,
-                |e| {
-                    if !e.sweeps_portals()
-                        || !e.portal_sweeps(base)
-                        || !e.can_use_portal(base, turn, game)
-                    {
-                        return None;
-                    }
-                    let (width, height) = e.portal_size()?;
-                    Some((e.portal_from(), width, height))
-                }
-            );
-            let Some(Some((from, width, height))) = swept else {
-                continue;
-            };
-            // The first portal block its box swept through since the start of its tick.
-            let from =
-                from.unwrap_or_else(|| game.server.portals.before.get(&id).copied().unwrap_or(to));
-            if let Some(pos) =
-                game.swept_portal(turn, from, to, width, height, &mut portal_sections)
-            {
-                inside.push((id, pos, game.dimension_changing_delay(turn, id)));
+            if !swept_later && entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+                keys.push(key);
             }
         }
+        let mut inside: Vec<(EntityKey, PortalsMet)> = keys
+            .into_iter()
+            .filter_map(|key| {
+                Some((
+                    key,
+                    self.portals_met(lp, key, only.is_some(), &mut portal_sections)?,
+                ))
+            })
+            .collect();
         lp.common.lv.portal_sections = portal_sections;
-        for (id, pos, delay) in inside {
-            lp.lv
-                .portal_states
-                .entities
-                .entry(id)
-                .or_default()
-                .set_inside(pos, delay);
+        // The first entity in tick order takes the gateway.
+        sort_by_tick_order(lp, &mut inside, |&(key, _)| key);
+        for (_, met) in inside {
+            self.enter_portals(lp, met);
         }
     }
-    /// The first nether or End portal block an entity box swept through
-    /// (`Entity.checkInsideBlocks`, whose first portal sets the entry).
-    pub(in crate::game::server_side) fn swept_portal(
+    /// The portal blocks the live entity `key` swept through since the start of its tick; None when it met none or may not use one. A vehicle `ridden` by a server player is swept in one line, where vanilla takes each move of its rider one axis at a time.
+    fn portals_met(
         &self,
         lp: &crate::game::server_side::ServerTurn,
-        from: Vec3,
-        to: Vec3,
-        width: f32,
-        height: f32,
+        key: EntityKey,
+        ridden: bool,
         portal_sections: &mut sunrise_sim::portal_sections::PortalSections,
-    ) -> Option<BlockPos> {
-        let half = f64::from(width) / 2.0;
-        let bounds = sunrise_core::geometry::Aabb::new(
-            Vec3::new(to.x - half, to.y, to.z - half),
-            Vec3::new(to.x + half, to.y + f64::from(height), to.z + half),
-        )
-        .deflate(Vec3::new(
-            f64::from(1.0e-5_f32),
-            f64::from(1.0e-5_f32),
-            f64::from(1.0e-5_f32),
-        ));
-        // Every block the sweep visits lies in the box covering both ends.
-        let reach = bounds
-            .union_bounds(bounds.move_by(from.subtract(to)))
-            .inflate(Vec3::new(1.0, 1.0, 1.0));
-        if !self.may_hold_portal(lp, reach, portal_sections) {
+    ) -> Option<PortalsMet> {
+        let base = lp.common.lv.store.base(key).filter(|b| !b.is_removed())?;
+        let family = family_of(base)?;
+        // `Entity.isAffectedByBlocks`, which a vex and a shulker bullet keep without physics.
+        if base.flags.contains(BaseFlags::NO_PHYSICS)
+            && !matches!(base.kind, entity_types::VEX | entity_types::SHULKER_BULLET)
+        {
             return None;
         }
-        let mut found = None;
-        let _ = sunrise_core::geometry::sweep_intersected_blocks(
-            from,
-            to,
-            bounds,
-            1_000_000,
-            |p, _| {
-                let state = lp.common.lv.world.block(p.x, p.y, p.z);
-                if self.common.res.behaviours().portal_axis(state).is_some()
-                    || (self.is_end_portal(state) && touches_end_portal(from, to, width, height, p))
-                {
-                    found = Some(p);
-                    return false;
+        if !self.can_use_portal(lp, key, base) {
+            return None;
+        }
+        let (id, to) = (base.id.get(), base.position());
+        let before = || self.server.portals.before.get(&id).copied().unwrap_or(to);
+        // `AbstractMinecart.applyEffectsFromBlocks`: only the blocks where it stopped.
+        let stopped = family == Family::Cart && !self.minecart_improvements();
+        let (moves, size, crosses_levels) = server_entity!(
+            &lp.common.lv.bodies,
+            &lp.common.lv.store,
+            family,
+            key,
+            |e| {
+                if !e.sweeps_portals() || !e.portal_sweeps(base) {
+                    return None;
                 }
-                true
-            },
-        );
-        found
+                let size = e.portal_size()?;
+                let from = if stopped {
+                    to
+                } else {
+                    e.portal_from().unwrap_or_else(before)
+                };
+                let moves = if stopped || ridden {
+                    smallvec::smallvec![MovementRecord::straight(from, to)]
+                } else {
+                    e.portal_moves(from, to)
+                };
+                Some((moves, size, e.crosses_levels()))
+            }
+        )??;
+        let contacts = self.swept_portals(lp, &moves, size, crosses_levels, portal_sections);
+        (!contacts.is_empty()).then(|| PortalsMet {
+            id,
+            contacts,
+            delay: self.dimension_changing_delay(lp, id),
+        })
     }
-    /// Whether a section `reach` touches has a nether or End portal state in
-    /// its palette: without one, no block there is a portal. Palette answers are
+    /// `entityInside` of each portal block `met` names, in the walk's order.
+    fn enter_portals(&mut self, lp: &mut crate::game::server_side::ServerTurn, met: PortalsMet) {
+        let PortalsMet {
+            id,
+            contacts,
+            delay,
+        } = met;
+        for contact in contacts {
+            if contact.portal == PortalBlock::Gateway {
+                self.pearl_owner_in_gateway(lp, id, contact.pos);
+            }
+            if self.portal_takes(lp, contact) {
+                lp.lv
+                    .portal_states
+                    .entities
+                    .entry(id)
+                    .or_default()
+                    .set_inside(contact.portal, contact.pos, delay);
+            }
+        }
+    }
+    /// Whether the portal block of `contact` takes an entity in now: a gateway only while it is open, which then cools down.
+    fn portal_takes(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        contact: PortalContact,
+    ) -> bool {
+        contact.portal != PortalBlock::Gateway
+            || self.gateway_enter(
+                lp,
+                GatewayContact {
+                    gateway: contact.pos,
+                    event: contact.event,
+                },
+            )
+    }
+    /// The portal blocks an entity's box meets along its `moves`, in the order `checkInsideBlocks`
+    /// visits them; a kind that never `crosses_levels` meets only End gateways.
+    pub(in crate::game::server_side) fn swept_portals(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        moves: &[MovementRecord],
+        size: (f32, f32),
+        crosses_levels: bool,
+        portal_sections: &mut sunrise_sim::portal_sections::PortalSections,
+    ) -> Vec<PortalContact> {
+        let mut walk = PortalWalk {
+            game: self,
+            lp,
+            size,
+            crosses_levels,
+            box_end: BlockPos::new(0, 0, 0),
+            found: Vec::new(),
+        };
+        // Every block the walk visits lies in the box covering the ends of the moves.
+        let boxes = moves
+            .iter()
+            .flat_map(|m| [m.from, m.to])
+            .map(|at| walk.bounds_at(at));
+        let Some(reach) = boxes.reduce(|all, one| all.union_bounds(one)) else {
+            return Vec::new();
+        };
+        let reach = reach.inflate(Vec3::new(1.0, 1.0, 1.0));
+        if self.may_hold_portal(lp, reach, portal_sections) {
+            let mut visited = FxHashSet::default(); // LOOKUP
+            let Ok(()) = sweep_movements(&mut walk, moves, &mut visited, &mut NoSteps);
+        }
+        walk.found
+    }
+    /// Whether a section `reach` touches has a portal state in its palette: without one, no block there is a portal. Palette answers are
     /// kept per chunk across ticks (`portal_sections`); a box over many
     /// sections is not checked.
     pub(in crate::game::server_side) fn may_hold_portal(
@@ -2041,7 +2307,7 @@ impl crate::game::ServerGame<'_> {
         })
     }
     /// [`Self::may_hold_portal`] for the whole level: whether any loaded section has
-    /// a nether or End portal state in its palette.
+    /// a portal state in its palette.
     pub(in crate::game::server_side) fn level_may_hold_portal(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -2049,10 +2315,12 @@ impl crate::game::ServerGame<'_> {
     ) -> bool {
         sections.any(&lp.common.lv.world.chunks, |v| self.is_portal_state(v))
     }
-    /// A nether or End portal state, by its id in a palette.
+    /// A Nether portal, End portal or End gateway state, by its id in a palette.
     pub(in crate::game::server_side) fn is_portal_state(&self, v: u32) -> bool {
         let state = sunrise_world::registry::BlockStateId(v);
-        self.common.res.behaviours().portal_axis(state).is_some() || self.is_end_portal(state)
+        self.common.res.behaviours().portal_axis(state).is_some()
+            || self.is_end_portal(state)
+            || self.is_end_gateway(state)
     }
     /// `Entity.handlePortal`'s teleport: the cooldown the arriving copy keeps, the crossing recorded until its destination loads, and the `entity_portal` hook.
     pub fn send_through_portal(
@@ -2502,7 +2770,7 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
         f: &mut super::FallingBlock,
-    ) -> Option<Dim> {
+    ) -> Option<FallingExit> {
         if !self.common.is_logical_server() {
             return None;
         }
@@ -2512,14 +2780,24 @@ impl crate::game::ServerGame<'_> {
             .store
             .base(key)
             .map(|base| (base.id, base.position()))?;
-        let mut sections = std::mem::take(&mut lp.common.lv.portal_sections);
-        let entry = self.swept_portal(lp, f.previous, at, 0.98, 0.98, &mut sections);
-        lp.common.lv.portal_sections = sections;
         let delay = self.dimension_changing_delay(lp, id.get());
-        if let Some(entry) = entry {
-            f.portal.set_inside(entry, delay);
+        let usable = !is_passenger(lp, id.get());
+        if usable {
+            let mut sections = std::mem::take(&mut lp.common.lv.portal_sections);
+            let moves = [f.ground.walked(f.previous, at)];
+            let met = self.swept_portals(lp, &moves, (0.98, 0.98), true, &mut sections);
+            lp.common.lv.portal_sections = sections;
+            for contact in met {
+                if self.portal_takes(lp, contact) {
+                    f.portal.set_inside(contact.portal, contact.pos, delay);
+                }
+            }
         }
-        let entry = f.portal.handle(true, 0, delay)?;
+        let portal = f.portal.process.map(|process| process.portal);
+        let entry = f.portal.handle(usable, 0, delay)?;
+        if portal == Some(PortalBlock::Gateway) {
+            return Some(FallingExit::Gateway(entry));
+        }
         let root = ActorRef::Entity(id);
         if self.server.portals.is_pending(root) {
             return None;
@@ -2533,7 +2811,7 @@ impl crate::game::ServerGame<'_> {
             plan,
             cause: super::server_travel::TravelCause::of_plan(&plan),
         });
-        Some(plan.dim)
+        Some(FallingExit::Level(plan.dim))
     }
 }
 
@@ -2543,8 +2821,8 @@ impl crate::game::ServerGame<'_> {}
 pub mod tests {
     use super::*;
 
-    /// `Entity.setPortalCooldown` sets only the cooldown; the restart and
-    /// the portal process use the same delay.
+    /// `Entity.setPortalCooldown` sets only the cooldown; a contact during it
+    /// and the portal process use the same delay.
     pub fn portal_cooldown_keeps_the_process(
         game: &mut crate::game::ServerGame<'_>,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -2557,6 +2835,7 @@ pub mod tests {
             PortalState {
                 cooldown: 0,
                 process: Some(sunrise_sim::nether_portal::Process {
+                    portal: PortalBlock::Dimension,
                     entry,
                     time: 7,
                     inside: true,
@@ -2571,7 +2850,7 @@ pub mod tests {
         assert_eq!(process.time, 7);
         assert!(process.inside);
         state.cooldown = 1;
-        assert!(game.restart_portal_cooldown(lp, id));
+        state.set_inside(PortalBlock::Dimension, entry, expected);
         assert_eq!(lp.lv.portal_states.entities[&id].cooldown, expected);
         let delay = game.dimension_changing_delay(lp, id);
         let state = lp.lv.portal_states.entities.get_mut(&id).unwrap();
@@ -2579,6 +2858,43 @@ pub mod tests {
         assert_eq!(state.cooldown, expected);
         assert_eq!(state.handle(true, 0, delay), None);
         assert_eq!(state.cooldown, expected - 1);
+    }
+
+    /// An arrow's tick in the ground ends before the base tick.
+    #[cfg(test)]
+    #[test]
+    #[ignore = "daily"]
+    fn an_arrow_in_the_ground_keeps_its_portal_cooldown() {
+        use sunrise_sim::projectiles::{Projectile, ProjectileKind};
+
+        crate::game::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                let arrow = ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                };
+                game.add_projectile(
+                    lp,
+                    Projectile::new(arrow, Vec3::ZERO, None),
+                    Vec3::ZERO,
+                    sunrise_sim::save::Constructed::from_random(
+                        sunrise_core::random::EntityRandom::own(
+                            sunrise_core::random::LegacyRandom::new(0),
+                        ),
+                    ),
+                );
+                let (key, base) = lp.common.lv.store.iter_live_bases().next().unwrap();
+                let id = base.id.get();
+                lp.lv.portal_states.entities.entry(id).or_default().cooldown = 5;
+                for (in_ground_time, left) in [(0, 4), (1, 4), (2, 4), (0, 3)] {
+                    let body = lp.common.lv.bodies.projectiles.get_mut(key).unwrap();
+                    body.arrow.as_mut().unwrap().in_ground_time = in_ground_time;
+                    game.handle_entity_portal(lp, key);
+                    assert_eq!(lp.lv.portal_states.entities[&id].cooldown, left);
+                }
+            });
+        });
     }
 
     #[cfg(test)]
@@ -2617,6 +2933,16 @@ pub mod tests {
             assert_eq!(plan.approximate, spawn);
             assert!(plan.from_end);
         }
+    }
+
+    #[cfg(test)]
+    fn touches_end_portal(from: Vec3, to: Vec3, width: f32, height: f32, pos: BlockPos) -> bool {
+        let half = f64::from(width) / 2.0;
+        Aabb::new(
+            Vec3::new(from.x - half, from.y, from.z - half),
+            Vec3::new(from.x + half, from.y + f64::from(height), from.z + half),
+        )
+        .collided_along_vector(to.subtract(from), &[end_portal_slab(pos)])
     }
 
     #[cfg(test)]

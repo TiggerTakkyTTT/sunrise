@@ -500,14 +500,24 @@ impl Mob {
     /// `LivingEntity.hasLineOfSight` as the blocks are now, past `sees`' memory of this tick.
     /// None for a target that is gone and for a blind mob.
     pub(crate) fn sight_line(&self, base: &EntityBase, w: &MobWorld, who: Who) -> Option<bool> {
-        let t = w
-            .target_info(who)
-            .filter(|_| !super::ravager::blind(self))?;
-        let at = base.position();
+        let t = w.target_info(who)?;
+        self.sight_line_to(base, w, [t.position.x, t.eye_y, t.position.z])
+    }
+
+    /// The uncached sight ray to the eyes of a resolved entity.
+    pub(crate) fn sight_line_to(
+        &self,
+        base: &EntityBase,
+        w: &MobWorld,
+        [x, y, z]: [f64; 3],
+    ) -> Option<bool> {
+        if super::ravager::blind(self) {
+            return None;
+        }
         Some(w.line_of_sight_for(
-            Some(at.y),
-            Vec3::new(at.x, self.eye_y(base), at.z),
-            Vec3::new(t.position.x, t.eye_y, t.position.z),
+            Some(base.position().y),
+            self.eye_pos(base),
+            Vec3::new(x, y, z),
         ))
     }
     /// Mob.isWithinMeleeAttackRange: the box inflated by sqrt(2.04) - 0.6, or
@@ -1037,19 +1047,9 @@ impl Goal for Breed {
         }
         let llama = super::llama::is_llama(species);
         let equine = matches!(species, Species::Horse | Species::Donkey) || llama;
-        // Camel.canMate asks AbstractHorse.canParent of both sides: not a
-        // vehicle or a passenger and at full health (a camel is always tame).
-        let camel = species == Species::Camel;
-        // AbstractHorse.canParent: tame, an adult, not a vehicle or passenger
-        // and at full health.
-        if (equine || camel)
-            && (!m.extra.tame
-                || m.is_baby()
-                || m.rider.is_some()
-                || cx.w.rides.first_passenger(id).is_some()
-                || cx.w.rides.vehicle(id).is_some()
-                || cx.synced.health() < m.attrs.max_health)
-        {
+        // Camel.canMate asks it of both sides too (a camel is always tame).
+        let asks_parents = equine || species == Species::Camel;
+        if asks_parents && !super::equine::can_parent(m, cx.base, cx.synced.read(), cx.w) {
             return false;
         }
         self.partner =
@@ -1064,8 +1064,7 @@ impl Goal for Breed {
                     && (!tamable || s.tame)
                     // Wolf.canMate: a sitting wolf is no partner.
                     && !(species == Species::Wolf && s.sitting)
-                    // AbstractHorse.canParent of the partner.
-                    && (!(equine || camel) || s.tame && !s.ridden && s.health >= s.max_health)
+                    && (!asks_parents || super::equine::partner_can_parent(s))
                     && (!sniffer || super::sniffer::can_mate_state(s.variant))
                     // BreedGoal.getFreePartner: `!potentialPartner.isPanicking()`.
                     && !s.panicking
@@ -2429,6 +2428,52 @@ mod avoid_entity_targeting_tests {
             out = Some((in_range, goal.avoid_target(&mut m.mob, &mut cx).is_some()));
         });
         ran.then_some(out).flatten()
+    }
+
+    /// The speed follows where the threat is now; one that is gone counts from where it was last seen.
+    #[test]
+    #[ignore = "daily"]
+    fn the_speed_follows_the_threat_as_it_moves() {
+        crate::mobs::world::with_prepared_test_world(&[], |w, types| {
+            let mob = |id, name: &str, z| {
+                let kind = Arc::new(types.types[name].clone());
+                TestMob::new(id, kind, Vec3::new(0.5, 64.0, z), 0.0)
+            };
+            let mut m = mob(1, "minecraft:creeper", 0.5);
+            let mut goal = AvoidEntity::new(Avoid::Species(vec![Species::Cat]), 6.0, 1.0, 1.2);
+            goal.found = Some(2);
+            goal.from = Vec3::new(0.5, 64.0, 3.5);
+            let mut test_level = crate::health::TestLevel::new(0);
+            for (cat, speed) in [
+                (Some(3.5), 1.2),
+                (Some(12.5), 1.0),
+                (None, 1.0),
+                (Some(6.5), 1.2),
+                (None, 1.2),
+            ] {
+                let seen: Vec<Seen> = cat
+                    .map(|z| {
+                        mob(2, "minecraft:cat", z).seen(
+                            &crate::mobs::EmptyRides,
+                            None,
+                            &crate::items::Items::empty(),
+                        )
+                    })
+                    .into_iter()
+                    .collect();
+                let mut world = w.clone();
+                world.others = &seen;
+                let mut cx = Cx {
+                    base: &mut m.base,
+                    synced: &mut m.synced,
+                    w: &world,
+                    level: &mut test_level.level(),
+                    events: &mut Vec::new(),
+                };
+                goal.tick(&mut m.mob, &mut cx);
+                assert_eq!(m.ai.nav.speed_modifier, speed, "cat at {cat:?}");
+            }
+        });
     }
 
     /// `Sensing.hasLineOfSight`: the player is ten blocks away, well inside the

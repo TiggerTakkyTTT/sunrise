@@ -14,6 +14,7 @@ use std::{
     ops::Deref,
     sync::Arc,
 };
+use sunrise_core::registry_aliases::{AliasRegistry, target};
 use sunrise_mod_runtime::registry_keys::Names;
 
 /// A canonical UTF-8 registry name. Keeps the text readable after the host borrow ends or the
@@ -383,7 +384,11 @@ pub fn resolve_block_keys<'a>(
 
 /// Find a block in the completed registry without allocating at a hook boundary.
 pub fn block_key(id: &str) -> Option<BlockKey> {
-    Some(BlockKey(*resolved_block_keys().get()?.names.slots.get(id)?))
+    let slots = &resolved_block_keys().get()?.names.slots;
+    let slot = slots
+        .get(id)
+        .or_else(|| slots.get(target(AliasRegistry::Block, id)?));
+    Some(BlockKey(*slot?))
 }
 
 /// Borrow the immutable definitions published with completed block identities.
@@ -399,12 +404,19 @@ pub fn block_definitions_shared() -> Option<Arc<sunrise_mod_runtime::block_defin
 
 /// Find an item in the completed registry without allocating at a hook boundary.
 pub fn item_key(id: &str) -> Option<ItemKey> {
-    Some(ItemKey(*resolved_items().get()?.slots.get(id)?))
+    let slots = &resolved_items().get()?.slots;
+    let slot = slots
+        .get(id)
+        .or_else(|| slots.get(target(AliasRegistry::Item, id)?));
+    Some(ItemKey(*slot?))
 }
 
 /// Resolve a typed identifier at a load boundary without formatting it as a string.
 pub fn item_key_by_identifier(id: &crate::Identifier) -> Option<ItemKey> {
-    Some(ItemKey(*resolved_items().get()?.identifiers.get(id)?))
+    match resolved_items().get()?.identifiers.get(id) {
+        Some(&slot) => Some(ItemKey(slot)),
+        None => item_key(target(AliasRegistry::Item, id.as_str())?),
+    }
 }
 
 /// Entity names and classification are published together, using the same keys.
@@ -879,12 +891,11 @@ pub fn resolve_block_entity_types<'a, T>(
 
 /// Lookup an engine-owned name after the registry is resolved.
 pub fn block_entity_type_key(id: &str) -> Option<BlockEntityTypeKey> {
-    Some(BlockEntityTypeKey(
-        *crate::parts::resolved_block_entity_types()
-            .get()?
-            .slots
-            .get(id)?,
-    ))
+    let slots = &crate::parts::resolved_block_entity_types().get()?.slots;
+    let slot = slots
+        .get(id)
+        .or_else(|| slots.get(target(AliasRegistry::BlockEntityType, id)?));
+    Some(BlockEntityTypeKey(*slot?))
 }
 
 /// Canonical name of a load-owned block entity type slot.

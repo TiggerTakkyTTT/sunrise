@@ -1131,9 +1131,10 @@ pub(crate) mod sweep_tests {
                 );
                 let host = game.server.lan.as_ref().unwrap();
                 let record = game.server.players.by_conn(host, 1).unwrap();
+                // `aiStep`'s block contacts come after `tickEffects`, so nothing is off it yet.
                 assert_eq!(
                     record.common.potion_effects.get("speed").unwrap().duration,
-                    59
+                    60
                 );
             });
             });

@@ -99,21 +99,21 @@ impl EntityPart for Seat {
 
 ## Mounting other vehicles and refusal causes
 
-`EntityRef::start_riding(host, vehicle, force)` seats a player, mob or declared general entity on
-a mob, boat, minecart, declared general vehicle or generic seat, and answers `Ok(())`. Where it
-refuses, it names the cause as a `StartRidingRefusal`:
+`EntityRef::start_riding(host, vehicle, force)` seats any entity on any entity
+vanilla lets carry a passenger, an item, projectile or display as much as a boat, and answers
+`Ok(())`. Where it refuses, it names the cause as a `StartRidingRefusal`:
 
 | Refusal | Cause |
 | --- | --- |
 | `NoEntity` | A handle is stale or held out, or names an entity that was removed, is dying, or is in another level. Also the answer with no game backend. |
 | `PlayerVehicle` | The vehicle is a player, forced or not. |
-| `UnsupportedRider` | The rider is not a player, mob or declared general entity. |
-| `UnsupportedVehicle` | The vehicle cannot carry passengers, for example a marker or a general type declared `NoSave`. |
+| `UnsupportedRider` | The rider is a part of the ender dragon, not an entity of its own. |
+| `UnsupportedVehicle` | The vehicle cannot carry passengers, forced or not: a marker, an ominous item spawner, a part of the ender dragon, or a type that is not saved with the level (a leash knot, lightning bolt, fishing bobber or general type declared `NoSave`). |
 | `SameEntity` | The rider is the vehicle. |
 | `AlreadyRiding` | The rider already rides this vehicle. |
 | `Cycle` | The vehicle rides the rider, directly or through other vehicles. |
-| `CannotRide` | Unforced, the rider may not ride now: a sneaking player, a mob or general rider in its boarding cooldown, a warden or wither. |
-| `Full` | The vehicle has no room. `force` passes a mob's or a seat's count, not a boat's or a minecart's storage limit. |
+| `CannotRide` | Unforced, the rider may not ride now: a sneaking player, any other rider in its boarding cooldown, a warden, wither or ender dragon. |
+| `Full` | Unforced, the vehicle has no room. `force` mounts the rider anyway, as `/ride` does. |
 | `Canceled` | A mod's `entity_mount` hook canceled the mount or the dismount from the old vehicle. |
 
 ```rust,ignore

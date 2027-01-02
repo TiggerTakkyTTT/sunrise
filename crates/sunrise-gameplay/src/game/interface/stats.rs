@@ -3,6 +3,7 @@
 //! killed by, saved to `players/stats/<uuid>.json`, plus the phantom
 //! spawner that reads the time since rest (`PhantomSpawner`).
 use super::Dim;
+use crate::game::server_side::players::ServerPlayersRef;
 #[cfg(any(test, feature = "test-support"))]
 use std::path::PathBuf;
 use sunrise_core::{geometry::Vec3, identifier::Identifier, jmath, random::RandomSource};
@@ -10,6 +11,7 @@ use sunrise_gameplay_common::game::PhantomSpawnResult;
 
 pub use sunrise_gameplay_common::stats::{Stats, locate_player_json, player_json};
 use sunrise_gameplay_common::stats::{namespaced, stat_registry};
+use sunrise_sim::{lan::PlayerBodies as _, store::occupant::ServerOccupant};
 
 /// One player `PhantomSpawner.tick` visits. `identity` is the server player's uuid and
 /// name, absent for a game's own player, which no server player stands for.
@@ -282,15 +284,6 @@ impl crate::game::ServerGame<'_> {
             );
         });
     }
-    /// The per-tick counters (`Player.tick`/`ServerPlayer.tick` awardStat).
-    pub(in crate::game::server_side) fn tick_player_stat_counters(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-    ) {
-        self.load_stats(lp);
-        self.count_tick_stats(lp, lp.common.pl.sleeping.is_some());
-        self.tick_movement_stats(lp);
-    }
     /// `Player.tick`'s counters for the player in `self.player`.
     pub(in crate::game::server_side) fn count_tick_stats(
         &mut self,
@@ -315,19 +308,73 @@ impl crate::game::ServerGame<'_> {
             self.award_custom_stat(lp, "time_since_rest", 1);
         }
     }
-    fn tick_movement_stats(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
-        let Some(p) = lp.common.pl.player.as_ref() else {
+    /// `ServerPlayer.checkRidingStatistics`, once its vehicle moved the player `rider` from `from`: only these vehicles count.
+    pub(in crate::game::server_side) fn riding_stats(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        rider: ServerOccupant,
+        from: Vec3,
+    ) {
+        use sunrise_sim::mobs::{Species, equine::is_equine};
+        let Some(d) = self
+            .rider_position(lp, rider)
+            .map(|at| at.subtract(from))
+            .filter(|d| *d != Vec3::ZERO)
+        else {
             return;
         };
-        let d = p.position.subtract(self.common.previous_position);
-        self.movement_stats(lp, d);
+        let Some(vehicle) = lp
+            .common
+            .lv
+            .store
+            .riding()
+            .vehicle_of(rider)
+            .and_then(ServerOccupant::entity_key)
+        else {
+            return;
+        };
+        let bodies = &lp.common.lv.bodies;
+        let stat = if bodies.carts.contains(vehicle) {
+            "minecart_one_cm"
+        } else if bodies.boats.contains(vehicle) {
+            "boat_one_cm"
+        } else {
+            match bodies.mobs.get(vehicle).map(|m| m.species()) {
+                Some(Species::Pig) => "pig_one_cm",
+                Some(s) if is_equine(s) => "horse_one_cm",
+                Some(Species::Strider) => "strider_one_cm",
+                Some(Species::HappyGhast) => "happy_ghast_one_cm",
+                Some(Species::Nautilus | Species::ZombieNautilus) => "nautilus_one_cm",
+                _ => return,
+            }
+        };
+        let Some(id) = self.occupant_wire(lp, rider) else {
+            return;
+        };
+        let distance = jmath::round_f32((d.x * d.x + d.y * d.y + d.z * d.z).sqrt() as f32 * 100.0);
+        self.award_custom_stat_for(lp, id, stat, distance);
     }
-    /// `Player.checkMovementStatistics` / `checkRidingStatistics` for one move.
+    /// Where the player `rider` is; None for any other occupant.
+    pub(in crate::game::server_side) fn rider_position(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        rider: ServerOccupant,
+    ) -> Option<Vec3> {
+        let [x, y, z] = ServerPlayersRef::new(&self.server.players, &lp.common.pl, &lp.pl)
+            .body_view(rider.player()?.key)?
+            .body
+            .position();
+        Some(Vec3::new(x, y, z))
+    }
+    /// The statistics of one move of the player's own; a passenger has `riding_stats` instead.
     pub(in crate::game::server_side) fn movement_stats(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         d: Vec3,
     ) {
+        if self.server_acting_vehicle_id(lp).is_some() {
+            return;
+        }
         let Some(p) = lp.common.pl.player.as_ref() else {
             return;
         };
@@ -362,97 +409,32 @@ impl crate::game::ServerGame<'_> {
             p.pose == sunrise_sim::pose::Pose::Swimming,
         );
         let climbing = p.last_climbable.is_some() && d.y > 0.0;
-        let riding = self.server_acting_vehicle_id(lp).map(|id| {
-            lp.common
-                .lv
-                .bodies
-                .mobs
-                .iter()
-                .find(|(key, _)| {
-                    lp.common
-                        .lv
-                        .store
-                        .base(*key)
-                        .is_some_and(|b| b.id.get() == id)
-                })
-                .map(|(_, m)| m.species())
-                .ok_or(())
-        });
-        match riding {
-            Some(Ok(sp)) => {
-                use sunrise_sim::mobs::Species;
-                // `checkRidingStatistics`: only these mounts count, the horse
-                // family by the full 3D distance; any other mount nothing.
-                match sp {
-                    Species::Pig => self.award_custom_stat(lp, "pig_one_cm", total),
-                    Species::Strider => self.award_custom_stat(lp, "strider_one_cm", total),
-                    Species::HappyGhast => self.award_custom_stat(lp, "happy_ghast_one_cm", total),
-                    Species::Nautilus | Species::ZombieNautilus => {
-                        self.award_custom_stat(lp, "nautilus_one_cm", total)
-                    }
-                    sp if sunrise_sim::mobs::equine::is_equine(sp) => {
-                        self.award_custom_stat(lp, "horse_one_cm", total)
-                    }
-                    _ => {}
+        if swimming {
+            self.award_custom_stat(lp, "swim_one_cm", total)
+        } else if eye_in_water.fluid == sunrise_items::blocks::Fluid::Water {
+            self.award_custom_stat(lp, "walk_under_water_one_cm", total)
+        } else if in_water {
+            if horizontal > 0 {
+                self.award_custom_stat(lp, "walk_on_water_one_cm", horizontal)
+            }
+        } else if climbing {
+            self.award_custom_stat(lp, "climb_one_cm", jmath::round_f64(d.y * 100.0) as i32)
+        } else if on_ground {
+            if horizontal > 0 {
+                if sprinting {
+                    self.award_custom_stat(lp, "sprint_one_cm", horizontal)
+                } else if crouching {
+                    self.award_custom_stat(lp, "crouch_one_cm", horizontal)
+                } else {
+                    self.award_custom_stat(lp, "walk_one_cm", horizontal)
                 }
             }
-            Some(Err(())) => {
-                let riding_id = self.server_acting_vehicle_id(lp);
-                let is_riding = |key: &sunrise_sim::store::key::EntityKey| {
-                    lp.common
-                        .lv
-                        .store
-                        .base(*key)
-                        .is_some_and(|b| Some(b.id.get()) == riding_id)
-                };
-                if lp
-                    .common
-                    .lv
-                    .bodies
-                    .boats
-                    .iter()
-                    .any(|(key, _)| is_riding(&key))
-                {
-                    self.award_custom_stat(lp, "boat_one_cm", total)
-                } else if lp
-                    .common
-                    .lv
-                    .bodies
-                    .carts
-                    .iter()
-                    .any(|(key, _)| is_riding(&key))
-                {
-                    self.award_custom_stat(lp, "minecart_one_cm", total)
-                }
-            }
-            None if swimming => self.award_custom_stat(lp, "swim_one_cm", total),
-            None if eye_in_water.fluid == sunrise_items::blocks::Fluid::Water => {
-                self.award_custom_stat(lp, "walk_under_water_one_cm", total)
-            }
-            None if in_water => {
-                if horizontal > 0 {
-                    self.award_custom_stat(lp, "walk_on_water_one_cm", horizontal)
-                }
-            }
-            None if climbing => {
-                self.award_custom_stat(lp, "climb_one_cm", jmath::round_f64(d.y * 100.0) as i32)
-            }
-            None if on_ground => {
-                if horizontal > 0 {
-                    if sprinting {
-                        self.award_custom_stat(lp, "sprint_one_cm", horizontal)
-                    } else if crouching {
-                        self.award_custom_stat(lp, "crouch_one_cm", horizontal)
-                    } else {
-                        self.award_custom_stat(lp, "walk_one_cm", horizontal)
-                    }
-                }
-            }
-            None if gliding => self.award_custom_stat(lp, "aviate_one_cm", total),
+        } else if gliding {
+            self.award_custom_stat(lp, "aviate_one_cm", total)
+        } else if horizontal > 25 {
             // Airborne and not gliding: more than 25 cm sideways per move
             // (creative flight, or a long jump), not only flying.
-            None if horizontal > 25 => self.award_custom_stat(lp, "fly_one_cm", horizontal),
-            None => {}
+            self.award_custom_stat(lp, "fly_one_cm", horizontal)
         }
     }
     /// `PhantomSpawner.tick` (`ServerLevel.tickCustomSpawners`): tired players

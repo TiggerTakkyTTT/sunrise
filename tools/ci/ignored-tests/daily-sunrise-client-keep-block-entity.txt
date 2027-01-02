@@ -1,0 +1,8 @@
+# Daily-lane tests (PACKAGE TEST TARGET daily REASON; exact sorted libtest identities, checked in CI).
+sunrise-client cut_layout::game::client_side::viewed_worlds::switch::tests::a_viewed_block_that_keeps_a_block_entity_gets_its_own_when_none_fits lib daily resources
+sunrise-client cut_layout::game::remote::block_entity_data_tests::prediction::a_column_packet_loads_its_data_before_the_block_update_reaches_a_prediction lib daily resources
+sunrise-client cut_layout::game::remote::block_entity_data_tests::prediction::a_column_packet_outdates_the_block_entity_a_prediction_kept lib daily resources
+sunrise-client cut_layout::game::remote::block_entity_data_tests::prediction::a_kept_server_change_under_a_prediction_restores_only_a_valid_entity lib daily resources
+sunrise-client cut_layout::game::remote::block_entity_data_tests::prediction::a_predicted_block_passes_on_only_the_block_entity_the_server_still_has lib daily resources
+sunrise-client cut_layout::game::remote::block_entity_data_tests::prediction::data_that_waited_behind_a_prediction_goes_in_when_the_servers_block_shows lib daily resources
+sunrise-client cut_layout::game::remote::block_entity_data_tests::sync_block_entity_keeps_mod_entity_when_behaviours_keep_it lib daily resources

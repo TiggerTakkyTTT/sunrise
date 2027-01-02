@@ -546,6 +546,15 @@ impl crate::game::ServerGame<'_> {
         (self.server_acting_body(lp) == Some(body)).then_some((&lp.common.pl, &lp.pl))
     }
 
+    pub(in crate::game) fn live_player_velocity(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        body: PlayerBody,
+    ) -> Option<Vec3> {
+        let (common, _) = self.live_player_boxes(lp, body)?;
+        common.player.as_ref().map(|motion| motion.velocity)
+    }
+
     /// Reads `body`'s live position, `[yaw, pitch]`, and pose id directly from the player boxes.
     pub(in crate::game) fn live_player_pose(
         &self,

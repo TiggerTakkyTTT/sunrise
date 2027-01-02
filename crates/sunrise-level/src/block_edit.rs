@@ -5,7 +5,7 @@
 //! again whole, off the game thread, rather than block by block, and each
 //! section changed is remeshed once.
 use crate::chunk::{ConnectionCell, index};
-use crate::fast_hash::FxHashMap;
+use crate::fast_hash::{FxHashMap, FxHashSet};
 use crate::world::World;
 use sunrise_world::registry::BlockStateId;
 
@@ -29,7 +29,7 @@ pub struct Outcome {
     /// Chunks with a change.
     pub chunks: usize,
     /// Changes of the states `tracked` asked for (block entities, watched
-    /// blocks): position, previous and new state.
+    /// blocks) and over a block entity, whatever its block: position, previous and new state.
     pub tracked: Vec<((i32, i32, i32), u32, u32)>,
 }
 
@@ -131,6 +131,9 @@ impl World {
             let max_y = chunk.max_y();
             let has_groups = !chunk.connection_groups.is_empty();
             let list = &by_chunk[&key];
+            // The cells with a block entity, those an earlier run brought one included.
+            let mut holding: FxHashSet<(i32, i32, i32)> = // LOOKUP
+                self.block_entities.in_chunk(key).copied().collect();
             changed.clear();
             changed.resize(sections, false);
             values.clear();
@@ -192,8 +195,10 @@ impl World {
                         self.capability_generations.invalidate_pos((r.x, yy, r.z));
                         if tracked_memo.get(old, &mut tracked)
                             || tracked_memo.get(r.state, &mut tracked)
+                            || (!holding.is_empty() && holding.contains(&pos))
                         {
-                            out.tracked.push(((r.x, yy, r.z), old, r.state));
+                            holding.insert(pos);
+                            out.tracked.push((pos, old, r.state));
                         }
                     }
                     y = top + 1;
@@ -268,6 +273,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::chunk::Chunk;
+    use crate::chunk::block_entity::BlockEntity;
     use std::sync::Arc;
 
     fn world() -> World {
@@ -299,6 +305,20 @@ mod tests {
             state,
             only,
         }
+    }
+
+    /// A block may keep a block entity it would not make, so every write over one is reported.
+    #[test]
+    fn a_write_over_a_block_entity_is_tracked_whatever_its_block() {
+        let mut w = world();
+        w.block_entities.insert((3, 10, 4), BlockEntity::EndPortal);
+        let runs = [run(3, 4, 10, 11, 5, None), run(3, 4, 10, 11, 6, None)];
+        let out = w.edit_runs(&runs, |_, _| true, |_| false);
+        assert_eq!(out.tracked, [((3, 10, 4), 1, 5), ((3, 10, 4), 5, 6)]);
+        // One an earlier run brought is there for the later one.
+        let runs = [run(5, 5, 10, 10, 9, None), run(5, 5, 10, 10, 6, None)];
+        let out = w.edit_runs(&runs, |_, _| true, |s| s == 9);
+        assert_eq!(out.tracked, [((5, 10, 5), 1, 9), ((5, 10, 5), 9, 6)]);
     }
 
     #[test]

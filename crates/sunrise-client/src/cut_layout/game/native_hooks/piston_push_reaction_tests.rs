@@ -604,9 +604,9 @@ fn piston_push_reaction_real_block_entity_payload_lifecycle() {
             lp.common.lv
                 .world
                 .block_entities
-                .insert((3, 64, 2), BlockEntity::Chest(slots.clone()));
+                .insert((3, 64, 2), BlockEntity::Chest(slots.clone().into()));
             assert!(
-                matches!(lp.common.lv.world.block_entities.get(&(3,64,2)), Some(BlockEntity::Chest(before)) if before == &slots)
+                matches!(lp.common.lv.world.block_entities.get(&(3,64,2)), Some(BlockEntity::Chest(before)) if before.items == slots)
             );
             assert_eq!(lp.common.lv.world.block_entities.iter_mut().count(), 1);
             assert!(lp.common.lv.bodies.items.is_empty());
@@ -626,7 +626,7 @@ fn piston_push_reaction_real_block_entity_payload_lifecycle() {
                     .block_entities
                     .carried(&(4, 64, 2))
                     .expect("one carried chest");
-                assert!(matches!(&carried.entity, BlockEntity::Chest(during) if during == &slots));
+                assert!(matches!(&carried.entity, BlockEntity::Chest(during) if during.items == slots));
             }
             for _ in 0..4 {
                 game.level_data.game_time += 1;
@@ -668,7 +668,7 @@ fn piston_push_reaction_real_block_entity_payload_lifecycle() {
                     panic!("one intact chest")
                 };
                 assert_eq!(
-                    after, &slots,
+                    after.items, slots,
                     "all 27 slots, seven diamonds in slot 4, damage 0 and no extra fields survive"
                 );
                 let other = if moves { (3, 64, 2) } else { (4, 64, 2) };
@@ -699,7 +699,7 @@ fn piston_push_reaction_real_block_entity_payload_lifecycle() {
                     "wrong-direction push only never asks carry"
                 );
                 assert!(
-                    matches!(lp.common.lv.world.block_entities.get(&(4,64,2)), Some(BlockEntity::Chest(after)) if after == &slots)
+                    matches!(lp.common.lv.world.block_entities.get(&(4,64,2)), Some(BlockEntity::Chest(after)) if after.items == slots)
                 );
                 assert_eq!(lp.common.lv.world.block_entities.iter_mut().count(), 1);
             }

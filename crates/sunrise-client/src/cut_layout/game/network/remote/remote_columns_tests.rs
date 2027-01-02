@@ -17,7 +17,7 @@ fn forgetting_and_closing_remote_columns_clear_their_data() {
                             .lv
                             .world
                             .block_entities
-                            .insert((x * 16, 64, 0), BlockEntity::Chest(vec![]));
+                            .insert((x * 16, 64, 0), BlockEntity::Chest(vec![].into()));
                     }
                     // A same-position resend replaces the data without removing the column.
                     game.client

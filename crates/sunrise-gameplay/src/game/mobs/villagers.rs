@@ -145,24 +145,8 @@ impl ServerGame<'_> {
             && let Some(p) = lp.common.lv.store.base(key).map(|b| b.position())
         {
             // spawnAtLocation(level, stack, 0.5F)
-            self.spawn_item(lp, rest, [p.x, p.y + 0.5, p.z], [0.0, 0.2, 0.0], 10);
+            self.spawn_item_own(lp, rest, [p.x, p.y + 0.5, p.z], 10);
         }
-    }
-    /// `BehaviorUtils.throwItem`: toss a stack from a villager's hand toward
-    /// a point.
-    pub(in crate::game::server_side) fn villager_throw(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        from: Vec3,
-        eye: f64,
-        to: Vec3,
-        stack: ItemStack,
-    ) {
-        // The hand drop and the velocity are the float 0.3F, widened.
-        let k = f64::from(0.3_f32);
-        let at = [from.x, eye - k, from.z];
-        let d = Vec3::new(to.x - from.x, to.y - from.y, to.z - from.z).normalize();
-        self.spawn_item(lp, stack, at, [d.x * k, d.y * k, d.z * k], 10);
     }
 
     /// `TradeWithVillager.tick` for one pair: gossip, then surplus food and wanted wares tossed over.
@@ -183,7 +167,7 @@ impl ServerGame<'_> {
             return;
         };
         for stack in meeting.thrown {
-            self.villager_throw(lp, meeting.from, meeting.eye, meeting.to, stack);
+            self.throw_mob_item(lp, ka, stack, meeting.to.components(), (0.3, 0.3, 0.3), 0.3);
         }
         if meeting.gossiped {
             self.villager_golem_check(lp, a, 5);
@@ -576,13 +560,7 @@ impl ServerGame<'_> {
             ext.pending_hurt_damage.take(),
         );
         let sounds = std::mem::take(&mut ext.pending_hurt_sounds);
-        let Some((id, at)) = lp
-            .common
-            .lv
-            .store
-            .base(key)
-            .map(|base| (base.id.get(), base.position().components()))
-        else {
+        let Some(id) = lp.common.lv.store.base(key).map(|base| base.id.get()) else {
             return;
         };
         if let Some(player) = player {
@@ -598,25 +576,10 @@ impl ServerGame<'_> {
                 host.hub.entity_event(lp.lv.hub_level(), id as i32, 13);
             }
         }
-        if let Some((source, cause)) = damage
+        if let Some(source) = damage
             && let Some(host) = &self.server.lan
         {
-            let direct = cause.filter(|_| super::combat::melee(source.kind));
-            let kind = sunrise_gameplay_common::game::creatures::source_damage_type(source);
-            let players = crate::game::server_side::players::ServerPlayersRef::new(
-                &self.server.players,
-                &lp.common.pl,
-                &lp.pl,
-            );
-            host.hub.damage_event(
-                lp.lv.hub_level(),
-                id as i32,
-                kind,
-                cause,
-                direct,
-                at,
-                &players,
-            );
+            host.hub.damage_event(lp.lv.hub_level(), id as i32, source);
         }
         for villager::HurtSound(name, at, volume, pitch) in sounds.into_iter().flatten() {
             let name = full_id(name);

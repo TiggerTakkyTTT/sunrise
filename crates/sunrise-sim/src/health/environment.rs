@@ -530,8 +530,10 @@ impl HurtWorld for Environment<'_> {
     #[inline]
     fn broadcast_damage(&mut self, _: &mut State) -> io::Result<()> {
         self.damage_broadcast = true;
+        let attack = self.level.attack();
+        let hit = attack.player_source(&self.source.definition().name, self.causing);
         self.event(HealthEvent::DamageBroadcast {
-            source: self.source.type_id(),
+            source: attack.damage_event(self.source.type_id(), hit),
         });
         Ok(())
     }

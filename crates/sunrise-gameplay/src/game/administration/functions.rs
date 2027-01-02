@@ -125,10 +125,12 @@ enum PackSelection<'a> {
     Opening,
     /// Safe mode's, of a world being opened: the saved one is not asked.
     Safe,
-    /// The saved one, or this live one when it cannot be read.
+    /// The saved one, or this live one when it is missing or cannot be read.
     Running(&'a SavedSelection),
-    /// This one, which a command just asked for.
-    Changed(&'a SavedSelection),
+    /// [`Self::Running`] of a loaded world: a pack its selection does not name is new, and comes on.
+    Reloading(&'a SavedSelection),
+    /// This one, which a command just asked for, out of the packs of the last scan.
+    Changed(&'a SavedSelection, &'a [Arc<DataPack>]),
 }
 
 /// A world's pack stack, with the selection to save for it.
@@ -149,7 +151,7 @@ fn world_pack_stack(
     enabled_features: &[String],
     additional: &[Arc<DataPack>],
 ) -> WorldPackStack {
-    let (packs, errors) = match sunrise_gameplay_common::game::pack_discovery::data_repository(
+    let (mut packs, errors) = match sunrise_gameplay_common::game::pack_discovery::data_repository(
         world_dir, resources, additional,
     ) {
         Ok(packs) => (packs, Vec::new()),
@@ -158,24 +160,39 @@ fn world_pack_stack(
     for error in &errors {
         log::warn!("Sunrise: {error}");
     }
-    let (mut saved, selection_error) = match (SavedSelection::read(world_dir), selection) {
+    let (mut saved, selection_error) = match (SavedSelection::read_saved(world_dir), selection) {
         (saved, PackSelection::Safe) => (SavedSelection::default(), saved.err()),
-        (Ok(_), PackSelection::Changed(selection)) => (selection.clone(), None),
-        (Ok(saved), _) => (saved, None),
-        (Err(error), PackSelection::Opening) => (SavedSelection::default(), Some(error)),
-        (Err(error), PackSelection::Running(live) | PackSelection::Changed(live)) => {
-            (live.clone(), Some(error))
+        (Ok(_), PackSelection::Changed(selection, _)) => (selection.clone(), None),
+        (Ok(Some(saved)), _) => (saved, None),
+        (Ok(None), PackSelection::Opening) => (SavedSelection::default(), None),
+        (Ok(None), PackSelection::Running(live) | PackSelection::Reloading(live)) => {
+            (live.clone(), None)
         }
+        (Err(error), PackSelection::Opening) => (SavedSelection::default(), Some(error)),
+        (
+            Err(error),
+            PackSelection::Running(live)
+            | PackSelection::Reloading(live)
+            | PackSelection::Changed(live, _),
+        ) => (live.clone(), Some(error)),
     };
     if let Some(error) = &selection_error {
         log::warn!("Sunrise: {error}");
     }
     let vanilla_disabled = match selection {
         PackSelection::Opening | PackSelection::Safe => saved.vanilla_disabled(),
-        PackSelection::Running(live) | PackSelection::Changed(live) => live.vanilla_disabled(),
+        PackSelection::Running(live)
+        | PackSelection::Reloading(live)
+        | PackSelection::Changed(live, _) => live.vanilla_disabled(),
     };
+    if let PackSelection::Changed(_, known) = selection {
+        packs = known_packs(packs, known, world_dir);
+    }
     let enabled = match selection {
         PackSelection::Safe => datapack::safe_mode_selection(&packs, enabled_features),
+        PackSelection::Reloading(live) => {
+            datapack::reselect_enabled(&saved, live, &packs, enabled_features, vanilla_disabled)
+        }
         _ => datapack::select_enabled(&saved, &packs, enabled_features, vanilla_disabled),
     };
     saved.prune_missing(&packs, world_dir, resources, &errors);
@@ -196,6 +213,36 @@ fn world_pack_stack(
         saved,
         selection_error,
     }
+}
+
+/// The packs of the last scan, `known`, with the files `found` has for them now. One that came
+/// since is not there, so nothing names it and the next `/reload` finds it new; one that went
+/// away stays, without files.
+fn known_packs(
+    mut found: Vec<DataPack>,
+    known: &[Arc<DataPack>],
+    world_dir: &std::path::Path,
+) -> Vec<DataPack> {
+    known
+        .iter()
+        .map(|old| {
+            if let Some(at) = found.iter().position(|pack| pack.id == old.id) {
+                return found.swap_remove(at);
+            }
+            let gone = old
+                .id
+                .strip_prefix("file/")
+                .is_some_and(|name| !world_dir.join("datapacks").join(name).exists());
+            if gone {
+                DataPack::from_source(
+                    old.id.clone(),
+                    sunrise_assets::resource_source::ResourceSource::indexed(Default::default()),
+                )
+            } else {
+                old.as_ref().clone()
+            }
+        })
+        .collect()
 }
 
 /// Build the Create World stack from the temporary datapacks folder and the resources root.
@@ -238,6 +285,11 @@ pub(in crate::game) fn overlay_files(data: &DataPacks) -> OverlayFiles {
 }
 
 impl FnState {
+    /// The selection as last loaded or changed: a pack found since is in neither list.
+    fn last_selection(&self, vanilla_disabled: bool) -> SavedSelection {
+        self.saved
+            .merged(std::iter::empty(), &self.enabled, vanilla_disabled)
+    }
     /// The live selection over the repository as last scanned, as it is saved.
     fn selection(&self, vanilla_disabled: bool) -> SavedSelection {
         self.saved.merged(
@@ -403,8 +455,9 @@ impl crate::game::ServerGame<'_> {
             self.server
                 .fns
                 .0
-                .selection(self.server.cmds.0.vanilla_disabled)
+                .last_selection(self.server.cmds.0.vanilla_disabled)
         });
+        let loaded = self.server.fns.0.loaded;
         let discover = |world_dir: &std::path::Path| {
             world_pack_stack(
                 world_dir,
@@ -412,6 +465,7 @@ impl crate::game::ServerGame<'_> {
                 data,
                 &changes,
                 match &running {
+                    Some(live) if loaded => PackSelection::Reloading(live),
                     Some(live) => PackSelection::Running(live),
                     None if safe_mode => PackSelection::Safe,
                     None => PackSelection::Opening,
@@ -563,18 +617,28 @@ impl crate::game::ServerGame<'_> {
             self.load_schedule();
         }
         // World open (`configurePackRepository`) and `/reload` (`reloadResources`) save the
-        // selection over the packs that exist now. A world with no saved one has nothing to drop.
+        // selection over the packs that exist now. A world with neither a saved one nor packs of
+        // its own has nothing to keep.
+        let vanilla_disabled = self.server.cmds.0.vanilla_disabled;
+        let fns = &mut self.server.fns.0;
+        fns.saved = if safe_mode {
+            // Nothing is saved as disabled: the packs safe mode left out are new to the next open
+            // and to `/reload`, which turn them on again.
+            SavedSelection {
+                enabled: fns.enabled.clone(),
+                disabled: Vec::new(),
+            }
+        } else {
+            fns.selection(vanilla_disabled)
+        };
+        let own = fns.packs.iter().any(|pack| pack.id.starts_with("file/"));
         if self
             .server
             .session
             .root()
-            .is_ok_and(|root| root.exists(&rel_path("datapacks.json")))
+            .is_ok_and(|root| own || root.exists(&rel_path("datapacks.json")))
         {
-            if safe_mode {
-                self.save_safe_mode_settings();
-            } else {
-                self.save_datapack_settings();
-            }
+            self.save_selection();
         }
         Ok((stack, terrain))
     }
@@ -669,17 +733,13 @@ impl crate::game::ServerGame<'_> {
         ran && replies.iter().any(|reply| reply.plain() == refused)
     }
 
-    /// Safe mode's selection replaces the saved one, and nothing is saved as disabled: the packs
-    /// it left out are new to the next open and to `/reload`, which turn them on again.
-    fn save_safe_mode_settings(&self) {
-        let saved = SavedSelection {
-            enabled: self.server.fns.0.enabled.clone(),
-            disabled: Vec::new(),
-        };
-        if let Err(error) = self.write_selection(&saved) {
+    /// Writes the selection of the load that just ended.
+    fn save_selection(&self) {
+        if let Err(error) = self.write_selection(&self.server.fns.0.saved) {
             log::warn!("Sunrise: the data pack selection is not saved: {error}");
         }
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn save_datapack_settings(&self) {
         if let Err(error) = self.write_datapack_settings() {
             log::warn!("Sunrise: the data pack selection is not saved: {error}");
@@ -1512,8 +1572,12 @@ impl crate::game::ServerGame<'_> {
             "cmd_reload must run at a settled boundary",
         );
         self.feedback(lp, Text::translate("commands.reload.success", &[]));
-        self.reload_datapacks(lp, true, &self.common.level.enabled_features.clone())
-            .map_err(Self::reload_failure)?;
+        let features = self.common.level.enabled_features.clone();
+        if let Err(error) = self.reload_datapacks(lp, true, &features) {
+            // The scan stands though the reload does not.
+            self.reload_pack_repository();
+            return Err(Self::reload_failure(error));
+        }
         Ok(0)
     }
     /// `PackLocationInfo.createChatLink`: the id decorated with its source
@@ -1671,14 +1735,26 @@ impl crate::game::ServerGame<'_> {
     fn reload_pack_repository(&mut self) {
         let additional =
             sunrise_gameplay_common::game::pack_discovery::data_packs(&self.common.mods);
-        let packs = self.with_pack_world_dir(|world_dir| {
-            sunrise_gameplay_common::game::pack_discovery::data_repository(
+        let resources = &self.common.options.resources;
+        let (packs, saved) = self.with_pack_world_dir(|world_dir| {
+            let found = sunrise_gameplay_common::game::pack_discovery::data_repository(
                 world_dir,
-                &self.common.options.resources,
+                resources,
                 &additional,
-            )
+            );
+            let (packs, errors) = match found {
+                Ok(packs) => (packs, Vec::new()),
+                Err(incomplete) => (incomplete.packs, incomplete.errors),
+            };
+            for error in &errors {
+                log::warn!("Sunrise: {error}");
+            }
+            // The next change saves no pack that is gone now.
+            let mut saved = self.server.fns.0.saved.clone();
+            saved.prune_missing(&packs, world_dir, resources, &errors);
+            (packs, saved)
         });
-        let packs = packs.unwrap_or_else(IncompleteDiscovery::warn_and_take_packs);
+        self.server.fns.0.saved = saved;
         self.server.fns.0.packs = packs.into_iter().map(Arc::new).collect();
         self.server.fns.0.enabled = datapack::selected_ids(
             self.server.fns.0.packs.iter().map(Arc::as_ref),
@@ -1912,7 +1988,7 @@ impl crate::game::ServerGame<'_> {
                 &self.common.options.resources,
                 &self.common.pack.data_source,
                 &self.common.pack.data_changes,
-                PackSelection::Changed(&changed),
+                PackSelection::Changed(&changed, &self.server.fns.0.packs),
                 &self.common.level.enabled_features,
                 &additional,
             )
@@ -1937,6 +2013,7 @@ impl crate::game::ServerGame<'_> {
         self.server.fns.0.enabled = stack.enabled.clone();
         self.server.cmds.0.vanilla_disabled = vanilla_disabled;
         self.server.fns.0.saved = saved;
+        self.server.fns.0.saved = self.server.fns.0.selection(vanilla_disabled);
         self.common.pack.additional_data = additional.into();
         let written = match selection_error {
             Some(error) => Err(error.to_string()),
@@ -2244,6 +2321,84 @@ mod tests {
                 );
             });
         });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Runs `steps` in the open world `packs`, then `/reload`: `+x` puts pack x in the folder, `-x`
+    /// takes it out, anything else is a command. The enabled packs, and those saved as disabled.
+    fn enabled_after(label: &str, packs: &[&str], steps: &[&str]) -> (Vec<String>, Vec<String>) {
+        use crate::game::native_entity_refs::tests::with_game;
+        let root = datapack_world(label, packs);
+        let mut enabled = Vec::new();
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                open_datapack_world(game, lp, &root);
+                for step in steps.iter().chain(&["reload"]) {
+                    if let Some(name) = step.strip_prefix('+') {
+                        add_datapack(&root, name);
+                    } else if let Some(name) = step.strip_prefix('-') {
+                        std::fs::remove_dir_all(root.join("datapacks").join(name)).unwrap();
+                    } else {
+                        assert!(game.run_command(lp, step), "{step}");
+                    }
+                }
+                enabled.clone_from(&game.server.fns.0.enabled);
+            });
+        });
+        let saved = datapack::SavedSelection::read(&root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+        (enabled, saved.disabled)
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn reload_turns_on_a_pack_no_scan_had_seen_at_the_last_change() {
+        let (off, on) = ("datapack disable \"file/a\"", "datapack enable \"file/a\"");
+        let list = "datapack list";
+        let new_on = ["vanilla", "file/b"];
+        for (i, (steps, enabled)) in [
+            (&["+b", off][..], &new_on[..]),
+            (&[off, "+b"], &new_on),
+            (&["+b", off, list], &new_on),
+            (&["+b", off, on], &["vanilla", "file/a", "file/b"]),
+            (&["+b", list, off], &["vanilla"]),
+            (&["+b", off, "-b"], &["vanilla"]),
+            (
+                &["+b", list, off, "-b", list, "+b", on],
+                &["vanilla", "file/a", "file/b"],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (got, disabled) = enabled_after(&format!("datapack-new-{i}"), &["a"], steps);
+            assert_eq!(got, enabled, "{steps:?}");
+            for id in ["file/a", "file/b"] {
+                let there = id == "file/a" || !steps.contains(&"-b") || i == 6;
+                let off = there && !enabled.contains(&id);
+                assert_eq!(disabled.iter().any(|it| it == id), off, "{steps:?}: {id}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_pack_found_by_reload_goes_last_and_stays_there_when_the_world_opens_again() {
+        use crate::game::native_entity_refs::tests::with_game;
+        let root = datapack_world("datapack-new-order", &["m"]);
+        for (new, enabled) in [
+            ("b", &["vanilla", "file/m", "file/b"][..]),
+            ("a", &["vanilla", "file/m", "file/b", "file/a"]),
+        ] {
+            with_game(|game| {
+                game.with_turn(|game, lp| {
+                    open_datapack_world(game, lp, &root);
+                    add_datapack(&root, new);
+                    assert!(game.run_command(lp, "reload"));
+                    assert_eq!(game.server.fns.0.enabled, enabled);
+                });
+            });
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

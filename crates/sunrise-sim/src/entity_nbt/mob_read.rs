@@ -48,7 +48,10 @@ fn mob_from_nbt_at(
         Tag::Compound(saved) => saved,
         _ => &empty,
     });
-    let mut m = if authoritative {
+    let live_armadillo = live.filter(|m| m.species() == crate::mobs::Species::Armadillo);
+    let mut m = if let Some(live) = live_armadillo {
+        Mob::armadillo_live_load(live, yaw)
+    } else if authoritative {
         Mob::with_random(kind, yaw, random)
     } else {
         Mob::remote_with_random(kind, yaw, random)
@@ -317,7 +320,7 @@ fn mob_from_nbt_at(
         m.extra.forced_age = tag.get("ForcedAge").and_then(int_value).unwrap_or(0);
         synced.set_age_locked(flag(tag, "AgeLocked"));
     }
-    if is_animal(&m.kind.id) {
+    if crate::mobs::species::is_animal(m.species()) {
         m.extra.in_love = tag.get("InLove").and_then(int_value).unwrap_or(0);
         // Animal.readAdditionalSaveData: the player who fed it into love.
         m.extra.love_cause = crate::save::uuid_from_tag(tag.get("LoveCause"));
@@ -406,7 +409,7 @@ fn mob_from_nbt_at(
         m.extra.flag2 = flag(tag, "IsImmuneToZombification");
         m.extra.counter2 = number(tag.get("TimeInOverworld")).unwrap_or(0) as i32;
         if m.species() == crate::mobs::Species::Piglin {
-            crate::mobs::piglin::read_guarded_anger(&mut m, tag);
+            crate::mobs::piglin::read_memories(&mut m, tag, items);
         }
         if m.species() == crate::mobs::Species::Hoglin {
             m.extra.cannot_be_hunted = flag(tag, "CannotBeHunted");
@@ -425,7 +428,9 @@ fn mob_from_nbt_at(
     ) {
         // The old `Saddle` flag, when `equipment` held none.
         if flag(tag, "Saddle") && m.saddle_item().is_none() {
+            // SaddleEquipmentSlotFix gives that saddle the guaranteed chance.
             m.set_saddle(Some(crate::items::ItemStack::new("minecraft:saddle", 1)));
+            m.set_guaranteed_drop(sunrise_items::equipment::SADDLE);
         }
     }
     if crate::mobs::equine::is_equine(m.species()) {
@@ -631,8 +636,10 @@ fn mob_from_nbt_at(
                 .and_then(|b| b.get(key))
                 .and_then(|l| l.get("value"))
         };
-        m.extra.ints[2] =
-            number(memory("minecraft:liked_noteblock_cooldown_ticks")).unwrap_or(0) as i32;
+        if let Some(state) = m.extra.allay.as_mut() {
+            state.noteblock_cooldown = number(memory("minecraft:liked_noteblock_cooldown_ticks"))
+                .map(|ticks| ticks as i32);
+        }
         let pickup = number(memory("minecraft:item_pickup_cooldown_ticks")).map(|t| t as i32);
         crate::mobs::allay::set_pickup_cooldown(&mut m, pickup);
         if let Some(st) = m.extra.allay.as_mut()
@@ -669,6 +676,7 @@ fn mob_from_nbt_at(
         m.extra.camel_sitting = tick < 0;
         // Camels are always tame (`Camel.register` in Sunrise).
         m.extra.tame = true;
+        crate::mobs::animal_brain::read_saved(&mut m, tag);
     }
     if crate::mobs::nautilus::is_nautilus(m.species()) {
         crate::mobs::nautilus::from_nbt(&mut m, tag);
@@ -740,12 +748,10 @@ fn mob_from_nbt_at(
     if m.species() == crate::mobs::Species::Armadillo {
         let state = text(tag.get("state"));
         let scute_time = number(tag.get("scute_time")).map(|t| t as i32);
-        crate::mobs::armadillo::load(
-            &mut m,
-            tag.get("Brain").is_some(),
-            state.as_deref(),
-            scute_time,
-        );
+        if live_armadillo.is_none() {
+            crate::mobs::animal_brain::read_saved(&mut m, tag);
+        }
+        crate::mobs::armadillo::load(&mut m, state.as_deref(), scute_time);
     }
     if m.species() == crate::mobs::Species::Ravager {
         m.extra.counter = number(tag.get("AttackTick")).unwrap_or(0) as i32;

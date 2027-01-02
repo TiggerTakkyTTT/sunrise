@@ -627,6 +627,53 @@ pub(crate) mod tests {
                         .equipment_stacks()[6],
                     Some(ItemStack::new("minecraft:dirt", 1))
                 );
+                let cube = lp
+                    .common
+                    .lv
+                    .bodies
+                    .mobs
+                    .get(entity_key(lp, 12).unwrap())
+                    .unwrap();
+                assert!(sunrise_sim::mobs::drops::is_preserved(cube, "body"));
+            });
+        });
+    }
+    /// `EquipmentDispenseItemBehavior.dispenseEquipment`: `setGuaranteedDrop` on the slot it filled.
+    #[test]
+    #[ignore = "daily"]
+    fn dispensed_equipment_is_a_guaranteed_drop() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                for (n, kind, slot, item) in [
+                    (0, "minecraft:pig", "saddle", "minecraft:saddle"),
+                    (1, "minecraft:horse", "saddle", "minecraft:saddle"),
+                    (2, "minecraft:horse", "body", "minecraft:iron_horse_armor"),
+                    (3, "minecraft:llama", "body", "minecraft:red_carpet"),
+                    (4, "minecraft:happy_ghast", "body", "minecraft:red_harness"),
+                ] {
+                    let kind = game.res.mob_types().get(kind).unwrap().clone();
+                    let mut mob = Mob::new(kind, 0.0);
+                    mob.extra.tame = true;
+                    let id = 30 + n;
+                    let x = 8 * n as i32;
+                    let base = EntityBase::new(
+                        EntityId::new(id).unwrap(),
+                        mob.kind.type_key,
+                        [0, 0, 0, id as i32],
+                        sunrise_core::geometry::Vec3::new(f64::from(x) + 0.5, 64.0, 0.5),
+                        DEFAULT_MAX_AIR,
+                    );
+                    let key = game.admit_new_mob(lp, base, ColdBase::new(), mob);
+                    let mut stack = ItemStack::new(item, 1);
+                    // The dispenser is above the mob's feet, facing down.
+                    assert!(
+                        game.dispense_equipment(lp, (x, 65, 0), Direction::Down, &mut stack),
+                        "{item}"
+                    );
+                    let mob = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    assert!(sunrise_sim::mobs::drops::slot_item(mob, slot).is_some());
+                    assert!(sunrise_sim::mobs::drops::is_preserved(mob, slot), "{item}");
+                }
             });
         });
     }

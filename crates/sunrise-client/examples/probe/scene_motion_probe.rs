@@ -659,7 +659,7 @@ pub fn main() -> Result<()> {
                 if let MotionEvent::InsidePortal { pos } = e
                     && !player.health.dead_or_dying()
                 {
-                    portal.set_inside(*pos, 10);
+                    portal.set_inside(sunrise_sim::nether_portal::PortalBlock::Dimension, *pos, 10);
                 }
             }
             let check_block = scene.block(25, 3, 25);

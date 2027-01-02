@@ -52,10 +52,12 @@ STEP_FIELDS = {
 
 def validate_scenario(value):
     """Admit only the scenario envelope and fields that render consumes."""
-    if not isinstance(value, dict) or value.keys() != {'family', 'seed', 'steps'}:
+    if not isinstance(value, dict) or not {'family', 'seed', 'steps'} <= value.keys() <= {'family', 'seed', 'steps', 'uniquifier'}:
         raise ValueError('a scenario needs family, seed and steps')
     if value['family'] not in ('persist', 'spawn', 'smoke') or not integer(value['seed']):
         raise ValueError('invalid scenario family or seed')
+    if 'uniquifier' in value and (not integer(value['uniquifier']) or value['uniquifier'] == 0):
+        raise ValueError('invalid scenario uniquifier')
     steps = value['steps']
     if not isinstance(steps, list) or not steps:
         raise ValueError('scenario steps must be a nonempty list')

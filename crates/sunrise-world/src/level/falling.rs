@@ -2,7 +2,7 @@
 //! landing branch of `FallingBlockEntity.tick`. The falling entity itself
 //! (motion, collision, entity damage) is simulated by the caller.
 use super::{Behaviours, LevelAccess, LevelEvent, Sim, Ticks, classes::Class, update::below};
-use crate::registry::BlockStateId;
+use crate::{fluid::FluidKind, registry::BlockStateId};
 use sunrise_core::{geometry::Direction, position::BlockPos};
 
 /// Outcome of [`Behaviours::falling_block_landed`].
@@ -34,11 +34,14 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             .with_bool(state, b.props.waterlogged, false)
             .unwrap_or(state);
         let legacy = b.legacy_block(b.fluid(state));
+        // Before the write: what the write drops takes the seeds and ids after this one's.
+        let entity = self.level.construct_entity();
         self.set_block_and_update(pos, legacy);
         self.emit(LevelEvent::FallingBlock {
             pos,
             state: carried,
             hurt_per_distance,
+            entity,
         });
     }
     /// `FallingBlock.tick` (and `SpeleothemBlock`'s falling stalactites).
@@ -95,6 +98,14 @@ pub(crate) fn landing_replace_context(pos: BlockPos) -> super::place::PlacementC
 }
 
 impl Behaviours {
+    /// Whether the block of `state` lands as soon as it meets water, off the ground too.
+    pub fn is_concrete_powder(&self, state: BlockStateId) -> bool {
+        self.instance_of(state, Class::ConcretePowder)
+    }
+    /// Whether the fluid of `state` is in the water tag: what concrete powder meets.
+    pub fn holds_water(&self, state: BlockStateId) -> bool {
+        self.is_water_fluid(self.fluid(state).kind())
+    }
     /// The landing branch of `FallingBlockEntity.tick`, called by the caller's
     /// falling-block entity once it is on the ground (or stuck in water as
     /// concrete powder). `state` is the carried block state.
@@ -124,8 +135,10 @@ impl Behaviours {
             return Landing::Broken;
         }
         let mut placed = state;
+        // FallingBlockEntity checks the still-water fluid, rather than the
+        // water tag it uses to find concrete-powder contact.
         if self.table.has(placed, self.props.waterlogged)
-            && self.is_water_fluid(sim.fluid_at(pos).kind())
+            && sim.fluid_at(pos).kind() == FluidKind::Water
         {
             placed = self.table.set_bool(placed, self.props.waterlogged, true);
         }
@@ -134,7 +147,7 @@ impl Behaviours {
         }
         // Fallable.onLand
         if concrete {
-            if (self.is_water_fluid(self.fluid(current).kind()) || sim.concrete_touches_liquid(pos))
+            if (self.holds_water(current) || sim.concrete_touches_liquid(pos))
                 && let Some(solid) = self.data(state).link
             {
                 sim.set_block_and_update(pos, self.default_of(solid));

@@ -90,7 +90,8 @@ impl crate::game::ServerGame<'_> {
         // Emit toss/join directly without opening a guest turn so listeners may remove guests.
         for stack in stacks {
             let v = sunrise_sim::entities::drop_motion(&mut r, yaw, pitch, false);
-            self.push_item_entity(lp, stack, eye, Some(v), 40, None);
+            let random = sunrise_gameplay_common::game::spill_common::prepare_item_random(None);
+            self.push_item_entity(lp, stack, eye, Some(v), 40, Some(random));
             let id = self.server.next_entity;
             if mod_api::__private::listened(mod_api::HookId::ItemToss)
                 && let Some(item) = self.native_item_handle(id)
@@ -433,7 +434,7 @@ impl crate::game::ServerGame<'_> {
         if boat.is_none()
             && tnt.is_none()
             && general.is_none()
-            && self.look_at_entity(lp, gi, id, None).is_none()
+            && self.look_at_entity(lp, gi, id).is_none()
         {
             return Err(ActionRefused::InvalidTarget);
         }
@@ -501,7 +502,7 @@ impl crate::game::ServerGame<'_> {
         Ok(Struck::Landed)
     }
     /// `ServerGamePacketListenerImpl.handleInteract`'s entity use for a guest or the persistent fake: the border and
-    /// interaction range, then that entity and hand only, never an air-use fallback.
+    /// interaction range, then the named entity and hand, preserving the guest's view.
     pub fn guest_interact(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -545,14 +546,6 @@ impl crate::game::ServerGame<'_> {
             .command_guest_read(lp, conn)
             .ok_or(ActionRefused::Stale)?;
         let before = self.server_player_vehicle_id(lp, guest.row.player);
-        let host = self.server.lan.as_ref().ok_or(ActionRefused::Stale)?;
-        // Packet interactions aim the server's ray at the clicked entity. A fake already
-        // supplies its own viewpoint; its explicit target must not change that rotation.
-        if !host.hub.guests[gi].is_fake()
-            && self.look_at_entity(lp, gi, id, Some(location)).is_none()
-        {
-            return Ok(false);
-        }
         let target = InteractTarget { id, location };
         let used = self
             .as_player_at(lp, gi, conn, |g, lp| {
@@ -670,6 +663,7 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         gi: usize,
+        conn: u32,
     ) {
         let mut players =
             ServerPlayers::new(&mut self.server.players, &mut lp.common.pl, &mut lp.pl);
@@ -679,20 +673,13 @@ impl crate::game::ServerGame<'_> {
                 if !guest.tick_death(&mut body) || body.death.death_time != 20 {
                     return None;
                 }
-                Some((
-                    guest.entity_id,
-                    body.body.view().position(),
-                    body.death.death_canceled,
-                    guest.player,
-                ))
+                Some((guest.entity_id, body.body.view().position()))
             })
         });
-        if let Some((entity, position, death_canceled, key)) = removed {
-            let _ = self.stop_player_riding(lp, key, true);
+        if let Some((entity, position)) = removed {
+            // LivingEntity.tickDeath: entity event 60, then remove(RemovalReason.KILLED).
             self.lan_entity_event(lp, entity, 60, position);
-            if !death_canceled {
-                self.guest_drop_carried(lp, gi);
-            }
+            let _ = self.prepare_old_player_removal(lp, conn, true);
         }
     }
     /// `ServerGamePacketListenerImpl.handleUseItem` for guest `conn` (at `gi`) using the item in
@@ -1037,16 +1024,12 @@ impl crate::game::ServerGame<'_> {
         let key = entity_key_of(lp, u32::try_from(id).ok()?)?;
         lp.common.lv.bodies.knots.get(key).map(|knot| knot.fence)
     }
-    /// Aim the swapped-in player at an entity; returns where it aims and the
-    /// eye. A boat, minecart, armor stand, item frame or painting is aimed at
-    /// the point the client hit (the interact packet's location) when that
-    /// is on it, else at its centre.
-    pub(in crate::game::server_side) fn look_at_entity(
+    /// Aim the attack ray of the swapped-in player at an entity; returns where it aims and the eye.
+    fn look_at_entity(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         gi: usize,
         id: i32,
-        location: Option<[f64; 3]>,
     ) -> Option<([f64; 3], [f64; 3])> {
         let eye = {
             let conn = self.server.lan.as_ref()?.hub.guests[gi].conn;
@@ -1055,30 +1038,19 @@ impl crate::game::ServerGame<'_> {
             [x, y + g.eye_height(), z]
         };
         let object = || {
-            let (lo, hi, origin) = self.server_object_target(lp, id)?;
-            let middle = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
-            let Some(l) = location else {
-                // A boat's mobs sit over its middle: aim low at its near
-                // side, so the ray meets the boat before them (the server
-                // attacks the entity it is sent).
-                let carries = u32::try_from(id).is_ok_and(|v| {
-                    entity_key_of(lp, v).is_some_and(|key| lp.common.lv.bodies.boats.contains(key))
-                        && !self.boat_mobs(lp, v).is_empty()
-                });
-                if carries {
-                    let near = |k: usize| eye[k].clamp(lo[k] + 0.01, hi[k] - 0.01);
-                    return Some([near(0), lo[1] + 0.05, near(2)]);
-                }
-                return Some(middle);
-            };
-            let point = [0, 1, 2].map(|k| origin[k] + l[k]);
-            // A little inside the box, so the ray from the eye meets it.
-            let inside = [0, 1, 2].map(|k| {
-                let margin = ((hi[k] - lo[k]) / 2.0).min(0.01);
-                point[k].clamp(lo[k] + margin, hi[k] - margin)
+            let (lo, hi, _) = self.server_object_target(lp, id)?;
+            // A boat's mobs sit over its middle: aim low at its near
+            // side, so the ray meets the boat before them (the server
+            // attacks the entity it is sent).
+            let carries = u32::try_from(id).is_ok_and(|v| {
+                entity_key_of(lp, v).is_some_and(|key| lp.common.lv.bodies.boats.contains(key))
+                    && !self.boat_mobs(lp, v).is_empty()
             });
-            let on = (0..3).all(|k| (point[k] - inside[k]).abs() < 0.1);
-            Some(if on { inside } else { middle })
+            if carries {
+                let near = |k: usize| eye[k].clamp(lo[k] + 0.01, hi[k] - 0.01);
+                return Some([near(0), lo[1] + 0.05, near(2)]);
+            }
+            Some([0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0))
         };
         let mob_box = u32::try_from(id)
             .ok()

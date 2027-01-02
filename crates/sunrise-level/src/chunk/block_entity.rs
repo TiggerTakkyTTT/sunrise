@@ -46,9 +46,94 @@ pub struct Furnace {
     /// rather than per item, and a save keeps it as the `RecipesUsed` compound.
     pub recipes_used: HashMap<String, u32>,
 }
+/// The block entity type of an [`ItemContainer`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemContainerKind {
+    Chest,
+    TrappedChest,
+    Barrel,
+    EnderChest,
+    ShulkerBox,
+    Hopper,
+    Dispenser,
+    Dropper,
+}
+impl ItemContainerKind {
+    const ALL: [Self; 8] = [
+        Self::Chest,
+        Self::TrappedChest,
+        Self::Barrel,
+        Self::EnderChest,
+        Self::ShulkerBox,
+        Self::Hopper,
+        Self::Dispenser,
+        Self::Dropper,
+    ];
+    /// The kind of block entity type `id`; `None` for any other type.
+    pub fn of_type(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.type_id() == id)
+    }
+    pub fn type_id(self) -> &'static str {
+        match self {
+            Self::Chest => "minecraft:chest",
+            Self::TrappedChest => "minecraft:trapped_chest",
+            Self::Barrel => "minecraft:barrel",
+            Self::EnderChest => "minecraft:ender_chest",
+            Self::ShulkerBox => "minecraft:shulker_box",
+            Self::Hopper => "minecraft:hopper",
+            Self::Dispenser => "minecraft:dispenser",
+            Self::Dropper => "minecraft:dropper",
+        }
+    }
+    /// `getContainerSize`.
+    pub fn slots(self) -> usize {
+        match self {
+            Self::Hopper => 5,
+            Self::Dispenser | Self::Dropper => 9,
+            _ => 27,
+        }
+    }
+}
+/// A chest, barrel, hopper or other plain item container: its slots, and the type it was made
+/// with, which it keeps under every block that keeps it (`BlockEntity.type`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemContainer {
+    pub kind: ItemContainerKind,
+    pub items: Vec<Option<ItemStack>>,
+}
+impl ItemContainer {
+    pub fn empty(kind: ItemContainerKind) -> Self {
+        Self {
+            kind,
+            items: vec![None; kind.slots()],
+        }
+    }
+}
+/// A hopper's for five slots, a dispenser's for nine and a chest's for any other count.
+impl From<Vec<Option<ItemStack>>> for ItemContainer {
+    fn from(items: Vec<Option<ItemStack>>) -> Self {
+        let kind = match items.len() {
+            5 => ItemContainerKind::Hopper,
+            9 => ItemContainerKind::Dispenser,
+            _ => ItemContainerKind::Chest,
+        };
+        Self { kind, items }
+    }
+}
+impl std::ops::Deref for ItemContainer {
+    type Target = Vec<Option<ItemStack>>;
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+impl std::ops::DerefMut for ItemContainer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.items
+    }
+}
 #[derive(Clone, Debug)]
 pub enum BlockEntity {
-    Chest(Vec<Option<ItemStack>>),
+    Chest(ItemContainer),
     Furnace(Furnace),
     Brewing(Box<BrewingStand>),
     /// Signs and hanging signs (`SignBlockEntity`).

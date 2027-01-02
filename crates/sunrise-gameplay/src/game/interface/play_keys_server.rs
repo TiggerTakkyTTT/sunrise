@@ -1,54 +1,3 @@
-impl crate::game::ServerGame<'_> {
-    /// handlePlayerAction SWAP_ITEM_WITH_OFFHAND for the window's own player
-    /// with no server: the mods hear it as a server's players
-    /// (`player_swap_hands`), and may stop it or change what each hand gets.
-    /// Then setItemInHand for the off hand, then the main hand. The stacks are
-    /// copied only for a listener: `heard` holds the old main and off hands.
-    #[allow(dead_code)]
-    pub fn own_swap_hands(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
-        if self.common.spectator(&lp.common) {
-            return;
-        }
-        let heard = mod_api::__private::listened(mod_api::HookId::PlayerSwapHands).then(|| {
-            (
-                lp.common.pl.inventory[lp.common.pl.selected].clone(),
-                lp.common.pl.offhand.clone(),
-            )
-        });
-        if let Some((old_main, old_off)) = &heard {
-            let (mut to_main, mut to_off, mut cancel) = (old_off.clone(), old_main.clone(), false);
-            let (uuid, name) = (self.own_uuid(lp), self.own_profile_name(lp));
-            self.native_player_swap_hands(lp, uuid, &name, &mut to_main, &mut to_off, &mut cancel);
-            if cancel {
-                return;
-            }
-            (
-                lp.common.pl.inventory[lp.common.pl.selected],
-                lp.common.pl.offhand,
-            ) = (to_main, to_off);
-        } else {
-            std::mem::swap(
-                &mut lp.common.pl.offhand,
-                &mut lp.common.pl.inventory[lp.common.pl.selected],
-            );
-        }
-        let (offhand, main) = (
-            lp.common.pl.offhand.clone(),
-            lp.common.pl.inventory[lp.common.pl.selected].clone(),
-        );
-        let (old_main, old_off) = match &heard {
-            Some((old_main, old_off)) => (old_main.as_ref(), old_off.as_ref()),
-            None => (offhand.as_ref(), main.as_ref()),
-        };
-        self.player_on_equip(lp, "offhand", old_off, offhand.as_ref());
-        self.player_on_equip(lp, "mainhand", old_main, main.as_ref());
-        // handlePlayerAction ends with stopUsingItem.
-        if lp.common.pl.using.is_some() {
-            self.stop_active_item_use(lp);
-        }
-    }
-}
-
 #[cfg(test)]
 #[cfg(any())]
 pub(in crate::game) mod swap_hands_tests {
@@ -145,7 +94,3 @@ pub(in crate::game) mod swap_hands_tests {
         });
     }
 }
-
-use sunrise_gameplay_common::game::player_equip::PlayerEquipGameExt1 as _;
-
-use sunrise_gameplay_common::game::player_identity::PlayerIdentityGameExt1 as _;

@@ -357,7 +357,7 @@ fn progress_events_capture_each_players_full_mutation_state() {
                     None
                 );
                 if case == "nested-reload" {
-                    game.as_player(lp, 13, |game, lp| game.tick_advancements(lp))
+                    game.as_player(lp, 13, |game, lp| game.tick_level_advancements(lp))
                         .unwrap();
                 }
                 reload(game, lp);
@@ -367,7 +367,7 @@ fn progress_events_capture_each_players_full_mutation_state() {
                     "a repeated reload makes no duplicate grant"
                 );
                 for conn in [12, 13] {
-                    game.as_player(lp, conn, |game, lp| game.tick_advancements(lp))
+                    game.as_player(lp, conn, |game, lp| game.tick_level_advancements(lp))
                         .unwrap();
                     let guest = game.server.lan.as_ref().unwrap().hub.guest(conn).unwrap();
                     assert_eq!(

@@ -145,6 +145,7 @@ impl BossBars {
         Tag::Compound(c)
     }
     pub fn unpack(data: &Tag) -> Self {
+        let data = &*sunrise_world::datafix::aliases::renamed_texts(data);
         let mut bars = Vec::new();
         if let Tag::Compound(c) = data {
             for (id, e) in c {
@@ -193,6 +194,18 @@ impl BossBars {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_bars_name_shows_the_entry_of_a_registry_alias() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let name = |id: &str| serde_json::json!({"text": "a", "hover_event": {"action": "show_item", "id": id}});
+        let mut bars = BossBars::default();
+        bars.add("test:x", name("demo:old_gem"));
+        let saved = bars.pack();
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_gem", "demo:gem")]);
+        let loaded = BossBars::unpack(&saved);
+        assert_eq!(loaded.get("test:x").unwrap().name, name("demo:gem"));
+    }
 
     #[test]
     fn bars_round_trip_and_show() {

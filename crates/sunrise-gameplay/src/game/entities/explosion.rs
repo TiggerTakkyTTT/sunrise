@@ -78,7 +78,7 @@ impl BlockInteraction {
 }
 
 /// Properties of the direct entity passed to `ServerLevel.explode`.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct ExplosionSource {
     silent: bool,
     pub(in crate::game) portal_proof: bool,
@@ -88,7 +88,9 @@ pub struct ExplosionSource {
     damage_direct: Option<(u32, sunrise_sim::health::DirectEntity)>,
     /// The entity type of `damage_direct`, when known (`Damage.direct` on mob victims).
     damage_direct_kind: Option<&'static str>,
-    removed: Option<sunrise_sim::health::DamageEntity>,
+    removed: Option<sunrise_sim::mobs::combat::SourceName>,
+    /// For positional damage factories such as beds and respawn anchors.
+    raw_position: Option<[f64; 3]>,
 }
 
 /// An explicit blast `DamageSource` (`ServerLevel.explode(source, damageSource, ...)`): its own direct entity (id, type for its name, class) and causing entity, apart from the exploding one.
@@ -98,9 +100,14 @@ pub struct ExplicitBlastSource {
     pub cause: Option<ExplosionCause>,
 }
 impl ExplosionSource {
+    pub(in crate::game::server_side) fn with_raw_position(mut self, position: [f64; 3]) -> Self {
+        self.raw_position = Some(position);
+        self
+    }
+
     pub(in crate::game) fn with_removed(
         mut self,
-        entity: Option<sunrise_sim::health::DamageEntity>,
+        entity: Option<sunrise_sim::mobs::combat::SourceName>,
     ) -> Self {
         self.removed = entity;
         self
@@ -364,6 +371,9 @@ impl crate::game::ServerGame<'_> {
         id: u32,
         kind: &str,
     ) -> Text {
+        if let Some(name) = sunrise_sim::entity_display_names::display_name(kind) {
+            return name;
+        }
         self.common
             .persist_raw(&lp.common, id)
             .and_then(|r| r.get("CustomName"))
@@ -1132,7 +1142,7 @@ impl crate::game::ServerGame<'_> {
         damage_type: &str,
         interaction: BlockInteraction,
         blocks: &[[i32; 3]],
-        blast_source_spec: ExplosionSource,
+        blast_source_spec: &ExplosionSource,
     ) -> Vec<(u32, [f64; 3])> {
         if radius < 1.0e-5 {
             return Vec::new();
@@ -1145,7 +1155,7 @@ impl crate::game::ServerGame<'_> {
             self.blast_knockback(lp, false),
             self.blast_knockback(lp, true),
         );
-        let kind = self.blast_damage_kind(lp);
+        let kind = self.blast_damage_kind(lp, damage_type);
         // Without a listener's list the passes run kind by kind; with one, the walk below reaches each entry's kind in the list's order.
         let listed = lp.pl.combat.0.blast_hit_list.is_some();
         if hurts && !listed {
@@ -1220,7 +1230,9 @@ impl crate::game::ServerGame<'_> {
         blast_attack.direct = Some(blast_direct_id);
         blast_attack.removed_direct = blast_source_spec
             .removed
-            .filter(|entity| entity.id == blast_direct_id);
+            .as_ref()
+            .filter(|saved| saved.entity.id == blast_direct_id)
+            .cloned();
         blast_attack.explicit_causing = lp
             .pl
             .combat
@@ -1230,6 +1242,7 @@ impl crate::game::ServerGame<'_> {
             .map(|cause| cause.as_ref().map_or(0, |cause| cause.entity.0 as i32));
         blast_attack.direct_kind = Some(blast_direct_kind);
         blast_attack.position = Some(center);
+        blast_attack.raw_position = blast_source_spec.raw_position;
         if let Some(actor) = self.enchantment_actor(lp, blast_direct_id) {
             blast_attack.enchantment_direct = Some(actor);
         }
@@ -1609,7 +1622,7 @@ impl crate::game::ServerGame<'_> {
                 if destroyed && blast_live(lp, key) {
                     match family {
                         Family::Item => {
-                            self.edit_server(lp).remove(key, RemovalReason::Killed);
+                            self.set_removed(lp, key, RemovalReason::Killed);
                             lp.common.lv.bodies.items.remove(key);
                             crate::game::record_departure!(
                                 lp.common.lv.dim(),
@@ -1619,7 +1632,7 @@ impl crate::game::ServerGame<'_> {
                             );
                         }
                         Family::Orb => {
-                            self.edit_server(lp).remove(key, RemovalReason::Killed);
+                            self.set_removed(lp, key, RemovalReason::Killed);
                             lp.common.lv.bodies.orbs.remove(key);
                             crate::game::record_departure!(
                                 lp.common.lv.dim(),
@@ -2124,7 +2137,7 @@ impl crate::game::ServerGame<'_> {
             owner: self.blast_attacker(lp).and_then(|(id, _)| entity(id)),
         })
     }
-    /// `server_explode` with the damage type the player takes and a block whose explosion resistance the damage calculator overrides.
+    /// `server_explode` with an explicit damage type and a block whose resistance the damage calculator overrides.
     pub fn server_explode_as(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -2146,7 +2159,7 @@ impl crate::game::ServerGame<'_> {
             ExplosionSource::default(),
         )
     }
-    fn server_explode_as_source(
+    pub(in crate::game::server_side) fn server_explode_as_source(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         center: [f64; 3],
@@ -2185,7 +2198,7 @@ impl crate::game::ServerGame<'_> {
             damage_type,
             interaction,
             &targets,
-            source,
+            &source,
         );
         lp.pl.combat.0.blast_hit_list = outer;
         lp.pl.combat.0.blast_hit_ids = outer_ids;
@@ -2202,7 +2215,7 @@ impl crate::game::ServerGame<'_> {
         self.lan_explode(lp, center, small, radius, block_count, pushed, effects);
         Ok(())
     }
-    /// `InfestedBlock.spawnAfterBreak` without a tool that prevents it: while blocks drop, its silverfish (`spawnInfestation`) comes out at the bottom centre of the block, with its spawn animation.
+    /// `InfestedBlock.spawnAfterBreak` without a tool that prevents it: while blocks drop, its silverfish (`spawnInfestation`) comes out at the bottom centre of the block, facing south and without `finalizeSpawn`, with its spawn animation.
     pub(in crate::game::server_side) fn spawn_infestation(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -2221,14 +2234,17 @@ impl crate::game::ServerGame<'_> {
             f64::from(pos[1]),
             f64::from(pos[2]) + 0.5,
         ];
-        if let Some(id) = self.spawn_mob(
+        if let Some(mob) = self.create_mob_reason(
             lp,
             "minecraft:silverfish",
             at,
             false,
-            sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
-        ) {
-            self.mob_poof(lp, id);
+            sunrise_gameplay_common::game::creatures::SpawnSite::Raw,
+            Some(0.0),
+        ) && let Some(joined) = self.insert_spawned_mob(lp, mob)
+        {
+            self.lan_add_joined_batch(lp, &joined.keys);
+            self.mob_poof(lp, joined.id);
         }
     }
     /// `BlockBehaviour.onExplosionHit` (TNT: `wasExploded` primes a short fuse). The blast's block step on `targets` (`ServerExplosion.explode` from `interactWithBlocks` to `createFire`): a trigger blast works the blocks it may; one that breaks blocks shuffles them with the level's random and hits each, its drops merged across all of them and popped after the last; then, with `fire`, a third of the cells left air above a solid block catch fire, whatever the interaction. The number of blocks hit: the ones that were not air when their turn came.
@@ -2566,7 +2582,7 @@ impl crate::game::ServerGame<'_> {
                     "minecraft:explosion",
                     BlockInteraction::Destroy,
                     &[],
-                    ExplosionSource::default(),
+                    &ExplosionSource::default(),
                 );
                 let mut remaining: Vec<_> = lp
                     .common
@@ -2817,6 +2833,52 @@ pub mod tests {
                     }
                     assert_eq!(lp.common.lv.world.random.get_mut().next_int(), 357_425_922);
                 })
+            });
+        });
+    }
+
+    /// An infested block's silverfish and the slimes of Oozing join without `finalizeSpawn`: no
+    /// follow range bonus, the silverfish facing south, the slimes already of size 2.
+    #[test]
+    #[ignore = "daily"]
+    fn infested_blocks_and_oozing_make_plain_mobs() {
+        use crate::game::native_entity_refs::tests::with_game;
+        use sunrise_sim::mobs::Species;
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                for x in 0..4 {
+                    game.spawn_infestation(lp, [x, 64, 1]);
+                }
+                let at = Vec3::new(8.5, 64.0, 8.5);
+                let bounds =
+                    sunrise_core::geometry::Aabb::new(at, at.add_vector(Vec3::new(0.9, 0.9, 0.9)));
+                game.effects_on_death(
+                    lp,
+                    &["oozing"],
+                    bounds,
+                    true,
+                    None,
+                    None::<&mut sunrise_core::random::LegacyRandom>,
+                );
+                let mut seen = Vec::new();
+                for (key, mob) in lp.common.lv.bodies.mobs.iter() {
+                    let base = lp.common.lv.store.base(key).unwrap();
+                    let bonus = mob.extra.attributes.as_ref().is_some_and(|a| {
+                        a.modifiers
+                            .iter()
+                            .any(|m| m.id == "minecraft:random_spawn_bonus")
+                    });
+                    assert!(!bonus, "{:?} was finalized", mob.species());
+                    if mob.species() == Species::Silverfish {
+                        assert_eq!(base.yaw, 0.0);
+                    } else {
+                        assert_eq!(mob.extra.size, 2);
+                        assert_eq!(mob.attrs.max_health, 4.0);
+                    }
+                    seen.push(mob.species());
+                }
+                let count = |species| seen.iter().filter(|&&s| s == species).count();
+                assert_eq!((count(Species::Silverfish), count(Species::Slime)), (4, 2));
             });
         });
     }

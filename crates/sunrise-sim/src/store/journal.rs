@@ -58,6 +58,7 @@ pub struct UnsyncedBaseSnapshot {
     pub fall_distance: f64,
     pub fire_ticks: i32,
     pub portal_cooldown: i32,
+    pub boarding_cooldown: u8,
     pub tick_count: u32,
     pub flags: BaseFlags,
 }

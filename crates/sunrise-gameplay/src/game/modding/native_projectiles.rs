@@ -8,13 +8,13 @@ use super::{
 };
 use crate::game::native_hooks::mob_kind;
 use std::ops::Range;
+use sunrise_core::geometry::Vec3;
 use sunrise_core::random::EntityRandom;
-use sunrise_core::{geometry::Vec3, position::BlockPos};
 use sunrise_gameplay_common::game::creatures::TargetQuery;
 use sunrise_gameplay_common::game::transactions::entities::EntityRemovalGameExt as _;
 use sunrise_level::fast_hash::FxHashMap;
 use sunrise_sim::{
-    entities::arrows::{ArrowBody, ArrowEvent, ArrowSound},
+    entities::arrows::{ArrowBody, ArrowEvent},
     mobs::Who,
     projectiles::{Hit, Projectile},
     store::{base::RemovalReason, family::Family, key::EntityKey, occupant::ServerOccupant},
@@ -77,23 +77,6 @@ pub struct PendingImpact {
 /// The type the mods know a projectile by: a spectral arrow is its own.
 fn projectile_type(p: &Projectile) -> &'static str {
     p.entity_type()
-}
-
-/// Events produced by applying the contact, not the arrow's earlier flight.
-#[allow(dead_code)]
-pub(in crate::game) fn projectile_impact_event(event: &ArrowEvent) -> bool {
-    matches!(
-        event,
-        ArrowEvent::Block { .. }
-            | ArrowEvent::Sound {
-                sound: ArrowSound::HitGround
-                    | ArrowSound::CrossbowHit
-                    | ArrowSound::TridentHitGround
-                    | ArrowSound::TridentHit,
-                ..
-            }
-            | ArrowEvent::Drop
-    )
 }
 
 impl crate::game::ServerGame<'_> {
@@ -504,29 +487,6 @@ impl crate::game::ServerGame<'_> {
         })
     }
 
-    /// The contact still belongs to the same projectile with the same motion.
-    #[allow(dead_code)]
-    fn captured_projectile_live(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        p: &ProjectileSnapshot,
-    ) -> bool {
-        let lv = &lp.common.lv;
-        let (Some(live), Some(base)) = (lv.bodies.projectiles.get(p.key), lv.store.base(p.key))
-        else {
-            return false;
-        };
-        base.position() == p.position
-            && base.velocity == p.velocity
-            && live.owner == p.body.owner
-            && live.guest == p.body.guest
-            && live.owner_ref == p.body.owner_ref
-            && live.kind == p.body.kind
-            && live.stuck == p.body.stuck
-            && live.arrow.as_ref().map(|a| a.no_physics)
-                == p.body.arrow.as_ref().map(|a| a.no_physics)
-    }
-
     /// Writes `p` over its live row: body, position, velocity and random.
     pub(in crate::game) fn store_back_projectile(
         &mut self,
@@ -582,6 +542,7 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
     ) {
+        self.release_riding(lp, key);
         self.ensure_host_store_scope(lp);
         let Ok(pin) = self
             .server
@@ -599,161 +560,6 @@ impl crate::game::ServerGame<'_> {
         edit.remove(key, RemovalReason::Discarded);
         edit.commit();
         lp.common.lv.bodies.remove(Family::Projectile, key);
-    }
-
-    /// Tell the actual contact in tick order; a listener-invalidated contact never asks the world for another hit.
-    #[allow(dead_code)]
-    pub(in crate::game) fn apply_vehicle_wind_impact(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        p: ProjectileSnapshot,
-        hit: Hit,
-        pending: PendingImpact,
-        mut before: ProjectileSnapshot,
-    ) -> Option<(ProjectileSnapshot, Hit)> {
-        if !self.captured_projectile_live(lp, &p) {
-            return None;
-        }
-        if pending.target.is_none() || pending.target != self.native_impact_target(lp, hit) {
-            return None;
-        }
-        let canceled = self.native_projectile_impact_canceled(lp, &p, hit);
-        if self.projectile_removal_pending(lp, p.id) {
-            return None;
-        }
-        if canceled {
-            if !self.captured_projectile_live(lp, &p) {
-                return None;
-            }
-            if pending.target != self.native_impact_target(lp, hit) {
-                return None;
-            }
-            // A plain veto keeps the projectile's original owner, as other cancel-only replays do.
-            before.body.has_been_shot = p.body.has_been_shot;
-            let (through, keep, _) = self.native_projectile_through(lp, before);
-            if keep {
-                let to = through.position;
-                self.store_back_projectile(lp, &through);
-                self.entity_section_step(lp, p.id, p.position.components(), to.components());
-            } else {
-                self.remove_projectile_row(lp, p.key);
-            }
-            return None;
-        }
-        self.apply_captured_impact(lp, p, hit, pending)
-            .map(|p| (p, hit))
-    }
-
-    /// Recheck and apply the captured response after the earlier callbacks.
-    #[allow(dead_code)]
-    pub(in crate::game) fn apply_captured_impact(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        snapshot: ProjectileSnapshot,
-        hit: Hit,
-        pending: PendingImpact,
-    ) -> Option<ProjectileSnapshot> {
-        if !self.captured_projectile_live(lp, &snapshot) {
-            return None;
-        }
-        if pending.canceled
-            || pending.target.is_none()
-            || pending.target != self.native_impact_target(lp, hit)
-        {
-            return None;
-        }
-        let mut p = self.projectile_snapshot(lp, snapshot.key)?;
-        if let (Some(_), Hit::Block { pos, .. }) = (&p.body.arrow, hit) {
-            let from = p.position;
-            {
-                let rain = self.arrow_rain(lp);
-                let view = crate::game::server_side::ServerAtRef {
-                    g: &*self,
-                    lp: &*lp,
-                };
-                sunrise_sim::entities::arrows::apply_block_contact(
-                    &mut p.body,
-                    ArrowBody {
-                        id: p.id,
-                        pos: &mut p.position,
-                        vel: &mut p.velocity,
-                        random: &mut p.random,
-                    },
-                    &view.arrow_scene(&rain),
-                    BlockPos::new(pos[0], pos[1], pos[2]),
-                );
-            }
-            let events = p
-                .body
-                .arrow
-                .as_mut()
-                .map(|a| std::mem::take(&mut a.events))
-                .unwrap_or_default();
-            if pending.keep {
-                self.store_back_projectile(lp, &p);
-                self.entity_section_step(lp, p.id, from.components(), p.position.components());
-            } else {
-                self.remove_projectile_row(lp, p.key);
-            }
-            for event in events {
-                self.server_arrow_event(lp, p.position, event);
-            }
-        } else if !pending.keep {
-            self.remove_projectile_row(lp, p.key);
-        }
-        Some(p)
-    }
-
-    /// `AbstractArrow.tick` resumes after a refused contact or after publishing
-    /// the accepted hit and `PROJECTILE_LAND`. A discarded arrow is already done.
-    #[allow(dead_code)]
-    pub(in crate::game) fn finish_deferred_arrow_tick(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        key: EntityKey,
-    ) {
-        let Some(mut p) = self.projectile_snapshot(lp, key) else {
-            return;
-        };
-        if self.projectile_removal_pending(lp, p.id) {
-            return;
-        }
-        let keep = {
-            let rain = self.arrow_rain(lp);
-            let view = crate::game::server_side::ServerAtRef {
-                g: &*self,
-                lp: &*lp,
-            };
-            sunrise_sim::entities::arrows::finish_block_contact(
-                &mut p.body,
-                ArrowBody {
-                    id: p.id,
-                    pos: &mut p.position,
-                    vel: &mut p.velocity,
-                    random: &mut p.random,
-                },
-                &view.arrow_scene(&rain),
-            )
-        };
-        let events = p
-            .body
-            .arrow
-            .as_mut()
-            .map(|a| std::mem::take(&mut a.events))
-            .unwrap_or_default();
-        let (owner, guest, at) = (p.body.owner, p.body.guest, p.position);
-        if keep {
-            self.store_back_projectile(lp, &p);
-        } else {
-            self.remove_projectile_row(lp, key);
-        }
-        for event in events {
-            if event == ArrowEvent::ShootEvent {
-                self.projectile_shoot_event(lp, owner, guest, at.components());
-            } else {
-                self.server_arrow_event(lp, at, event);
-            }
-        }
     }
 
     /// `p`, as it was before its tick, flown that tick through what it hit
@@ -815,8 +621,6 @@ impl crate::game::ServerGame<'_> {
 }
 
 use sunrise_gameplay_common::game::creatures::ModGameExt1 as _;
-
-use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
 

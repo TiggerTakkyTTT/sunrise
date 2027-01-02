@@ -77,7 +77,6 @@ pub(crate) mod tests {
                             under_water: false,
                             payload_version: 1,
                             payload_bytes: Vec::new(),
-                            boarding_cooldown: 0,
                             attachment_lifetime: Default::default(),
                         };
                         let bounds = row.bounds_at(position);

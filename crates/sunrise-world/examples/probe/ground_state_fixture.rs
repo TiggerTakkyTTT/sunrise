@@ -39,6 +39,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             horizontal_collision: initial["horizontal"].as_bool().unwrap(),
             on_ground_no_blocks: initial["empty"].as_bool().unwrap(),
             supporting_block: position(&initial["support"]),
+            walks_z_first: None,
         };
         for op in f["ops"].as_array().unwrap() {
             let v = &op["box"];

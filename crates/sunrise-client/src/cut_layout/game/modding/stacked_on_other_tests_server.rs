@@ -35,7 +35,7 @@ fn a_lan_hub_click_is_decided_the_same_way() {
                      lp: &mut sunrise_gameplay::game::server_side::ServerTurn| {
                         lp.common.lv.world.block_entities.insert(
                             pos,
-                            sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                            sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                         );
                         let host = game.server.lan.as_mut().unwrap();
                         host.hub.open_container(

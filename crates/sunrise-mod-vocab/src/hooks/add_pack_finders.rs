@@ -26,7 +26,14 @@ logical paths, without extraction. Invalid locations, missing metadata and
 duplicate repository ids return and log a `PackFinderError` without adding a partial pack.
 A panic discards only the current listener's packs.
 
-The repository id is `mod/<location>`. Packs are optional by default: resource
+The repository id is `mod/<location>`, or the registration's `id` when it sets
+one (`PackLocationInfo.id`). `/datapack` and the saved selections use that id, so
+keep it stable across releases. An empty id, a control character and the `file/`
+and `server/` prefixes are refused with `PackFinderError::InvalidId`; an id
+another registration or one of the game's own packs has is refused with
+`Duplicate`.
+
+Packs are optional by default: resource
 packs appear in Resource Packs, and data packs appear in the world's Data Packs
 screen and `/datapack` repository. Selecting a resource pack applies it through
 client reload; data-pack selection applies through the world's data reload.

@@ -48,7 +48,7 @@ TargetBlock.tick	port	crates/sunrise-world/src/level/tick.rs::Sim::tick_block	Ta
 TargetBlock.onPlace	port	crates/sunrise-world/src/level/hooks.rs::Sim::on_place	Target arm: power reset on a new placement.
 TntBlock.onPlace	port	crates/sunrise-world/src/level/redstone.rs::Sim::tnt_check	Tnt arm of on_place: primes and removes TNT when powered.
 TntBlock.neighborChanged	port	crates/sunrise-world/src/level/redstone.rs::Sim::tnt_check	Tnt arm of neighbor_changed.
-TntBlock.onProjectileHit	port	crates/sunrise-gameplay/src/game/mobs/creatures/mod_server.rs::Game::server_arrow_event	gap: minor: only the burning-arrow case reaches TNT here (BlockReaction::PrimeTnt in arrows.rs).
+TntBlock.onProjectileHit	port	crates/sunrise-gameplay/src/game/mobs/projectile_block_impacts.rs::Game::burning_projectile_hit	burning arrows prime it in Game::server_arrow_event
 TrialSpawnerBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in sunrise-items)
 TrialSpawnerBlock.getTicker	port	crates/sunrise-gameplay/src/game/mobs/trial_spawner.rs::Game::tick_trial_spawner	the per-tick trial spawner update
 TripWireBlock.getStateForPlacement	port	crates/sunrise-world/src/level/place.rs::Sim::placement_class	TripWire arm connects to neighbours.

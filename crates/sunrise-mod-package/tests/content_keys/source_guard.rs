@@ -85,10 +85,12 @@ const REVIEWED: &[Reviewed] = &[
     (("content/entity_sounds.rs", "voice_pitch", "deserialize_with = \"deserialize_voice_pitch\""), &["keys_entity_sounds", "refused_entity_type_voice_pitch_range"]),
     (("content/entity_sounds.rs", "volume", "deserialize_with = \"deserialize_step_volume\""), &["keys_entity_sounds", "refused_entity_type_nonfinite_sound"]),
     (("content/entity_sounds.rs", "pitch", "deserialize_with = \"deserialize_step_pitch\""), &["keys_entity_sounds", "src/content/entity_sounds_tests.rs:entity_sounds_admission_refuses_bad_numbers_and_step_forms_by_key"]),
+    (("content/entity_type.rs", "client_tracking_range", "deserialize_with = \"deserialize_tracking_range\""), &["entity_type_tracking", "refused_entity_type_tracking_range"]),
+    (("content/entity_type.rs", "update_interval", "deserialize_with = \"deserialize_update_interval\""), &["entity_type_tracking", "refused_entity_type_zero_update_interval"]),
     (("content/entity_type.rs", "allowed_in_peaceful", "deserialize_with = \"deserialize_peaceful_setting\""), &["entity_type_full", "refused_entity_type_thrown_peaceful", "refused_entity_type_null_allowed_in_peaceful"]),
     (("content/entity_type.rs", "shadow_radius", "deserialize_with = \"deserialize_shadow\""), &["entity_type_full", "refused_entity_type_negative_shadow", "refused_entity_type_null_shadow_radius"]),
     (("content/entity_type.rs", "shadow_strength", "deserialize_with = \"deserialize_shadow\""), &["entity_type_full", "refused_entity_type_null_shadow_strength"]),
-    (("content/entity_type.rs", "passenger_attachments", "deserialize_with = \"deserialize_passenger_attachments\""), &["entity_type_full", "refused_entity_type_bad_attachments", "refused_entity_type_attachment_length", "refused_entity_type_attachment_type"]),
+    (("content/entity_type.rs", "passenger_attachments", "deserialize_with = \"deserialize_passenger_attachments\""), &["entity_type_full", "entity_type_display_name", "refused_entity_type_minecart_nonfinite_attachment", "refused_entity_type_bad_attachments", "refused_entity_type_attachment_length", "refused_entity_type_attachment_type"]),
 ];
 
 #[test]

@@ -3,8 +3,9 @@
 //! packet state; riding writes and the remaining reads are server-only.
 use super::{
     actors::ActorRef,
-    boarding::PlayerVehicleRidePolicy,
+    boarding::{PlayerVehicleRidePolicy, RideExit},
     commands::Target,
+    mounts::Rider,
     mounts_common::steering_item,
     ride_transitions::{RideCause, ServerRidePolicy, VanillaRidePolicy, occupant_kind},
 };
@@ -12,16 +13,14 @@ use core::ops::ControlFlow;
 use mod_api::{
     EntityReadError, EntityRef, Incarnation, LeashHolder, LivingRef, StartRidingRefusal,
 };
+use sunrise_core::geometry::Vec3;
 use sunrise_gameplay_common::game::commands_common::target_id;
 use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
 use sunrise_gameplay_common::game::transactions::entities::EntityRemovalGameExt as _;
 use sunrise_sim::{
     lan::{PlayerBodies as _, player_record::PlayerBody, playerdata::ints_uuid},
     mobs::{Mob, Species, equine, happy_ghast, leash::Holder, nautilus},
-    store::{
-        base::EntityBase, family::Family, occupant::ServerOccupant, riding::RideRefusal,
-        riding_authority::can_serialize_vehicle_kind,
-    },
+    store::{base::EntityBase, family::Family, occupant::ServerOccupant, riding::RideRefusal},
 };
 
 pub(in crate::game) fn visit_passenger_tree(
@@ -108,7 +107,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// The occupant a command target names now: the acting player, a guest's body, or an entity by wire id.
-    fn riding_target_occupant(
+    pub(in crate::game) fn riding_target_occupant(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         t: Target,
@@ -136,6 +135,67 @@ impl crate::game::ServerGame<'_> {
             ServerOccupant::Player(body) => Some(ActorRef::Player(body)),
             ServerOccupant::Entity(key) => Some(ActorRef::Entity(lp.common.lv.store.base(key)?.id)),
         }
+    }
+
+    /// `Entity.gameEvent` of `rider` as it takes or leaves its place on `vehicle`, heard at the vehicle.
+    pub(in crate::game) fn post_ride_event(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        event: &'static str,
+        rider: ServerOccupant,
+        vehicle: ServerOccupant,
+    ) {
+        let at = match vehicle {
+            ServerOccupant::Entity(key) => lp
+                .common
+                .lv
+                .store
+                .base(key)
+                .map(|base| base.position().components()),
+            ServerOccupant::Player(_) => self
+                .riding_entity_ref(lp, vehicle)
+                .and_then(|vehicle| self.entity_position(lp, vehicle)),
+        };
+        let Some(at) = at else {
+            return;
+        };
+        let source = match rider {
+            ServerOccupant::Player(body) => self.riding_player_target(lp, body),
+            ServerOccupant::Entity(key) => {
+                let Some(id) = lp.common.lv.store.base(key).map(|base| base.id.get()) else {
+                    return;
+                };
+                let bodies = &lp.common.lv.bodies;
+                if bodies.mobs.contains(key) {
+                    Some(Target::Mob(id))
+                } else if bodies.armor_stands.contains(key) {
+                    Some(Target::Stand(id))
+                } else {
+                    let ctx = self.entity_event_context(lp, id, None);
+                    return self.post_game_event(lp, event, at, ctx);
+                }
+            }
+        };
+        self.entity_event_by(lp, event, at, source);
+    }
+
+    /// `Entity.removePassenger` and the end of `Entity.removeVehicle` for `rider`, off `vehicle` now.
+    pub(in crate::game) fn left_vehicle(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        rider: ServerOccupant,
+        vehicle: ServerOccupant,
+    ) {
+        if let ServerOccupant::Entity(key) = rider {
+            if let Some((mut row, _)) = self.edit_server(lp).turn_view(key) {
+                row.set_boarding_cooldown(super::boat_passengers::BOARDING_COOLDOWN);
+            }
+            let removal = lp.common.lv.store.base(key).and_then(|base| base.removal());
+            if removal.is_some_and(|reason| !reason.should_destroy()) {
+                return;
+            }
+        }
+        self.post_ride_event(lp, "minecraft:entity_dismount", rider, vehicle);
     }
 
     /// The command target of a player body: the acting player, or a guest by connection.
@@ -209,12 +269,14 @@ impl crate::game::ServerGame<'_> {
             {
                 Some(self.boat_mob_dismount_target(lp, key, rider.mob, rider_yaw))
             } else if let Some((mount, mount_base)) = vehicle {
-                Some(
-                    self.horse_dismount_mobs(lp, (mount, mount_base), (rider.mob, rider.synced))
-                        .unwrap_or_else(|| super::mounts::on_top(mount, mount_base)),
-                )
+                let rider = Rider {
+                    main_arm_left: rider.synced.main_arm_left(),
+                    ..Rider::mob(rider.mob, rider_yaw)
+                };
+                Some(self.mount_dismount(lp, (mount, mount_base), &rider))
             } else {
-                self.cart_dismount_mob(lp, vehicle_id, rider.mob)
+                let rider = Rider::mob(rider.mob, rider_yaw);
+                self.cart_dismount(lp, vehicle_id, &rider).map(|d| d.0)
             }
         } else if let Some((mount, mount_base)) = vehicle {
             match self.native_entity_target(lp, passenger)? {
@@ -235,6 +297,9 @@ impl crate::game::ServerGame<'_> {
                         guest.body.body.motion()?,
                     ))
                 }
+                Target::Stand(id) | Target::Dragon(id) => {
+                    Some(self.mount_dismount(lp, (mount, mount_base), &self.body_rider(lp, id)?))
+                }
                 _ => None,
             }
         } else {
@@ -245,9 +310,7 @@ impl crate::game::ServerGame<'_> {
             return Some([at.x, at.y, at.z]);
         }
         let vehicle = self.riding_wire_ref(lp, vehicle_id)?;
-        let [x, _, z] = self.entity_position(lp, vehicle)?;
-        let [_, [_, top, _]] = self.entity_bounding_box(lp, vehicle)?;
-        Some([x, top, z])
+        Some(self.top_of_entity(lp, vehicle)?.components())
     }
 
     /// A live portal root carries a direct or indirect mount through the riding graph.
@@ -341,17 +404,7 @@ impl crate::game::ServerGame<'_> {
         let riding = lp.common.lv.store.riding();
         Some(riding.root_of(entity) == riding.root_of(other))
     }
-    /// Where getting off this vehicle puts `passenger` as it stands now, riding it or not. This
-    /// is the game's own placement, from the code `stop_riding` runs, so it can differ from
-    /// `Entity.getDismountLocationForPassenger`. A player leaves a boat ahead of them or on top
-    /// of it, a cart beside or on top of it, a strider by vanilla's search, a happy ghast on
-    /// top, and any other mob beside or on top of it. A mob leaves a boat as a player does, a
-    /// cart by vanilla's search, a horse, camel or llama at its side or feet, and any other mob
-    /// on top: vanilla's searches for `Animal` and the strider don't reach mobs yet, and those
-    /// for horses, `Animal` and the cart don't reach players. Nothing rides anything else, so
-    /// there it is the top of the box. Reads only: no `mob_ride` or dismount veto is asked and
-    /// the passenger's pose stays. `None` for a stale handle, a passenger other than a player
-    /// or a mob, a player with no motion state, or a vehicle whose box Sunrise does not keep.
+    /// `Entity.getDismountLocationForPassenger` for any living passenger, read only: no pose change and no ride hook.
     pub(in crate::game) fn entity_dismount_location(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -362,6 +415,7 @@ impl crate::game::ServerGame<'_> {
         let id = vehicle.id().get();
         let at = match self.native_entity_target(lp, passenger.entity())? {
             Target::Mob(rider) => self.mob_dismount_point(lp, id, rider),
+            Target::Stand(rider) | Target::Dragon(rider) => self.body_dismount_point(lp, id, rider),
             Target::Player => {
                 self.player_dismount_point(lp, id, lp.common.pl.yaw, lp.common.pl.player.as_ref()?)
             }
@@ -374,9 +428,7 @@ impl crate::game::ServerGame<'_> {
         if let Some(at) = at {
             return Some([at.x, at.y, at.z]);
         }
-        let [x, _, z] = self.entity_position(lp, vehicle)?;
-        let [_, [_, top, _]] = self.entity_bounding_box(lp, vehicle)?;
-        Some([x, top, z])
+        Some(self.top_of_entity(lp, vehicle)?.components())
     }
     /// A lead's live holder as a handle: `None` when it is out of reach.
     pub(in crate::game::server_side) fn native_leash_holder(
@@ -595,7 +647,7 @@ impl crate::game::ServerGame<'_> {
         Ok(())
     }
 
-    /// What the rider's own side does once the store seats it: a player's view and advancement, a mob's place on its seat and its lead.
+    /// What the rider's own side does once the store seats it: a player's seat and view, a mob's lead. `Entity.startRiding` leaves any other rider where it was until its first `rideTick`.
     fn seated_rider(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -621,11 +673,18 @@ impl crate::game::ServerGame<'_> {
                     lp.common.pl.mount.jump_ticks = 0;
                     lp.common.pl.mount.jump_scale = 0.0;
                 }
-                self.trigger_player(lp, "minecraft:started_riding");
                 self.mounted_player(lp, vehicle_id);
             }
             Target::Mob(id) => {
-                self.seat_mob(lp, id);
+                // The level walk gives a player's riders no `rideTick`, so `entity_ride_player`'s mob sits now.
+                if matches!(vehicle, Target::Player | Target::Guest(_))
+                    && let (Some(vehicle), Some(rider)) = (
+                        self.riding_target_occupant(lp, vehicle),
+                        self.riding_target_occupant(lp, rider),
+                    )
+                {
+                    self.position_passenger(lp, vehicle, rider);
+                }
                 self.break_leash(lp, id, true, false);
             }
             _ => {}
@@ -643,18 +702,13 @@ impl crate::game::ServerGame<'_> {
     ) -> Result<(), StartRidingRefusal> {
         use StartRidingRefusal as R;
         match vehicle {
-            Target::Mob(_)
-            | Target::Boat(_)
-            | Target::Cart(_)
-            | Target::Stand(_)
-            | Target::General(_)
-            | Target::Other(_) => {}
             // Only `ride_player` seats a mob on a player; the plain call refuses one.
             Target::Player | Target::Guest(_) if onto_player && matches!(rider, Target::Mob(_)) => {
             }
             // `Entity.startRiding` refuses an unsaved vehicle type, the player's, before `force`.
             Target::Player | Target::Guest(_) => return Err(R::PlayerVehicle),
-            _ => return Err(R::UnsupportedVehicle),
+            Target::DragonPart(_) => return Err(R::UnsupportedVehicle),
+            _ => {}
         }
         let (Some(vehicle_at), Some(rider_at)) = (
             self.riding_target_occupant(lp, vehicle),
@@ -677,7 +731,8 @@ impl crate::game::ServerGame<'_> {
         {
             return Err(R::NoEntity);
         }
-        if !matches!(rider, Target::Player | Target::Mob(_) | Target::General(_)) {
+        // `Entity.startRiding` takes any entity; a dragon's part is not one of its own.
+        if matches!(rider, Target::DragonPart(_)) {
             return Err(R::UnsupportedRider);
         }
         if rider_at == vehicle_at {
@@ -688,7 +743,8 @@ impl crate::game::ServerGame<'_> {
             return Err(R::AlreadyRiding);
         }
         let kind = occupant_kind(&lp.common.lv.store.view(), vehicle_at).ok_or(R::NoEntity)?;
-        if matches!(vehicle, Target::General(_)) && !can_serialize_vehicle_kind(kind) {
+        // `Entity.startRiding` asks `couldAcceptPassenger` and `EntityType.canSerialize` before `force`; `ride_player` answers for the player's type.
+        if !onto_player && !VanillaRidePolicy.accepts_passengers(kind) {
             return Err(R::UnsupportedVehicle);
         }
         if riding.has_indirect_passenger(rider_at, vehicle_at) {
@@ -697,35 +753,13 @@ impl crate::game::ServerGame<'_> {
         if !force {
             let cannot_ride = match rider {
                 Target::Player => self.server_acting_sneak(lp),
-                Target::Mob(_) => rider_at
-                    .entity_key()
-                    .and_then(|key| lp.common.lv.bodies.mobs.get(key))
-                    .is_none_or(|mob| {
-                        mob.extra.boarding_cooldown > 0
-                            || matches!(mob.species(), Species::Warden | Species::Wither)
-                    }),
-                Target::General(_) => rider_at
-                    .entity_key()
-                    .and_then(|key| lp.common.lv.bodies.general.get(key))
-                    .is_some_and(|row| row.boarding_cooldown > 0),
-                _ => false,
+                _ => !VanillaRidePolicy.can_ride(&lp.common.lv.store.view(), rider_at, vehicle_at),
             };
             if cannot_ride {
                 return Err(R::CannotRide);
             }
         }
-        if matches!(
-            vehicle,
-            Target::Stand(_) | Target::Other(_) | Target::General(_)
-        ) && !VanillaRidePolicy.accepts_passengers(kind)
-        {
-            return Err(R::UnsupportedVehicle);
-        }
-        // A boat keeps its storage limit even for a forced mount.
-        let storage_limited = matches!(self.riding_family(lp, vehicle_at), Some(Family::Boat));
-        if riding.seat_count(vehicle_at) >= VanillaRidePolicy.max_passengers(kind)
-            && (!force || storage_limited)
-        {
+        if !force && riding.seat_count(vehicle_at) >= VanillaRidePolicy.max_passengers(kind) {
             return Err(R::Full);
         }
         Ok(())
@@ -771,21 +805,143 @@ impl crate::game::ServerGame<'_> {
             Target::Player | Target::Guest(_) => {
                 self.for_player(lp, t, |g, lp| g.stop_riding(lp));
             }
-            Target::General(id) => {
-                let Some(vehicle) = self.occupant_wire(lp, vehicle) else {
+            _ => {
+                let (Some(id), Some(vehicle)) = (t.entity_id(), self.occupant_wire(lp, vehicle))
+                else {
                     return false;
                 };
-                self.dismount_general(lp, id, vehicle);
+                self.dismount_entity(lp, id, vehicle, RideExit::Vehicle);
             }
-            _ => return false,
         }
         lp.common.lv.store.riding().vehicle_of(rider).is_none()
     }
-    pub(in crate::game::server_side) fn dismount_general(
+
+    /// A living entity that is neither a player nor a mob, as a dismount search reads it: standing is its only pose.
+    fn body_rider(&self, lp: &crate::game::server_side::ServerTurn, id: u32) -> Option<Rider> {
+        let key = self.riding_wire_key(lp, id)?;
+        let base = lp.common.lv.store.base(key)?;
+        let [width, height, eye_height] =
+            if let Some(stand) = lp.common.lv.bodies.armor_stands.get(key) {
+                let vanilla = stand.default_dimensions();
+                stand
+                    .size_answer
+                    .and_then(|answer| answer.holds(mod_api::Pose::Standing, vanilla))
+                    .unwrap_or(vanilla)
+            } else if lp.common.lv.bodies.dragons.contains(key) {
+                // `EntityTypes.ENDER_DRAGON`: 16 by 8, its eyes at the default 0.85 of that.
+                [16.0, 8.0, 6.8]
+            } else {
+                return None;
+            };
+        Some(Rider::standing([width, height], eye_height, base.yaw))
+    }
+
+    /// Where `vehicle` lets the `body_rider` of wire id `rider` off; none for one with no rule but `Entity`'s.
+    fn body_dismount_point(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        vehicle: u32,
+        rider: u32,
+    ) -> Option<Vec3> {
+        let rider = self.body_rider(lp, rider)?;
+        Some(self.vehicle_dismount(lp, vehicle, &rider)?.0)
+    }
+
+    /// `LivingEntity.dismountVehicle` for a rider that is no player, off `vehicle` now: one that is not living stays where it sat.
+    pub(in crate::game) fn dismount_vehicle(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        rider: ServerOccupant,
+        vehicle: ServerOccupant,
+        exit: RideExit<'_>,
+    ) {
+        let Some(key) = rider.entity_key() else {
+            return;
+        };
+        let Some(base) = lp.common.lv.store.base(key) else {
+            return;
+        };
+        let (id, position) = (base.id.get(), base.position());
+        let mob = lp.common.lv.bodies.mobs.get(key);
+        let Some(body) = mob
+            .map(|m| Rider::mob(m, base.yaw))
+            .or_else(|| self.body_rider(lp, id))
+        else {
+            return;
+        };
+        let is_mob = mob.is_some();
+        let vehicle_id = self.occupant_wire(lp, vehicle);
+        let free_y = match exit {
+            RideExit::Own => return,
+            RideExit::Removed(y) => Some(y),
+            RideExit::Vehicle | RideExit::Cart(_) => self.portal_vehicle_y(lp, vehicle),
+        };
+        let at = if let Some(y) = free_y {
+            let [width, height] = body.standing_size();
+            Some(self.common.removed_vehicle_dismount_point(
+                &lp.common,
+                position,
+                width.into(),
+                height.into(),
+                y,
+            ))
+        } else if let RideExit::Cart(cart) = exit {
+            vehicle
+                .entity_key()
+                .and_then(|key| lp.common.lv.store.base(key))
+                .map(|base| self.cart_dismount_from(lp, (cart, base), &body).0)
+        } else {
+            vehicle_id
+                .and_then(|vehicle| {
+                    if is_mob {
+                        self.mob_dismount_point(lp, vehicle, id)
+                    } else {
+                        self.body_dismount_point(lp, vehicle, id)
+                    }
+                })
+                .or_else(|| {
+                    let vehicle = self.riding_entity_ref(lp, vehicle)?;
+                    self.top_of_entity(lp, vehicle)
+                })
+        };
+        let Some(at) = at else {
+            return;
+        };
+        self.snap_entity(lp, key, at);
+        self.teleport_passengers(lp, rider);
+    }
+
+    /// The height of `vehicle` when its block is in `#minecraft:portals`, where `dismountVehicle` treats it as removed.
+    fn portal_vehicle_y(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        vehicle: ServerOccupant,
+    ) -> Option<f64> {
+        let vehicle = self.riding_entity_ref(lp, vehicle)?;
+        let at = self.entity_position(lp, vehicle)?;
+        let block = self.block_name(lp, at.map(|n| n.floor() as i32));
+        self.named_block_in_tag("minecraft:portals", &block)
+            .then_some(at[1])
+    }
+
+    /// `Entity.getDismountLocationForPassenger`: the middle of the top of the vehicle's box.
+    fn top_of_entity(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        vehicle: EntityRef,
+    ) -> Option<Vec3> {
+        let [x, _, z] = self.entity_position(lp, vehicle)?;
+        let [_, [_, top, _]] = self.entity_bounding_box(lp, vehicle)?;
+        Some(Vec3::new(x, top, z))
+    }
+
+    /// `stopRiding` for a rider that is neither a player nor a mob, off `vehicle`.
+    pub(in crate::game::server_side) fn dismount_entity(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         id: u32,
         vehicle: u32,
+        exit: RideExit<'_>,
     ) {
         let (Some(rider), Some(vehicle_at)) =
             (self.level_actor(lp, id), self.level_occupant(lp, vehicle))
@@ -796,7 +952,7 @@ impl crate::game::ServerGame<'_> {
             return;
         };
         if lp.common.lv.store.riding().vehicle_of(rider_at) == Some(vehicle_at) {
-            let _ = self.stop_riding_actor(lp, rider, false);
+            let _ = self.stop_riding_to(lp, rider, false, exit);
         }
     }
 
@@ -837,15 +993,15 @@ impl crate::game::ServerGame<'_> {
                     };
                     match self.riding_family(lp, rider) {
                         Some(Family::Mob) => self.dismount_mob_from_removed_vehicle(lp, id, y),
-                        Some(Family::General) => self.dismount_general(lp, id, vehicle),
-                        _ => {}
+                        _ => self.dismount_entity(lp, id, vehicle, RideExit::Removed(y)),
                     }
                 }
             }
         }
     }
 
-    pub(in crate::game::server_side) fn dismount_general_passengers(
+    /// Every passenger of `vehicle` that is neither a player nor a mob gets off, last first.
+    pub(in crate::game::server_side) fn dismount_entity_passengers(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         vehicle: u32,
@@ -861,11 +1017,14 @@ impl crate::game::ServerGame<'_> {
             .passengers_of(vehicle_at)
             .iter()
             .rev()
-            .filter(|&&rider| self.riding_family(lp, rider) == Some(Family::General))
+            .filter(|&&rider| {
+                self.riding_family(lp, rider)
+                    .is_some_and(|family| family != Family::Mob)
+            })
             .filter_map(|&rider| self.occupant_wire(lp, rider))
             .collect();
         for rider in riders {
-            self.dismount_general(lp, rider, vehicle);
+            self.dismount_entity(lp, rider, vehicle, RideExit::Vehicle);
         }
     }
 
@@ -1433,7 +1592,7 @@ pub mod tests {
 
     #[test]
     #[ignore = "daily"]
-    fn full_vehicle_checks_distinguish_forced_mobs_from_storage_limits() {
+    fn a_full_vehicle_refuses_a_rider_unless_the_mount_is_forced() {
         let events = Arc::new(Mutex::new(Vec::new()));
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "mount_observer",
@@ -1467,6 +1626,11 @@ pub mod tests {
                         Target::Boat(44),
                         true
                     ));
+                    // `canRide` is asked before the room, and the two dismounts left it a cooldown.
+                    let key = game.riding_wire_key(lp, 40).unwrap();
+                    let mut edit = game.edit_server(lp);
+                    edit.turn_view(key).unwrap().0.set_boarding_cooldown(0);
+                    drop(edit);
                     events.lock().unwrap().clear();
                     for id in [41, 44] {
                         let vehicle = game.riding_wire_ref(lp, id).unwrap();
@@ -1476,19 +1640,21 @@ pub mod tests {
                             "vehicle {id} is full"
                         );
                     }
-                    // Boats keep their storage limit even for commands and forced handles.
-                    assert!(!game.run_command(lp, boat));
-                    let vehicle = game.riding_wire_ref(lp, 44).unwrap();
-                    assert_eq!(
-                        game.entity_start_riding(lp, zombie, vehicle, true),
-                        Err(StartRidingRefusal::Full)
-                    );
                     assert!(events.lock().unwrap().is_empty());
-                    // /ride forces mob boarding: capacity alone must not suppress its hook.
-                    assert!(game.run_command(lp, pig));
-                    assert_eq!(*events.lock().unwrap(), [true]);
-                    assert_eq!(vehicle_wire(game, lp, 40), Some(41));
+                    // `/ride` and a forced handle skip `canAddPassenger`, a boat's as a mob's.
+                    let vehicle = game.riding_wire_ref(lp, 44).unwrap();
+                    assert_eq!(game.entity_start_riding(lp, zombie, vehicle, true), Ok(()));
+                    assert_eq!(game.passenger_order(lp, 44).len(), 3);
+                    force_off(game, lp, zombie);
+                    for (command, vehicle) in [(boat, 44), (pig, 41)] {
+                        events.lock().unwrap().clear();
+                        assert!(game.run_command(lp, command));
+                        assert_eq!(*events.lock().unwrap(), [true]);
+                        assert_eq!(vehicle_wire(game, lp, 40), Some(vehicle));
+                        force_off(game, lp, zombie);
+                    }
                     assert_eq!(vehicle_wire(game, lp, 42), Some(41));
+                    assert_eq!(vehicle_wire(game, lp, 43), Some(44));
                 })
             });
         });
@@ -1591,6 +1757,38 @@ pub mod tests {
                         })
                     ));
                     assert!(game.acting_rides(lp, 61));
+                })
+            })
+        });
+    }
+
+    /// `AbstractBoat.interact` calls `startRiding` without `force`, so `canAddPassenger` still caps a click.
+    #[test]
+    #[ignore = "daily"]
+    fn a_click_on_a_full_boat_seats_no_one() {
+        use super::super::InteractTarget;
+        use sunrise_sim::motion::PlayerMotion;
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                let console_body = Box::new(PlayerMotion::new(game.motion, Vec3::ZERO));
+                game.with_console_body(lp, console_body, |game, lp| {
+                    add_boat(game, lp, 60, "oak", Vec3::ZERO, 0.0);
+                    for id in [61, 62] {
+                        add_mob(game, lp, id, "minecraft:pig", Vec3::ZERO);
+                        assert!(game.start_riding_target(
+                            lp,
+                            Target::Mob(id),
+                            Target::Boat(60),
+                            true
+                        ));
+                    }
+                    let click = InteractTarget {
+                        id: 60,
+                        location: [0.0; 3],
+                    };
+                    assert!(!game.interact_boat(lp, Some(click)));
+                    assert!(!game.acting_rides(lp, 60));
+                    assert_eq!(game.passenger_order(lp, 60), [61, 62]);
                 })
             })
         });
@@ -2280,16 +2478,248 @@ pub mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn riding_stand_uses_standing_clearance_and_nonliving_riders_stay_put() {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                game.ui.registries.permission = 4;
+                lay_floor(game, lp);
+                let rail = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:rail")
+                    .unwrap();
+                lp.common.lv.world.set(0, 64, 0, rail).unwrap();
+                let at = Vec3::new(0.5, 64.0625, 0.5);
+                let seat = Vec3::new(0.5, 64.1875, 0.5);
+                let cart = add_cart(game, lp, 100, at);
+                let stand = add_stand(game, lp, 101, seat);
+                assert!(game.entity_start_riding(lp, stand, cart, true).is_ok());
+                assert!(
+                    game.run_command(lp, "ride @e[type=minecraft:armor_stand,limit=1] dismount")
+                );
+                assert_eq!(game.entity_position(lp, stand), Some([0.5, 64.0, -0.5]));
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                lp.common.lv.world.set(0, 65, -1, stone).unwrap();
+                assert_eq!(get_off(game, lp, stand, cart), [0.5, 64.0, 1.5]);
+                let key = game.riding_wire_key(lp, 101).unwrap();
+                lp.common.lv.bodies.armor_stands.get_mut(key).unwrap().small = true;
+                assert_eq!(get_off(game, lp, stand, cart), [0.5, 64.0, -0.5]);
+                let boat = add_boat(game, lp, 102, "oak", seat, 0.0);
+                assert_near(get_off(game, lp, stand, boat), [0.5, 64.0, 1.59728]);
+                assert!(game.entity_start_riding(lp, boat, cart, true).is_ok());
+                let before = game.entity_position(lp, boat).unwrap();
+                assert!(game.entity_stop_riding(lp, boat));
+                assert_eq!(game.entity_position(lp, boat), Some(before));
+            })
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn riding_stand_finds_free_space_when_vehicle_is_removed() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                lay_floor(game, lp);
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                lp.common.lv.world.set(1, 64, 0, stone).unwrap();
+                let cart = add_cart(game, lp, 100, Vec3::new(0.5, 64.25, 0.5));
+                let stand = add_stand(game, lp, 101, Vec3::new(0.875, 64.0, 0.5));
+                assert!(game.entity_start_riding(lp, stand, cart, true).is_ok());
+                assert!(game.entity_discard(lp, cart));
+                assert_near(game.entity_position(lp, stand).unwrap(), [0.75, 64.25, 0.5]);
+            })
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn riding_positions_use_immediate_vehicle_in_data_and_chunk_passengers() {
+        use sunrise_core::nbt::Tag;
+        use sunrise_sim::save::doubles;
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                game.options.dedicated = Some(Vec::new());
+                game.ui.registries.permission = 4;
+                lay_floor(game, lp);
+                let boat = add_boat(game, lp, 100, "oak", Vec3::new(2.5, 64.0, 2.5), 0.0);
+                let cart = add_cart(game, lp, 101, Vec3::new(2.75, 64.5, 2.7));
+                let pig = add_mob(game, lp, 102, "minecraft:pig", Vec3::new(2.1, 64.625, 2.2));
+                let stand = add_stand(game, lp, 103, Vec3::new(3.0, 65.0, 3.0));
+                for (rider, vehicle) in [(cart, boat), (pig, boat), (stand, cart)] {
+                    assert!(game.entity_start_riding(lp, rider, vehicle, true).is_ok());
+                }
+                // No rider has ticked yet, so each is still where it boarded from.
+                for (rider, at) in [
+                    (cart, [2.75, 64.5, 2.7]),
+                    (pig, [2.1, 64.625, 2.2]),
+                    (stand, [3.0, 65.0, 3.0]),
+                ] {
+                    assert_eq!(game.entity_position(lp, rider), Some(at));
+                }
+                let expected = [
+                    doubles(&[2.5, 64.5, 2.5]),
+                    doubles(&[2.5, 64.625, 2.5]),
+                    doubles(&[2.75, 65.0, 2.7]),
+                ];
+                for (rider, pos) in [cart, pig, stand].into_iter().zip(&expected) {
+                    let target = game.native_entity_target(lp, rider).unwrap();
+                    for include_id in [false, true] {
+                        let tag = game.entity_tag_in_level(lp, target, include_id).unwrap();
+                        assert_eq!(tag.get("Pos"), Some(pos));
+                    }
+                }
+                assert!(game.run_command(
+                    lp,
+                    "data get entity @e[type=minecraft:armor_stand,limit=1] Pos"
+                ));
+                assert_eq!(game.entity_position(lp, cart), Some([2.75, 64.5, 2.7]));
+                let keys = std::collections::HashSet::from([(0, 0)]);
+                let mut chunks = game.entity_chunks(lp, &keys, true);
+                let root = chunks.pop().unwrap().1.pop().unwrap();
+                let Some(Tag::List(seats)) = root.get("Passengers") else {
+                    panic!("missing boat seats")
+                };
+                assert_eq!(seats[0].get("Pos"), Some(&expected[0]));
+                assert_eq!(seats[1].get("Pos"), Some(&expected[1]));
+                let Some(Tag::List(top)) = seats[0].get("Passengers") else {
+                    panic!("missing cart passenger")
+                };
+                assert_eq!(top[0].get("Pos"), Some(&expected[2]));
+                game.spawn_loaded_entity(lp, (0, 0), root);
+                let saved = game.entity_chunks(lp, &keys, false);
+                let Some(Tag::List(seats)) = saved[0].1[0].get("Passengers") else {
+                    panic!("missing reloaded seats")
+                };
+                assert_eq!(seats.len(), 2);
+                assert_eq!(seats[0].get("Pos"), Some(&expected[0]));
+                let Some(Tag::List(top)) = seats[0].get("Passengers") else {
+                    panic!("missing reloaded cart passenger")
+                };
+                // The reloaded cart now has the boat's horizontal coordinates.
+                assert_eq!(top[0].get("Pos"), Some(&doubles(&[2.5, 65.0, 2.5])));
+            })
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn riding_animals_search_for_all_living_passengers() {
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                lay_floor(game, lp);
+                let at = Vec3::new(0.5, 64.0, 0.5);
+                let guest = add_riding_guest(game, lp);
+                give_riding_body(game, lp, 1);
+                let riders = [
+                    guest_entity(game, lp, guest),
+                    add_mob(game, lp, 100, "minecraft:zombie", at),
+                    add_stand(game, lp, 101, at),
+                ];
+                let pig = add_mob(game, lp, 102, "minecraft:pig", at);
+                let strider = add_mob_facing(game, lp, 103, "minecraft:strider", at, 90.0);
+                for rider in riders {
+                    assert_eq!(get_off(game, lp, rider, pig), [-0.5, 64.0, 0.5]);
+                    assert_eq!(get_off(game, lp, rider, strider), [0.5, 64.0, 1.5]);
+                }
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                for x in -1..=1 {
+                    for z in -1..=1 {
+                        if (x, z) != (0, 0) && (x, z) != (0, 1) {
+                            for y in 64..=66 {
+                                lp.common.lv.world.set(x, y, z, stone).unwrap();
+                            }
+                        }
+                    }
+                }
+                // South is the eighth and last candidate for a south-facing animal.
+                for rider in riders {
+                    assert_eq!(get_off(game, lp, rider, pig), [0.5, 64.0, 1.5]);
+                }
+                for y in 64..=66 {
+                    lp.common.lv.world.set(0, y, 1, stone).unwrap();
+                }
+                for rider in riders {
+                    assert_near(get_off(game, lp, rider, pig), [0.5, 64.9, 0.5]);
+                    assert_near(get_off(game, lp, rider, strider), [0.5, 65.7, 0.5]);
+                }
+            })
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn riding_player_saves_boat_center_without_moving_the_second_seat() {
+        use sunrise_sim::save::doubles;
+        super::super::native_entity_refs::tests::with_resident_game(|game| {
+            game.with_turn(|game, lp| {
+                lay_floor(game, lp);
+                let at = Vec3::new(2.5, 64.0, 2.5);
+                let guest = add_riding_guest(game, lp);
+                give_riding_body(game, lp, 1);
+                let player = guest_entity(game, lp, guest);
+                let boat = add_boat(game, lp, 100, "oak", at, 45.0);
+                let other = add_guest(game, lp, 2, 456, Some(21));
+                give_riding_body(game, lp, 2);
+                let first = guest_entity(game, lp, other);
+                game.entity_start_riding(lp, first, boat, true).unwrap();
+                game.entity_start_riding(lp, player, boat, true).unwrap();
+                assert_eq!(
+                    collect_entity_visit(|visit| boat.visit_passengers(&game.at_ref(lp), visit)),
+                    Ok(vec![first, player])
+                );
+                let seat = game.server_boat_seat_of(lp, 100, player.id().get());
+                assert_ne!([seat.x, seat.z], [at.x, at.z]);
+                crate::game::native_guest_turn_tests::with_guest_body(game, 1, |parts| {
+                    parts.body.set_position([seat.x, seat.y, seat.z])
+                });
+                let expected = doubles(&[at.x, seat.y, at.z]);
+                let guest = &game.server.lan.as_ref().unwrap().hub.guests[0];
+                let position = game.riding_save_position(lp, &guest.dimension, guest.player);
+                assert_eq!(position, Some([at.x, seat.y, at.z]));
+                game.as_player(lp, 1, |game, lp| {
+                    game.sync_level(lp);
+                    assert_eq!(
+                        game.common.level.player_tag(game.res.items()).get("Pos"),
+                        Some(&expected)
+                    );
+                })
+                .unwrap();
+                assert_eq!(
+                    game.entity_position(lp, player),
+                    Some([seat.x, seat.y, seat.z])
+                );
+            })
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn a_mob_gets_off_where_the_query_says() {
         super::super::native_entity_refs::tests::with_game(|game| {
             game.with_turn(|game, lp| {
                 lay_floor(game, lp);
                 let at = Vec3::new(0.5, 64.0, 0.5);
                 let rider = add_mob(game, lp, 100, "minecraft:zombie", at);
-                // On top of every mob with no rule of its own, an `Animal` and a strider included.
+                let cow = add_mob(game, lp, 101, "minecraft:cow", at);
+                assert_eq!(get_off(game, lp, rider, cow), [-0.5, 64.0, 0.5]);
                 for (id, name, height) in [
-                    (101, "minecraft:cow", 1.4),
-                    (102, "minecraft:strider", 1.7),
                     (103, "minecraft:spider", 0.9),
                     (104, "minecraft:happy_ghast", 4.0),
                 ] {
@@ -2514,8 +2944,8 @@ pub mod tests {
                     assert!(!cow.detach_leash(&mut game.at(lp), false));
                     assert!(cow.leash_to(&mut game.at(lp), holder));
                     assert!(cow.detach_leash(&mut game.at(lp), true));
-                    // At the cow's feet, on top of the pig it was taken off.
-                    take_one_lead(game, lp, Vec3::new(0.5, 64.0 + f64::from(0.9_f32), 0.5));
+                    // At the cow's feet, to the right of the south-facing pig.
+                    take_one_lead(game, lp, Vec3::new(-0.5, 64.0, 0.5));
                     assert_eq!(*unleashed.lock().unwrap(), 2);
 
                     // A boat is leashable too, and a player is not.
@@ -2619,7 +3049,12 @@ pub mod tests {
                 for id in [30, 31, 32] {
                     add_mob(game, lp, id, "minecraft:pig", Vec3::ZERO);
                 }
-                mob_mut(game, lp, 30).extra.boarding_cooldown = 10;
+                let pig = game.riding_wire_key(lp, 30).unwrap();
+                game.edit_server(lp)
+                    .turn_view(pig)
+                    .unwrap()
+                    .0
+                    .set_boarding_cooldown(10);
                 assert!(!game.start_riding_target(lp, Target::Mob(30), Target::Mob(31), false));
                 assert!(game.start_riding_target(lp, Target::Mob(30), Target::Mob(31), true));
                 assert!(!game.start_riding_target(lp, Target::Mob(30), Target::Mob(31), true));
@@ -2631,7 +3066,7 @@ pub mod tests {
                 assert_eq!(vehicle_wire(game, lp, 32), Some(31));
                 game.dismount_mob(lp, 30);
                 assert_eq!(vehicle_wire(game, lp, 30), None);
-                assert_eq!(mob_mut(game, lp, 30).extra.boarding_cooldown, 60);
+                assert_eq!(lp.common.lv.store.base(pig).unwrap().boarding_cooldown, 60);
                 assert!(!game.start_riding_target(lp, Target::Mob(30), Target::Mob(32), false));
                 assert!(game.start_riding_target(lp, Target::Mob(30), Target::Mob(32), true));
                 assert_eq!(vehicle_wire(game, lp, 30), Some(32));

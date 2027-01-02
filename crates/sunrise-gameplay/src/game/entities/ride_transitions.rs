@@ -27,6 +27,20 @@ pub(in crate::game) enum RideCause {
     MobGoal,
     Trap,
     VehiclePickup,
+    /// A rider its spawn put there (`finalizeSpawn`, a raid's ravager).
+    Spawn,
+    /// A converted mob taking its old self's place on the vehicle.
+    Convert,
+}
+
+impl RideCause {
+    /// `Entity.startRiding`'s `sendEventAndTriggers`, false where its caller passes false.
+    pub(in crate::game) const fn announces(self) -> bool {
+        !matches!(
+            self,
+            Self::Load | Self::Transfer | Self::Spawn | Self::Convert
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,7 +84,7 @@ pub(in crate::game) trait ServerRidePolicy {
         accepts_passenger_kind(kind) && can_serialize_vehicle_kind(kind)
     }
 
-    /// Vanilla `Entity.canRide`'s species overrides; sneaking and `boardingCooldown` stay with the caller's interaction checks.
+    /// Vanilla `Entity.canRide`: its species overrides and `boardingCooldown`; sneaking stays with the caller's interaction checks.
     fn can_ride(
         &self,
         store: &StoreView<'_, ServerOccupant>,
@@ -79,6 +93,10 @@ pub(in crate::game) trait ServerRidePolicy {
     ) -> bool {
         occupant_kind(store, rider)
             .is_some_and(|kind| !matches!(kind, vt::WITHER | vt::ENDER_DRAGON | vt::WARDEN))
+            && rider
+                .entity_key()
+                .and_then(|key| store.base(key))
+                .is_none_or(|base| base.boarding_cooldown == 0)
     }
 
     /// The seat count at which vanilla's `canAddPassenger` refuses another rider.
@@ -395,6 +413,13 @@ pub(in crate::game) trait RideTransitionHost {
         vehicle: ServerOccupant,
         rider: ServerOccupant,
     );
+    /// `LivingEntity.dismountVehicle`: where a rider that just left `vehicle` lands. A player's own dismount path places it.
+    fn dismount_vehicle(
+        &mut self,
+        level: LevelInstance,
+        rider: ServerOccupant,
+        vehicle: ServerOccupant,
+    );
 }
 
 fn resolve_pair<H: RideTransitionHost + ?Sized>(
@@ -483,6 +508,7 @@ pub(in crate::game) fn ride_stop<H: RideTransitionHost + ?Sized>(
         return Ok(false);
     };
     host.persisted_owner_changed(r.level, left, r.at);
+    host.dismount_vehicle(r.level, r.at, left);
     Ok(true)
 }
 

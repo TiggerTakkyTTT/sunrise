@@ -587,12 +587,12 @@ impl crate::game::ClientGame<'_> {
             }
             // HopperMenu, and DispenserMenu (MenuType.GENERIC_3x3: dispensers
             // and droppers).
-            "minecraft:hopper" => Some(BlockEntity::Chest(vec![None; 5])),
+            "minecraft:hopper" => Some(BlockEntity::Chest(vec![None; 5].into())),
             // BrewingStandMenu: its times come in ContainerSetData.
             "minecraft:brewing_stand" => Some(BlockEntity::Brewing(Box::new(
                 sunrise_level::brewing::BrewingStand::new(),
             ))),
-            "minecraft:generic_3x3" => Some(BlockEntity::Chest(vec![None; 9])),
+            "minecraft:generic_3x3" => Some(BlockEntity::Chest(vec![None; 9].into())),
             // CrafterMenu: the disabled slots and triggered come in ContainerSetData.
             "minecraft:crafter_3x3" => Some(BlockEntity::Crafter(Default::default())),
             m if m.starts_with("minecraft:generic_9x") || m == "minecraft:shulker_box" => {
@@ -600,7 +600,7 @@ impl crate::game::ClientGame<'_> {
                     .strip_prefix("minecraft:generic_9x")
                     .and_then(|r| r.parse::<usize>().ok())
                     .unwrap_or(3);
-                Some(BlockEntity::Chest(vec![None; rows * 9]))
+                Some(BlockEntity::Chest(vec![None; rows * 9].into()))
             }
             // A content mod's menu type: its container's slots, which its
             // mod's screen places.
@@ -637,18 +637,20 @@ impl crate::game::ClientGame<'_> {
             // The clicked block shows the menu when it holds that container;
             // an ender chest's or a double chest's slots are no one block's,
             // so they go under a key no block has.
-            let holds = |k: &(i32, i32, i32)| {
-                let name = &self
-                    .common
-                    .res
-                    .facts()
-                    .get(lp.common.lv.world.block(k.0, k.1, k.2))
-                    .name;
-                BlockEntity::for_block(name).is_some_and(|e| {
-                    e.id() == entity.id() && e.slots().len() == entity.slots().len()
-                })
-            };
-            let key = target.filter(holds).unwrap_or((i32::MIN, 0, 0));
+            let held = target.and_then(|key| {
+                let state = lp.common.lv.world.block(key.0, key.1, key.2);
+                let name = &self.common.res.facts().get(state).name;
+                let own = BlockEntity::for_block(name)?;
+                match (&own, &entity) {
+                    // The menu does not tell a chest from a barrel or a trapped chest; the block does.
+                    (BlockEntity::Chest(a), BlockEntity::Chest(b)) => {
+                        (a.len() == b.len()).then_some((key, own))
+                    }
+                    _ => (own.id() == entity.id() && own.slots().len() == entity.slots().len())
+                        .then(|| (key, entity.clone())),
+                }
+            });
+            let (key, entity) = held.unwrap_or(((i32::MIN, 0, 0), entity));
             let backing_slots = entity.slots().len();
             lp.common.lv.world.block_entities.insert(key, entity);
             lp.common.pl.container = Some(key);

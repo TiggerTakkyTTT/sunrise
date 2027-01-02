@@ -1,24 +1,53 @@
 //! A content mod's own hopper minecart: each engine path that knows a cart by its type. The
 //! expected answers are `MinecartHopper`'s, with the getters a Java subclass overrides.
-use std::{collections::HashSet, ops::ControlFlow};
+use crate::game::server_side::native_chat_recipients_tests::{packets, two_guests};
+use std::{collections::HashSet, ops::ControlFlow, sync::mpsc};
 use sunrise_core::{
     geometry::{Direction, Vec3},
     nbt::Tag,
 };
+use sunrise_game_data::scoreboard::{comp_text, tag_to_json};
 use sunrise_gameplay::game::server_side::{ServerTurn, minecarts_server::CartHit};
 use sunrise_gameplay::game::{ServerGame, persist::EntitySnapshot};
 use sunrise_gameplay_common::game::{
-    Hit, commands_common::Target, minecarts::display_offset,
+    Hit,
+    commands_common::{CommandsCommonGameExt2 as _, Target},
+    minecarts::display_offset,
     pick_entity_common::PickEntityCommonGameExt1 as _,
 };
 use sunrise_items::items::ItemStack;
+use sunrise_protocol::packets::play::Clientbound;
 #[cfg(feature = "client")]
-use sunrise_protocol::packets::play::{Clientbound, RemoveEntities, Serverbound};
-use sunrise_sim::store::key::EntityKey;
+use sunrise_protocol::packets::play::{RemoveEntities, Serverbound};
+use sunrise_sim::{
+    lan::Out,
+    store::{key::EntityKey, occupant::ServerOccupant},
+};
 
-/// Four carts: `sorter` overrides everything a subclass can, `relay` only its drop, `loose`
-/// leaves its item to the mod's code, and `crate`'s item names a block too.
-const FILES: [(&str, &str); 8] = [
+/// The carts: `sorter` overrides everything a subclass can, `relay` only its drop, `loose`
+/// leaves its item to the mod's code, `crate`'s item names a block too, `larder` fixes its display
+/// name and `perch` its seat. `ghoul` and `ember` are a mob and a thrown item with a fixed display
+/// name.
+pub(super) const FILES: [(&str, &str); 13] = [
+    (
+        "entity_type/larder.json",
+        r#"{"template":"minecraft:hopper_minecart","item":"minecraft:barrel","placement":"none",
+            "display_name":"name.ruby.larder"}"#,
+    ),
+    (
+        "entity_type/perch.json",
+        r#"{"template":"minecraft:hopper_minecart","item":"minecraft:barrel","placement":"none",
+            "passenger_attachments":[[0.25,1.25,-0.5],[0.0,2.0,0.0]]}"#,
+    ),
+    (
+        "entity_type/ghoul.json",
+        r#"{"template":"minecraft:zombie","display_name":"name.ruby.ghoul"}"#,
+    ),
+    ("item/ember.json", r#"{"template":"minecraft:stick"}"#),
+    (
+        "entity_type/ember.json",
+        r#"{"template":"minecraft:snowball","item":"ruby:ember","display_name":"name.ruby.ember"}"#,
+    ),
     (
         "item/crate_cart.json",
         r#"{"template":"minecraft:stick","block":"minecraft:gold_block"}"#,
@@ -35,7 +64,8 @@ const FILES: [(&str, &str); 8] = [
         r#"{"template":"minecraft:hopper_minecart","item":"ruby:sorter_cart",
             "pick_item":"ruby:sorter_cart","placement":"bare","dispensable":true,
             "display_block":"minecraft:gold_block","display_block_fixed":true,
-            "display_offset":9,"title":"container.ruby.sorter"}"#,
+            "display_offset":9,"title":"container.ruby.sorter",
+            "client_tracking_range":5,"update_interval":2}"#,
     ),
     (
         "entity_type/relay.json",
@@ -43,7 +73,8 @@ const FILES: [(&str, &str); 8] = [
     ),
     (
         "entity_type/loose.json",
-        r#"{"template":"minecraft:hopper_minecart","item":"ruby:loose_cart","placement":"none"}"#,
+        r#"{"template":"minecraft:hopper_minecart","item":"ruby:loose_cart","placement":"none",
+            "client_tracking_range":0}"#,
     ),
 ];
 
@@ -77,7 +108,7 @@ fn carts(lp: &ServerTurn) -> Vec<(u32, EntityKey)> {
 }
 
 /// The one cart in the level: its wire id, key and entity type.
-fn only_cart(lp: &ServerTurn) -> (u32, EntityKey, &'static str) {
+pub(super) fn only_cart(lp: &ServerTurn) -> (u32, EntityKey, &'static str) {
     let [(id, key)] = carts(lp)[..] else {
         panic!("expected one cart");
     };
@@ -92,7 +123,7 @@ fn only_cart(lp: &ServerTurn) -> (u32, EntityKey, &'static str) {
 }
 
 /// Takes every cart and item entity out of the level, with what a killed cart spills.
-fn clear(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
+pub(super) fn clear(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
     game.run_command(lp, "kill @e[type=!player]");
     assert!(carts(lp).is_empty());
     game.run_command(lp, "kill @e[type=item]");
@@ -111,7 +142,7 @@ fn named(item: &str) -> ItemStack {
 }
 
 /// What lies on the ground: each item entity's stack.
-fn ground(lp: &ServerTurn) -> Vec<ItemStack> {
+pub(super) fn ground(lp: &ServerTurn) -> Vec<ItemStack> {
     let items = lp.common.lv.bodies.items.iter();
     items.map(|(_, item)| item.stack.clone()).collect()
 }
@@ -513,6 +544,12 @@ fn a_mod_cart_keeps_its_type_and_display_through_commands_and_a_save() {
             let check = |game: &mut ServerGame<'_>, lp: &mut ServerTurn| {
                 let (id, key, kind) = only_cart(lp);
                 assert_eq!(kind, "ruby:sorter");
+                // Tracked as declared, where the hopper minecart has 8 chunks and 3 ticks.
+                let kind = lp.common.lv.store.base(key).unwrap().kind;
+                assert_eq!(
+                    sunrise_sim::lan::track::settings_for_kind(kind),
+                    (5, 2, true)
+                );
                 let cart = lp.common.lv.bodies.carts.get(key).unwrap();
                 assert_eq!(cart.items.len(), 5);
                 assert_eq!(cart.items[3], Some(ItemStack::new("minecraft:stone", 7)));
@@ -545,4 +582,279 @@ fn a_mod_cart_keeps_its_type_and_display_through_commands_and_a_save() {
             check(game, lp);
         },
     );
+}
+
+/// `SpectateCommand` refuses an entity whose type has a `clientTrackingRange` of 0.
+#[test]
+#[ignore = "daily"]
+fn a_cart_with_no_tracking_range_cannot_be_spectated() {
+    with_carts(
+        "a_cart_with_no_tracking_range_cannot_be_spectated",
+        |game, lp| {
+            lp.common.pl.creative = false;
+            assert!(game.run_command(lp, "gamemode spectator"));
+            for (kind, spectated) in [("loose", false), ("relay", true)] {
+                let summon = format!("summon ruby:{kind} 5.5 200 5.5 {{NoGravity:1b}}");
+                assert!(game.run_command(lp, &summon));
+                let spectate = format!("spectate @e[type=ruby:{kind},limit=1]");
+                assert_eq!(game.run_command(lp, &spectate), spectated, "{kind}");
+            }
+        },
+    );
+}
+
+/// The sender and message of the `/say` lines a player was sent, as components.
+fn heard(ear: &mpsc::Receiver<Out>) -> Vec<(serde_json::Value, String)> {
+    packets(ear)
+        .filter_map(|packet| match packet {
+            Clientbound::DisguisedChat(chat) => Some((
+                tag_to_json(&chat.chat_type.name),
+                comp_text(&tag_to_json(&chat.message)).plain(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Runs `line` and answers what the chat shows of it.
+fn said(game: &mut ServerGame<'_>, lp: &mut ServerTurn, line: &str) -> Vec<String> {
+    let earlier = game.server.chat_capture.replace(Vec::new());
+    assert!(game.run_command(lp, line), "{line}");
+    let lines = std::mem::replace(&mut game.server.chat_capture, earlier).unwrap();
+    lines.iter().map(|line| line.plain()).collect()
+}
+
+/// `KillCommand`, `EntityDataAccessor`, `DamageCommand`, `CommandSourceStack` and selector
+/// components show `Entity.getDisplayName`: an override's own component, else the custom name in
+/// its team's formatting.
+#[test]
+#[ignore = "daily"]
+fn commands_show_a_fixed_display_name_whatever_the_custom_name_and_team() {
+    with_carts(
+        "commands_show_a_fixed_display_name_whatever_the_custom_name_and_team",
+        |game, lp| {
+            let (ear, _other) = two_guests(game, lp);
+            assert!(game.run_command(lp, "team add reds"));
+            assert!(game.run_command(lp, "team modify reds color red"));
+            assert!(game.run_command(lp, "team modify reds prefix \"[R] \""));
+            for (kind, shown, killed) in [
+                ("ruby:larder", "name.ruby.larder", "name.ruby.larder"),
+                ("ruby:ghoul", "name.ruby.ghoul", "name.ruby.ghoul"),
+                ("ruby:ember", "name.ruby.ember", "name.ruby.ember"),
+                // `Scoreboard.entityRemoved` has taken the dead cart off its team.
+                ("ruby:relay", "[R] Larder", "Larder"),
+                ("minecraft:hopper_minecart", "[R] Larder", "Larder"),
+            ] {
+                assert!(game.run_command(
+                    lp,
+                    &format!(
+                        "summon {kind} 5.5 200 5.5 {{NoGravity:1b,NoAI:1b,CustomName:\"Larder\"}}"
+                    )
+                ));
+                let it = format!("@e[type={kind},limit=1]");
+                // The scoreboard holds no projectiles.
+                if kind != "ruby:ember" {
+                    assert!(game.run_command(lp, &format!("team join reds {it}")));
+                }
+                assert_eq!(
+                    said(game, lp, &format!("data get entity {it} CustomName")),
+                    [format!("{shown} has the following entity data: \"Larder\"")]
+                );
+                heard(&ear);
+                assert!(game.run_command(lp, &format!("execute as {it} run say hi {it}")));
+                let [(sender, message)] = &heard(&ear)[..] else {
+                    panic!("one line");
+                };
+                assert_eq!(comp_text(sender).plain(), shown);
+                assert_eq!(message, &format!("hi {shown}"));
+                if shown == killed {
+                    assert_eq!(sender, &serde_json::json!({"translate": shown}));
+                }
+                // `name=` matches `getPlainTextName`, which stays the custom name.
+                assert!(game.run_command(
+                    lp,
+                    &format!("execute if entity @e[type={kind},name=Larder]")
+                ));
+                // `ThrowableItemProjectile` takes no damage.
+                if kind != "ruby:ember" {
+                    assert_eq!(
+                        said(game, lp, &format!("damage {it} 1")),
+                        [format!("Applied 1.0 damage to {shown}")]
+                    );
+                }
+                assert_eq!(
+                    said(game, lp, &format!("kill {it}")),
+                    [format!("Killed {killed}")]
+                );
+                clear(game, lp);
+            }
+        },
+    );
+}
+
+/// The component itself: an override's is its own, without the team's color and the hover event
+/// and insertion `Entity.getDisplayName` adds.
+#[test]
+#[ignore = "daily"]
+fn a_fixed_display_name_is_unstyled() {
+    with_carts("a_fixed_display_name_is_unstyled", |game, lp| {
+        assert!(game.run_command(lp, "team add reds"));
+        assert!(game.run_command(lp, "team modify reds color red"));
+        let mut shown = |kind: &str| {
+            assert!(game.run_command(
+                lp,
+                &format!("summon {kind} 5.5 200 5.5 {{NoGravity:1b,CustomName:\"Larder\"}}")
+            ));
+            assert!(game.run_command(lp, &format!("team join reds @e[type={kind}]")));
+            let id = only_cart(lp).0;
+            let name = game.target_name(lp, Target::Cart(id)).component();
+            clear(game, lp);
+            name
+        };
+        assert_eq!(
+            shown("ruby:larder"),
+            serde_json::json!({"translate": "name.ruby.larder"})
+        );
+        let plain = shown("ruby:relay");
+        assert_eq!(plain["color"], "red");
+        assert_eq!(plain["hover_event"]["id"], "ruby:relay");
+        assert!(plain["insertion"].is_string());
+    });
+}
+
+/// Where a rider's feet are, less where its cart's are.
+fn assert_seat(at: Vec3, cart: Vec3, expected: [f64; 3], what: &str) {
+    let seat = [at.x - cart.x, at.y - cart.y, at.z - cart.z];
+    for (seat, expected) in seat.iter().zip(expected) {
+        assert!((seat - expected).abs() < 1.0e-6, "{what}: {seat:?}");
+    }
+}
+
+/// `EntityAttachments`: the points the type's builder sets, turned with the cart, by the rider's
+/// place; the top of the 0.7 box when it sets none; and vanilla's own 0.1875. `yaw` is 90.
+const SEATS: [(&str, [f64; 3]); 3] = [
+    ("ruby:relay", [0.0, 0.7_f32 as f64, 0.0]),
+    ("ruby:perch", [0.5, 1.25, 0.25]),
+    ("minecraft:hopper_minecart", [0.0, 0.1875, 0.0]),
+];
+
+#[test]
+#[ignore = "daily"]
+fn a_mod_cart_seats_its_riders_at_its_own_attachments_on_the_server() {
+    with_carts(
+        "a_mod_cart_seats_its_riders_at_its_own_attachments_on_the_server",
+        |game, lp| {
+            let at = Vec3::new(5.5, 200.0, 5.5);
+            for (kind, seat) in SEATS {
+                let summon = |game: &mut ServerGame<'_>, lp: &mut ServerTurn| {
+                    clear(game, lp);
+                    assert!(game.run_command(
+                        lp,
+                        &format!(
+                            "summon {kind} 5.5 200 5.5 {{NoGravity:1b,Rotation:[90.0f,0.0f]}}"
+                        )
+                    ));
+                    only_cart(lp).1
+                };
+                let ride = |game: &mut ServerGame<'_>, lp: &mut ServerTurn, mob: &str| {
+                    let key = summon(game, lp);
+                    assert!(game.run_command(lp, &format!("summon {mob} 2.5 200 5.5 {{NoAI:1b}}")));
+                    let mount =
+                        format!("ride @e[type={mob},limit=1] mount @e[type={kind},limit=1]");
+                    assert!(game.run_command(lp, &mount));
+                    game.server_position_riders(lp, ServerOccupant::Entity(key));
+                    let riding = lp.common.lv.store.riding();
+                    let [rider] = riding.passengers_of(ServerOccupant::Entity(key))[..] else {
+                        panic!("one rider");
+                    };
+                    let rider = rider.entity_key().unwrap();
+                    lp.common.lv.store.base(rider).unwrap().position()
+                };
+                assert_seat(ride(game, lp, "cow"), at, seat, kind);
+                // `LOWERED_PASSENGER_ATTACHMENT`, on any `AbstractMinecart`.
+                assert_seat(ride(game, lp, "villager"), at, [0.0; 3], kind);
+                // The player sits `DEFAULT_VEHICLE_ATTACHMENT` lower.
+                summon(game, lp);
+                assert!(game.run_command(lp, &format!("ride @p mount @e[type={kind},limit=1]")));
+                assert!(game.tick_cart_riding(lp, Default::default()));
+                let key = only_cart(lp).1;
+                let cart = lp.common.lv.store.base(key).unwrap().position();
+                let player = lp.common.pl.player.as_ref().unwrap().position;
+                assert_seat(player, cart, [seat[0], seat[1] - 0.6, seat[2]], kind);
+                assert!(game.run_command(lp, "ride @p dismount"));
+            }
+        },
+    );
+}
+
+#[cfg(feature = "client")]
+#[test]
+#[ignore = "daily"]
+fn a_mod_cart_seats_its_riders_at_its_own_attachments_on_the_client() {
+    use sunrise_client_gameplay::game::client_side::native_entity_refs::tests::with_game_role_client;
+    use sunrise_gameplay_common::game::execution_role::ExecutionRole;
+    in_own_process(
+        "a_mod_cart_seats_its_riders_at_its_own_attachments_on_the_client",
+        || {
+            crate::game::creatures::mod_arrow_tests::with_ruby_root(&FILES, |root| {
+                with_game_role_client(root.to_owned(), ExecutionRole::Client, |game| {
+                    game.with_here(client_seats);
+                });
+            });
+        },
+    );
+}
+
+#[cfg(feature = "client")]
+fn client_seats(
+    game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+    lp: &mut sunrise_client_gameplay::game::ClientTurn,
+) {
+    use sunrise_gameplay_common::game::minecarts::{CartType, Minecart, cart_key};
+    use sunrise_sim::{mobs::Mob, motion::PlayerMotion};
+
+    let (client, _server) = sunrise_protocol::connection::Pipe::pair();
+    game.connect_local(lp, client, "SeatTest").unwrap();
+    crate::game::remote::tests::spawn_menu_test(game, lp);
+    let me = game.client.remote.as_ref().unwrap().entity_id;
+    let start = Vec3::new(2.5, 200.0, 2.5);
+    lp.common
+        .pl
+        .player
+        .set_live(PlayerMotion::new(game.motion, start));
+    let at = Vec3::new(5.5, 200.0, 5.5);
+    for (n, (kind, seat)) in SEATS.into_iter().enumerate() {
+        let wire = 71 + 10 * n as u32;
+        let cart = Minecart::new(CartType::from_id(kind).unwrap(), at);
+        let key = game.admit_object_replica(
+            lp,
+            wire,
+            cart_key(cart.cart_type()),
+            at,
+            [90.0, 0.0],
+            cart.bounds_at(at),
+        );
+        lp.common.lv.bodies.carts.insert(key, cart);
+        let cow = Mob::new(game.res.mob_types()["minecraft:cow"].clone(), 0.0);
+        let cow_key = game.admit_object_replica(
+            lp,
+            wire + 1,
+            mod_api::__private::entity_types::COW,
+            start,
+            [0.0; 2],
+            cow.bounds_at(start),
+        );
+        lp.common.lv.bodies.mobs.insert(cow_key, cow);
+
+        game.remote_set_passengers(lp, wire as i32, vec![wire as i32 + 1]);
+        game.client_position_riders(lp);
+        let view = game.client.replica_store.view();
+        assert_seat(view.base(cow_key).unwrap().position(), at, seat, kind);
+
+        game.remote_set_passengers(lp, wire as i32, vec![me]);
+        assert!(game.remote_ride(lp, Default::default()));
+        let player = lp.common.pl.player.as_ref().unwrap().position;
+        assert_seat(player, at, [seat[0], seat[1] - 0.6, seat[2]], kind);
+        game.remote_set_passengers(lp, wire as i32, vec![]);
+    }
 }

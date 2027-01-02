@@ -1,0 +1,3 @@
+sunrise-client-gameplay game::client_side::passengers_client::tests::a_minecart_seats_a_non_player_rider_on_its_passenger_point lib daily resources
+sunrise-client-gameplay game::client_side::passengers_client::tests::a_remote_player_sits_its_scaled_attachment_below_any_vehicles_passenger_point lib daily resources
+sunrise-client-gameplay game::client_side::passengers_client::tests::the_local_player_sits_its_scaled_attachment_below_a_minecarts_passenger_point lib daily resources

@@ -577,6 +577,18 @@ impl Mob {
         old_w: f64,
         old_h: f64,
     ) {
+        let boxes = |x, y, z| w.block_collision_boxes(x, y, z);
+        self.fudge_position_among(base, &boxes, w.section_writer.clone(), old_w, old_h);
+    }
+    /// [`Self::fudge_position_after_size_change`] among the blocks whose collision boxes `boxes` gives.
+    pub(crate) fn fudge_position_among(
+        &mut self,
+        base: &mut EntityBase,
+        boxes: &dyn Fn(i32, i32, i32) -> Vec<Aabb>,
+        observer: Option<section_writes::Observer>,
+        old_w: f64,
+        old_h: f64,
+    ) {
         let (new_w, new_h, _) = self.dims();
         let small = new_w <= 4.0 && new_h <= 4.0;
         if base.tick_count == 0
@@ -593,14 +605,9 @@ impl Mob {
         );
         let dw = (new_w - old_w).max(0.0) + 1.0e-6;
         let dh = (new_h - old_h).max(0.0) + 1.0e-6;
-        let at = |allowed: Aabb, size_y: f64| free_position(w, allowed, center, new_w, size_y);
+        let at = |allowed: Aabb, size_y: f64| free_position(boxes, allowed, center, new_w, size_y);
         if let Some(p) = at(Aabb::of_size(center, Vec3::new(dw, dh, dw)), new_h) {
-            teleports::set_pos_with(
-                self,
-                base,
-                Vec3::new(p.x, p.y - new_h / 2.0, p.z),
-                w.section_writer.clone(),
-            );
+            teleports::set_pos_with(self, base, Vec3::new(p.x, p.y - new_h / 2.0, p.z), observer);
             return;
         }
         if new_w > old_w
@@ -611,7 +618,7 @@ impl Mob {
                 self,
                 base,
                 Vec3::new(p.x, p.y - old_h / 2.0 + 1.0e-6, p.z),
-                w.section_writer.clone(),
+                observer,
             );
         }
     }
@@ -2899,7 +2906,7 @@ fn fluid_falling(gravity: f64, falling: bool, sprinting: bool, m: Vec3) -> Vec3 
 /// `CollisionGetter.findFreePosition`: within `allowed`, the point nearest
 /// `preferred` at which a box of the size, centred there, meets no block.
 fn free_position(
-    w: &MobWorld,
+    boxes_at: &dyn Fn(i32, i32, i32) -> Vec<Aabb>,
     allowed: Aabb,
     preferred: Vec3,
     size_x: f64,
@@ -2918,7 +2925,7 @@ fn free_position(
     for x in (lo.x - 1.0e-7).floor() as i32 - 1..=(hi.x + 1.0e-7).floor() as i32 + 1 {
         for y in (lo.y - 1.0e-7).floor() as i32 - 1..=(hi.y + 1.0e-7).floor() as i32 + 1 {
             for z in (lo.z - 1.0e-7).floor() as i32 - 1..=(hi.z + 1.0e-7).floor() as i32 + 1 {
-                let boxes = w.block_collision_boxes(x, y, z);
+                let boxes = boxes_at(x, y, z);
                 let touches = boxes.iter().any(|b| {
                     let (a, c) = (b.min_position(), b.max_position());
                     a.x < hi.x && c.x > lo.x && a.y < hi.y && c.y > lo.y && a.z < hi.z && c.z > lo.z

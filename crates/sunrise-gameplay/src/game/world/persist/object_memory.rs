@@ -605,8 +605,6 @@ impl crate::game::ServerGame<'_> {
         if uuid.is_some_and(|u| self.target_with_uuid(lp, u).is_some()) {
             return;
         }
-        let mut tag = tag;
-        let riders = self.take_passengers(lp, &mut tag);
         if let Some(position) = entity_nbt::position(&tag) {
             let id = commit_next_entity_id(&mut self.server.next_entity);
             let uuid = with_constructor_uuid(uuid).unwrap_or_default();
@@ -649,7 +647,6 @@ impl crate::game::ServerGame<'_> {
             {
                 // `Entity.load`: the `PortalCooldown` of one that just came through.
                 self.remember_sidecars(lp, id, Some(uuid), &tag);
-                self.load_passengers(lp, id, riders);
             }
         }
     }
@@ -665,8 +662,6 @@ impl crate::game::ServerGame<'_> {
             return None;
         }
         let (position, _, yaw) = entity_nbt::boat_from_nbt(&tag)?;
-        let mut tag = tag;
-        let riders = self.take_passengers(lp, &mut tag);
         let id = commit_next_entity_id(&mut self.server.next_entity);
         let (wood, chest) =
             sunrise_gameplay_common::game::boats_common::any_boat_wood(k).unwrap_or(("oak", false));
@@ -704,7 +699,6 @@ impl crate::game::ServerGame<'_> {
         self.admit_loaded_object(lp, parts, bounds, Some(raw), |bodies, key| {
             bodies.boats.insert(key, b);
         })?;
-        self.load_passengers(lp, id, riders);
         Some(id)
     }
 
@@ -719,8 +713,6 @@ impl crate::game::ServerGame<'_> {
             return None;
         }
         let cart = sunrise_gameplay_common::game::minecarts::CartType::from_id(k)?;
-        let mut tag = tag;
-        let riders = self.take_passengers(lp, &mut tag);
         let id = candidate_entity_id(self.server.next_entity);
         let (mut c, _, _) = sunrise_gameplay_common::game::minecarts::Minecart::from_nbt(
             &tag,
@@ -744,7 +736,6 @@ impl crate::game::ServerGame<'_> {
         self.admit_loaded_object(lp, parts, bounds, Some(raw), |bodies, key| {
             bodies.carts.insert(key, c);
         })?;
-        self.load_passengers(lp, id, riders);
         Some(id)
     }
 
@@ -797,17 +788,30 @@ impl crate::game::ServerGame<'_> {
         tag: Tag,
         mount: Option<u32>,
     ) -> Option<u32> {
+        let kind = entity_nbt::kind(&tag).unwrap_or_default();
+        self.load_entity_recursive(lp, &kind, tag, |game, lp, tag| {
+            let _ = game.load_mob_root(lp, tag, mount);
+            Ok(())
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn load_mob_root(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        mut tag: Tag,
+        mount: Option<u32>,
+    ) -> Option<u32> {
         let uuid = entity_nbt::uuid(&tag);
         advance_entity_id_counter(&mut self.server.next_entity);
         // Structure mobs that generation left to finish: saves from before
         // they were finalized at placement, or a placement that could not.
-        let mut tag = tag;
         Self::normalize_loaded_mob_tags(&mut tag);
         let mut finalize = false;
         if let Tag::Compound(c) = &mut tag {
             finalize = c.remove(&"sunrise:finalize".into()).is_some();
         }
-        let riders = self.take_passengers(lp, &mut tag);
         // The mob's own random makes its UUID, kept unless the tag has one.
         let (own, fresh) = sunrise_sim::mobs::living_random();
         let uuid = uuid.unwrap_or(fresh);
@@ -821,7 +825,6 @@ impl crate::game::ServerGame<'_> {
             mount,
             finalize,
         )?;
-        self.load_passengers(lp, id, riders);
         Some(id)
     }
 
@@ -942,43 +945,31 @@ impl crate::game::ServerGame<'_> {
         Some(id)
     }
 
-    /// The supported records under an entity's `Passengers`, taken out of it; the
-    /// passengers Sunrise doesn't simulate stay. An entry no entity loads
-    /// from goes (`EntityType.loadPassengersRecursive` mounts only a loaded
-    /// one): not a compound, or no registered type (`EntityType.by`).
+    /// The records under an entity's `Passengers`, taken out for `load_passengers` without the entries no entity loads from (`EntityType.by`).
     pub(super) fn take_passengers(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         tag: &mut Tag,
     ) -> Vec<Tag> {
+        let Tag::Compound(c) = tag else {
+            return Vec::new();
+        };
+        let Some(Tag::List(mut riders)) = c.remove(&"Passengers".into()) else {
+            return Vec::new();
+        };
         // Without the registry nothing can be told apart: keep every entry.
         let registry = self.entity_types_loaded();
-        let mut riders = Vec::new();
-        if let Tag::Compound(c) = tag
-            && let Some(Tag::List(list)) = c.remove(&"Passengers".into())
-        {
-            let mut unknown = Vec::new();
-            for p in list {
-                match entity_nbt::kind(&p) {
-                    Some(kind) if self.loads_as_passenger(&kind) => riders.push(p),
-                    Some(kind)
-                        if self.entity_type_exists(&kind)
-                            || (sunrise_gameplay_common::game::general::quarantined_kind(
-                                &kind,
-                            ) && entity_nbt::position(&p).is_some_and(|at| {
-                                self.general_quarantine_admits(lp, &p, &kind, at)
-                            })) =>
-                    {
-                        unknown.push(p);
-                    }
-                    _ if !registry => unknown.push(p),
-                    _ => {}
-                }
+        riders.retain(|rider| match entity_nbt::kind(rider) {
+            Some(kind) => {
+                !registry
+                    || self.loads_as_passenger(&kind)
+                    || self.entity_type_exists(&kind)
+                    || (sunrise_gameplay_common::game::general::quarantined_kind(&kind)
+                        && entity_nbt::position(rider)
+                            .is_some_and(|at| self.general_quarantine_admits(lp, rider, &kind, at)))
             }
-            if !unknown.is_empty() {
-                c.insert("Passengers".into(), Tag::List(unknown));
-            }
-        }
+            None => !registry,
+        });
         riders
     }
 

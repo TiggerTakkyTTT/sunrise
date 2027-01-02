@@ -4,3 +4,4 @@ sunrise-gameplay game::server_side::native_guest_turn_tests::a_guests_combat_rec
 sunrise-gameplay game::server_side::native_guest_turn_tests::a_guests_first_and_respawned_turns_start_from_fresh_values lib daily resources
 sunrise-gameplay game::server_side::native_guest_turn_tests::a_nested_turn_puts_the_outer_player_in_its_own_place lib daily resources
 sunrise-gameplay game::server_side::native_guest_turn_tests::a_player_who_leaves_and_joins_again_is_homed_every_time lib daily resources
+sunrise-gameplay game::server_side::native_guest_turn_tests::an_entity_click_keeps_the_guests_view_inside_the_hook_and_afterward lib daily resources

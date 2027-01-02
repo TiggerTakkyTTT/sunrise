@@ -1,3 +1,4 @@
+sunrise-client cut_layout::game::consume_effect_dispatch_tests::a_fox_keeps_what_a_mods_food_leaves_and_never_asks_for_vanilla_food lib daily child-process
 sunrise-client cut_layout::game::consume_effect_dispatch_tests::a_foxs_later_custom_effect_keeps_the_original_user_and_stack_after_discard lib daily resources
 sunrise-client cut_layout::game::consume_effect_dispatch_tests::consuming_player_is_supplied_outside_a_guest_action lib daily resources
 sunrise-client cut_layout::game::consume_effect_dispatch_tests::potion_finishes_with_its_patched_effects_after_potion_contents lib daily resources

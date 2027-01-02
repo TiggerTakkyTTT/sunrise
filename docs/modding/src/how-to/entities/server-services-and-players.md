@@ -275,7 +275,8 @@ points. The signed amount after `player_xp_change` also changes the player's sco
 sound from a point or level grant plays in the receiving player's level. The write never repairs
 an item: Mending stays at orb pickup. `set_experience_points` sets the progress bar as
 `ServerPlayer.setExperiencePoints` does. `set_total_experience` writes the signed total without
-changing progress, level or score. `set_abilities` stores both speeds exactly as supplied,
+changing progress, level or score. `increase_score(host, points)` adds a signed amount to the score
+alone, as `Player.increaseScore` does; it wraps like Java's `int`. `set_abilities` stores both speeds exactly as supplied,
 independently of the game-mode flags.
 
 ## Server sound writes
@@ -486,6 +487,14 @@ for a stale handle, a client, a level the server has not opened, a chunk past `C
 (`ChunkPyramid.MAX_CHUNK_COORDINATE_VALUE`, where vanilla's block reads and writes stop), and while the level's
 generation is paused or stopped; `Err(ChunkLoadError::Failed)` when a mod's chunk generator panicked for the chunk
 or one its generation needs, which the call reports instead of waiting forever.
+
+The chunk takes scheduled ticks as soon as the call returns, as vanilla's does: a block written there in the same
+hook (a redstone lamp losing its power) keeps the tick it schedules. A chunk that is only loaded does not tick, so the
+tick runs once the chunk ticks, and is saved with it if it unloads first.
+
+A block hook that holds a `LevelWriteHost` (`random_tick`, `tick_block` and the like) calls `level.load_chunk([x, z])`
+with the same wait and answers. The level is the hook's during the call, so the `chunk_load` listeners run when the
+write that runs the hook is done; inside a transaction they run during the call.
 
 For bulk or background loads that must not block the server tick, use `level.request_chunk(host, [x, z])` to queue a
 non-blocking level-33 (`FULL`, non-ticking) load at priority below player views and `/forceload`, drain finished

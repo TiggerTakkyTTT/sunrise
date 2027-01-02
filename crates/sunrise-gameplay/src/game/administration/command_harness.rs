@@ -425,6 +425,7 @@ impl ServerGame<'_> {
             std::fs::write(path, serde_json::to_vec(&rows)?)?;
         }
         let mut out = String::new();
+        let mut used_uniquifiers = std::collections::HashSet::<i64>::new();
         #[cfg(feature = "state-digest")]
         let mut transcript: Option<super::state_transcript::TranscriptWriter> = None;
         #[cfg(feature = "state-digest")]
@@ -461,6 +462,7 @@ impl ServerGame<'_> {
                     let command = op["cmd"].as_str().unwrap_or("");
                     self.server.chat_capture = Some(Vec::new());
                     self.server.cmds.0.results = Some(Vec::new());
+                    self.server.cmds.0.capture_public_chat = true;
                     let earlier = self.common.adv.announced.len();
                     self.server.cmds.0.broadcast_announced = earlier;
                     self.harness_owner(lp, |g, lp| {
@@ -505,6 +507,7 @@ impl ServerGame<'_> {
                     }
                     let mut messages = earned;
                     messages.extend(self.server.chat_capture.take().unwrap_or_default());
+                    self.server.cmds.0.capture_public_chat = false;
                     let results = self.server.cmds.0.results.take().unwrap_or_default();
                     if op["record"].as_bool() != Some(false) || op["trace"].as_bool() == Some(true)
                     {
@@ -872,9 +875,11 @@ impl ServerGame<'_> {
                     };
                     let before = self.harness_owner(lp, count)?;
                     self.server.chat_capture = Some(Vec::new());
+                    self.server.cmds.0.capture_public_chat = true;
                     for _ in 0..ticks {
                         self.tick_server(lp, false)?;
                     }
+                    self.server.cmds.0.capture_public_chat = false;
                     let messages = self.server.chat_capture.take().unwrap_or_default();
                     let delta = self.harness_owner(lp, count)? - before;
                     if delta != ticks as i32 {
@@ -934,6 +939,7 @@ impl ServerGame<'_> {
                 }
                 "tick" => {
                     self.server.chat_capture = Some(Vec::new());
+                    self.server.cmds.0.capture_public_chat = true;
                     let paced_start = Instant::now();
                     for i in 0..op["n"].as_u64().unwrap_or(1) {
                         // The oracle's profile resolver answers at once; the
@@ -971,6 +977,7 @@ impl ServerGame<'_> {
                             paced_start.elapsed().as_millis()
                         );
                     }
+                    self.server.cmds.0.capture_public_chat = false;
                     let messages = self.server.chat_capture.take().unwrap_or_default();
                     if op["record"].as_bool() == Some(true) {
                         let record = json!({
@@ -1358,6 +1365,16 @@ impl ServerGame<'_> {
                         out.push('\n');
                     }
                 }
+                "move_in_world" => {
+                    let path = |key: &str| op[key].as_str().ok_or("move_in_world: a path");
+                    let (from, to) = (path("from")?, path("to")?);
+                    self.with_world_dir(|dir| {
+                        let to = dir.join(to);
+                        to.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+                        std::fs::rename(dir.join(from), to)
+                    })
+                    .ok_or("move_in_world: the world is closed")??;
+                }
                 "map_files" => {
                     let state = self.harness_owner(lp, |g, _lp| {
                         use sunrise_core::nbt::Tag;
@@ -1586,6 +1603,16 @@ impl ServerGame<'_> {
                     })?;
                 }
                 "use_block" => {
+                    // Clicks are refused until the client has answered a teleport: let it, without a tick.
+                    while self.server.lan.as_ref().is_some_and(|h| {
+                        (h.hub.guests.iter()).any(|g| g.awaiting_teleport.is_some() || g.landing)
+                    }) {
+                        self.harness_paused_tick(lp)?;
+                        if Instant::now() > deadline {
+                            return Err("use block: the teleport was not answered".into());
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                     // Exercise the connected owner's normal server packet route.
                     let pos = std::array::from_fn(|i| op["pos"][i].as_i64().unwrap_or(0) as i32);
                     let sequence = op["sequence"].as_i64().unwrap_or(0) as i32;
@@ -1696,6 +1723,14 @@ impl ServerGame<'_> {
                         field("entity_id")?,
                         field("level_seed")?,
                     );
+                    if uniquifier == 0 {
+                        return Err("sync_randoms: uniquifier must be non-zero".into());
+                    }
+                    if !used_uniquifiers.insert(uniquifier) {
+                        return Err(
+                            format!("sync_randoms: duplicate uniquifier {uniquifier}").into()
+                        );
+                    }
                     #[cfg(feature = "state-digest")]
                     let rand_value = match op.get("rand_value") {
                         None => None,

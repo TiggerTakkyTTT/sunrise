@@ -319,4 +319,161 @@ fn a_data_update_during_a_prediction_leaves_the_live_entity_alone_and_reaches_th
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn sync_block_entity_keeps_mod_entity_when_behaviours_keep_it() {
+    if run_fresh_cases(
+        "cut_layout::game::remote::block_entity_data_tests::sync_block_entity_keeps_mod_entity_when_behaviours_keep_it",
+        "SUNRISE_KEEP_BE_CLIENT_CHILD",
+        &["keep_be"],
+    ) {
+        return;
+    }
+    crate::test_log::install();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "notice",
+        Box::new(TestMod(seen.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods.clone(), || {
+        sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+        sunrise_game_data::block_entity_types::install(
+            sunrise_game_data::block_entity_types::BlockEntityTypes::new(
+                [
+                    ("minecraft:copper_chest".into(), "notice:counter".into()),
+                    (
+                        "minecraft:exposed_copper_chest".into(),
+                        "notice:counter".into(),
+                    ),
+                    (
+                        "minecraft:weathered_copper_chest".into(),
+                        "notice:silent".into(),
+                    ),
+                    ("minecraft:stone".into(), "notice:counter".into()),
+                ]
+                .into(),
+                vec!["notice:counter".into(), "notice:silent".into()],
+                ["notice:counter".into(), "notice:silent".into()],
+            ),
+        )
+        .unwrap();
+        with_client_game(|game| {
+            game.with_here(|game, lp| {
+                use mod_api::BlockEntityDataSource::UpdatePacket;
+                let (pipe, _server) = sunrise_protocol::connection::Pipe::pair();
+                game.connect_local(lp, pipe, "KeepBe").unwrap();
+                let remote = game.client.remote.as_mut().unwrap();
+                remote.logged_in = true;
+                Arc::make_mut(&mut remote.builtin).registries.insert(
+                    "minecraft:block_entity_type".into(),
+                    sunrise_protocol::registry::Ids::from_names(vec![
+                        "notice:counter".into(),
+                        "notice:silent".into(),
+                    ]),
+                );
+                let registry = &game.pack.assets.registry;
+                let containers = [
+                    ("minecraft:chest", "minecraft:barrel"),
+                    ("minecraft:barrel", "minecraft:chest"),
+                    ("minecraft:chest", "minecraft:trapped_chest"),
+                    ("minecraft:trapped_chest", "minecraft:chest"),
+                ]
+                .map(|(old, new)| {
+                    let state = |name| registry.default_state(name).unwrap();
+                    (state(old), state(new))
+                });
+                let copper = registry.default_state("minecraft:copper_chest").unwrap();
+                let exposed = registry
+                    .default_state("minecraft:exposed_copper_chest")
+                    .unwrap();
+                let weathered = registry
+                    .default_state("minecraft:weathered_copper_chest")
+                    .unwrap();
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let chunk = sunrise_level::chunk::Chunk::empty(0, 0);
+                lp.common.lv.world.chunks.insert((0, 0), Arc::new(chunk));
+                let pos = (1, 64, 1);
+                lp.common.lv.world.set(1, 64, 1, copper).unwrap();
+                game.sync_block_entity(lp, pos, None, copper);
+                let tag = |n| Tag::Compound([("count".into(), Tag::Int(n))].into());
+                game.remote_block_entity_data(lp, [1, 64, 1], 0, UpdatePacket, &tag(42));
+                let original_gen = lp.common.lv.world.block_entities.generation(&pos);
+
+                // Changing to a block where keeps_block_entity is true preserves the Mod entity.
+                lp.common.lv.world.set(1, 64, 1, exposed).unwrap();
+                game.sync_block_entity(lp, pos, Some(copper), exposed);
+                assert_eq!(
+                    lp.common.lv.world.block_entities.generation(&pos),
+                    original_gen,
+                    "kept transition preserves client Mod block entity identity"
+                );
+                seen.lock().unwrap().clear();
+                let empty = Tag::Compound(Default::default());
+                game.remote_block_entity_data(lp, [1, 64, 1], 0, UpdatePacket, &empty);
+                assert_eq!(
+                    seen.lock().unwrap()[0].3.get_str("count"),
+                    Some(&Tag::Int(42)),
+                    "kept transition preserves client Mod block entity data"
+                );
+
+                // Changing to a block where keeps_block_entity is false replaces the Mod entity,
+                // even though both blocks share the same BlockEntityType.
+                lp.common.lv.world.set(1, 64, 1, stone).unwrap();
+                game.sync_block_entity(lp, pos, Some(exposed), stone);
+                assert_ne!(
+                    lp.common.lv.world.block_entities.generation(&pos),
+                    original_gen,
+                    "non-kept transition replaces client Mod block entity"
+                );
+                seen.lock().unwrap().clear();
+                game.remote_block_entity_data(lp, [1, 64, 1], 0, UpdatePacket, &empty);
+                assert_eq!(
+                    seen.lock().unwrap()[0].3.get_str("count"),
+                    None,
+                    "replaced client Mod block entity starts with fresh data"
+                );
+
+                // One kept but of a type not valid for the new block makes way for its own.
+                let id = |lp: &sunrise_client_gameplay::game::ClientTurn| {
+                    let entity = lp.common.lv.world.block_entities.get(&pos);
+                    entity.map(|entity| entity.id().to_owned())
+                };
+                lp.common.lv.world.set(1, 64, 1, exposed).unwrap();
+                game.sync_block_entity(lp, pos, Some(stone), exposed);
+                assert_eq!(id(lp).as_deref(), Some("notice:counter"));
+                lp.common.lv.world.set(1, 64, 1, weathered).unwrap();
+                crate::test_log::clear();
+                game.sync_block_entity(lp, pos, Some(exposed), weathered);
+                assert_eq!(id(lp).as_deref(), Some("notice:silent"));
+                // The client's level says it as the server's does.
+                let logged = crate::test_log::records();
+                let told = logged.iter().filter(|(_, line)| {
+                    line.starts_with("Found mismatched block entity @ BlockPos{x=1, y=64, z=1}: type = notice:counter, state = Block{minecraft:weathered_copper_chest}[")
+                });
+                assert_eq!(told.count(), 1, "{logged:?}");
+
+                // A block that keeps the old one's gets its own when there was none.
+                lp.common.lv.world.block_entities.remove(&pos);
+                lp.common.lv.world.set(1, 64, 1, copper).unwrap();
+                game.sync_block_entity(lp, pos, Some(weathered), copper);
+                assert_eq!(id(lp).as_deref(), Some("notice:counter"));
+
+                // Vanilla's 27-slot containers keep nothing of each other either.
+                for (from, to) in containers {
+                    lp.common.lv.world.block_entities.remove(&pos);
+                    lp.common.lv.world.set(1, 64, 1, from).unwrap();
+                    game.sync_block_entity(lp, pos, None, from);
+                    let first = lp.common.lv.world.block_entities.generation(&pos);
+                    assert!(first.is_some(), "{from:?}");
+                    lp.common.lv.world.set(1, 64, 1, to).unwrap();
+                    game.sync_block_entity(lp, pos, Some(from), to);
+                    let second = lp.common.lv.world.block_entities.generation(&pos);
+                    assert!(second.is_some() && second != first, "{from:?} to {to:?}");
+                }
+            });
+        });
+    });
+}
+
 mod prediction;

@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 /// Which block keys each scoped hook has a prepared subscriber for, and which keys' parts answer
 /// `explosion_resistance` impurely: plain bits, read on any thread. It holds no part, no mod
 /// handle and no callable, so a tick phase may hold an `Arc` of it for the phase's length while
@@ -112,6 +113,16 @@ pub struct ListenScope {
 thread_local! {
     static LISTEN_SCOPE: RefCell<Option<ListenScope>> = const { RefCell::new(None) };
 }
+/// How many scopes are in force on all threads: at zero, no thread looks for its own.
+static LISTEN_SCOPES: AtomicUsize = AtomicUsize::new(0);
+
+/// What `answer` makes of this thread's scope, or `None` outside a scope.
+fn scoped<R>(answer: impl FnOnce(&ListenScope) -> R) -> Option<R> {
+    if LISTEN_SCOPES.load(Ordering::Relaxed) == 0 {
+        return None;
+    }
+    LISTEN_SCOPE.with_borrow(|scope| scope.as_ref().map(answer))
+}
 
 impl ListenScope {
     /// The scope of `listens`, for the block states `blocks` names by state number.
@@ -142,8 +153,10 @@ impl ListenScope {
         impl Drop for Restore {
             fn drop(&mut self) {
                 LISTEN_SCOPE.with_borrow_mut(|scope| *scope = self.0.take());
+                LISTEN_SCOPES.fetch_sub(1, Ordering::Relaxed);
             }
         }
+        LISTEN_SCOPES.fetch_add(1, Ordering::Relaxed);
         let _restore = Restore(LISTEN_SCOPE.with_borrow_mut(|scope| scope.replace(self.clone())));
         f()
     }
@@ -151,16 +164,12 @@ impl ListenScope {
 
 /// The scope's answer to [`ListenScope::listens`], or `None` outside a scope.
 pub fn scoped_state_listens(hook: HookId, state: u32) -> Option<bool> {
-    LISTEN_SCOPE.with_borrow(|scope| scope.as_ref().map(|scope| scope.listens(hook, state)))
+    scoped(|scope| scope.listens(hook, state))
 }
 
 /// The scope's answer to [`ListenScope::explosion_resistance_pure`], or `None` outside a scope.
 pub fn scoped_explosion_resistance_pure(state: u32) -> Option<bool> {
-    LISTEN_SCOPE.with_borrow(|scope| {
-        scope
-            .as_ref()
-            .map(|scope| scope.explosion_resistance_pure(state))
-    })
+    scoped(|scope| scope.explosion_resistance_pure(state))
 }
 
 /// Whether this hook has a prepared subscriber for an API block key.

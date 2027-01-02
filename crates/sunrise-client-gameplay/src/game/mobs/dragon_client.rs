@@ -20,6 +20,7 @@ use sunrise_sim::store::entity_store::FamilyBody;
 use sunrise_sim::store::family::Family;
 use sunrise_sim::store::key::EntityKey;
 use sunrise_sim::store::occupant::ClientOccupant;
+use sunrise_sim::store::query::{QueryControl, QueryHit, QueryRoute};
 
 /// `DragonLandingPhase.doClientTick` and `DragonSittingFlamingPhase.doClientTick`:
 /// the dragon-breath particles one tick of `doClientTick` spawns at the head, as
@@ -1127,45 +1128,28 @@ impl ClientGame<'_> {
         })
     }
 
-    /// Client-side entity check for `end_crystal_fits` (`EndCrystalItem.useOn`).
+    /// Any entity this client knows touching `room`, as the server asks it: spectators
+    /// do not count, and its own player counts where it stands now.
     pub(in crate::game) fn client_entity_in(
         &self,
         lp: &crate::game::ClientTurn,
         room: Aabb,
     ) -> bool {
-        let touches = |lo: Vec3, hi: Vec3| {
-            let (a, b) = (room.min_position(), room.max_position());
-            lo.x < b.x && hi.x > a.x && lo.y < b.y && hi.y > a.y && lo.z < b.z && hi.z > a.z
-        };
-        let store = self.client.replica_store.view();
-        let player = !self.common.spectator(&lp.common)
-            && lp
-                .common
-                .pl
-                .player
-                .as_ref()
-                .is_some_and(|p| touches(p.bounds().min_position(), p.bounds().max_position()));
-        player
-            || lp.common.lv.bodies.crystals.iter().any(|(key, _)| {
-                let Some(p) = store.base(key).map(|b| b.position()) else {
-                    return false;
-                };
-                touches(
-                    Vec3::new(p.x - 1.0, p.y, p.z - 1.0),
-                    Vec3::new(p.x + 1.0, p.y + 2.0, p.z + 1.0),
-                )
-            })
-            || lp.common.lv.bodies.mobs.iter().any(|(key, m)| {
-                let Some(p) = store.base(key).map(|b| b.position()) else {
-                    return false;
-                };
-                let w = f64::from(m.width()) / 2.0;
-                let h = f64::from(m.height());
-                touches(
-                    Vec3::new(p.x - w, p.y, p.z - w),
-                    Vec3::new(p.x + w, p.y + h, p.z + w),
-                )
-            })
+        let own = self.client.replicas.local().map(|(key, _)| key);
+        let mobs = &lp.common.lv.bodies.mobs;
+        let mut met = false;
+        let route = QueryRoute::Untyped { except: None };
+        (self.client.replica_store).visit(room, route, |hit| {
+            if let QueryHit::Occupant(ClientOccupant(key)) = hit
+                && (Some(key) == own || mobs.get(key).is_some_and(|m| m.extra.spectator))
+            {
+                return QueryControl::Continue;
+            }
+            met = true;
+            QueryControl::Stop
+        });
+        met || !self.common.spectator(&lp.common)
+            && (lp.common.pl.player.as_ref()).is_some_and(|p| p.bounds().intersects(room))
     }
 
     /// Client-side dragon retirement: forgets the dragon's and its 8 parts' client sidecars before discard.

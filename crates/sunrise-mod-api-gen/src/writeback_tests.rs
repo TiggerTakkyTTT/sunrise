@@ -89,6 +89,7 @@ mod mod_api {
     pub mod __private {
         pub fn listened(_: super::HookId) -> bool { true }
         pub fn has_part_hook(_: super::HookId) -> bool { true }
+        pub fn stack_untouched(stack: Option<&crate::Stack>, original: Option<&crate::Stack>) -> bool { stack == original }
     }
 }
 mod game { pub mod api_values {
@@ -101,6 +102,7 @@ impl TryIntoApi for Stack { type Api = Stack; fn try_into_api(&self) -> Result<S
 impl TryIntoEngine for Stack { type Engine = Stack; fn try_into_engine(&self, _: &()) -> Result<Stack, mod_api::StackWriteError> { VALIDATIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed); if self.0 > 250 { Err(mod_api::StackWriteError::Unavailable) } else { Ok(self.clone()) } } }
 impl TryIntoApi for Option<Stack> { type Api = Self; fn try_into_api(&self) -> Result<Self, ()> { Ok(self.clone()) } }
 impl TryIntoEngine for Option<Stack> { type Engine = Self; fn try_into_engine(&self, items: &()) -> Result<Self, mod_api::StackWriteError> { self.as_ref().map(|s| s.try_into_engine(items)).transpose() } }
+fn slot_write(stack: Option<&Stack>, _: Option<&Stack>, items: &()) -> Result<Option<Stack>, mod_api::StackWriteError> { stack.map(|s| s.try_into_engine(items)).transpose() }
 impl ItemBoundary for Game {}
 impl Game {
     fn items(&self) -> &() { &() }
@@ -138,25 +140,30 @@ fn main() {
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/untouched-writeback");
     std::fs::create_dir_all(&dir).unwrap();
+    let generated_change =
+        "!mod_api::__private::stack_untouched(Some(&__api_stack), Some(&__original_stack))";
+    let cursor_untouched =
+        "mod_api::__private::stack_untouched(cursor.as_ref(), original.as_ref())";
+    let held_untouched = "mod_api::__private::stack_untouched(held.as_ref(), original.as_ref())";
     let mut variants = vec![
         ("baseline", methods.clone(), true),
         (
             "revalidate",
             methods
-                .replace("__api_stack != __original_stack", "true")
-                .replace("if cursor == original", "if false")
-                .replace("if held == original", "if false"),
+                .replace(generated_change, "true")
+                .replace(cursor_untouched, "false")
+                .replace(held_untouched, "false"),
             false,
         ),
         (
             "accept_changed",
-            methods.replace("__api_stack != __original_stack", "false"),
+            methods.replace(generated_change, "false"),
             false,
         ),
     ];
     for (name, condition) in [
-        ("menu_button", "cursor == original"),
-        ("menu_quick_move", "held == original"),
+        ("menu_button", cursor_untouched),
+        ("menu_quick_move", held_untouched),
     ] {
         let start = methods.find(&format!("fn {name}(")).unwrap();
         let end = methods[start + 3..]

@@ -63,6 +63,7 @@ sunrise-sim mobs::allay::allay_liked_player_tests::a_finite_liked_player_expires
 sunrise-sim mobs::allay::allay_liked_player_tests::a_given_item_makes_the_liked_player_permanent_again lib daily resources
 sunrise-sim mobs::allay::allay_liked_player_tests::a_loaded_finite_liked_player_saves_its_own_time_to_live lib daily resources
 sunrise-sim mobs::allay::allay_liked_player_tests::never_expiring_readded_and_replaced_liked_players lib daily resources
+sunrise-sim mobs::allay::allay_liked_player_tests::note_block_cooldown_at_zero_survives_a_save_until_the_next_tick lib daily resources
 sunrise-sim mobs::aquatic::countdown_tests::mob_tick_keeps_glow_squid_countdowns_with_no_ai lib daily resources
 sunrise-client-lib mobs::cem::tests::names_reach_sunrises_models lib daily resources
 sunrise-sim mobs::creaking::gaze_disguise_tests::gaze_disguise_replaced_tag lib daily resources

@@ -1,0 +1,4 @@
+# A burning mob panics toward water, and a panicking partner is passed over; needs prepared resources.
+sunrise-sim mobs::animal_brain::panic_tests::a_burning_mob_panics_toward_water lib daily resources
+sunrise-sim mobs::animal_brain::panic_tests::a_mob_in_love_passes_over_a_panicking_partner lib daily resources
+sunrise-sim mobs::animal_brain::panic_tests::a_mob_two_blocks_wide_wants_a_pool_it_fits lib daily resources

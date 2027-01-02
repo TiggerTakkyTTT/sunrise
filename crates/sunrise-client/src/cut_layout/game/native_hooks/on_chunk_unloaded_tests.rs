@@ -171,7 +171,7 @@ fn a_client_tells_a_forgotten_column_but_not_its_level_going() {
                 .lv
                 .world
                 .block_entities
-                .insert((x, y, z), BlockEntity::Chest(vec![]));
+                .insert((x, y, z), BlockEntity::Chest(vec![].into()));
 
             game.forget_remote_columns(lp, &mut [CHUNK].into_iter().collect(), true);
             let mut calls = std::mem::take(&mut *CALLS.lock().unwrap());

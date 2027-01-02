@@ -1378,6 +1378,30 @@ pub(in crate::game) mod families {
                     assert_snapshot(window, &[], None);
                 }
 
+                // What a rolled-back click puts in a slot takes its guaranteed drop and
+                // persistence flag back too.
+                assert!(!lp.common.lv.bodies.mobs.get(horse).unwrap().persistent);
+                let new_saddle = ItemStack::new("minecraft:saddle", 1);
+                game.storage_scope(lp, |game, lp, _| {
+                    let body = Some(Some(armor.clone()));
+                    game.mount_store(
+                        lp,
+                        61,
+                        Some(new_saddle.clone()),
+                        body,
+                        Vec::new(),
+                        [true, false],
+                    );
+                    let horse = lp.common.lv.bodies.mobs.get(horse).unwrap();
+                    assert!(sunrise_sim::mobs::drops::is_preserved(horse, "saddle"));
+                    assert!(horse.persistent);
+                    ((), false)
+                });
+                assert_eq!(equipment(lp), (Some(saddle.clone()), Some(armor.clone())));
+                let kept = lp.common.lv.bodies.mobs.get(horse).unwrap();
+                assert!(kept.extra.drop_chances.is_none());
+                assert!(!kept.persistent);
+
                 // An answer that passes hook validation can still be refused by the slot.
                 // Reopen the same mount with the same wire ID before settling the refusal:
                 // the replacement generation must not receive a second window's reply.
@@ -1492,7 +1516,7 @@ fn an_outer_abort_after_an_applied_lan_click_restores_the_guest_and_the_containe
             lp.common.lv.world.set(pos.0, pos.1, pos.2, stone).unwrap();
             lp.common.lv.world.block_entities.insert(
                 pos,
-                sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
             );
             let host = game.server.lan.as_mut().unwrap();
             host.hub.open_container(
@@ -1954,7 +1978,7 @@ pub mod item_part_tests {
                 chest[0] = Some(ItemStack::new("minecraft:flint", 1));
                 lp.common.lv.world.block_entities.insert(
                     pos,
-                    sunrise_level::containers::BlockEntity::Chest(chest.clone()),
+                    sunrise_level::containers::BlockEntity::Chest(chest.clone().into()),
                 );
                 let host = game.server.lan.as_mut().unwrap();
                 host.hub.open_container(
@@ -2190,7 +2214,7 @@ pub mod item_part_tests {
                 lp.common.lv.world.set(pos.0, pos.1, pos.2, stone).unwrap();
                 lp.common.lv.world.block_entities.insert(
                     pos,
-                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                 );
                 let host = game.server.lan.as_mut().unwrap();
                 host.hub.open_container(
@@ -3645,7 +3669,7 @@ pub mod item_part_tests {
                 chest[0] = Some(ItemStack::new("minecraft:flint", 1));
                 lp.common.lv.world.block_entities.insert(
                     pos,
-                    sunrise_level::containers::BlockEntity::Chest(chest.clone()),
+                    sunrise_level::containers::BlockEntity::Chest(chest.clone().into()),
                 );
                 let host = game.server.lan.as_mut().unwrap();
                 host.hub.open_container(

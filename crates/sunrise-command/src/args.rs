@@ -3,6 +3,7 @@
 use super::{CmdResult, CommandError, Context, Reader, SuggestionsBuilder};
 use std::{borrow::Cow, fmt, ops::Deref, sync::Arc};
 use sunrise_game_data::text::Text;
+use sunrise_world::datafix::aliases::renamed_text;
 
 use sunrise_core::java_float_parse::{parse_java_double, parse_java_float};
 pub use sunrise_core::{game_mode::GameMode, text::parse_java_integer as java_parse_int};
@@ -1628,7 +1629,7 @@ impl ArgType {
                 }
                 let text = &reader.string[start..reader.cursor];
                 match sunrise_game_data::component::parse_snbt(text) {
-                    Ok((v, _)) => Arg::Str(v.to_string()),
+                    Ok((v, _)) => Arg::Str(renamed_text(v).to_string()),
                     Err(_) => Arg::Str(text.to_owned()),
                 }
             }

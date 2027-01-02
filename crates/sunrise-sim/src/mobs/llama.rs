@@ -4,7 +4,7 @@
 //! illagers) and `LlamaModel`.
 use super::finalize::{Attr, set_base};
 use super::{
-    Mob, MobEvent, MobSyncedRef, MobSyncedWork, MobWorld, Seen, Species, Who, equine,
+    Mob, MobEvent, MobSyncedRef, MobSyncedWork, Seen, Species, Who, equine,
     goals::{
         Breed, Cx, Float, FollowParent, Goal, HurtByTarget, LookAtPlayer, NearestTarget, Panic,
         Prey, RandomLookAround, Stroll, Tempt, goal_clone,
@@ -12,7 +12,6 @@ use super::{
     witch::RangedAttack,
 };
 use crate::projectiles::{Projectile, ProjectileKind};
-use crate::store::base::EntityBase;
 use sunrise_core::{geometry::Vec3, random::RandomSource};
 
 pub const VARIANTS: [&str; 4] = ["creamy", "white", "brown", "gray"];
@@ -208,15 +207,6 @@ fn spit(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     ));
     m.extra.flag2 = true;
 }
-/// `AbstractHorse.aiStep` for llamas, which never graze: the slow healing.
-pub fn ai_step(m: &mut Mob, base: &EntityBase, synced: &mut MobSyncedWork, w: &MobWorld) {
-    if synced.alive() && m.random.next_int_bound(900).unwrap_or(1) == 0 && m.death_time == 0 {
-        m.heal(base, synced, w.loop_context, &|| w.side.hit_reads(), 1.0);
-    }
-    if is_trader(m) {
-        super::caravan::trader_llama_tick(m, synced, w);
-    }
-}
 /// The llama's own save fields, over the horse ones: `Variant` (the coat id),
 /// `Strength` and a trader llama's `DespawnDelay`.
 pub fn to_nbt(m: &Mob, map: &mut crate::entity_nbt::EntityTagWriter) {
@@ -274,7 +264,7 @@ pub fn decor(m: &Mob) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mobs::TestMob;
+    use crate::mobs::{MobWorld, TestMob};
     use crate::store::base::BaseFlags;
     use sunrise_core::random::LegacyRandom;
 

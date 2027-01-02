@@ -1119,6 +1119,10 @@ mod tests {
                     r#"{"template":"minecraft:stone","item":false,"properties":{"occludes":false},"shapes":{"default":[[0,0,0,1,0.5,1]]}}"#,
                 ),
                 (
+                    "data/testmod/sunrise/block/no_collision.json",
+                    r#"{"template":"minecraft:stone","item":false,"collision_shapes":{"default":[]}}"#,
+                ),
+                (
                     "data/testmod/sunrise/block/bubble.json",
                     r#"{"template":"minecraft:bubble_column","item":false,"shapes":{"default":[]}}"#,
                 ),
@@ -1168,6 +1172,22 @@ mod tests {
                     facts.get(vanilla).dampening,
                     facts.get(vanilla).skylight_down
                 ),
+            );
+        }
+        // `isFaceSturdy` follows the declared collision shape in both tables the client reads.
+        let behaviours = sunrise_world::level::Behaviours::load(registry, &root).unwrap();
+        let empty = registry.default_state("testmod:no_collision").unwrap();
+        let air = registry.default_state("minecraft:air").unwrap();
+        for (content, vanilla) in [(full, stone), (partial, slab), (open, stone), (empty, air)] {
+            assert_eq!(
+                facts.get(content).sturdy_full,
+                facts.get(vanilla).sturdy_full,
+                "{content:?}"
+            );
+            assert_eq!(
+                behaviours.facts(content).sturdy,
+                behaviours.facts(vanilla).sturdy,
+                "{content:?}"
             );
         }
         // Intrinsic water is present without a waterlogged property. Identical

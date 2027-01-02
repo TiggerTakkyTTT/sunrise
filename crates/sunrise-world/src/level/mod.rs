@@ -171,6 +171,9 @@ mod state_change_tests;
 mod survive_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "tests/update_chunk_loads.rs"]
+mod update_chunk_loads_tests;
 
 pub use bonemeal::{BonemealCheck, TemplateSettings};
 pub use buckets::{
@@ -361,6 +364,15 @@ pub enum LevelSoundSource {
     },
 }
 
+/// What `Entity.<init>` gave an entity that joins the level after a block write.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NewEntity {
+    pub id: u32,
+    /// `Entity.random` with the UUID drawn: its state and cached gaussian.
+    pub random: (u64, Option<f64>),
+    pub uuid: [i32; 4],
+}
+
 /// Side effects reported to the caller, in vanilla call order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LevelEvent {
@@ -413,6 +425,8 @@ pub enum LevelEvent {
         state: BlockStateId,
         /// Tip damage configured by `SpeleothemBlock.spawnFallingStalactite`.
         hurt_per_distance: Option<f32>,
+        /// The entity made before the write; None where the level makes no entities.
+        entity: Option<NewEntity>,
     },
     /// A sapling reached stage 1 and tried to grow (`TreeGrower.growTree`).
     /// The caller runs the grower's configured feature and, on success,
@@ -483,6 +497,9 @@ pub enum LevelEvent {
         old: BlockStateId,
         new: BlockStateId,
     },
+    /// Chunks came in during a write, loaded by a mod from the level's write host or by a
+    /// neighbour update (`LevelAccess::load_chunk_at`): the server tells the mods of them.
+    ChunksLoaded,
 }
 
 /// What spreads from one block to another (`LevelAccess::allow_spread`).
@@ -520,6 +537,11 @@ pub struct SoilQuery {
 
 /// The world as seen by block behaviour. Implemented by the game and tests.
 pub trait LevelAccess: BlockEntityNeighbors {
+    /// `Entity.<init>` of an entity the level adds later. Defaults to a level without entities.
+    fn construct_entity(&mut self) -> Option<NewEntity> {
+        None
+    }
+
     /// `Player.canEat(false)` at the cake bite, after item-specific interactions
     /// have passed. Defaults to the interacting player's vanilla hunger answer.
     fn cake_can_eat(&self, vanilla: bool) -> bool {
@@ -814,6 +836,10 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn neighbor_notify(&self, _pos: BlockPos, _skipped: Option<Direction>) -> bool {
         false
     }
+    /// Loads the chunk of `pos` for a neighbour or shape update about to read the block there
+    /// (as a block read in vanilla does), registering the chunk's ticks in `ticks`; asked only
+    /// when it is not loaded. The default loads nothing, as a client level.
+    fn load_chunk_at(&mut self, _ticks: &mut Ticks, _pos: BlockPos) {}
     /// Observe `BlockState.handleNeighborChanged` before the block handles it,
     /// with the level's `ticks`, as vanilla's `neighborChanged` gets the level
     /// itself: a diode schedules its tick there, and `RedstoneLampBlock` sets its
@@ -830,6 +856,11 @@ pub trait LevelAccess: BlockEntityNeighbors {
         _changed: BlockId,
         _moved: bool,
     ) {
+    }
+    /// Whether `observe_neighbor_changed` may do anything for `state`; an update a block
+    /// ignores is not run when this is false.
+    fn hears_neighbor_changed(&self, _state: BlockStateId) -> bool {
+        true
     }
     /// Observe `BlockBehaviour.onPlace` (from `LevelChunk.setBlockState`) before the
     /// block's own `onPlace` handling, with the level's `ticks`: a write goes through
@@ -942,6 +973,16 @@ pub trait LevelAccess: BlockEntityNeighbors {
         _neighbour: BlockStateId,
         _new: &mut Option<BlockStateId>,
     ) {
+    }
+    /// Whether any observer of `Level.setBlock` may do anything for a write to or from `state`,
+    /// or for an update it gets from one.
+    fn hears_block_write(&self, _state: BlockStateId) -> bool {
+        true
+    }
+    /// Whether `before_update_shape` may do anything for `state`; an update a block ignores
+    /// is not run when this is false.
+    fn hears_shape_update(&self, _state: BlockStateId) -> bool {
+        true
     }
     /// `Block.getStateForPlacement(BlockPlaceContext)` for the block whose
     /// default state is `state`, before the block computes the state it is
@@ -1510,9 +1551,11 @@ pub trait LevelAccess: BlockEntityNeighbors {
         0
     }
     /// Ensure a new block's optional entity after its onPlace completed, as
-    /// LevelChunk.setBlockState does. The actual state is supplied; an existing
-    /// valid same-block instance must survive. Defaults to no additional factory.
-    fn ensure_block_entity(&mut self, _pos: BlockPos, _state: BlockStateId) {}
+    /// LevelChunk.setBlockState does. The replaced and the actual state are supplied; an
+    /// existing valid instance of the same block, or of an `old` block whose entity `_state`
+    /// keeps, must survive. One kept from another block but not valid for this one is removed
+    /// without side effects, and the block gets its own. Defaults to no additional factory.
+    fn ensure_block_entity(&mut self, _pos: BlockPos, _old: BlockStateId, _state: BlockStateId) {}
     /// EntityBlock class identity, independent of whether this particular
     /// state's factory creates an instance (e.g. an empty machine cage).
     fn has_native_block_entity(&self, _state: BlockStateId) -> bool {
@@ -1829,7 +1872,12 @@ impl Behaviours {
     }
     /// Whether the exported vanilla support cache can answer for this state.
     pub fn has_cached_support(&self, state: BlockStateId) -> bool {
-        !self.data(state).dynamic_shape && self.facts(state).sturdy & (1 << 30) == 0
+        self.declares_support(state)
+            || !self.data(state).dynamic_shape && self.facts(state).sturdy & (1 << 30) == 0
+    }
+    /// Whether the block's own `support_shapes` answer `isFaceSturdy` at every position.
+    pub fn declares_support(&self, state: BlockStateId) -> bool {
+        self.has_flag(state, data::state_flags::SUPPORT_SHAPE)
     }
     /// `isFaceSturdy(level, pos, direction, FULL)` from the empty-level cache.
     pub fn is_face_sturdy(&self, state: BlockStateId, direction: Direction) -> bool {
@@ -1840,6 +1888,48 @@ impl Behaviours {
     }
     pub fn is_face_sturdy_rigid(&self, state: BlockStateId, direction: Direction) -> bool {
         self.facts(state).sturdy & (1 << (12 + direction as u32)) != 0
+    }
+    /// Whether `Level.setBlock` to or from `state`, or beside it, only stores the block: nothing
+    /// in the level reacts and no hook hears. False for a state that only might not react.
+    pub fn only_stored<L: LevelAccess + ?Sized>(&self, level: &L, state: BlockStateId) -> bool {
+        let analog = self.has_flag(state, data::state_flags::ANALOG_OUTPUT);
+        self.ignores_shape_updates(state)
+            && !self.in_set(state, &self.tags.snow)
+            && !self.has_flag(state, data::state_flags::BLOCK_ENTITY)
+            && !level.has_native_block_entity(state)
+            && !level.adjust_has_analog_output(state, analog)
+            && !(level.golem_heads()).is_some_and(|heads| heads.contains(self.block(state)))
+            && !level.hears_block_write(state)
+    }
+    /// Whether `BlockState.updateShape` answers `state` itself whatever its neighbour, snow
+    /// aside, and does nothing else. False for a block that only might not.
+    pub(crate) fn ignores_shape_updates(&self, state: BlockStateId) -> bool {
+        let data = self.data(state);
+        !data.declared_waterlogged
+            && !data.declared_vegetation
+            && self.ignores_neighbor_changes(state)
+            && !self.table.bool(state, self.props.snowy)
+            && !(data.is(classes::Class::Barrier) && self.is_waterlogged(state))
+    }
+    /// Whether `BlockState.handleNeighborChanged` does nothing for `state`. False for a block
+    /// that only might not.
+    pub(crate) fn ignores_neighbor_changes(&self, state: BlockStateId) -> bool {
+        use classes::Class;
+        (self.data(state).chain.iter()).all(|class| {
+            matches!(
+                class,
+                Class::Block
+                    | Class::Air
+                    | Class::Barrier
+                    | Class::DropExperience
+                    | Class::Grass
+                    | Class::HalfTransparent
+                    | Class::Mycelium
+                    | Class::RotatedPillar
+                    | Class::Snowy
+                    | Class::SpreadingSnowy
+            )
+        })
     }
     /// Tick type ID of a fluid for [`Ticks::schedule_fluid`].
     pub fn fluid_kind(&self, state: BlockStateId) -> FluidKind {
@@ -1884,7 +1974,7 @@ impl Behaviours {
         ticks: &mut Ticks,
         write: BlockWrite,
         removal_updates: Option<u8>,
-        ensure_entity: impl FnOnce(&mut L, BlockPos, BlockStateId),
+        ensure_entity: impl FnOnce(&mut L, BlockPos, BlockStateId, BlockStateId),
     ) -> bool {
         self.sim(level, ticks).finish_block_write(
             write,

@@ -175,7 +175,7 @@ fn a_players_completed_break_is_heard_once_with_the_removed_state() {
                 contents[0] = Some(ItemStack::new("minecraft:diamond", 3));
                 lp.common.lv.world.block_entities.insert(
                     (chest[0], chest[1], chest[2]),
-                    sunrise_level::containers::BlockEntity::Chest(contents),
+                    sunrise_level::containers::BlockEntity::Chest(contents.into()),
                 );
                 assert!(game.player_destroy_block(lp, player, chest, false));
                 assert_eq!(block(game, lp, chest), "minecraft:air");
@@ -601,7 +601,7 @@ fn put_chest(
     contents[0] = Some(ItemStack::new("minecraft:diamond", 3));
     lp.common.lv.world.block_entities.insert(
         (pos[0], pos[1], pos[2]),
-        sunrise_level::containers::BlockEntity::Chest(contents),
+        sunrise_level::containers::BlockEntity::Chest(contents.into()),
     );
 }
 

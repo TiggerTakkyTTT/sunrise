@@ -16,9 +16,10 @@ use super::tree::*;
 use super::typed::{TypedSource, nbt_text, settle_damage, settle_entity, with_nbt_text};
 use crate::component_value::source::from_component_tag_with;
 use crate::component_value::types::builtin_component_id;
+use crate::datafix::aliases::{renamed_component, renamed_component_json, renamed_text};
 use crate::nbt_path::NbtPath as ParsedNbtPath;
 use crate::rows::{BlockRow, ItemRow, RegistryRows, RowRegistry};
-use serde_json::{Number, Value};
+use serde_json::{Number, Value, json};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -26,6 +27,7 @@ use sunrise_core::fast_hash::FxHashMap;
 use sunrise_core::identifier::Identifier;
 use sunrise_core::json_nbt::{json_to_compound, json_to_tag};
 use sunrise_core::nbt::{Compound, Tag, parse_snbt, snbt_whitespace, validate_component_value};
+use sunrise_core::registry_aliases::{AliasRegistry, read};
 
 pub type Obj = serde_json::Map<String, Value>;
 
@@ -1252,6 +1254,27 @@ pub(super) fn identifier(text: &str, p: &str) -> Result<Identifier, BindError> {
     })
 }
 
+/// An identifier of `registry`, with a registry alias resolved to its entry.
+pub(super) fn entry_identifier(
+    registry: Option<RowRegistry>,
+    text: &str,
+    p: &str,
+) -> Result<Identifier, BindError> {
+    let read = match registry {
+        Some(RowRegistry::BLOCK) => read(AliasRegistry::Block, text),
+        Some(RowRegistry::ITEM) => read(AliasRegistry::Item, text),
+        _ => Identifier::parse(text),
+    };
+    read.map_err(|_| {
+        fail(
+            p,
+            BindErrorKind::InvalidIdentifier {
+                text: text.to_owned(),
+            },
+        )
+    })
+}
+
 pub(super) fn number(v: &Value, p: &str) -> Result<Number, BindError> {
     match v {
         Value::Number(n) => Ok(n.clone()),
@@ -1608,6 +1631,18 @@ impl<'a> Binder<'a> {
         })
     }
 
+    /// A text component, aliases in it renamed.
+    pub(super) fn b_text(&mut self, v: &Value, p: &str) -> Result<Value, BindError> {
+        Ok(renamed_text(self.b_json(v, p)?))
+    }
+
+    /// The pages of a written book, given as text or as `{raw, filtered}`, aliases in them renamed.
+    pub(super) fn b_book_pages(&mut self, v: &Value, p: &str) -> Result<Value, BindError> {
+        let content = json!({ "pages": self.b_json(v, p)? });
+        let id = "minecraft:written_book_content";
+        Ok(renamed_component_json(id, content)["pages"].take())
+    }
+
     /// `DataComponentPatch.CODEC`: each key, `!` or not, names a registered component type.
     pub(super) fn b_component_patch(
         &mut self,
@@ -1629,9 +1664,11 @@ impl<'a> Binder<'a> {
                 match self.nbt_of(value, &path)? {
                     Some(nbt) => {
                         check_typed_component(id.as_str(), nbt, &path)?;
-                        ComponentEdit::Typed(nbt.clone())
+                        ComponentEdit::Typed(renamed_component(id.as_str(), nbt).into_owned())
                     }
-                    None => ComponentEdit::Vanilla(value.clone()),
+                    None => {
+                        ComponentEdit::Vanilla(renamed_component_json(id.as_str(), value.clone()))
+                    }
                 }
             } else {
                 let refused = |reason| fail(&path, BindErrorKind::InvalidComponent { reason });
@@ -1640,7 +1677,7 @@ impl<'a> Binder<'a> {
                     None => json_to_tag(value).map_err(|error| refused(error.to_string()))?,
                 };
                 validate_component_value(&tag).map_err(refused)?;
-                ComponentEdit::Mod(tag)
+                ComponentEdit::Mod(renamed_component(id.as_str(), &tag).into_owned())
             };
             edits.push((id, edit));
         }
@@ -1708,7 +1745,7 @@ impl<'a> Binder<'a> {
         let Value::String(text) = v else {
             return Err(wrong(p, "an identifier string", v));
         };
-        let id = identifier(text, p)?;
+        let id = entry_identifier(Some(registry), text, p)?;
         self.sources.rows().row(registry, &id).ok_or_else(|| {
             fail(
                 p,
@@ -1737,7 +1774,7 @@ impl<'a> Binder<'a> {
         let Value::String(text) = v else {
             return Err(wrong(p, "an identifier string", v));
         };
-        let id = identifier(text, p)?;
+        let id = entry_identifier(kind.row_registry(), text, p)?;
         if self.entry_exists(kind, &id) {
             Ok(id)
         } else {
@@ -1823,7 +1860,7 @@ impl<'a> Binder<'a> {
             let Value::String(text) = item else {
                 return Err(wrong(&path, "an identifier string", item));
             };
-            let id = identifier(text, &path)?;
+            let id = entry_identifier(kind.row_registry(), text, &path)?;
             match kind.row_registry() {
                 Some(registry) => match self.sources.rows().row(registry, &id) {
                     Some(row) => rows.push(row),
@@ -2942,8 +2979,8 @@ mod read_needs_tests {
         fn rows(&self) -> &dyn RegistryRows {
             self
         }
-        fn has_entry(&self, _: RegistryKind, _: &Identifier) -> bool {
-            false
+        fn has_entry(&self, registry: RegistryKind, _: &Identifier) -> bool {
+            registry == RegistryKind::DataComponentType
         }
         fn has_tag(&self, _: RegistryKind, _: &Identifier) -> bool {
             false
@@ -3002,6 +3039,82 @@ mod read_needs_tests {
     }
 
     const NBT_AND_RELATIONS: LootReadNeeds = LootReadNeeds::ALL;
+
+    #[test]
+    fn a_registry_alias_binds_as_its_entry() {
+        use sunrise_core::registry_aliases::scope;
+        struct Gem;
+        impl RegistryRows for Gem {
+            fn row(&self, registry: RowRegistry, id: &Identifier) -> Option<u32> {
+                (registry == RowRegistry::ITEM && id.as_str() == "demo:gem").then_some(7)
+            }
+            fn has_tag(&self, _: RowRegistry, _: &Identifier, _: u32) -> bool {
+                false
+            }
+        }
+        impl GenerationSources for Gem {
+            fn rows(&self) -> &dyn RegistryRows {
+                self
+            }
+            fn has_entry(&self, _: RegistryKind, _: &Identifier) -> bool {
+                false
+            }
+            fn has_tag(&self, _: RegistryKind, _: &Identifier) -> bool {
+                false
+            }
+            fn has_row_tag(&self, _: RowRegistry, _: &Identifier) -> bool {
+                false
+            }
+            fn has_param_set(&self, _: &Identifier) -> bool {
+                false
+            }
+            fn registered(&self) -> Option<&dyn LootRegistry> {
+                None
+            }
+        }
+        let bind = |item: &str| {
+            let mut named = NamedValues::default();
+            named.insert(
+                NamedFamily::Table,
+                &id("demo:gift"),
+                json!({"pools": [{"rolls": 1, "entries": [{
+                    "type": "minecraft:item", "name": item,
+                    "condition": {"type": "minecraft:match_tool", "predicate": {"items": [item]}}
+                }]}]}),
+            );
+            LootGeneration::bind(&named, &Gem).map(|generation| {
+                let arenas = &generation.arenas;
+                format!("{:?} {:?}", arenas.entries.get(0), arenas.holders.get(0))
+            })
+        };
+        assert!(bind("demo:old_gem").is_err());
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_gem", "demo:gem")]);
+        assert_eq!(bind("demo:old_gem").unwrap(), bind("demo:gem").unwrap());
+    }
+
+    /// What a loot function writes on a stack is renamed as the function binds, from a file or a command.
+    #[test]
+    fn no_loot_function_writes_an_alias() {
+        use sunrise_core::registry_aliases::scope;
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_gem", "minecraft:stick")]);
+        let shown =
+            json!({"text": "a", "hover_event": {"action": "show_item", "id": "demo:old_gem"}});
+        let functions = json!([
+            {"type": "minecraft:set_components", "components": {
+                "minecraft:lock": {"items": "demo:old_gem"},
+                "minecraft:use_remainder": {"id": "demo:old_gem"},
+                "minecraft:item_name": shown}},
+            {"type": "minecraft:set_name", "name": shown},
+            {"type": "minecraft:set_lore", "lore": [shown, "plain"], "mode": "append"},
+            {"type": "minecraft:set_written_book_pages", "pages": [{"raw": shown}, shown], "mode": "append"},
+        ]);
+        let from_file = bound(&[("test:functions", table(None, Some(functions)))], &[]);
+        let functions = &from_file.arenas.functions;
+        let written: Vec<_> = (0..functions.len()).map(|at| functions.get(at)).collect();
+        let written = format!("{written:?}");
+        assert!(!written.contains("old_gem"), "{written}");
+        assert_eq!(written.matches("minecraft:stick").count(), 7, "{written}");
+    }
 
     #[test]
     fn plain_tables_and_predicates_read_nothing_past_live_facts() {

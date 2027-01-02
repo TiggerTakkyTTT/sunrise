@@ -1,0 +1,1 @@
+{"template": "minecraft:hopper_minecart", "item": "entity_type_tracking:cart", "client_tracking_range": 5, "update_interval": 3}

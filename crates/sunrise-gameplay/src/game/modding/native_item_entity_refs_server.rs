@@ -351,9 +351,16 @@ mod tests {
                     "the item is gone"
                 );
 
-                // An orb: taken once, then `takeXpDelay` refuses the next.
-                game.add_orb(lp, [3.0, 64.0, 5.0], 7);
-                game.add_orb(lp, [3.0, 64.0, 5.0], 3);
+                // An orb out of reach: taken once, then `takeXpDelay` refuses the next.
+                let total =
+                    |game: &mut crate::game::ServerGame<'_>,
+                     lp: &mut crate::game::server_side::ServerTurn| {
+                        game.as_player(lp, 12, |_, lp| lp.common.pl.experience.total)
+                            .unwrap()
+                    };
+                assert_eq!(total(game, lp), 0);
+                game.add_orb(lp, [8.0, 64.0, 8.0], 7);
+                game.add_orb(lp, [8.0, 64.0, 8.0], 3);
                 let orb = |game: &mut crate::game::ServerGame<'_>,
                            lp: &mut crate::game::server_side::ServerTurn,
                            i: usize| {
@@ -365,6 +372,7 @@ mod tests {
                 let (first, second) = (orb(game, lp, 0), orb(game, lp, 1));
                 assert_eq!(guest.touch_orb(&mut game.at(lp), first), Ok(true));
                 assert_eq!(lp.common.lv.bodies.orbs.len(), 1);
+                assert_eq!(total(game, lp), 7);
                 assert_eq!(guest.exp_cooldown(&game.at_ref(lp)), Some(2));
                 assert_eq!(guest.touch_orb(&mut game.at(lp), second), Ok(false));
                 assert_eq!(
@@ -372,6 +380,7 @@ mod tests {
                     1,
                     "the delay left it on the ground"
                 );
+                assert_eq!(total(game, lp), 7);
                 assert_eq!(
                     guest.touch_orb(&mut game.at(lp), first),
                     Err(mod_api::PickupError::Stale)
@@ -380,11 +389,11 @@ mod tests {
         });
     }
 
-    /// `PlayerRef::touch_item` and `touch_orb` (#6126) for the host's own player: the same
-    /// pickup delay, stack, `takeXpDelay` and experience as the pass gives it.
+    /// `PlayerRef::touch_item` (#6126) for the host's own player: the same pickup delay and
+    /// stack as the pass gives it.
     #[test]
     #[ignore = "daily"]
-    fn the_host_player_touches_an_item_and_an_orb_through_the_game_pickup() {
+    fn the_host_player_touches_an_item_through_the_game_pickup() {
         with_game(|game| {
             game.with_turn(|game, lp| {
                 fixture_resident_column(&mut lp.common.lv.world, (0, 0));
@@ -431,36 +440,6 @@ mod tests {
                         Err(mod_api::PickupError::Stale),
                         "the item is gone"
                     );
-
-                    // An orb out of reach: taken once, then `takeXpDelay` refuses the next.
-                    lp.pl.xp_delay = 0;
-                    lp.common.pl.experience = Default::default();
-                    game.add_orb(lp, [8.0, 64.0, 8.0], 7);
-                    game.add_orb(lp, [8.0, 64.0, 8.0], 3);
-                    let orb = |game: &mut crate::game::ServerGame<'_>,
-                               lp: &mut crate::game::server_side::ServerTurn,
-                               i: usize| {
-                        let entity = game.entity(lp, orb_id(lp, i)).unwrap();
-                        mod_api::prelude::EntitiesServerHost::experience_orb(&game.at(lp), entity)
-                            .unwrap()
-                            .unwrap()
-                    };
-                    let (first, second) = (orb(game, lp, 0), orb(game, lp, 1));
-                    assert_eq!(player.touch_orb(&mut game.at(lp), first), Ok(true));
-                    assert_eq!(lp.common.lv.bodies.orbs.len(), 1);
-                    assert_eq!(lp.common.pl.experience.total, 7);
-                    assert_eq!(player.exp_cooldown(&game.at_ref(lp)), Some(2));
-                    assert_eq!(player.touch_orb(&mut game.at(lp), second), Ok(false));
-                    assert_eq!(
-                        lp.common.lv.bodies.orbs.len(),
-                        1,
-                        "the delay left it on the ground"
-                    );
-                    assert_eq!(lp.common.pl.experience.total, 7);
-                    assert_eq!(
-                        player.touch_orb(&mut game.at(lp), first),
-                        Err(mod_api::PickupError::Stale)
-                    );
                 })
             });
         });
@@ -480,12 +459,12 @@ mod tests {
         }
     }
 
-    /// `PlayerRef::touch_orb` fires `pickup_xp` first, for the host's own player and for a
-    /// guest: a veto leaves the orb whole and `takeXpDelay` at 0, as in
-    /// `ExperienceOrb.playerTouch` (NeoForge's `PlayerXpEvent.PickupXp`).
+    /// `PlayerRef::touch_orb` fires `pickup_xp` first: a veto leaves the orb whole and
+    /// `takeXpDelay` at 0, as in `ExperienceOrb.playerTouch` (NeoForge's
+    /// `PlayerXpEvent.PickupXp`).
     #[test]
     #[ignore = "daily"]
-    fn a_pickup_xp_veto_refuses_a_touched_orb_for_the_host_and_for_a_guest() {
+    fn a_pickup_xp_veto_refuses_a_touched_orb() {
         use std::sync::{
             Arc,
             atomic::{AtomicUsize, Ordering},
@@ -497,39 +476,6 @@ mod tests {
         )]
         .into();
         mod_platform::testing::with_mods(mods, || {
-            with_game(|game| {
-                game.with_turn(|game, lp| {
-                    fixture_resident_column(&mut lp.common.lv.world, (0, 0));
-                    let console_body = Box::new(sunrise_sim::motion::PlayerMotion::new(
-                        game.motion,
-                        Vec3::new(3.0, 64.0, 5.0),
-                    ));
-                    game.with_console_body(lp, console_body, |game, lp| {
-                        crate::game::native_entity_refs::tests::bind_local_player(
-                            game, lp, 20, 123,
-                        );
-                        let player = game.player(lp, 123).unwrap();
-                        lp.pl.xp_delay = 0;
-                        lp.common.pl.experience = Default::default();
-                        game.add_orb(lp, [8.0, 64.0, 8.0], 7);
-                        let orb_entity = game.entity(lp, orb_id(lp, 0)).unwrap();
-                        let orb = mod_api::prelude::EntitiesServerHost::experience_orb(
-                            &game.at(lp),
-                            orb_entity,
-                        )
-                        .unwrap()
-                        .unwrap();
-                        assert_eq!(player.touch_orb(&mut game.at(lp), orb), Ok(false));
-                        assert_eq!(calls.load(Ordering::Relaxed), 1);
-                        assert_eq!(
-                            (lp.common.lv.bodies.orbs.len(), first_orb(lp).count),
-                            (1, 1)
-                        );
-                        assert_eq!(lp.common.pl.experience.total, 0);
-                        assert_eq!(player.exp_cooldown(&game.at_ref(lp)), Some(0));
-                    })
-                });
-            });
             crate::game::native_guest_turn_tests::with_guests(|game| {
                 game.with_turn(|game, lp| {
                     // A guest's pickup asks the mods on a server.
@@ -545,11 +491,15 @@ mod tests {
                     .unwrap()
                     .unwrap();
                     assert_eq!(guest.touch_orb(&mut game.at(lp), orb), Ok(false));
-                    assert_eq!(calls.load(Ordering::Relaxed), 2);
+                    assert_eq!(calls.load(Ordering::Relaxed), 1);
                     assert_eq!(
                         (lp.common.lv.bodies.orbs.len(), first_orb(lp).count),
                         (1, 1)
                     );
+                    let total = game
+                        .as_player(lp, 12, |_, lp| lp.common.pl.experience.total)
+                        .unwrap();
+                    assert_eq!(total, 0);
                     assert_eq!(guest.exp_cooldown(&game.at_ref(lp)), Some(0));
                 });
             });

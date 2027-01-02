@@ -18,14 +18,12 @@ pub use sunrise_core::{
 #[allow(unused_imports)]
 pub(in crate::game) use sunrise_gameplay_common::minecart_cells::CartCells;
 use sunrise_gameplay_common::minecart_seat::*;
-use sunrise_items::{
-    blocks::Fluid,
-    items::{ItemStack, Items},
-};
+use sunrise_items::items::{ItemStack, Items};
 use sunrise_level::containers::BlockEntity;
 use sunrise_mod_package::content::MinecartPlacement;
 use sunrise_sim::minecart_types::{MinecartType, minecart_type, minecart_types};
 pub use sunrise_sim::mobs::{Species, riders};
+use sunrise_sim::pose::Dimensions;
 use sunrise_sim::store::key::EntityKey;
 pub use sunrise_world::registry::BlockStateId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -222,6 +220,8 @@ pub struct Minecart {
     pub fire_ticks: i32,
     /// `Entity::movementThisTick`: the moves `Entity::move` recorded since the cart's last `applyEffectsFromBlocks`, which sweeps them.
     pub recorded_moves: Vec<sunrise_sim::entities::Movement>,
+    /// The moves the `NewMinecartBehavior` passes of its last tick swept, in order.
+    pub walked_moves: Vec<sunrise_sim::entities::Movement>,
     pub items: Vec<Option<ItemStack>>,
     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
     /// stays between ticks (it sets the push's length), only saving drops it.
@@ -365,16 +365,31 @@ pub fn push_along(push: Vec3, movement: Vec3) -> Vec3 {
         push
     }
 }
-/// `Entity.positionRider` for a player in a minecart: the cart's passenger attachment added to the
-/// cart's place first (`getPassengerRidingPosition`), then `Avatar.DEFAULT_VEHICLE_ATTACHMENT`
-/// taken off, in that order, so the seat rounds as vanilla's does.
-pub fn player_cart_seat(cart: Vec3) -> Vec3 {
-    player_cart_seat_scaled(cart, 1.0)
+/// Who sits in a cart: its species when it is a mob, its place among the passengers, and its own
+/// vehicle attachment.
+#[derive(Clone, Copy, Debug)]
+pub struct CartRider {
+    pub species: Option<Species>,
+    pub seat: usize,
+    pub vehicle_attachment: f64,
 }
-/// `player_cart_seat` for a player of `minecraft:scale` `scale`: its vehicle attachment scales with it.
-pub fn player_cart_seat_scaled(cart: Vec3, scale: f64) -> Vec3 {
-    let at = cart_seat(cart, PASSENGER_Y);
-    Vec3::new(at.x, at.y - 0.6 * scale, at.z)
+impl CartRider {
+    /// A player of `minecraft:scale` `scale`.
+    pub fn player(seat: usize, scale: f32) -> Self {
+        Self {
+            species: None,
+            seat,
+            vehicle_attachment: Dimensions::avatar_vehicle_attachment(scale),
+        }
+    }
+    /// An entity that is not living: `EntityAttachment.VEHICLE` falls back to its feet.
+    pub fn general(seat: usize) -> Self {
+        Self {
+            species: None,
+            seat,
+            vehicle_attachment: 0.0,
+        }
+    }
 }
 /// The placeholder container key under which an open cart's items live.
 pub const CART_KEY_Y: i32 = sunrise_sim::lan::menu::VEHICLE_KEY_Y;
@@ -407,21 +422,12 @@ pub fn takes_push_from_cart(species: Species) -> bool {
     species != Species::Shulker
 }
 
-/// `Entity.canRide` for a cart: the boarding cooldown, and a warden or the
-/// wither never rides (`canRide` false).
-pub fn can_ride_cart(species: Species, boarding_cooldown: i32) -> bool {
-    boarding_cooldown <= 0 && !matches!(species, Species::Warden | Species::Wither)
-}
-
-/// `Entity.positionRider` on an `AbstractMinecart`: the seat offset
-/// (`cart_seat_offset`) above the cart.
-pub fn cart_seat(cart: Vec3, seat_offset: f64) -> Vec3 {
-    Vec3::new(cart.x, cart.y + seat_offset, cart.z)
-}
-
-/// A general rider's seat on a cart: the cart's passenger attachment with no vehicle attachment of its own.
-pub fn cart_general_seat(cart: Vec3) -> Vec3 {
-    cart_seat(cart, PASSENGER_Y)
+/// `Entity.positionRider` on an `AbstractMinecart` at `at`, facing `yaw`: the cart's passenger
+/// attachment added to its place first (`getPassengerRidingPosition`), then the rider's own vehicle
+/// attachment taken off, in that order, so the seat rounds as vanilla's does.
+pub fn cart_seat(cart: &Minecart, at: Vec3, yaw: f32, rider: CartRider) -> Vec3 {
+    let attachment = cart_attachment(cart.custom_type, rider.species, rider.seat);
+    riders::seat(attachment, rider.vehicle_attachment, at, yaw)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -558,6 +564,12 @@ impl Minecart {
             .as_ref()
             .map(|text| sunrise_game_data::scoreboard::component_tag(&text.component_view()));
     }
+    /// Records immersion and reports a splash when a cart enters water after its first tick.
+    pub fn update_water_contact(&mut self, water_height: f64, first_tick: bool) -> bool {
+        let was_in_water = std::mem::replace(&mut self.in_water, water_height > 0.0);
+        self.in_water && !was_in_water && !first_tick
+    }
+
     /// `Entity.onGround`.
     pub fn on_ground(&self) -> bool {
         self.ground.on_ground
@@ -601,6 +613,7 @@ impl Minecart {
             ticks_frozen: 0,
             fire_ticks: 0,
             recorded_moves: Vec::new(),
+            walked_moves: Vec::new(),
             items: vec![None; kind.slots()],
             fuel: 0,
             push: Vec3::ZERO,
@@ -706,7 +719,7 @@ impl crate::game::CommonGame<'_> {
         let Some(BlockEntity::Chest(items)) = lp.lv.world.block_entities.get(&key) else {
             return;
         };
-        let items = items.clone();
+        let items = items.items.clone();
         let Some(vehicle) = vehicle_key(lp, key.2) else {
             return;
         };
@@ -1288,51 +1301,13 @@ pub trait MinecartRailGameExt<'g>: crate::game::SideGame<'g> {
 }
 impl<'g, G: crate::game::SideGame<'g>> MinecartRailGameExt<'g> for G {}
 
-pub trait CartDismountGameExt<'g>: crate::game::SideGame<'g> {
-    /// Where the cart `key` lets a player off.
-    fn cart_player_dismount_target(
-        &self,
-        lp: &crate::game::Turn<Self::TurnSide>,
-        key: EntityKey,
-    ) -> Vec3 {
-        let position = lp
-            .common
-            .lv
-            .store
-            .base(key)
-            .map_or(Vec3::ZERO, |b| b.position());
-        let Some(c) = lp.common.lv.bodies.carts.get(key) else {
-            return position;
-        };
-        let (bx, by, bz) = (
-            position.x.floor() as i32,
-            position.y.floor() as i32,
-            position.z.floor() as i32,
-        );
-        let mut target = None;
-        let face = cart_motion_face(c.yaw, c.flipped, self.minecart_improvements());
-        'search: for dy in [0, 1, -1] {
-            for (dx, dz) in dismount_offsets(face) {
-                let (x, y, z) = (bx + dx, by + dy, bz + dz);
-                let below = self.res.facts().get(lp.common.lv.world.block(x, y - 1, z));
-                let here = self.res.facts().get(lp.common.lv.world.block(x, y, z));
-                let head = self.res.facts().get(lp.common.lv.world.block(x, y + 1, z));
-                if (below.full_collision || below.legacy_solid)
-                    && !here.full_collision
-                    && !head.full_collision
-                    && here.fluid == Fluid::None
-                {
-                    target = Some(Vec3::new(
-                        f64::from(x) + 0.5,
-                        f64::from(y),
-                        f64::from(z) + 0.5,
-                    ));
-                    break 'search;
-                }
-            }
-        }
-        let top = c.bounds_at(position).max_position().y;
-        target.unwrap_or(Vec3::new(position.x, top, position.z))
-    }
+#[cfg(test)]
+#[test]
+fn minecart_splashes_only_on_water_entry_after_its_first_tick() {
+    let mut cart = Minecart::new(CartKind::Rideable, Vec3::ZERO);
+    assert!(!cart.update_water_contact(0.5, true));
+    assert!(!cart.update_water_contact(0.5, false));
+    assert!(!cart.update_water_contact(0.0, false));
+    assert!(cart.update_water_contact(0.5, false));
+    assert!(!cart.update_water_contact(0.5, false));
 }
-impl<'g, G: crate::game::SideGame<'g>> CartDismountGameExt<'g> for G {}

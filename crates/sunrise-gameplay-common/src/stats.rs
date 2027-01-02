@@ -3,7 +3,11 @@ use std::{
     collections::{BTreeMap, BTreeSet, btree_map::Entry},
     path::{Path, PathBuf},
 };
-use sunrise_core::{identifier::Identifier, uuid::uuid_text};
+use sunrise_core::{
+    identifier::Identifier,
+    registry_aliases::{AliasRegistry, target},
+    uuid::uuid_text,
+};
 use sunrise_world::datafix::json::{Json, migrate_stats};
 
 /// `stats[type][key]`, with `type` and `key` namespaced ids.
@@ -31,6 +35,14 @@ pub struct Stats {
     /// Changed since the client was last sent them (`StatsCounter`'s dirty
     /// set), by type.
     dirty: BTreeMap<String, BTreeSet<String>>,
+}
+
+/// Adds what was counted under retired IDs to the entries they now name.
+fn add_renamed(counts: &mut BTreeMap<String, i32>, renamed: Vec<(&str, i32)>) {
+    for (entry, count) in renamed {
+        let total = counts.entry(entry.to_owned()).or_default();
+        *total = total.saturating_add(count);
+    }
 }
 
 /// `minecraft:` and `name`, given to `f` from the stack when short: some
@@ -141,12 +153,21 @@ impl Stats {
                 let (Ok(ty), Some(entries)) = (Identifier::parse(ty), entries.as_object()) else {
                     continue;
                 };
-                let map = stats.values.entry(ty.to_string()).or_default();
+                let ty = ty.to_string();
+                let registry = stat_registry(&ty).and_then(AliasRegistry::from_id);
+                let map = stats.values.entry(ty).or_default();
+                let mut renamed = Vec::new();
                 for (key, v) in entries {
                     if let (Ok(key), Some(n)) = (Identifier::parse(key), v.as_i64()) {
-                        map.entry(key.to_string()).or_insert(n as i32);
+                        match registry.and_then(|registry| target(registry, key.as_str())) {
+                            Some(entry) => renamed.push((entry, n as i32)),
+                            None => {
+                                map.entry(key.to_string()).or_insert(n as i32);
+                            }
+                        }
                     }
                 }
+                add_renamed(map, renamed);
             }
         }
         stats
@@ -190,7 +211,9 @@ impl Stats {
                 log::warn!("Ignoring duplicate statistics snapshot type {ty:?}");
                 continue;
             };
+            let aliases = AliasRegistry::from_id(registry);
             let mut counts = BTreeMap::new();
+            let mut renamed = Vec::new();
             for (raw_key, count) in entries {
                 let raw_key = String::from_utf16_lossy(raw_key);
                 let Ok(id) = Identifier::parse(&raw_key) else {
@@ -198,7 +221,8 @@ impl Stats {
                     continue;
                 };
                 let key = id.to_string();
-                if !known(registry, &id) {
+                let entry = aliases.and_then(|aliases| target(aliases, &key));
+                if entry.is_none() && !known(registry, &id) {
                     log::warn!("Ignoring unknown statistics snapshot entry {ty:?}/{key:?}");
                     continue;
                 }
@@ -206,6 +230,10 @@ impl Stats {
                     log::warn!("Ignoring invalid statistics snapshot count for {ty:?}/{key:?}");
                     continue;
                 };
+                if let Some(entry) = entry {
+                    renamed.push((entry, count));
+                    continue;
+                }
                 match counts.entry(key) {
                     Entry::Vacant(entry) => {
                         entry.insert(count);
@@ -216,6 +244,7 @@ impl Stats {
                     ),
                 }
             }
+            add_renamed(&mut counts, renamed);
             group.insert(counts);
         }
         Some(values)
@@ -364,6 +393,36 @@ pub fn stat_registry(ty: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_under_a_registry_alias_add_to_its_entry() {
+        let _aliases = sunrise_core::registry_aliases::scope(&[
+            (AliasRegistry::Block, "demo:old_machine", "demo:machine"),
+            (AliasRegistry::Item, "demo:old_gem", "minecraft:diamond"),
+        ]);
+        let text = format!(
+            r#"{{"DataVersion":{},"stats":{{
+                "minecraft:mined":{{"demo:machine":2,"demo:old_machine":3}},
+                "minecraft:used":{{"demo:old_gem":4}}
+            }}}}"#,
+            sunrise_world::DATA_VERSION,
+        );
+        let expected: StatValues = [
+            (
+                "minecraft:mined".into(),
+                [("demo:machine".into(), 5)].into(),
+            ),
+            (
+                "minecraft:used".into(),
+                [("minecraft:diamond".into(), 4)].into(),
+            ),
+        ]
+        .into();
+        let loaded = Stats::from_json(&serde_json::from_str(&text).unwrap());
+        assert_eq!(loaded.values, expected);
+        let restored = Stats::decode_snapshot(&text, |_, id| !id.path().starts_with("old_"));
+        assert_eq!(restored, Some(expected));
+    }
 
     #[test]
     fn snapshot_keeps_registered_counts_from_partial_maps() {

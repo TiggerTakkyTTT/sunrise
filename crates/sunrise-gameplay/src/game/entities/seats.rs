@@ -1,4 +1,4 @@
-//! Vehicles with nothing of their own to steer or seat with: armor stands, displays, interactions and the other kept entities; `RideCommand.mount` forces a rider onto any of them.
+//! Vehicles with nothing of their own to steer or seat with: armor stands, displays, items, projectiles and the like; `RideCommand.mount` forces a rider onto any of them.
 use super::Keys;
 use super::actors::ActorRef;
 use sunrise_core::geometry::Vec3;
@@ -16,11 +16,14 @@ pub(in crate::game::server_side) fn saves_with_chunk(kind: mod_api::EntityTypeKe
     can_serialize_vehicle_kind(kind)
 }
 
-/// The families Sunrise keeps as a compound with no seats of their own.
+/// `EntityTypes.ENDER_DRAGON`'s `passengerAttachments` height; its box is 8 tall.
+const DRAGON_PASSENGER_Y: f64 = 3.0;
+
+/// The families with no `getPassengerAttachmentPoint` or seat rule of their own.
 pub(in crate::game) const fn has_static_seat(family: Family) -> bool {
-    matches!(
+    !matches!(
         family,
-        Family::ArmorStand | Family::General | Family::Other | Family::Cloud
+        Family::Mob | Family::Boat | Family::Cart | Family::Cushion
     )
 }
 
@@ -74,13 +77,18 @@ impl crate::game::ServerGame<'_> {
             let row = lv.bodies.general.get(key)?;
             return Some(Seat::general(row.type_slot, base.position(), base.yaw));
         }
-        // `Entity.getDefaultPassengerAttachmentPoint`: the top center of the vehicle's current box.
         let size = view.bounds(key)?.size();
+        // `EntityAttachment.PASSENGER` falls back to the top center of the box where the type declares none.
+        let seat_y = if family == Family::Dragon {
+            DRAGON_PASSENGER_Y
+        } else {
+            size.y
+        };
         Some(Seat {
             position: base.position(),
             height: size.y,
             width: size.x as f32,
-            attachment: [0.0, size.y, 0.0],
+            attachment: [0.0, seat_y, 0.0],
             yaw: 0.0,
         })
     }

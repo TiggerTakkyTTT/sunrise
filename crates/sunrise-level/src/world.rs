@@ -1029,6 +1029,22 @@ impl World {
             .is_some_and(|b| !b.keeps_block_entity(old, new))
     }
 
+    /// Whether the block entity at `pos` stays when its block goes from `old` to `new`
+    /// (`LevelChunk.setBlockState`): the new block keeps the old one's
+    /// (`shouldChangedStateKeepBlockEntity`), and the one there is valid for it
+    /// (`BlockEntity.isValidBlockState`). When only the first holds, the one there, if any, goes
+    /// without its removal side effects and the new block gets its own.
+    pub fn keeps_block_entity_at(
+        &self,
+        behaviours: &sunrise_world::level::Behaviours,
+        pos: (i32, i32, i32),
+        old: BlockStateId,
+        new: BlockStateId,
+    ) -> bool {
+        behaviours.keeps_block_entity(old, new)
+            && (self.block_entities).fits_at(&pos, behaviours.table.name(new))
+    }
+
     /// A committed replacement (including a fresh block entity of the same state)
     /// clears this cell, group and appearance, and publishes the clear with the current
     /// block state.
@@ -1093,6 +1109,17 @@ impl World {
         notify: bool,
         sculk_watched: &[bool],
     ) -> crate::Result<()> {
+        self.replace_watching([x, y, z], state, notify, sculk_watched)
+            .map(|_| ())
+    }
+    /// `set_watching` that answers the state it replaced.
+    pub fn replace_watching(
+        &mut self,
+        [x, y, z]: [i32; 3],
+        state: BlockStateId,
+        notify: bool,
+        sculk_watched: &[bool],
+    ) -> crate::Result<BlockStateId> {
         let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else {
             return Err("write outside resident chunks".into());
         };
@@ -1115,7 +1142,36 @@ impl World {
                 sculk_watched,
             );
         }
-        Ok(())
+        Ok(BlockStateId(previous))
+    }
+    /// Stores `state` over a write of `through` that nothing sees between the two; the state
+    /// they replace. Two that cancel out still mark what each of them would.
+    pub fn replace_through(
+        &mut self,
+        pos: [i32; 3],
+        through: BlockStateId,
+        state: BlockStateId,
+        sculk_watched: &[bool],
+    ) -> crate::Result<BlockStateId> {
+        let previous = self.replace_watching(pos, state, false, sculk_watched)?;
+        if previous != state || state == through {
+            return Ok(previous);
+        }
+        let [x, y, z] = pos;
+        let (at, column) = ((x, y, z), (x >> 4, z >> 4));
+        self.capability_generations.invalidate_pos(at);
+        let grouped = self.chunks.get(&column);
+        if grouped.is_some_and(|chunk| !chunk.connection_groups.is_empty())
+            && self.replaces_connection_group(state, through)
+        {
+            self.invalidate_replaced_group(at);
+        }
+        self.revision = self.revision.wrapping_add(1);
+        if let Some(writes) = &mut self.path_writes {
+            writes.extend([(at, state.0, through.0), (at, through.0, state.0)]);
+        }
+        self.modified.insert(column);
+        Ok(previous)
     }
     /// Start the network block log with nothing pending, as a level opens to players.
     pub fn open_block_log(&mut self) {
@@ -1193,6 +1249,7 @@ impl World {
             return;
         };
         let (min_y, sections) = (chunk.min_y(), chunk.sections.len() as i32);
+        let lit = chunk.lit;
         let (previous, state) = (previous.0, state.0);
         self.block_entities
             .state_changed((x, y, z), entity_old.0, state);
@@ -1216,7 +1273,7 @@ impl World {
         self.modified.insert((x >> 4, z >> 4));
         // AO reads a 3x3x3 neighbourhood and connected textures two cells up, so every section the write reaches remeshes.
         self.mark_remesh_at(x, y, z, min_y, sections, true);
-        if self.chunks.get(&(x >> 4, z >> 4)).is_some_and(|c| c.lit) {
+        if lit {
             self.light_edits.push(((x, y, z), previous, state));
         } else {
             for dz in -1..=1 {

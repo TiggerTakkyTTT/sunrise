@@ -349,6 +349,8 @@ pub struct EntityBase {
     synced: SyncedBase,
     pub flags: BaseFlags,
     removal: Option<RemovalReason>,
+    /// `Entity.boardingCooldown`: ticks after a dismount before a ride it may refuse.
+    pub boarding_cooldown: u8,
 }
 
 impl EntityBase {
@@ -375,6 +377,7 @@ impl EntityBase {
             synced: SyncedBase::with_max_air(max_air),
             flags: BaseFlags::EMPTY,
             removal: None,
+            boarding_cooldown: 0,
         }
     }
 

@@ -44,7 +44,7 @@ pub(crate) fn run_client_piston_case(root: std::path::PathBuf) {
             lp.common.lv
                 .world
                 .block_entities
-                .insert(from, BlockEntity::Chest(slots.clone()));
+                .insert(from, BlockEntity::Chest(slots.clone().into()));
             let custom = Tag::String("Moving chest".into());
             lp.common.lv.world.block_names.insert(from, custom.clone());
             let lock = Tag::compound([("items", Tag::String("minecraft:diamond".into()))]);
@@ -111,8 +111,15 @@ pub(crate) fn run_client_piston_case(root: std::path::PathBuf) {
             lp.common.lv.world.block_entities.discard_carried(&to);
             let mut extras = sunrise_sim::save::ChunkExtras::default();
             extras.block_entities.push(saved);
-            let items = game.res.shared_items();
-            game.restore_moving_piston(&mut lp.common, at, moving, Some(&extras), &items);
+            sunrise_gameplay_common::game::piston_carry::restore_moving_piston(
+                game.res.facts(),
+                game.res.items(),
+                &mut lp.common.lv.world,
+                &mut lp.common.lv.block_ticks,
+                at,
+                moving,
+                Some(&extras),
+            );
             for _ in 0..10 {
                 game.level_data.game_time += 1;
                 game.with_level(lp, |b, level, ticks| b.client_tick_block_entities(level, ticks));
@@ -134,7 +141,7 @@ pub(crate) fn run_client_piston_case(root: std::path::PathBuf) {
                 Some(&Tag::Int(11))
             );
             assert!(
-                matches!(lp.common.lv.world.block_entities.get(&to), Some(BlockEntity::Chest(after)) if after == &slots)
+                matches!(lp.common.lv.world.block_entities.get(&to), Some(BlockEntity::Chest(after)) if after.items == slots)
             );
             game.client.be_anims.classify(registry);
             game.block_entity_event(lp, [4, 64, 2], 1, 1);

@@ -126,27 +126,32 @@ pub type MenuDataJournal = BTreeMap<(u32, u64, usize), i32>;
 /// Each composter port's transactional random stream, by chunk and position.
 pub type ComposterRandoms = FxHashMap<(i32, i32), FxHashMap<Pos, LevelRandom>>;
 
-static SAVE_GATES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// Whether no save gate is held, so a save sees no tentative storage.
-pub fn save_gate_settled() -> bool {
-    SAVE_GATES.load(std::sync::atomic::Ordering::Acquire) == 0
+thread_local! {
+    /// The save gates held on this thread. The client and the integrated server each run on their
+    /// own thread of one process, so neither's transactions hold back the other's saves.
+    static SAVE_GATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Holds saves back while storage it guards may be tentative; dropping it lets them run.
+/// Whether this thread's game holds no save gate, so its save sees no tentative storage.
+pub fn save_gate_settled() -> bool {
+    SAVE_GATES.get() == 0
+}
+
+/// Holds this thread's saves back while storage it guards may be tentative; dropping it lets them
+/// run. It cannot leave the thread that entered it.
 #[derive(Debug)]
-pub struct SaveGateLease(());
+pub struct SaveGateLease(std::marker::PhantomData<*const ()>);
 
 impl SaveGateLease {
     pub fn enter() -> Self {
-        SAVE_GATES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        Self(())
+        SAVE_GATES.set(SAVE_GATES.get() + 1);
+        Self(std::marker::PhantomData)
     }
 }
 
 impl Drop for SaveGateLease {
     fn drop(&mut self) {
-        SAVE_GATES.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        SAVE_GATES.set(SAVE_GATES.get() - 1);
     }
 }
 
@@ -875,6 +880,63 @@ pub fn take_replay_row(world: &mut World, pos: Pos) -> Option<RemovedRow> {
     })
 }
 
+/// A block entity row taken out of its cell with all that the level keeps beside it.
+pub struct PlacedRow {
+    pub removed: RemovedRow,
+    name: Option<sunrise_core::nbt::Tag>,
+    extras: BlockEntityExtras,
+    stack_limit: Option<u32>,
+    hopper: Option<HopperState>,
+    contents_watches: Vec<(Pos, u64)>,
+}
+
+impl PlacedRow {
+    pub fn take(world: &mut World, hopper: Option<HopperState>, pos: Pos) -> Option<Self> {
+        let contents_watches = (world.block_entities.identity(pos)).map_or_else(Vec::new, |id| {
+            world.block_entities.contents_watches.snapshot(id)
+        });
+        let stack_limit = world.container_stack_limit(pos);
+        let removed = take_replay_row(world, pos)?;
+        let extras = world.block_entity_extras(pos);
+        world.forget_block_entity_source_unmodified(pos);
+        Some(Self {
+            removed,
+            name: world.block_names.remove(&pos),
+            extras,
+            stack_limit,
+            hopper,
+            contents_watches,
+        })
+    }
+
+    /// Puts the row back; the caller keeps the hopper state it had.
+    pub fn put_back(self, world: &mut World, pos: Pos) -> Option<HopperState> {
+        let RemovedRow {
+            row, generation, ..
+        } = self.removed;
+        let entities = &mut world.block_entities;
+        entities.insert(pos, *row);
+        entities.restore_generation(pos, generation);
+        entities.reattach_retired(pos, generation);
+        if let Some(id) = entities.identity(pos) {
+            entities.contents_watches.restore(id, self.contents_watches);
+        }
+        world.set_block_entity_extras(pos, self.extras);
+        if let Some(limit) = self.stack_limit {
+            world.set_container_stack_limit(pos, limit);
+        }
+        match self.name {
+            Some(name) => world.block_names.insert(pos, name),
+            None => world.block_names.remove(&pos),
+        };
+        self.hopper
+    }
+
+    pub fn holds_items(&self) -> bool {
+        self.removed.pending_loot.is_some() || self.removed.row.slots().iter().any(Option::is_some)
+    }
+}
+
 /// Whether a block write staged the block entity its new state needs, before the commit publishes it.
 pub enum BlockEntityCreation {
     /// This step stages no row.
@@ -1159,12 +1221,15 @@ pub struct KeptPlayer {
     pub carried: Option<ItemStack>,
 }
 
-/// The raw slots before the first write, with a mob's separate gear overlay.
+/// The raw slots before the first write, with a mob's separate gear overlay,
+/// drop chances and persistence flag, which a mount equip writes with the slot.
 /// Projecting the slots here would bake the overlay into the resident stacks.
 pub enum KeptEquipment {
     Mob {
         slots: Box<Equipment>,
         gear: Option<Box<Gear>>,
+        drop_chances: Option<Box<[f32; 8]>>,
+        persistent: bool,
     },
     Stand(Box<Equipment>),
 }
@@ -1633,6 +1698,7 @@ pub trait TransactionsGameExt<'g>: crate::game::SideGame<'g> {
         let journal = frame.levels.entry(key);
         journal.removed_block_entities.entry(pos).or_insert(None);
         journal.no_creation.insert(pos);
+        journal.displaced.remove(&pos);
         frame.push_after(AfterAt::Level(key), After::BlockEntityRemoved(effects));
         true
     }
@@ -1757,7 +1823,11 @@ pub trait TransactionsGameExt<'g>: crate::game::SideGame<'g> {
                 .base(entity)
                 .is_some_and(|base| !base.is_removed())
         }) {
-            journal.keep_equipment(id, &mob.extra.equipment, Some(&mob.extra.gear));
+            journal.keep_equipment(
+                id,
+                &mob.extra.equipment,
+                Some((&mob.extra.gear, &mob.extra.drop_chances, mob.persistent)),
+            );
         } else if let Some(stand) = level.bodies.armor_stands.get(entity) {
             journal.keep_equipment(id, &stand.equipment, None);
         }
@@ -1878,6 +1948,7 @@ pub trait TransactionsGameExt<'g>: crate::game::SideGame<'g> {
         }
         let journal = frame.levels.entry(level);
         journal.no_creation.remove(&key);
+        journal.displaced.remove(&key);
         let block = journal.blocks.entry(key).or_insert(KeptBlock {
             state: old,
             replay: None,
@@ -1948,6 +2019,30 @@ pub trait TransactionsGameExt<'g>: crate::game::SideGame<'g> {
             .and_then(|block| block.replay.as_mut())
         {
             replay.replay_removal = true;
+        }
+    }
+
+    /// `LevelChunk.removeBlockEntity` of a block entity the write at `pos` kept but its new block is
+    /// not valid for: it goes now, and the commit runs none of its removal side effects.
+    fn journal_discard_block_entity(
+        &mut self,
+        lp: &mut crate::game::Turn<Self::TurnSide>,
+        pos: Pos,
+    ) {
+        self.journal_block_entity(lp, pos);
+        let hopper = self.side_tx_invalidate_placement_hopper(lp, pos);
+        let world = &mut lp.common.lv.world;
+        let displaced = PlacedRow::take(world, hopper, pos);
+        world.block_entities.remove(&pos);
+        world.block_names.remove(&pos);
+        world.forget_block_entity_source_unmodified(pos);
+        let level = LevelKey::of(&lp.common.lv);
+        if let Some(journal) = self.common_mut().transactions.level_mut(level) {
+            // No row to give back or to drop from; an earlier write's stays the first.
+            journal.removed_block_entities.entry(pos).or_insert(None);
+            journal
+                .displaced
+                .extend(displaced.map(|displaced| (pos, displaced)));
         }
     }
 
@@ -2030,7 +2125,9 @@ pub trait TransactionsGameExt<'g>: crate::game::SideGame<'g> {
             }
             match &tagged.after {
                 After::Block(step) => keep(step.pos),
-                After::BulkBlocks(_, _, _, _, steps) => steps.keys().copied().for_each(&mut keep),
+                After::BulkBlocks(_, _, _, _, steps, _) => {
+                    steps.keys().copied().for_each(&mut keep)
+                }
                 _ => {}
             }
         }
@@ -2068,7 +2165,7 @@ pub trait TransactionsGameExt<'g>: crate::game::SideGame<'g> {
                                         generation: Some(created),
                                     } if created == generation)
                             }
-                            After::BulkBlocks(_, _, _, _, steps) if !placement_only => steps
+                            After::BulkBlocks(_, _, _, _, steps, _) if !placement_only => steps
                                 .get(&pos)
                                 .is_some_and(|step| step.created_generation == Some(generation)),
                             _ => false,

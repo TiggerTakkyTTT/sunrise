@@ -300,8 +300,41 @@ fn the_native_damage_hook_changes_or_cancels_a_players_hit() {
     assert!(doubled.hurt(level, health, rules, id, 5.0).unwrap());
     assert_eq!(doubled.health.health(), 10.0);
     // The causing mob when it is known, else 0.
-    let hurt = player(9013).hurt_caused_by(level, health, rules, id, 5.0, None, false, 44, false);
-    assert!(hurt.unwrap().hurt);
+    let attack = Attack {
+        projectile: Some(45),
+        position: Some([1.0, 2.0, 3.0]),
+        ..Attack::default()
+    };
+    let mut arrow_target = player(9013);
+    assert!(
+        arrow_target
+            .hurt_caused_by(
+                &mut level.reborrow().attacked_by(&attack),
+                health,
+                rules,
+                id,
+                5.0,
+                None,
+                false,
+                44,
+                false,
+            )
+            .unwrap()
+            .hurt
+    );
+    let source = arrow_target.events.iter().find_map(|event| match event {
+        super::MotionEvent::Health(HealthEvent::DamageBroadcast { source }) => Some(*source),
+        _ => None,
+    });
+    assert_eq!(
+        source,
+        Some(DamageEventSource {
+            kind: id,
+            cause: Some(44),
+            direct: Some(45),
+            position: None,
+        })
+    );
     assert_eq!(seen(9011), [("minecraft:arrow 0".to_owned(), 5.0)]);
     assert_eq!(seen(9013), [("minecraft:arrow 44".to_owned(), 5.0)]);
 }

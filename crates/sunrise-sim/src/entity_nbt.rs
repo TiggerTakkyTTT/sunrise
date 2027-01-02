@@ -339,47 +339,6 @@ fn saves_age(s: crate::mobs::Species) -> bool {
     s == Species::Tadpole || (ageable(s) && can_be_a_baby(s))
 }
 /// `LivingEntity` + `Mob` (+ `AgeableMob`, creeper and skeleton specifics).
-/// The mobs whose class extends vanilla's `Animal` (and so save `InLove`):
-/// not allays, villagers, golems, dolphins or fish.
-fn is_animal(id: &str) -> bool {
-    matches!(
-        id.strip_prefix("minecraft:").unwrap_or(id),
-        "pig"
-            | "cow"
-            | "mooshroom"
-            | "sheep"
-            | "chicken"
-            | "rabbit"
-            | "horse"
-            | "donkey"
-            | "mule"
-            | "zombie_horse"
-            | "skeleton_horse"
-            | "llama"
-            | "trader_llama"
-            | "goat"
-            | "panda"
-            | "polar_bear"
-            | "fox"
-            | "wolf"
-            | "cat"
-            | "ocelot"
-            | "parrot"
-            | "bee"
-            | "turtle"
-            | "armadillo"
-            | "frog"
-            | "axolotl"
-            | "hoglin"
-            | "strider"
-            | "camel"
-            | "camel_husk"
-            | "sniffer"
-            | "happy_ghast"
-            | "nautilus"
-            | "zombie_nautilus"
-    )
-}
 use crate::mobs::persistent_anger;
 /// The single player's UUID (`offline_uuid("Player")`): the entity the
 /// neutral mobs are angry at.
@@ -4229,7 +4188,35 @@ fn restore_warden_owned_memories(m: &mut Mob, tag: &Tag) {
     }
 }
 
-fn write_axolotl_memories(m: &Mob, map: &mut EntityTagWriter) {
+/// `ExpirableValue.codec`: a value and its optional finite time to live.
+fn pack_brain_memory<T: Clone>(
+    slot: &crate::mobs::animal_brain::Slot<T>,
+    write: impl FnOnce(T) -> Tag,
+) -> Option<Tag> {
+    let value = slot.value()?;
+    let mut encoded = Tag::compound([("value", write(value))]);
+    if slot.ttl() != i64::MAX {
+        put(&mut encoded, "ttl", Tag::Long(slot.ttl()));
+    }
+    Some(encoded)
+}
+
+fn unpack_brain_memory<T>(
+    slot: &mut crate::mobs::animal_brain::Slot<T>,
+    entry: Option<&Tag>,
+    read: impl FnOnce(Option<&Tag>) -> Option<T>,
+) {
+    if let Some(entry) = entry
+        && let Some(value) = read(entry.get("value"))
+    {
+        slot.set_ttl(value, number(entry.get("ttl")).unwrap_or(i64::MAX));
+    }
+}
+
+fn write_owned_brain_memories<const N: usize>(
+    map: &mut EntityTagWriter,
+    entries: [(&str, Option<Tag>); N],
+) {
     let brain = map
         .entry("Brain".into())
         .or_insert_with(|| Tag::Compound(Compound::new()));
@@ -4246,34 +4233,7 @@ fn write_axolotl_memories(m: &Mob, map: &mut EntityTagWriter) {
     let Tag::Compound(memories) = memories else {
         return;
     };
-    let mm = m.extra.animal_brain.as_deref().map(|b| &b.mem);
-    let hunting = mm.and_then(|mem| {
-        let slot = &mem.hunting_cooldown;
-        slot.value().map(|value| {
-            let mut entry = Tag::compound([("value", Tag::Byte(i8::from(value)))]);
-            if slot.ttl() != i64::MAX {
-                put(&mut entry, "ttl", Tag::Long(slot.ttl()));
-            }
-            entry
-        })
-    });
-    // ExpirableValue.codec: integer value and optional finite long TTL.
-    let integer_memory = |slot: &crate::mobs::animal_brain::Slot<i32>| {
-        slot.value().map(|v| {
-            let mut entry = Tag::compound([("value", Tag::Int(v))]);
-            if slot.ttl() != i64::MAX {
-                put(&mut entry, "ttl", Tag::Long(slot.ttl()));
-            }
-            entry
-        })
-    };
-    let play_dead = mm.and_then(|m| integer_memory(&m.play_dead_ticks));
-    let temptation = mm.and_then(|m| integer_memory(&m.temptation_cooldown_ticks));
-    for (key, value) in [
-        ("minecraft:has_hunting_cooldown", hunting),
-        ("minecraft:play_dead_ticks", play_dead),
-        ("minecraft:temptation_cooldown_ticks", temptation),
-    ] {
+    for (key, value) in entries {
         if let Some(value) = value {
             memories.insert(key.into(), value);
         } else {
@@ -4281,6 +4241,97 @@ fn write_axolotl_memories(m: &Mob, map: &mut EntityTagWriter) {
         }
     }
 }
+
+fn write_axolotl_memories(m: &Mob, map: &mut EntityTagWriter) {
+    let mm = m.extra.animal_brain.as_deref().map(|b| &b.mem);
+    write_owned_brain_memories(
+        map,
+        [
+            (
+                "minecraft:has_hunting_cooldown",
+                mm.and_then(|m| pack_brain_memory(&m.hunting_cooldown, |v| Tag::Byte(i8::from(v)))),
+            ),
+            (
+                "minecraft:play_dead_ticks",
+                mm.and_then(|m| pack_brain_memory(&m.play_dead_ticks, Tag::Int)),
+            ),
+            (
+                "minecraft:temptation_cooldown_ticks",
+                mm.and_then(|m| pack_brain_memory(&m.temptation_cooldown_ticks, Tag::Int)),
+            ),
+        ],
+    );
+}
+
+/// The memories with a codec that an armadillo's or a camel's brain may hold.
+fn write_animal_memories(m: &Mob, map: &mut EntityTagWriter) {
+    // Brain.pack writes the registered memories that have a codec. Start from
+    // those slots so old saves cannot keep a runtime-only memory through a load.
+    map.remove_str("Brain");
+    let mm = m.extra.animal_brain.as_deref().map(|b| &b.mem);
+    write_owned_brain_memories(
+        map,
+        [
+            (
+                "minecraft:is_panicking",
+                mm.and_then(|m| pack_brain_memory(&m.is_panicking, |v| Tag::Byte(i8::from(v)))),
+            ),
+            (
+                "minecraft:danger_detected_recently",
+                mm.and_then(|m| {
+                    pack_brain_memory(&m.danger_detected_recently, |v| Tag::Byte(i8::from(v)))
+                }),
+            ),
+            (
+                "minecraft:temptation_cooldown_ticks",
+                mm.and_then(|m| pack_brain_memory(&m.temptation_cooldown_ticks, Tag::Int)),
+            ),
+            (
+                "minecraft:gaze_cooldown_ticks",
+                mm.and_then(|m| pack_brain_memory(&m.gaze_cooldown_ticks, Tag::Int)),
+            ),
+        ],
+    );
+}
+
+pub(crate) fn restore_animal_memories(m: &mut Mob, tag: &Tag) {
+    let Some(b) = m.extra.animal_brain.as_deref_mut() else {
+        return;
+    };
+    let memory = |key| {
+        tag.get("Brain")
+            .and_then(|b| b.get("memories"))
+            .and_then(|m| m.get(key))
+    };
+    let boolean = |value: Option<&Tag>| float(value).map(|v| v != 0.0);
+    unpack_brain_memory(
+        &mut b.mem.is_panicking,
+        memory("minecraft:is_panicking"),
+        boolean,
+    );
+    // Only the armadillo's brain registers it.
+    if b.kind == crate::mobs::animal_brain::Kind::Armadillo {
+        unpack_brain_memory(
+            &mut b.mem.danger_detected_recently,
+            memory("minecraft:danger_detected_recently"),
+            boolean,
+        );
+    }
+    for (key, slot) in [
+        (
+            "minecraft:temptation_cooldown_ticks",
+            &mut b.mem.temptation_cooldown_ticks,
+        ),
+        (
+            "minecraft:gaze_cooldown_ticks",
+            &mut b.mem.gaze_cooldown_ticks,
+        ),
+    ] {
+        unpack_brain_memory(slot, memory(key), |v| number(v).map(|n| n as i32));
+    }
+    m.ai.panicking = b.mem.is_panicking.present();
+}
+
 /// Saved variants and fish/axolotl bucket flags. Missing variants use a
 /// medium salmon or index 0; a missing bucket flag is false.
 fn read_variant(m: &mut Mob, synced: &mut MobSyncedWork, tag: &Tag) {
@@ -4335,13 +4386,12 @@ fn restore_axolotl_memories(m: &mut Mob, base: &EntityBase, tag: &Tag) {
     // Initialize/clear the slot without applying the runtime setter's positive-TTL rule to saved data.
     crate::mobs::animal_brain::set_hunting_cooldown(m, base, 0);
     if let Some(b) = m.extra.animal_brain.as_mut() {
-        if let Some(entry) = memories.and_then(|v| v.get("minecraft:has_hunting_cooldown"))
-            && let Some(value) = float(entry.get("value"))
-        {
-            // NbtOps boolean numbers use doubleValue()!=0; ExpirableValue's optional TTL is lenient.
-            let ttl = number(entry.get("ttl")).unwrap_or(i64::MAX);
-            b.mem.hunting_cooldown.set_ttl(value != 0.0, ttl);
-        }
+        // NbtOps boolean numbers use doubleValue()!=0.
+        unpack_brain_memory(
+            &mut b.mem.hunting_cooldown,
+            memories.and_then(|m| m.get("minecraft:has_hunting_cooldown")),
+            |v| float(v).map(|v| v != 0.0),
+        );
         for (key, slot) in [
             ("minecraft:play_dead_ticks", &mut b.mem.play_dead_ticks),
             (
@@ -4349,12 +4399,9 @@ fn restore_axolotl_memories(m: &mut Mob, base: &EntityBase, tag: &Tag) {
                 &mut b.mem.temptation_cooldown_ticks,
             ),
         ] {
-            if let Some(entry) = memories.and_then(|b| b.get(key))
-                && let Some(value) = number(entry.get("value"))
-            {
-                // ExpirableValue.codec's lenient optional TTL defaults to permanent.
-                slot.set_ttl(value as i32, number(entry.get("ttl")).unwrap_or(i64::MAX));
-            }
+            unpack_brain_memory(slot, memories.and_then(|m| m.get(key)), |v| {
+                number(v).map(|n| n as i32)
+            });
         }
     }
 }
@@ -4492,7 +4539,9 @@ pub fn apply_item_components(
     if m.species() == crate::mobs::Species::SulfurCube
         && let Some(body) = components.template_stack("minecraft:sulfur_cube_content")
     {
+        // SulfurCube.setSulfurCubeContent: setItemSlotAndDropWhenKilled.
         m.extra.set_body_stack(Some(body));
+        m.set_guaranteed_drop(sunrise_items::equipment::BODY);
     }
     if let Some(data) = components.other("minecraft:bucket_entity_data") {
         if let Some(v) = number(data.get("Age")) {

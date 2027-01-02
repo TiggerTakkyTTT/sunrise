@@ -15,7 +15,7 @@ pub(in crate::datafix) const UNTYPED: &str = "\u{0}untyped";
 /// Mark the untyped entity trees of data read with the schema at `k`.
 pub(in crate::datafix) fn mark_untyped(root: Ty, data: &mut Tag, k: Key) -> tables::Result {
     if k < END {
-        super::walk_schema(root, data, k, Ty::BlockEntity, true, &mut |_| Ok(()))?;
+        super::walk_schema(root, data, k, Ty::BlockEntity, true, false, &mut |_| Ok(()))?;
     }
     Ok(())
 }

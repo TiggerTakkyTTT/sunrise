@@ -20,7 +20,7 @@ use sunrise_level::effects::PlayerEffects;
 use sunrise_protocol::packets::play::Clientbound as C;
 use sunrise_sim::{
     advancements::{self as adv, EntityView, Frame, ItemView, Progress, Tree},
-    lan::{PlayerKey, PlayerProgress as _},
+    lan::PlayerKey,
     motion::PlayerMotion,
     store::{base::EntityBase, occupant::ServerOccupant},
 };
@@ -466,132 +466,12 @@ impl crate::game::ServerGame<'_> {
     ) -> bool {
         adv::conditions(v, entities, &View(self, lp))
     }
-    /// `ExecuteCommand.checkCustomPredicate`: no seed/sequence override;
-    /// reached literal chance leaves use this active level's random source.
-    #[allow(dead_code)]
-    pub(in crate::game::server_side) fn command_conditions_hold(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        v: &Value,
-        this: Option<&EntityView>,
-        origin: [f64; 3],
-    ) -> bool {
-        let ctx = adv::Entities {
-            this,
-            origin,
-            tool: None,
-            event_block: None,
-            target: None,
-            interacting: None,
-        };
-        // An invalid reference anywhere fails the whole tree, even under an inversion.
-        if !adv::references_valid(v, &View(self, &*lp)) {
-            return false;
-        }
-        adv::conditions_with(v, &ctx, &mut |leaf, ctx| {
-            adv::literal_random_chance(leaf, &mut || {
-                lp.common.lv.world.random.get_mut().next_float()
-            })
-            .unwrap_or_else(|| adv::conditions(leaf, ctx, &View(self, &*lp)))
-        })
-    }
     /// The player as a command's predicates see it: with what it looks at.
     pub(in crate::game::server_side) fn player_entity(
         &self,
         lp: &crate::game::server_side::ServerTurn,
     ) -> EntityView {
         self.player_entity_looking(lp, true)
-    }
-    /// [`Self::entity_view_of`] for testing `predicate` (a predicate, a list
-    /// of conditions or an item modifier): the player with the level,
-    /// statistics, advancements and recipes it may ask for, and nothing
-    /// copied when it asks for none.
-    #[allow(dead_code)]
-    pub(in crate::game::server_side) fn entity_view_asked(
-        &self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        t: super::commands::Target,
-        predicate: &Value,
-    ) -> EntityView {
-        self.entity_view_asking(lp, t, adv::facts_asked_in(predicate))
-    }
-    /// [`Self::entity_view_asked`] with the holder's live scoreboard scores for
-    /// `entity_scores`. A target without a holder name has an empty score map;
-    /// reading it does not assign an identity.
-    #[allow(dead_code)]
-    pub(in crate::game::server_side) fn entity_view_scored(
-        &self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        t: super::commands::Target,
-        predicate: &Value,
-    ) -> EntityView {
-        let mut view = self.entity_view_asked(lp, t, predicate);
-        let scores = self.existing_holder_name(lp, t).map(|holder| {
-            self.common
-                .score
-                .board
-                .holder_scores(&holder)
-                .into_iter()
-                .map(|(objective, value)| (objective.name.clone(), value))
-                .collect()
-        });
-        view.scores = Some(scores.unwrap_or_default());
-        view
-    }
-    /// [`Self::entity_view_of`] with the player's records `asked` names.
-    #[allow(dead_code)]
-    pub(in crate::game::server_side) fn entity_view_asking(
-        &self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        t: super::commands::Target,
-        asked: adv::FactsAsked,
-    ) -> EntityView {
-        use super::commands::Target;
-        let mut view = self.entity_view_of(lp, t);
-        match t {
-            Target::Player => view.player_facts = self.player_facts(lp, asked),
-            Target::Guest(conn) => view.player_facts = self.guest_facts(lp, conn, asked),
-            _ => {}
-        }
-        view
-    }
-    /// [`Self::player_facts`] of a server's player who is not in place
-    /// (selectors leave out the one in place): its own records, kept on the
-    /// hub while another acts.
-    #[allow(dead_code)]
-    pub(in crate::game::server_side) fn guest_facts(
-        &self,
-        _lp: &crate::game::server_side::ServerTurn,
-        conn: u32,
-        asked: adv::FactsAsked,
-    ) -> adv::PlayerFacts {
-        let Some(host) = self.server.lan.as_ref() else {
-            return adv::PlayerFacts::default();
-        };
-        let Some(g) = host
-            .hub
-            .guest(conn)
-            .filter(|_| self.server.players.actor_conn() != Some(conn))
-        else {
-            return adv::PlayerFacts::default();
-        };
-        let Some((_, body, progress, _)) = self.server.players.all_view(g.player) else {
-            return adv::PlayerFacts::default();
-        };
-        let stats =
-            (self.server.players.get(g.player).map(|p| &p.common.stats)).filter(|s| s.loaded);
-        adv::PlayerFacts {
-            level: asked.level.then_some(progress.experience.level),
-            // The guest's food as last written back from its body.
-            food: Some((body.body.food(), body.body.saturation())),
-            stats: stats.filter(|_| asked.stats).map(|s| s.values.clone()),
-            advancements: asked
-                .advancements
-                .then(|| (self.common.adv.tree.clone(), progress.advancements.clone())),
-            recipes: asked
-                .recipes
-                .then(|| progress.data.recipe_book.recipes.clone()),
-        }
     }
     /// [`Self::player_entity`] for `trigger`'s criteria: what the player
     /// looks at, and its level, statistics, advancements and recipes, only
@@ -1590,7 +1470,16 @@ impl crate::game::ServerGame<'_> {
                 // entity.item.pickup at the player's feet.
                 if let Some(rest) = self.add_stack_to_inventory(lp, s) {
                     if let Some(eye) = self.common.eye_position(&lp.common) {
-                        self.spawn_item(lp, rest, eye, [0.0; 3], 0);
+                        let uuid = self.acting_player_uuid(lp);
+                        if let Some(id) = self.throw_from_eyes(lp, rest, eye, false, false)
+                            && let Some(key) = mod_api::EntityId::new(id)
+                                .and_then(|id| lp.common.lv.store.by_id(id))
+                                .and_then(|entry| entry.entity_key())
+                            && let Some(item) = lp.common.lv.bodies.items.get_mut(key)
+                        {
+                            item.pickup_delay = 0;
+                            item.target = Some(uuid);
+                        }
                     }
                 } else if let Some((at, pitch)) = lp.common.pl.player.as_mut().map(|p| {
                     let at = [p.position.x, p.position.y, p.position.z];
@@ -1620,7 +1509,7 @@ impl crate::game::ServerGame<'_> {
     pub fn check_inventory_trigger(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         use std::hash::{Hash, Hasher};
         // A player in another level than the one in place has their criteria and rewards
-        // judged in their own level, from their own tick (`tick_advancements`, which sees the
+        // judged in their own level, from their own tick (`tick_level_advancements`, which sees the
         // changed inventory as `broadcastChanges` does): judging here would drop a reward in
         // this level.
         if !self.acting_in_level_in_place(lp) {
@@ -1742,21 +1631,9 @@ impl crate::game::ServerGame<'_> {
                 )
         });
     }
-    /// Per-tick checks for the player already in place, without a guest connection turn.
-    pub fn tick_advancements(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
-        self.tick_level_advancements(lp);
-        if let Some(player) = lp.common.pl.player.as_ref()
-            && player.health.tick_count % 20 == 0
-        {
-            self.trigger_location_advancement(lp);
-        }
-    }
 
     /// Criteria on the level path (`ServerPlayer.tick`).
-    pub(in crate::game::server_side) fn tick_level_advancements(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-    ) {
+    pub fn tick_level_advancements(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         if lp.common.pl.player.is_none() {
             return;
         }
@@ -2859,32 +2736,34 @@ impl crate::game::ServerGame<'_> {
                 && adv::conditions(&c["player"], &pctx, w)
         });
     }
-    /// `Entity.startRiding`'s `sendEventAndTriggers`: `START_RIDING_TRIGGER`
-    /// for every `ServerPlayer` in `entityToRide.getIndirectPassengersStream()`.
+    /// `START_RIDING_TRIGGER` for the players queued by a ride; another player's waits while a guest's action holds the hub.
     pub(in crate::game::server_side) fn trigger_started_riding(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
-        vehicle: u32,
     ) {
-        let lv = &lp.common.lv;
-        let riders = mod_api::EntityId::new(vehicle)
-            .and_then(|id| lv.store.by_id(id))
-            .map(|root| lv.store.riding().all_passengers_preorder(root))
-            .unwrap_or_default();
-        let aboard: Vec<u32> = std::iter::once(vehicle)
-            .chain(
-                riders
-                    .into_iter()
-                    .filter_map(|o| self.entity_wire_id(lp, o)),
-            )
-            .collect();
-        self.for_each_player(lp, |g, lp| {
-            if g.server_acting_vehicle_id(lp)
-                .is_some_and(|v| aboard.contains(&v))
-            {
-                g.trigger_player(lp, "minecraft:started_riding");
+        use crate::game::server_side::{
+            ServerAtRef,
+            actors::{ActorRef, Actors as _},
+            respawn_scope::ActorLock,
+        };
+        let actor = self.server.players.actor().unwrap_or(PlayerKey::CONSOLE);
+        let hub_free = self.server.lan.is_some() && self.server.players.actor_conn().is_none();
+        for rider in std::mem::take(&mut self.server.started_riding) {
+            if rider.key == actor {
+                self.trigger_player(lp, "minecraft:started_riding");
+            } else if hub_free {
+                let there = (ServerAtRef { g: self, lp }).resolve_exact(ActorRef::Player(rider));
+                if let (Ok(_), Some(body)) = (there, self.record_body(rider.key)) {
+                    let lock = ActorLock {
+                        key: rider.key,
+                        body,
+                    };
+                    self.trigger_player_of(lp, Some(lock), "minecraft:started_riding");
+                }
+            } else {
+                self.server.started_riding.push(rider);
             }
-        });
+        }
     }
     /// `trigger_player` for the exact body `lock` captured: the installed actor in place, a parked guest in its own turn, a suspended one by a deferred award keyed to that same body, and no one once the record's body or level is another; `None` is the actor.
     pub(in crate::game) fn trigger_player_of(

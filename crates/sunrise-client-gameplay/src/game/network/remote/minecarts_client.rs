@@ -153,7 +153,7 @@ mod tests {
     };
     use sunrise_gameplay_common::game::Screen;
     use sunrise_gameplay_common::game::minecarts::{
-        CartKind, Minecart, cart_key, player_cart_seat,
+        CartKind, CartRider, Minecart, cart_key, cart_seat,
     };
     use sunrise_protocol::connection::Pipe;
     use sunrise_sim::motion::PlayerMotion;
@@ -230,7 +230,7 @@ mod tests {
                         [0.0; 2],
                         cart.bounds_at(start),
                     );
-                    lp.common.lv.bodies.carts.insert(key, cart);
+                    lp.common.lv.bodies.carts.insert(key, cart.clone());
                     let mut lerp = CartLerp::new();
                     lerp.pending.push(CartStep {
                         position: Vec3::new(24.0, 68.0, 40.0),
@@ -253,11 +253,9 @@ mod tests {
                     game.seat_local_on(id);
 
                     // A quarter of the way to the cart's first queued step, plus the seat and the local eye height.
-                    let expected = [
-                        18.0,
-                        player_cart_seat(Vec3::new(18.0, 65.0, 28.0)).y + 1.0,
-                        28.0,
-                    ];
+                    let at = Vec3::new(18.0, 65.0, 28.0);
+                    let seat = cart_seat(&cart, at, 0.0, CartRider::player(0, 1.0));
+                    let expected = [18.0, seat.y + 1.0, 28.0];
                     let (position, _, _, roll) = game.frame_camera(lp, 0.75).unwrap();
                     assert_eq!(position.to_array(), expected);
                     assert_eq!(roll, 0.0);

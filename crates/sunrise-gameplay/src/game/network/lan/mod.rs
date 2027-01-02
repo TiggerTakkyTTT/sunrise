@@ -785,8 +785,6 @@ impl crate::game::ServerGame<'_> {
         if guest.joined() {
             self.award_leave_game(lp, guest.conn, guest.uuid, &guest.name);
         }
-        // PlayerList.remove: the vehicle it alone rides goes too.
-        self.take_parent_vehicle(lp, &mut guest);
         self.save_guest(lp, &mut guest);
         self.server.lan.as_ref()?;
         self.clear_guest_book_connection(guest.conn);
@@ -895,7 +893,6 @@ impl crate::game::ServerGame<'_> {
                 continue;
             }
             let mut g = host.hub.guests.take_for_save(i, &mut self.server.players);
-            self.take_parent_vehicle(lp, &mut g);
             if self.save_guest(lp, &mut g) && owner == Some(g.uuid) {
                 owner_saved = true;
             }
@@ -910,10 +907,7 @@ impl crate::game::ServerGame<'_> {
         }
         owner_saved
     }
-    /// Save a guest when they leave or the world closes (after
-    /// `take_parent_vehicle`, `PlayerList.save`): an integrated server's owner
-    /// into the level (`/data`) and both its files (`playerdata::save_owner`),
-    /// anyone else into their own file.
+    /// `PlayerList.remove`'s save: the player is written as it rides (`Entity.saveWithoutId`), then `take_parent_vehicle` ends the ride.
     pub fn save_guest(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -922,6 +916,12 @@ impl crate::game::ServerGame<'_> {
         if !guest.participates_in_player_simulation() {
             return false;
         }
+        let position = self.riding_save_position(lp, &guest.dimension, guest.player);
+        self.take_parent_vehicle(lp, guest);
+        let ride = playerdata::SavedRide {
+            position,
+            root: None,
+        };
         // A proxy released this record to another server, which now owns saving it.
         let saved =
             if guest.joined() && !guest.released && !self.server.crash_save.excludes(guest.conn) {
@@ -955,7 +955,7 @@ impl crate::game::ServerGame<'_> {
                         progress,
                         mode,
                         &mut self.common.level,
-                        None,
+                        ride,
                         encode_context.as_ref(),
                     );
                     self.common.level.player_uuid = Some(playerdata::uuid_ints(guest.uuid));
@@ -980,6 +980,7 @@ impl crate::game::ServerGame<'_> {
                         mode,
                         self.common.res.items(),
                         encode_context.as_ref(),
+                        ride,
                     )
                 }
             } else {
@@ -1001,6 +1002,29 @@ impl crate::game::ServerGame<'_> {
         dim: &str,
         key: PlayerKey,
     ) -> Option<u32> {
+        self.player_vehicle_in_dim(lp, dim, key)
+            .map(|base| base.id.get())
+    }
+
+    /// Read the immediate vehicle independently of root ownership, before dismount.
+    pub(in crate::game) fn riding_save_position(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        dim: &str,
+        key: PlayerKey,
+    ) -> Option<[f64; 3]> {
+        let at = self.player_vehicle_in_dim(lp, dim, key)?.position();
+        let players = ServerPlayersRef::new(&self.server.players, &lp.common.pl, &lp.pl);
+        let y = players.body_view(key)?.body.position()[1];
+        Some([at.x, y, at.z])
+    }
+
+    fn player_vehicle_in_dim<'a>(
+        &'a self,
+        lp: &'a crate::game::server_side::ServerTurn,
+        dim: &str,
+        key: PlayerKey,
+    ) -> Option<&'a sunrise_sim::store::base::EntityBase> {
         let store = if lp.common.lv.dim().id() == dim {
             &lp.common.lv.store
         } else {
@@ -1009,7 +1033,7 @@ impl crate::game::ServerGame<'_> {
         let players = ServerPlayersRef::new(&self.server.players, &lp.common.pl, &lp.pl);
         let body = players.current_player_body(key)?;
         let vehicle = store.riding().vehicle_of(ServerOccupant::Player(body))?;
-        store.base(vehicle.entity_key()?).map(|base| base.id.get())
+        store.base(vehicle.entity_key()?)
     }
     /// The vehicles the other players in level `dim` ride, all but the
     /// guest `but` (`Entity.hasExactlyOnePlayerPassenger`); `host` adds the
@@ -1444,14 +1468,15 @@ impl crate::game::ServerGame<'_> {
             .as_ref()
             .and_then(|h| h.owner.as_ref())?
             .uuid;
-        let (conn, riding, dim, others) = self.server.lan.as_ref().and_then(|h| {
+        let (conn, riding, dim, others, key) = self.server.lan.as_ref().and_then(|h| {
             let g = h.hub.online_players().find(|g| {
                 g.uuid == uuid && !g.released && !self.server.crash_save.excludes(g.conn)
             })?;
             let others = self.ridden_by_others(lp, &h.hub.guests, &g.dimension, Some(uuid), true);
             let riding = self.player_vehicle_id_in_dim(lp, &g.dimension, g.player);
-            Some((g.conn, riding, g.dimension.clone(), others))
+            Some((g.conn, riding, g.dimension.clone(), others, g.player))
         })?;
+        let position = self.riding_save_position(lp, &dim, key);
         // The vehicle the owner rides (`ServerPlayer.saveParentVehicle`).
         let vehicle = self
             .parent_vehicle_in(lp, &dim, riding, &others, false)
@@ -1472,7 +1497,10 @@ impl crate::game::ServerGame<'_> {
                 progress,
                 mode,
                 &mut self.common.level,
-                vehicle,
+                playerdata::SavedRide {
+                    position,
+                    root: vehicle,
+                },
                 encode_context.as_ref(),
             );
             let g = &host.hub.guests[i];
@@ -1801,7 +1829,6 @@ impl crate::game::ServerGame<'_> {
             };
             let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if self.server.players.get(guest.player).is_some() {
-                    self.take_parent_vehicle(lp, &mut guest);
                     self.save_guest(lp, &mut guest);
                 }
                 self.clear_guest_book_connection(guest.conn);
@@ -2988,12 +3015,8 @@ impl crate::game::ServerGame<'_> {
         if self.common.is_logical_server() {
             self.fire_pending_block_entity_loads(lp);
         }
-        // A guest's mount fired its `started_riding` with that guest alone in
-        // place (the hub held by its action): now every player on the vehicle
-        // hears it (`Entity.startRiding`).
-        for vehicle in std::mem::take(&mut self.server.started_riding) {
-            self.trigger_started_riding(lp, vehicle);
-        }
+        // The hub is back from the guests' actions: the other players on what they mounted hear it.
+        self.trigger_started_riding(lp);
         {
             let level = lp.lv.hub_level();
             // The step command reaches clients before its tick's events, as ServerTickRateManager.updateStepTicks does.
@@ -3948,15 +3971,7 @@ impl crate::game::ServerGame<'_> {
                     if let Some(base) = base
                         && synced.is_some()
                     {
-                        let pos = base.position();
-                        flush_damage_events(
-                            &host.hub,
-                            hub_level,
-                            &players,
-                            base.id.get() as i32,
-                            [pos.x, pos.y, pos.z],
-                            events,
-                        );
+                        flush_damage_events(&host.hub, hub_level, base.id.get() as i32, events);
                     } else {
                         events.clear();
                     }
@@ -4015,13 +4030,10 @@ impl crate::game::ServerGame<'_> {
                 if let Some(base) = store.base(key) {
                     let id = base.id.get();
                     let dead = !d.alive();
-                    let at = [base.position().x, base.position().y, base.position().z];
                     flush_damage_events(
                         &host.hub,
                         hub_level,
-                        &players,
                         id as i32,
-                        at,
                         &mut d.pending_damage_events,
                     );
                     let anim = LanAnim {
@@ -4209,8 +4221,14 @@ impl crate::game::ServerGame<'_> {
         self.detect_rate_spam(conn, false);
     }
 
-    /// `MinecraftServer.logChatMessage`: public chat is logged, not captured as command feedback.
+    /// `MinecraftServer.logChatMessage`: public chat is logged, not captured as command feedback
+    /// (but for the command harness).
     pub(super) fn record_public_chat(&mut self, line: Text, secure: bool) {
+        if self.server.cmds.0.capture_public_chat
+            && let Some(capture) = self.server.chat_capture.as_mut()
+        {
+            capture.push(line.clone());
+        }
         let mark = if secure { "" } else { "[Not Secure] " };
         if self.common.is_dedicated_server() {
             super::dedicated::log_public_chat(&format!("{mark}{}", line.plain()));
@@ -4370,13 +4388,11 @@ fn clear_damage_events(bodies: &mut LevelBodies) {
 fn flush_damage_events(
     hub: &Hub,
     level: sunrise_sim::lan::hub::levels::HubLevelId,
-    players: &impl sunrise_sim::lan::PlayerBodies,
     id: i32,
-    at: [f64; 3],
-    events: &mut Vec<(&'static str, Option<i32>, Option<i32>)>,
+    events: &mut Vec<sunrise_sim::health::DamageEventSource<&'static str>>,
 ) {
-    for (kind, cause, direct) in events.drain(..) {
-        hub.damage_event(level, id, kind, cause, direct, at, players);
+    for source in events.drain(..) {
+        hub.damage_event(level, id, source);
     }
 }
 
@@ -4462,6 +4478,9 @@ mod admission_tests;
 #[cfg(test)]
 #[path = "living_flags_tests.rs"]
 mod living_flags_tests;
+#[cfg(test)]
+#[path = "player_score_tests.rs"]
+mod player_score_tests;
 
 #[cfg(test)]
 #[path = "join_admission_tests.rs"]
@@ -6176,6 +6195,43 @@ pub(in crate::game) mod tests {
         });
     }
 
+    /// `PlayerList.remove` saves before `stopRiding`: the file holds the vehicle's x and z and the seat's height, not the place the player gets off at.
+    #[test]
+    #[ignore = "daily"]
+    fn a_leaving_rider_is_saved_before_it_gets_off() {
+        use sunrise_core::geometry::Vec3;
+        use sunrise_sim::lan::hub::HostEvent;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            game.with_turn(|game, lp| {
+                let (boat, at) = (700, Vec3::new(2.25, 64.0, 3.75));
+                super::tests::put_boat(game, lp, boat, at);
+                game.as_player(lp, 13, |game, lp| game.start_riding(lp, boat))
+                    .expect("guest 13 takes a turn");
+                let seat = [at.x + 0.2, 64.4, at.z - 0.2];
+                super::super::native_guest_turn_tests::with_guest_body(game, 13, |parts| {
+                    parts.body.set_position(seat)
+                });
+                let host = game.server.lan.as_mut().unwrap();
+                let i = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
+                let guest = host.hub.guests.remove(i, &mut game.server.players);
+                let uuid = guest.uuid;
+                let host = game.server.lan.take().unwrap();
+                let left = HostEvent::Left(Box::new(guest));
+                game.server.lan = game.lan_process_events(lp, host, [left], [0.5, 64.0, 0.5]);
+                let rel = sunrise_sim::save::root::RelPath::new(&format!(
+                    "players/data/{}.dat",
+                    sunrise_protocol::crypto::uuid_string(uuid)
+                ))
+                .expect("a player file path is plain");
+                let root = game.server.session.0.root().unwrap();
+                let saved = root.read_dat(&rel).unwrap().expect("the leaver is saved");
+                let expected = sunrise_sim::save::doubles(&[at.x, seat[1], at.z]);
+                assert_eq!(saved.get("Pos"), Some(&expected));
+                assert!(saved.get("RootVehicle").is_some(), "its boat goes along");
+            });
+        });
+    }
+
     /// A host that is already gone still ends the player session when the server closes.
     #[test]
     #[ignore = "daily"]
@@ -6278,11 +6334,12 @@ pub(in crate::game) mod sources_tests {
         use sunrise_core::geometry::Vec3;
         use sunrise_protocol::packets::play::Clientbound;
         use sunrise_sim::{
-            health::{Attack, DamageHooks, DamageLevel, Hurting, TestLevel},
+            health::{Attack, DamageEventSource, DamageHooks, DamageLevel, Hurting, TestLevel},
             lan::{
                 Joined, Lan, NetConfig, Out, PlayerSender,
                 chunks::ChunkEncoder,
                 data::SyncData,
+                entity::{FixtureRow, TrackFixture, TrackPhase},
                 guest::Guest,
                 hub::{Hub, HubConfig},
             },
@@ -6304,6 +6361,10 @@ pub(in crate::game) mod sources_tests {
             .unwrap();
         let magic_id = sync.id("minecraft:damage_type", "minecraft:magic").unwrap();
         let arrow_id = sync.id("minecraft:damage_type", "minecraft:arrow").unwrap();
+        sync.builtin.registries.insert(
+            "minecraft:entity_type".into(),
+            sunrise_protocol::registry::Ids::from_names(vec!["minecraft:zombie".into()]),
+        );
         sync.add_vanilla_dimension_types();
         let sync = Arc::new(sync);
         let net = NetConfig {
@@ -6366,6 +6427,7 @@ pub(in crate::game) mod sources_tests {
             8,
         );
         guest.placed = true;
+        guest.sent_chunks.insert((0, 0));
         guest.dimension = "minecraft:overworld".into();
         hub.guests.push(guest, &mut players);
         let decode_damage = || {
@@ -6378,11 +6440,38 @@ pub(in crate::game) mod sources_tests {
                 let id = reader.varint().unwrap();
                 if let Clientbound::DamageEvent(p) = Clientbound::decode(id, reader.rest()).unwrap()
                 {
-                    out.push((p.id, p.source_type, p.cause, p.direct));
+                    out.push((p.id, p.source_type, p.cause, p.direct, p.position));
                 }
             }
             out
         };
+
+        hub.damage_event(
+            level,
+            77,
+            DamageEventSource {
+                kind: "minecraft:magic",
+                cause: None,
+                direct: None,
+                position: None,
+            },
+        );
+        assert!(
+            decode_damage().is_empty(),
+            "proximity does not pair a victim"
+        );
+
+        let mut tracked = TrackFixture::new();
+        tracked.push(FixtureRow::new(77, 77, mod_api::__private::entity_types::ZOMBIE).at(at));
+        hub.track_level_entities(
+            level,
+            TrackPhase::Scheduled,
+            &tracked.keys(),
+            &mut tracked,
+            None,
+            &mut players,
+        );
+        assert!(hub.guest(1).unwrap().tracker.is_tracking(77));
 
         let mut mob = Mob::new(sunrise_sim::mobs::sensor_scan_tests::kind(), 0.0);
         let mut base = sunrise_sim::store::base::EntityBase::new(
@@ -6394,14 +6483,7 @@ pub(in crate::game) mod sources_tests {
         );
         let mut synced = sunrise_sim::mobs::MobSyncedWork::for_mob(&mob, None);
         let flush = |mob: &mut Mob| {
-            super::flush_damage_events(
-                &hub,
-                level,
-                &players,
-                77,
-                at,
-                &mut mob.pending_damage_events,
-            )
+            super::flush_damage_events(&hub, level, 77, &mut mob.pending_damage_events)
         };
         let hit_a = Damage::mob(78, at);
         let hit_b = Damage {
@@ -6425,7 +6507,7 @@ pub(in crate::game) mod sources_tests {
         flush(&mut mob);
         assert_eq!(
             decode_damage(),
-            vec![(77, mob_attack_id, Some(78), Some(78))]
+            vec![(77, mob_attack_id, Some(78), Some(78), None)]
         );
         flush(&mut mob);
         assert!(decode_damage().is_empty());
@@ -6452,8 +6534,8 @@ pub(in crate::game) mod sources_tests {
         assert_eq!(
             decode_damage(),
             vec![
-                (77, mob_attack_id, Some(78), Some(78)),
-                (77, magic_id, Some(79), None),
+                (77, mob_attack_id, Some(78), Some(78), None),
+                (77, magic_id, Some(79), None, None),
             ]
         );
         flush(&mut mob);
@@ -6484,7 +6566,30 @@ pub(in crate::game) mod sources_tests {
             }
         ));
         flush(&mut mob);
-        assert_eq!(decode_damage(), vec![(77, arrow_id, Some(80), Some(80))]);
+        assert_eq!(
+            decode_damage(),
+            vec![(77, arrow_id, Some(80), Some(80), None)]
+        );
+
+        synced.set_health(20.0);
+        mob.invulnerable = 0;
+        let position = [3.25, 202.5, 4.75];
+        let attack = Attack {
+            raw_position: Some(position),
+            ..Attack::default()
+        };
+        assert!(mob.damage(
+            &mut base,
+            &mut synced,
+            &mut plain.level().attacked_by(&attack),
+            2.0,
+            Damage::of(DamageKind::Magic),
+        ));
+        flush(&mut mob);
+        assert_eq!(
+            decode_damage(),
+            vec![(77, magic_id, None, None, Some(position))]
+        );
     }
     include!("sulfur_cube_meta_tests.rs");
 }

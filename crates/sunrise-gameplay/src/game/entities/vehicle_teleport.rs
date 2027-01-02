@@ -6,6 +6,7 @@
 //! `Entity.forceSetRotation`).
 use super::actors::ActorRef;
 use super::commands::Target;
+use super::mounts::{GameDismountWorld, Rider, cart_dismount_location};
 use super::paintings::hanging_box;
 use super::server_travel::TravelCause;
 use super::transfer::{RidingTree, TransferCause, TransferIntent};
@@ -14,13 +15,14 @@ use mod_api::EntityId;
 use smallvec::SmallVec;
 use sunrise_core::geometry::{Aabb, Vec3};
 pub use sunrise_gameplay::teleport_transition::TeleportMotion;
+use sunrise_gameplay::teleport_transition::absolute_pitch;
 pub(in crate::game) use sunrise_gameplay::teleport_transition::{Pose, Transition};
-use sunrise_gameplay::teleport_transition::{absolute_pitch, is_horse};
 pub(in crate::game) use sunrise_gameplay::teleport_transition::{
     cart_known_movement_with, passenger_destination,
 };
 use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
 use sunrise_gameplay_common::game::pick_entity_common::knot_bounds;
+use sunrise_gameplay_common::minecart_seat::cart_motion_face;
 use sunrise_protocol::packets::play::{self, Clientbound as C};
 use sunrise_sim::lan::{PlayerBodies as _, player_record::PlayerBody};
 use sunrise_sim::store::{
@@ -82,192 +84,27 @@ pub(in crate::game) fn turn_body(
 }
 
 impl ServerGame<'_> {
-    /// `AbstractMinecart.getDismountLocationForPassenger` for a standing mob.
-    pub(in crate::game::server_side) fn cart_dismount_point(
+    /// Where cart `vehicle` lets `rider` off, and the pose it takes there.
+    pub(in crate::game::server_side) fn cart_dismount(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         vehicle: u32,
-        rider: u32,
-    ) -> Option<Vec3> {
-        self.cart_dismount_point_from(lp, cart_row(lp, vehicle)?, self.mob_object(lp, rider)?)
-    }
-
-    pub(in crate::game::server_side) fn cart_dismount_mob(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        vehicle: u32,
-        rider: &sunrise_sim::mobs::Mob,
-    ) -> Option<Vec3> {
-        self.cart_dismount_point_from(lp, cart_row(lp, vehicle)?, rider)
+        rider: &Rider,
+    ) -> Option<(Vec3, Option<sunrise_sim::pose::Pose>)> {
+        Some(self.cart_dismount_from(lp, cart_row(lp, vehicle)?, rider))
     }
 
     /// The live tick snapshot may have moved beyond the cart's owning slot.
-    pub(in crate::game) fn cart_dismount_point_from(
+    pub(in crate::game) fn cart_dismount_from(
         &self,
         lp: &crate::game::server_side::ServerTurn,
-        (cart, cart_base): (&super::minecarts::Minecart, &EntityBase),
-        rider: &sunrise_sim::mobs::Mob,
-    ) -> Option<Vec3> {
-        use sunrise_core::geometry::Aabb;
-        let direction =
-            (f64::from(cart.yaw) / 90.0 + 0.5).floor() as i32 + if cart.flipped { 3 } else { 1 };
-        let (fx, fz) = [(0, 1), (-1, 0), (0, -1), (1, 0)][(direction & 3) as usize];
-        let (rx, rz) = (-fz, fx);
-        let offsets = [
-            (rx, rz),
-            (-rx, -rz),
-            (rx - fx, rz - fz),
-            (-rx - fx, -rz - fz),
-            (fx + rx, fz + rz),
-            (fx - rx, fz - rz),
-            (-fx, -fz),
-            (fx, fz),
-        ];
-        let at = cart_base.position();
-        let [bx, by, bz] = [at.x, at.y, at.z].map(|v| v.floor() as i32);
-        let half = f64::from(rider.width().min(1.0) / 2.0);
-        for dy in [0, 1, -1] {
-            for (dx, dz) in offsets {
-                let p = [bx + dx, by + dy, bz + dz];
-                let shape = self.block_collision_shape(lp, p);
-                let below = self.block_collision_shape(lp, [p[0], p[1] - 1, p[2]]);
-                let floor = sunrise_core::geometry::block_floor_height(&shape, || &below);
-                if !floor.is_infinite() && floor < 1.0 {
-                    let at = Vec3::new(
-                        f64::from(p[0]) + 0.5,
-                        f64::from(p[1]) + floor,
-                        f64::from(p[2]) + 0.5,
-                    );
-                    let bounds = Aabb::new(
-                        Vec3::new(at.x - half, at.y, at.z - half),
-                        Vec3::new(at.x + half, at.y + f64::from(rider.height()), at.z + half),
-                    );
-                    if self.can_dismount_to(lp, bounds) {
-                        return Some(at);
-                    }
-                }
-            }
-        }
-        Some(Vec3::new(at.x, at.y + super::minecarts::HEIGHT, at.z))
-    }
-
-    /// `AbstractHorse.getDismountLocationForPassenger`: try either side
-    /// through the mount's height, then fall back to its feet.
-    pub(in crate::game::server_side) fn horse_dismount_point(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        vehicle: u32,
-        rider: u32,
-    ) -> Option<Vec3> {
-        let (_, mount, base) = self.mob_and_base(lp, vehicle)?;
-        let rider = sunrise_sim::mobs::mob_read(
-            &lp.common.lv.bodies.mobs,
-            &lp.common.lv.store,
-            self.mob_key_by_id(lp, rider)?,
-        )?;
-        self.horse_dismount_mobs(lp, (mount, base), (rider.mob, rider.synced))
-    }
-
-    /// The horse search for a mount and rider currently lent out of the mob list.
-    pub(in crate::game::server_side) fn horse_dismount_mobs(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        (mount, mount_base): (&sunrise_sim::mobs::Mob, &EntityBase),
-        (rider, rider_synced): (&sunrise_sim::mobs::Mob, sunrise_sim::mobs::MobSyncedRef<'_>),
-    ) -> Option<Vec3> {
-        use sunrise_core::geometry::{Aabb, trig};
-        if !is_horse(mount.species()) {
-            return None;
-        }
-        let turn = if rider_synced.main_arm_left() {
-            -90.0
-        } else {
-            90.0
-        };
-        let reach =
-            (f64::from(mount.width()) + f64::from(rider.width()) + f64::from(1e-5_f32)) / 2.0;
-        let at = mount_base.position();
-        let limit = mount.bounds(mount_base).max_position().y + 0.75;
-        for turn in [turn, -turn] {
-            let radians = f64::from((mount_base.yaw + turn) * 0.017_453_292);
-            let (dx, dz) = (-trig::sin(radians), trig::cos(radians));
-            let scale = f64::from(dx.abs().max(dz.abs()));
-            let x = at.x + f64::from(dx) * reach / scale;
-            let z = at.z + f64::from(dz) * reach / scale;
-            let mut y = at.y.floor() as i32;
-            loop {
-                let p = [x.floor() as i32, y, z.floor() as i32];
-                let shape = self.block_collision_shape(lp, p);
-                let below = self.block_collision_shape(lp, [p[0], p[1] - 1, p[2]]);
-                let floor = sunrise_core::geometry::block_floor_height(&shape, || &below);
-                if f64::from(y) + floor > limit {
-                    break;
-                }
-                if !floor.is_infinite() && floor < 1.0 {
-                    let at = Vec3::new(x, f64::from(y) + floor, z);
-                    let half = f64::from(rider.width()) / 2.0;
-                    let bounds = Aabb::new(
-                        Vec3::new(x - half, at.y, z - half),
-                        Vec3::new(x + half, at.y + f64::from(rider.height()), z + half),
-                    );
-                    if self.can_dismount_to(lp, bounds) {
-                        return Some(at);
-                    }
-                }
-                y += 1;
-                if f64::from(y) >= limit {
-                    break;
-                }
-            }
-        }
-        Some(at)
-    }
-
-    /// `Entity.teleportPassengers` on a mob dismounted during a transition.
-    pub(in crate::game) fn snap_mob_passengers(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        root: u32,
-    ) {
-        use sunrise_sim::mobs::riders;
-        let Some((_, vehicle, vehicle_base)) = self.mob_and_base(lp, root) else {
-            return;
-        };
-        let (position, yaw, width, vehicle_box) = (
-            vehicle_base.position(),
-            vehicle_base.yaw,
-            vehicle.width(),
-            vehicle.bounds(vehicle_base),
-        );
-        let vehicle_base = *vehicle_base;
-        let children = self.seated_passengers(lp, root);
-        for (seat, &(_, id, player)) in children.iter().enumerate() {
-            if player {
-                continue;
-            }
-            let Some((key, m, base)) = self.mob_and_base(lp, id) else {
-                continue;
-            };
-            let attachment = sunrise_gameplay_common::game::CommonGame::mob_passenger_attachment(
-                self.mob_object(lp, root).unwrap(),
-                &vehicle_base,
-                sunrise_sim::mobs::drops::is_animal(m.species()),
-                seat,
-                children.len(),
-            );
-            let offset = riders::vehicle_attachment(m, width);
-            let mut base = *base;
-            let m = self.mob_object_mut(lp, id).unwrap();
-            m.seated(root, offset, vehicle_box);
-            let at = riders::seat(attachment, offset, position, yaw);
-            sunrise_sim::mobs::living::teleports::snap_to(m, &mut base, at);
-            self.commit_base(lp, key, &base);
-        }
-        for (_, child, player) in children {
-            if !player {
-                self.snap_mob_passengers(lp, child);
-            }
-        }
+        (cart, base): (&super::minecarts::Minecart, &EntityBase),
+        rider: &Rider,
+    ) -> (Vec3, Option<sunrise_sim::pose::Pose>) {
+        let at = base.position();
+        let top = cart.bounds_at(at).max_position().y;
+        let face = cart_motion_face(cart.yaw, cart.flipped, self.minecart_improvements());
+        cart_dismount_location(at, top, face, rider, &GameDismountWorld(self, lp))
     }
 
     /// `PositionMoveRotation.of(entity).deltaMovement()`: the motion a

@@ -193,6 +193,66 @@ fn a_camel_and_its_rider_never_push_each_other() {
     assert_eq!(pushed, vec![3], "the camel pushes the zombie");
 }
 
+/// A live cow and a dying mob overlap: a dying horse or parrot is pushed and pushes back, a dying pig does neither. The parrot was last on a climbable block, which does not matter to it.
+#[test]
+#[ignore = "daily"]
+fn a_dying_horse_or_parrot_still_pushes_and_is_pushed() {
+    let mut test_level = crate::health::TestLevel::new(0);
+    let level = &mut test_level.level();
+    for (name, pushes) in [
+        ("minecraft:horse", true),
+        ("minecraft:parrot", true),
+        ("minecraft:pig", false),
+    ] {
+        let make = |id, name: &str, x: f64, dead: bool| {
+            let mut out = None;
+            with_prepared_test_world(&[], |_, types| {
+                let mut m = Mob::new(std::sync::Arc::new(types.types[name].clone()), 0.0);
+                m.on_climbable = m.species() == Species::Parrot;
+                let base = crate::mobs::living::test_base(&m, id, Vec3::new(x, 64.0, 0.5));
+                let mut synced = MobSyncedWork::for_mob(&m, None);
+                if dead {
+                    synced.set_health(0.0);
+                }
+                out = Some((m, base, synced));
+            });
+            out.unwrap()
+        };
+        let seen = |(m, base, synced): &(Mob, EntityBase, MobSyncedWork)| {
+            m.seen(
+                base,
+                synced.read(),
+                &crate::mobs::EmptyRides,
+                None,
+                &crate::items::Items::empty(),
+            )
+        };
+        let cow = make(1, "minecraft:cow", 0.5, false);
+        let dying = make(2, name, 0.8, true);
+        for (mut pusher, peer) in [(cow.clone(), seen(&dying)), (dying.clone(), seen(&cow))] {
+            let other = peer.id;
+            let mut events = Vec::new();
+            with_prepared_test_world(&[peer], |w, _| {
+                push_entities(
+                    &mut pusher.0,
+                    &mut pusher.1,
+                    &mut pusher.2,
+                    w,
+                    level,
+                    &mut events,
+                )
+            });
+            let pushed = events
+                .iter()
+                .any(|e| matches!(e, MobEvent::Push { target: Who::Mob(id), .. } if *id == other));
+            // The dying pig still pushes the cow, but nothing moves the pig.
+            assert_eq!(pushed, pushes || other == 1, "{name} pushes {other}");
+            let moves = pusher.1.velocity != Vec3::ZERO;
+            assert_eq!(moves, pushes, "{name}: {other} moves the pusher");
+        }
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn sleeping_villager_vetoes_only_pushes_received_during_other_mobs_ticks() {

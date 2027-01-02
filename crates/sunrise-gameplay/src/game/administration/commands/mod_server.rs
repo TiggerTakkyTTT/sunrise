@@ -2,6 +2,7 @@ use super::{Dim, vehicle_teleport::TeleportMotion};
 use crate::game::commands::OtherEntity;
 use crate::game::commands::R;
 use crate::game::commands::Target;
+use crate::game::commands::clone_payload::CloneBlocks;
 use crate::game::commands::err;
 use crate::game::commands::format_double;
 use crate::game::commands::formatted_command_failure;
@@ -236,10 +237,11 @@ impl crate::game::ServerGame<'_> {
             _ => None,
         };
         let masked = ctx.has("masked");
-        let copies = self.in_clone_level(lp, from_dim, |g, lp| -> R<Vec<_>> {
-            let mut copies = Vec::new();
-            for y in min[1]..=max[1] {
-                for z in min[2]..=max[2] {
+        let strict = ctx.has("strict");
+        let mut blocks = self.in_clone_level(lp, from_dim, |g, lp| {
+            let mut blocks = CloneBlocks::default();
+            for z in min[2]..=max[2] {
+                for y in min[1]..=max[1] {
                     for x in min[0]..=max[0] {
                         let s = lp.common.lv.world.block(x, y, z);
                         if masked && g.common.res.facts().is_air(s) {
@@ -250,48 +252,29 @@ impl crate::game::ServerGame<'_> {
                         {
                             continue;
                         }
-                        copies.push((
-                            [x, y, z],
-                            [
-                                dest[0] + x - min[0],
-                                dest[1] + y - min[1],
-                                dest[2] + z - min[2],
-                            ],
-                            s,
-                            g.clone_block_payload(lp, (x, y, z)),
-                        ));
+                        let to = [
+                            dest[0] + x - min[0],
+                            dest[1] + y - min[1],
+                            dest[2] + z - min[2],
+                        ];
+                        g.collect_clone_block(lp, &mut blocks, [x, y, z], to);
                     }
                 }
             }
-            if moving {
-                for (from, ..) in &copies {
-                    g.place_state(lp, *from, lp.common.lv.world.air, true, false)?;
-                }
-            }
-            Ok(copies)
+            Ok(blocks)
         })?;
+        // Read before a move clears the source, which the destination may overlap.
+        self.in_clone_level(lp, to_dim, |_, lp| {
+            blocks.read_destination(&lp.common.lv.world);
+            Ok(())
+        })?;
+        if moving {
+            self.in_clone_level(lp, from_dim, |g, lp| {
+                g.clear_clone_source(lp, &blocks, strict)
+            })?;
+        }
         self.in_clone_level(lp, to_dim, |g, lp| {
-            let strict = ctx.has("strict");
-            // CloneCommands.clone sets every destination to a barrier first, so
-            // each copied state but a barrier counts as placed.
-            let barrier = g
-                .common
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:barrier");
-            let mut count = 0;
-            for (_, to, s, payload) in copies {
-                g.discard_clone_loot(lp, to);
-                let displaced =
-                    (lp.common.lv.world.block_entities).generation(&(to[0], to[1], to[2]));
-                g.place_state(lp, to, s, strict, false)?;
-                // CloneCommands.clone counts a block only when Level.setBlock returned true.
-                if g.clone_writable(lp, to) && Some(s) != barrier {
-                    count += 1;
-                }
-                g.apply_clone_payload(lp, to, displaced, payload);
-            }
+            let count = g.place_clone_blocks(lp, blocks, strict)?;
             // LevelTicks.copyAreaFrom: the block ticks pending anywhere in the
             // source box go to the same offset in the destination, before the
             // command can fail on an empty count.
@@ -472,6 +455,9 @@ impl crate::game::ServerGame<'_> {
                             .nbt
                             .as_deref()
                             .is_some_and(|nbt| self.load_block_entity_nbt(lp, [x, y, z], nbt));
+                    if loaded {
+                        self.output_signal_changed(lp, (x, y, z));
+                    }
                     if placed || loaded {
                         count += 1;
                         if !strict {
@@ -880,6 +866,9 @@ impl crate::game::ServerGame<'_> {
             };
             if !placed && !loaded {
                 return Err(err("commands.setblock.failed", &[]));
+            }
+            if loaded {
+                self.output_signal_changed(lp, (pos[0], pos[1], pos[2]));
             }
             if !ctx.has("strict") {
                 self.update_neighbours_on_block_set(lp, pos, old_state)?;
@@ -1653,10 +1642,20 @@ impl crate::game::ServerGame<'_> {
                 };
                 self.remove_target_now(lp, entity, t);
             }
-            Target::Guest(_) => {
-                return self
+            Target::Guest(conn) => {
+                let killed = self
                     .for_player(lp, t, |g, lp| g.kill_target_in_level(lp, Target::Player))
                     .unwrap_or(false);
+                if killed
+                    && let Some(gi) = self
+                        .server
+                        .lan
+                        .as_ref()
+                        .and_then(|host| host.hub.guests.connection_index(conn))
+                {
+                    self.guest_die(lp, gi, conn);
+                }
+                return killed;
             }
             Target::Player => {
                 if lp
@@ -1680,7 +1679,7 @@ impl crate::game::ServerGame<'_> {
                                 let source = sunrise_sim::mobs::Damage::of(
                                     sunrise_sim::mobs::DamageKind::GenericKill,
                                 );
-                                t.mob.record_damage(t.base, source, f32::MAX);
+                                t.mob.record_damage(t.base, source, f32::MAX, None);
                                 t.mob.accepted_hit = None;
                                 t.mob.last_damage =
                                     Some(sunrise_sim::health::CommittedBlow::synthetic(
@@ -2444,8 +2443,7 @@ impl crate::game::ServerGame<'_> {
             .base(key)
             .and_then(|base| store_family(base.kind));
         let removed = self
-            .edit_server(lp)
-            .remove(key, sunrise_sim::store::base::RemovalReason::Killed)
+            .set_removed(lp, key, sunrise_sim::store::base::RemovalReason::Killed)
             .is_some();
         if removed && let Some(family) = family {
             lp.common.lv.bodies.remove(family, key);

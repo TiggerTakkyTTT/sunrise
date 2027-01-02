@@ -35,7 +35,7 @@ fn a_camel_husk_never_breeds() {
         ));
     });
     assert!(ran, "vanilla data is missing");
-    let Some((mut husk, husk_partner, mut camel, camel_partner, mut fed)) = mobs else {
+    let Some((mut husk, husk_partner, camel, camel_partner, mut fed)) = mobs else {
         return;
     };
     let seen = [
@@ -51,32 +51,36 @@ fn a_camel_husk_never_breeds() {
         ),
     ];
     let ran = with_test_world(&seen, |w, _| {
-        let mut lr = crate::health::TestLevel::new(0);
-        let mut events = Vec::new();
-        let husk_breeds = {
-            let mut cx = Cx {
-                base: &mut husk.base,
-                synced: &mut husk.synced,
+        let breeds = |m: &TestMob, partner: u32| {
+            crate::mobs::animal_brain::may_breed(
+                &m.mob,
+                &m.base,
+                m.synced.read(),
                 w,
-                level: &mut lr.level(),
-                events: &mut events,
-            };
-            Breed::new(1.0).can_use(&mut husk.mob, &mut cx)
+                crate::mobs::Who::Mob(partner),
+            )
         };
-        assert!(!husk_breeds, "a camel husk has no partner to breed with");
-        assert!(events.is_empty());
+        assert!(
+            !breeds(&husk, 2),
+            "a camel husk has no partner to breed with"
+        );
+        // Nor through the `BreedGoal` a mod may give it.
+        let mut level = crate::health::TestLevel::new(0);
+        let mut cx = crate::mobs::goals::Cx {
+            base: &mut husk.base,
+            synced: &mut husk.synced,
+            w,
+            level: &mut level.level(),
+            events: &mut Vec::new(),
+        };
+        let mut goal = crate::mobs::goals::Breed::new(1.0);
+        assert!(!crate::mobs::goals::Goal::can_use(
+            &mut goal,
+            &mut husk.mob,
+            &mut cx
+        ));
         // The control: a camel in love still finds the other camel.
-        let camel_breeds = {
-            let mut cx = Cx {
-                base: &mut camel.base,
-                synced: &mut camel.synced,
-                w,
-                level: &mut lr.level(),
-                events: &mut events,
-            };
-            Breed::new(1.0).can_use(&mut camel.mob, &mut cx)
-        };
-        assert!(camel_breeds, "a camel in love still breeds");
+        assert!(breeds(&camel, 4), "a camel in love still breeds");
     });
     assert!(ran, "vanilla data is missing");
     // `Animal.mobInteract` asks `canFallInLove` before it sets love mode, so a
@@ -127,16 +131,7 @@ fn an_unsaddled_camel_sits_down_under_its_rider() {
         let mut started = false;
         assert!(
             with_test_world(&[], |w, _| {
-                let mut lr = crate::health::TestLevel::new(0);
-                let mut events = Vec::new();
-                let mut cx = Cx {
-                    base: &mut m.base,
-                    synced: &mut m.synced,
-                    w,
-                    level: &mut lr.level(),
-                    events: &mut events,
-                };
-                started = (0..64).any(|_| RandomSitting.can_use(&mut m.mob, &mut cx));
+                started = may_sit_or_stand(&m.mob, &m.base, m.synced.read(), w);
             }),
             "vanilla data is missing"
         );

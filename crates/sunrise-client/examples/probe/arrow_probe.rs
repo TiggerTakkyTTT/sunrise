@@ -246,6 +246,8 @@ pub fn main() -> Result<()> {
                                     ));
                                 }
                             },
+                            ArrowEvent::Douse { pos, state, .. } => events
+                                .push(format!("douse {},{},{} {}", pos.x, pos.y, pos.z, state.0)),
                             ArrowEvent::SplashEvent => events.push("splash-event".into()),
                             ArrowEvent::ShootEvent => events.push("shoot-event".into()),
                             ArrowEvent::Drop => events.push(format!(

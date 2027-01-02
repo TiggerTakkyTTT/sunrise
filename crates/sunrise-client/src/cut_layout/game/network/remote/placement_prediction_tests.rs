@@ -1025,7 +1025,7 @@ fn a_denied_break_restores_wall_sign_text_and_synced_attachments() {
 }
 
 #[cfg(feature = "client")]
-pub(crate) static GUIDE_ASKS: std::sync::atomic::AtomicUsize =
+pub(crate) static PART_ASKS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(feature = "client")]
@@ -1038,7 +1038,7 @@ impl BlockPart for Counted {
         _: LevelSide<'_>,
         _: &mut StateForPlacementEvent<'_>,
     ) -> Option<Option<BlockState>> {
-        GUIDE_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        PART_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         None
     }
 }
@@ -1050,7 +1050,7 @@ pub(crate) struct CountedSurvival;
 #[mod_api::sunrise_part]
 impl BlockPart for CountedSurvival {
     fn can_survive(&self, _: LevelSide<'_>, _: &mut CanSurviveEvent) -> Option<bool> {
-        GUIDE_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        PART_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         None
     }
 }
@@ -1066,16 +1066,16 @@ impl BlockPart for CountedWall {
         _: &mut FenceGateInWallEvent,
     ) -> Option<bool> {
         client(level);
-        GUIDE_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        PART_ASKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(true)
     }
 }
 
 #[cfg(feature = "client")]
-pub(crate) struct GuideMod;
+pub(crate) struct CountingMod;
 #[cfg(feature = "client")]
 #[mod_api::__subscriptions]
-impl Hooks for GuideMod {
+impl Hooks for CountingMod {
     fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
         let dirt = r.block_key("minecraft:dirt");
         r.block_part(dirt, Counted);
@@ -1086,14 +1086,14 @@ impl Hooks for GuideMod {
     }
 }
 
-/// The controller guide's look at what a click would do asks no placement, survival or
-/// fence-gate wall-height part; the click does.
+/// A click asks the placement, survival and fence-gate wall-height parts.
 #[cfg(feature = "client")]
 #[test]
 #[ignore = "daily"]
-fn the_guide_s_look_asks_no_placement_or_survival_part_and_the_click_does() {
+fn a_click_asks_the_placement_and_survival_parts() {
     use std::sync::atomic::Ordering;
-    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("guide_test", Box::new(GuideMod))].into();
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("click_test", Box::new(CountingMod))].into();
     on_a_client(mods, |game| {
         game.with_here(|game, lp| {
             let stone = game
@@ -1104,14 +1104,11 @@ fn the_guide_s_look_asks_no_placement_or_survival_part_and_the_click_does() {
                 .unwrap();
             lp.common.lv.world.set(0, 64, 0, stone).unwrap();
             let dirt = ItemStack::new("minecraft:dirt", 1);
-            GUIDE_ASKS.store(0, Ordering::Relaxed);
-            assert!(game.remote_would_place(lp, &top_of(0, 0), &dirt));
-            assert_eq!(GUIDE_ASKS.load(Ordering::Relaxed), 0);
+            PART_ASKS.store(0, Ordering::Relaxed);
             assert!(game.remote_can_place(lp, &top_of(0, 0), &dirt).is_some());
-            assert!(GUIDE_ASKS.load(Ordering::Relaxed) > 0);
+            assert!(PART_ASKS.load(Ordering::Relaxed) > 0);
 
-            // A lever flipped beside a dandelion updates its shape, which asks its survival: the
-            // guide's look at the lever doesn't, the click does.
+            // A lever flipped beside a dandelion updates its shape, which asks its survival.
             let registry = game.pack.assets.registry;
             let lever = registry
                 .resolve(&sunrise_world::chunk::BlockState {
@@ -1142,13 +1139,10 @@ fn the_guide_s_look_asks_no_placement_or_survival_part_and_the_click_does() {
                 point: [4.5, 65.1, 0.5],
                 inside: false,
             };
-            GUIDE_ASKS.store(0, Ordering::Relaxed);
-            assert!(game.block_takes_click(lp, &hit, None));
-            assert!(!game.block_swallows_click(lp, &hit, None));
-            assert_eq!(GUIDE_ASKS.load(Ordering::Relaxed), 0);
-            let (result, _) = game.remote_block_reacts(lp, &hit, None, true);
+            PART_ASKS.store(0, Ordering::Relaxed);
+            let (result, _) = game.remote_block_reacts(lp, &hit, None);
             assert!(result.consumes_action());
-            assert!(GUIDE_ASKS.load(Ordering::Relaxed) > 0);
+            assert!(PART_ASKS.load(Ordering::Relaxed) > 0);
 
             // Glass isn't a wall, but its Part lowers the predicted gate next to it.
             lp.common.pl.yaw = 0.0; // Face south, so the gate checks its west and east neighbours.
@@ -1157,9 +1151,6 @@ fn the_guide_s_look_asks_no_placement_or_survival_part_and_the_click_does() {
             lp.common.lv.world.set(9, 65, 0, glass).unwrap();
             let gate = ItemStack::new("minecraft:oak_fence_gate", 1);
             let hit = top_of(8, 0);
-            GUIDE_ASKS.store(0, Ordering::Relaxed);
-            assert!(game.remote_would_place(lp, &hit, &gate));
-            assert_eq!(GUIDE_ASKS.load(Ordering::Relaxed), 0);
             let placed = game
                 .remote_can_place(lp, &hit, &gate)
                 .expect("the gate is placed");
@@ -1392,8 +1383,7 @@ fn blocks_answer_a_held_item_s_click_on_the_client_as_vanilla() {
                          lp: &mut sunrise_client_gameplay::game::ClientTurn,
                          item: &str| {
                 let held = ItemStack::new(item, 1);
-                game.remote_block_reacts(lp, &top_of(0, 0), Some(&held), true)
-                    .0
+                game.remote_block_reacts(lp, &top_of(0, 0), Some(&held)).0
             };
             // RedStoneOreBlock.useItemOn: SUCCESS, unless a block item would go on top (PASS).
             lp.common

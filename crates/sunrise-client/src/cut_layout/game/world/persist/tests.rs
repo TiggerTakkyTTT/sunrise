@@ -901,13 +901,13 @@ pub(crate) fn run_comparator_and_hopper_live_state_survives_chunk_reload() {
         lp.common.lv.world.chunks.insert((0, 0), Arc::new(chunk));
         lp.common.lv.world.block_entities.insert(
             hopper,
-            BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 5]),
+            BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 5].into()),
         );
         lp.common
             .lv
             .world
             .block_entities
-            .insert(barrel, BlockEntity::Chest(vec![None; 27]));
+            .insert(barrel, BlockEntity::for_block("minecraft:barrel").unwrap());
         let mut trace = Vec::new();
         for (index, value) in [
             None,
@@ -986,7 +986,7 @@ pub(crate) fn run_comparator_and_hopper_live_state_survives_chunk_reload() {
             .lv
             .world
             .block_entities
-            .insert(barrel, BlockEntity::Chest(vec![None; 27]));
+            .insert(barrel, BlockEntity::for_block("minecraft:barrel").unwrap());
         let batch = game.with_entities(lp, lp.common.lv.world.chunks.values());
         let encoded = save::encode(
             &batch[0],

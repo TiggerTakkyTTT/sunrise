@@ -1,62 +1,9 @@
-//! End gateway travel for the entities that step into one:
-//! `EndGatewayBlock.entityInside` (the gateway takes the entity in and starts
-//! its 40 tick cooldown), `Entity.setAsInsidePortal` and `Entity.handlePortal`
-//! (the entity goes through on the next tick), and
-//! `TheEndGatewayBlockEntity.getPortalPosition` (where it lands).
-use crate::nether_portal::{ENTITY_DELAY, PortalState};
-use crate::projectiles::{Projectile, ProjectileKind};
-use crate::store::entity_store::SyncBits;
+//! The End gateways a walk meets (`EndGatewayBlock.entityInside`), and where a
+//! traveller lands (`TheEndGatewayBlockEntity.getPortalPosition`).
 use sunrise_core::{
     geometry::{SweepCursor, Vec3},
     position::BlockPos,
 };
-
-/// The End gateway travel of one entity.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Traveller {
-    /// The entity's portal process and cooldown (`Entity.portalProcess`).
-    state: PortalState,
-}
-
-impl Traveller {
-    /// `Entity.setAsInsidePortal`: the entity is in the gateway and goes
-    /// through it on the next tick.
-    pub fn enter(&mut self, gateway: BlockPos) {
-        self.enter_with_delay(gateway, ENTITY_DELAY);
-    }
-
-    /// Enter with the traveller's `Entity.getDimensionChangingDelay`.
-    pub fn enter_with_delay(&mut self, gateway: BlockPos, delay: i32) {
-        self.state.set_inside(gateway, delay);
-    }
-
-    /// `Entity.handlePortal`: the entity goes through the gateway it entered
-    /// (the End gateway has no transition time), or stays where it is.
-    pub fn travel(&mut self, allowed: bool) -> Option<BlockPos> {
-        self.travel_with_delay(allowed, ENTITY_DELAY)
-    }
-
-    /// Travel with the entity-specific portal cooldown.
-    pub fn travel_with_delay(&mut self, allowed: bool, delay: i32) -> Option<BlockPos> {
-        self.state.handle(allowed, 0, delay)
-    }
-
-    /// `Entity.load` updates its counter without replacing the portal process.
-    pub fn set_cooldown(&mut self, cooldown: i32) {
-        self.state.cooldown = cooldown;
-    }
-
-    /// Whether the entity's travel is over: it has no portal process left and
-    /// its portal cooldown has run out.
-    pub fn is_done(&self) -> bool {
-        self.state.cooldown == 0 && self.state.process.is_none()
-    }
-
-    /// The entity's portal cooldown, the ticks it stays out of a portal.
-    pub fn cooldown(&self) -> i32 {
-        self.state.cooldown
-    }
-}
 
 /// One gateway block an entity's walk went into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,37 +47,6 @@ pub fn swept_gateways(
     found
 }
 
-/// The End gateway a thrown ender pearl passed through on its last move, from
-/// where it started the tick to where it is (`Entity.checkInsideBlocks` from
-/// `ThrowableProjectile.tick`'s `applyEffectsFromBlocks`). Other projectiles
-/// are not looked at.
-pub fn pearl_gateway(
-    pearl: &Projectile,
-    pos: Vec3,
-    is_gateway: impl FnMut(BlockPos) -> bool,
-) -> Option<BlockPos> {
-    if !matches!(pearl.kind, ProjectileKind::EnderPearl) {
-        return None;
-    }
-    let size = pearl.kind.size() as f32;
-    let found = swept_gateways(pearl.previous, pos, size, size, is_gateway);
-    found.first().map(|contact| contact.gateway)
-}
-
-/// A thrown ender pearl at its gateway's exit `at`
-/// (`EndGatewayBlock.getPortalDestination` for a `ThrownEnderpearl`: a
-/// `TeleportTransition` with no motion, rotation 0 and nothing relative).
-/// It falls from there and takes its owner where it lands.
-pub fn place_pearl(pearl: &mut Projectile, pos: &mut Vec3, vel: &mut Vec3, at: Vec3) {
-    *pos = at;
-    pearl.previous = at;
-    *vel = Vec3::ZERO;
-    pearl.yaw = 0.0;
-    pearl.pitch = 0.0;
-    // A server tells its clients of the jump at once.
-    pearl.request_sync(SyncBits::NEEDS);
-}
-
 /// The bottom centre of a block (`Vec3.atBottomCenterOf`): where a traveller
 /// lands at a gateway's exit.
 pub fn bottom_center(p: [i32; 3]) -> Vec3 {
@@ -144,7 +60,6 @@ pub fn bottom_center(p: [i32; 3]) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projectiles::rig::Rig;
 
     /// The gateway of the issue: a block at [702, 100, 0] in the End.
     const GATEWAY: [i32; 3] = [702, 100, 0];
@@ -238,123 +153,9 @@ mod tests {
         );
     }
     #[test]
-    fn an_entity_goes_through_the_gateway_on_the_tick_after_it_entered() {
-        let gateway = BlockPos::new(702, 100, 0);
-        let mut traveller = Traveller::default();
-        // Nothing happens while the entity is outside the gateway.
-        assert_eq!(traveller.travel(true), None);
-        // It enters the gateway, and goes through on the next tick.
-        traveller.enter(gateway);
-        assert_eq!(traveller.travel(true), Some(gateway));
-        // Its portal cooldown keeps it from going back at once.
-        assert_eq!(traveller.cooldown(), ENTITY_DELAY);
-        assert!(!traveller.is_done());
-    }
-
-    #[test]
-    fn entity_specific_cooldowns_refresh_then_expire_outside_the_gateway() {
-        let gateway = BlockPos::new(702, 100, 0);
-        for delay in [2, 10, 300] {
-            let mut traveller = Traveller::default();
-            traveller.enter_with_delay(gateway, delay);
-            assert_eq!(traveller.travel_with_delay(true, delay), Some(gateway));
-            assert_eq!(traveller.cooldown(), delay);
-            // Continuing contact refreshes the counter, without another trip.
-            traveller.enter_with_delay(gateway, delay);
-            assert_eq!(traveller.travel_with_delay(true, delay), None);
-            assert_eq!(traveller.cooldown(), delay - 1);
-            for _ in 1..delay {
-                assert_eq!(traveller.travel_with_delay(true, delay), None);
-            }
-            assert!(traveller.is_done());
-            traveller.enter_with_delay(gateway, delay);
-            assert_eq!(traveller.travel_with_delay(true, delay), Some(gateway));
-        }
-    }
-
-    #[test]
-    fn an_entity_that_may_not_use_portals_stays_in_the_gateway() {
-        let gateway = BlockPos::new(702, 100, 0);
-        let mut traveller = Traveller::default();
-        traveller.enter(gateway);
-        // A mob that cannot use a portal does not go through.
-        assert_eq!(traveller.travel(false), None);
-    }
-
-    /// A world with no blocks in the way and nothing to hit: the gateway
-    /// block has no collision shape, so a projectile flies into it.
-    struct Open;
-    impl crate::projectiles::ProjectileWorld for Open {
-        fn clip(&self, _: Vec3, _: Vec3) -> Option<(Vec3, [i32; 3], [i32; 3])> {
-            None
-        }
-        fn in_water(&self, _: sunrise_core::geometry::Aabb) -> bool {
-            false
-        }
-        fn targets(&self) -> &[(crate::mobs::Who, sunrise_core::geometry::Aabb)] {
-            &[]
-        }
-    }
-
-    /// The ticks a projectile flies, thrown east at the gateway, until its
-    /// move goes through one (`None` if it never does in 5 ticks).
-    fn thrown_at_gateway(kind: ProjectileKind) -> (Rig, Option<BlockPos>) {
-        let mut shot = Rig::new(kind, at(699.5, 100.3, 0.5), None);
-        shot.vel = at(1.5, 0.0, 0.0);
-        for _ in 0..5 {
-            shot.tick(&Open);
-            if let Some(g) = pearl_gateway(&shot.p, shot.pos, is_gateway) {
-                return (shot, Some(g));
-            }
-        }
-        (shot, None)
-    }
-
-    #[test]
-    fn a_thrown_pearl_goes_through_the_gateway_and_falls_from_its_exit() {
-        let (mut pearl, found) = thrown_at_gateway(ProjectileKind::EnderPearl);
-        let gateway = BlockPos::new(702, 100, 0);
-        // ThrownEnderpearl in the gateway block: EndGatewayBlock.entityInside
-        // takes it in, and it goes through on the next tick.
-        assert_eq!(found, Some(gateway));
-        let mut traveller = Traveller::default();
-        traveller.enter(gateway);
-        assert_eq!(traveller.travel(true), Some(gateway));
-        // getPortalDestination: at the exit, no motion and rotation 0.
-        let exit = bottom_center([8, 100, 0]);
-        let Rig { p, pos, vel, .. } = &mut pearl;
-        place_pearl(p, pos, vel, exit);
-        assert_eq!(pearl.pos, exit);
-        assert_eq!(pearl.previous, exit);
-        assert_eq!(pearl.vel, Vec3::ZERO);
-        assert_eq!((pearl.yaw, pearl.pitch), (0.0, 0.0));
-        // It falls straight down from the exit (ThrowableProjectile gravity,
-        // then inertia), where it lands and takes its owner along.
-        pearl.tick(&Open);
-        assert_eq!((pearl.pos.x, pearl.pos.z), (8.5, 0.5));
-        assert!((pearl.pos.y - (100.0 - 0.03 * 0.99)).abs() < 1e-9);
-        // The pearl is out of the gateway: it does not go back at once.
-        assert_eq!(traveller.travel(true), None);
-        assert_eq!(traveller.cooldown(), ENTITY_DELAY - 1);
-    }
-
-    #[test]
-    fn a_pearl_flying_past_the_gateway_stays_out_of_it() {
-        // Thrown one block higher, over the gateway block.
-        let mut pearl = Rig::new(ProjectileKind::EnderPearl, at(699.5, 101.3, 0.5), None);
-        pearl.vel = at(1.5, 0.0, 0.0);
-        for _ in 0..5 {
-            pearl.tick(&Open);
-            assert_eq!(pearl_gateway(&pearl.p, pearl.pos, is_gateway), None);
-        }
-        // Only the pearl travels: a snowball on the same path is not taken in.
-        assert_eq!(thrown_at_gateway(ProjectileKind::Snowball).1, None);
-    }
-
-    #[test]
     fn a_traveller_lands_at_the_bottom_centre_of_the_exit() {
         // TheEndGatewayBlockEntity.getPortalPosition: the exit's bottom
         // centre, the same spot the player arrives at.
-        assert_eq!(bottom_center([8, 100, 0]), at(8.5, 100.0, 0.5));
+        assert_eq!(bottom_center([8, 100, 0]), Vec3::new(8.5, 100.0, 0.5));
     }
 }

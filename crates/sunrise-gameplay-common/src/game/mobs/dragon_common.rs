@@ -525,7 +525,7 @@ pub struct Dragon {
     /// Client-visible hurt animation ticks (`handleDamageEvent`), separate from server `hurt_time`.
     pub hurt_animation_time: i32,
     /// Enabled damage-event hits waiting for the LAN flush, in hit order.
-    pub pending_damage_events: Vec<(&'static str, Option<i32>, Option<i32>)>,
+    pub pending_damage_events: Vec<sunrise_sim::health::DamageEventSource<&'static str>>,
     /// `LivingEntity.damageCooldownTime` and `lastHurt`: within the window
     /// only damage above the last hit lands, and only the excess.
     pub invulnerable: i32,

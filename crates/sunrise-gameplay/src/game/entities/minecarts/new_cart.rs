@@ -29,8 +29,9 @@ impl crate::game::ServerGame<'_> {
         stack: &ItemStack,
         by_player: bool,
     ) -> NewCart {
-        let uuid = sunrise_sim::save::random_uuid();
-        let cold = ColdBase::with_random(EntityRandom::own(sunrise_level::random_source::entity()));
+        let sunrise_sim::save::Constructed { random, uuid } =
+            sunrise_sim::save::Constructed::fresh();
+        let cold = ColdBase::with_random(random);
         let mut cart = Minecart::new(kind, at);
         let (mut position, mut velocity) = (at, Vec3::ZERO);
         let own = cart.to_nbt((at, Vec3::ZERO), uuid, None, self.items());
@@ -125,4 +126,35 @@ fn read_loaded_base(
     EntityBaseCodec
         .read_base(fields, parts)
         .expect("a compound with a finite position decodes");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_cart_an_item_makes_draws_its_uuid_from_its_own_random() {
+        use crate::game::native_entity_refs::tests::with_game_at;
+        use sunrise_level::random_source::{record_seeds, replay_seeds, unique_seed};
+        with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
+            game.with_turn(|game, lp| {
+                let item = "minecraft:chest_minecart";
+                let kind = CartType::placed_by(item).unwrap();
+                let id = EntityId::new(71).unwrap();
+                let at = Vec3::new(0.5, 64.0, 0.5);
+                let stack = ItemStack::new(item, 1);
+                for by_player in [false, true] {
+                    let (seed, tape) = record_seeds(unique_seed);
+                    let new = replay_seeds(tape.clone(), || {
+                        game.create_minecart(lp, id, kind, at, &stack, by_player)
+                    });
+                    assert!(tape.complete(), "one entity takes one seed");
+                    let mut random = sunrise_core::random::LegacyRandom::new(seed);
+                    assert_eq!(new.base.uuid, sunrise_sim::save::insecure_uuid(&mut random));
+                    assert_eq!(new.cold.random.unwrap().state(), random.state());
+                }
+            });
+        });
+    }
 }

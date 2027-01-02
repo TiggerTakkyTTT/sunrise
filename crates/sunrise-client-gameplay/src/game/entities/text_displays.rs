@@ -2093,6 +2093,51 @@ pub(in crate::game) mod tests {
         ));
     }
 
+    /// `Entity.rideTick` for the local player: motion and fall distance reset every tick aboard, and the old position is the seat itself on the first tick, then the seat of the tick before or where the player stood.
+    #[test]
+    #[ignore = "daily"]
+    fn a_ride_tick_resets_motion_and_keeps_the_seat_of_the_tick_before() {
+        let at = Vec3::new(2.0, 70.0, 5.0);
+        let walked = Vec3::new(1.0, 70.0, 5.0);
+        let stale = Vec3::new(9.0, 9.0, 9.0);
+        let falling = Vec3::new(0.0, -0.8, 0.3);
+        // (vehicle that posed the player last, where it stands, velocity, fall distance, seat before, old position)
+        let cases = [
+            (None, at, falling, 4.5, None, at),
+            (
+                Some(7),
+                at,
+                Vec3::new(1.0, 0.0, 0.0),
+                1.0,
+                Some(walked),
+                walked,
+            ),
+            (Some(7), walked, Vec3::ZERO, 0.0, None, walked),
+        ];
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            game.with_here(|game, lp| {
+                let player = sunrise_sim::motion::PlayerMotion::new(game.motion, stale);
+                lp.common.pl.player.set_live(player);
+                for (posed, stood, velocity, fall_distance, before, old) in cases {
+                    let player = lp.common.pl.player.as_mut().unwrap();
+                    player.position = stood;
+                    player.velocity = velocity;
+                    player.fall_distance = fall_distance;
+                    game.common.posed_rider = posed;
+                    game.common.previous_position = stale;
+                    game.place_local_rider(lp, 7, at, before, false);
+                    let p = lp.common.pl.player.as_ref().unwrap();
+                    assert_eq!(
+                        (p.position, p.velocity, p.fall_distance),
+                        (at, Vec3::ZERO, 0.0)
+                    );
+                    assert_eq!(game.common.previous_position, old, "posed {posed:?}");
+                    assert_eq!(game.common.posed_rider, Some(7));
+                }
+            })
+        });
+    }
+
     #[test]
     fn see_through_collector_sorts_tags_and_displays_together() {
         let mut collector = SeeThroughCollector::default();

@@ -254,6 +254,7 @@ pub(crate) mod tests {
                     }
                     game.guest_portal(12).unwrap().process =
                         Some(sunrise_sim::nether_portal::Process {
+                            portal: sunrise_sim::nether_portal::PortalBlock::Dimension,
                             entry: BlockPos::new(3, 64, 5),
                             time: 8,
                             inside: false,
@@ -295,6 +296,7 @@ pub(crate) mod tests {
                 );
                 game.guest_portal(12).unwrap().process =
                     Some(sunrise_sim::nether_portal::Process {
+                        portal: sunrise_sim::nether_portal::PortalBlock::Dimension,
                         entry: BlockPos::new(3, 64, 5),
                         time: threshold,
                         inside: true,
@@ -348,6 +350,7 @@ pub(crate) mod tests {
                     );
                     game.guest_portal(12).unwrap().process =
                         Some(sunrise_sim::nether_portal::Process {
+                            portal: sunrise_sim::nether_portal::PortalBlock::Dimension,
                             entry: BlockPos::new(3, 64, 5),
                             time: threshold,
                             inside: true,
@@ -568,7 +571,11 @@ pub(crate) mod tests {
                     .entities
                     .entry(root)
                     .or_default()
-                    .set_inside(BlockPos::new(1, 80, 2), delay);
+                    .set_inside(
+                        sunrise_sim::nether_portal::PortalBlock::Dimension,
+                        BlockPos::new(1, 80, 2),
+                        delay,
+                    );
                 game.handle_entity_portals(lp);
                 assert!(
                     game.mob_object(lp, root).is_some(),

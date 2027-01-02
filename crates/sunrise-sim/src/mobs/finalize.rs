@@ -160,6 +160,13 @@ impl Group {
             _ => None,
         }
     }
+    /// The same data, its school's leader id read through `real`.
+    pub fn relink(self, real: impl FnOnce(u32) -> u32) -> Self {
+        match self {
+            Self::School(leader, look) => Self::School(real(leader), look),
+            other => other,
+        }
+    }
 }
 
 /// What finalizeSpawn needs besides the level: variant tables, enchantments.
@@ -1255,16 +1262,35 @@ fn refresh(m: &mut Mob, a: Attr) {
 fn base_with_modifiers(m: &Mob, a: Attr) -> f64 {
     compute(m, a, false, std::iter::empty())
 }
-/// `AttributeInstance.setBaseValue`.
-pub fn set_base(m: &mut Mob, a: Attr, v: f64) {
+fn store_base(m: &mut Mob, a: Attr, v: f64) {
     let s = m.extra.attributes.get_or_insert_with(Box::default);
     match s.bases.iter_mut().find(|(x, _)| *x == a) {
         Some(b) => b.1 = v,
         None => s.bases.push((a, v)),
     }
+}
+
+/// `AttributeInstance.setBaseValue` when a legacy attribute write changes the live map's seed.
+pub fn set_base(m: &mut Mob, a: Attr, v: f64) {
+    store_base(m, a, v);
     m.extra.live.invalidate();
     refresh(m, a);
 }
+
+/// Updates a base owned by the mob's tick without dropping the live map's equipment modifiers.
+pub(crate) fn set_runtime_base(m: &mut Mob, a: Attr, v: f64) {
+    store_base(m, a, v);
+    if let Some(map) = m.extra.live.built_mut()
+        && let Some(key) = map.key(a.id())
+        && let Ok(Some(handle)) = map.get_instance(Some(key))
+    {
+        let _ = map.edit(&handle, |attribute, observer| {
+            attribute.set_base_value(v, observer)
+        });
+    }
+    refresh(m, a);
+}
+
 pub fn has_modifier(m: &Mob, a: Attr, id: &str) -> bool {
     m.extra
         .attributes
@@ -3508,6 +3534,18 @@ mod tests {
         let wide = mob(&catalog(1e6));
         assert_eq!(value(&wide, Attr::MaxHealth), 5000.0);
         assert_eq!(wide.attrs.max_health, 5000.0);
+    }
+
+    #[test]
+    fn relinking_group_data_moves_only_a_schools_leader() {
+        let real = |id: u32| id + 100;
+        let look = Some((1, 2, 3));
+        assert_eq!(
+            Group::School(7, look).relink(real),
+            Group::School(107, look)
+        );
+        let spider = Group::Spider(Some("minecraft:speed"));
+        assert_eq!(spider.clone().relink(real), spider);
     }
 
     #[test]

@@ -3,6 +3,16 @@ use sunrise_entity_data::damage::{Damage, DamageKind};
 use sunrise_game_data::who::Who;
 
 impl Attack {
+    /// Preserve the resolved entity roles and the factory's raw position before a hit is queued.
+    pub fn damage_event<T>(&self, kind: T, hit: HurtSource<'_>) -> super::DamageEventSource<T> {
+        super::DamageEventSource {
+            kind,
+            cause: (hit.causing != 0).then_some(hit.causing),
+            direct: (hit.direct != 0).then_some(hit.direct),
+            position: self.raw_position,
+        }
+    }
+
     /// `Enchantment.damageContext`: type predicates see the entities named by
     /// this damage source, not the last attacker or another hit's projectile.
     pub fn enchantment_context<'a>(

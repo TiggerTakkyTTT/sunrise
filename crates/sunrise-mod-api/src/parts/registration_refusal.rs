@@ -128,6 +128,7 @@ impl PartRegistrar {
             custom_stat_owners,
             sound_events,
             mob_effects,
+            registry_aliases,
             enchanting_table_offsets,
             block_entity_types,
             block_entity_ticker_selectors,

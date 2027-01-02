@@ -391,10 +391,10 @@ fn a_part_makes_a_coin_currency_and_refuses_the_gold_ingot_isolated() {
                 );
                 lp.common.lv.bodies.mobs.insert(baby_key, baby);
                 lp.common.pl.inventory[lp.common.pl.selected] = Some(coins(1));
-                assert!(client.remote_mob_would_take(lp, adult_key, Hand::Main));
-                assert!(!client.remote_mob_would_take(lp, baby_key, Hand::Main));
+                assert!(client.remote_mob_takes(lp, adult_key, Hand::Main).is_some());
+                assert!(client.remote_mob_takes(lp, baby_key, Hand::Main).is_none());
                 lp.common.pl.inventory[lp.common.pl.selected] = Some(ItemStack::new(EMERALD, 1));
-                assert!(!client.remote_mob_would_take(lp, adult_key, Hand::Main));
+                assert!(client.remote_mob_takes(lp, adult_key, Hand::Main).is_none());
             });
         });
     });
@@ -484,7 +484,7 @@ fn without_parts_only_the_gold_ingot_is_currency_isolated() {
             );
             lp.common.lv.bodies.mobs.insert(key, mob);
             lp.common.pl.inventory[lp.common.pl.selected] = Some(coins(1));
-            assert!(!client.remote_mob_would_take(lp, key, Hand::Main));
+            assert!(client.remote_mob_takes(lp, key, Hand::Main).is_none());
         });
     });
 }

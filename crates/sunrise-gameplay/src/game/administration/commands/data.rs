@@ -388,13 +388,17 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// `ComparatorBlockEntity.saveAdditional`: expose the circuit's live output,
-    /// rather than keeping a second copy in the ordinary block entity map.
+    /// rather than keeping a second copy in the ordinary block entity map, which wins if it has one.
     pub(in crate::game::server_side) fn comparator_data(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         p: [i32; 3],
     ) -> Option<Tag> {
-        if self.common.data_block_name(&lp.common, p) != "minecraft:comparator" {
+        if (lp.common.lv.world.block_entities).contains_key(&(p[0], p[1], p[2]))
+            || !sunrise_gameplay_common::game::chunk_tick_registry::holds_comparator_entity(
+                &self.common.data_block_name(&lp.common, p),
+            )
+        {
             return None;
         }
         let pos = sunrise_core::position::BlockPos::new(p[0], p[1], p[2]);

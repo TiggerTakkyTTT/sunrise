@@ -13,6 +13,10 @@ use sunrise_gameplay_common::game::side_ops::world::SideOps as _;
 mod other_dimension_tests;
 
 #[cfg(test)]
+#[path = "damage_attached_tests.rs"]
+mod damage_attached_tests;
+
+#[cfg(test)]
 #[path = "selector_box_tests.rs"]
 mod selector_box_tests;
 

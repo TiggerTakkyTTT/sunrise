@@ -7,6 +7,7 @@ use crate::game::commands::extra::two_places;
 use crate::game::server_side::acting_state::mob_key_of;
 use std::time::Instant;
 use sunrise_game_data::text::{Style, Text};
+use sunrise_gameplay_common::game::native_living_body::NativeLivingBodyGameExt6 as _;
 use sunrise_level::profile_lookup::{NameOrId, Resolve, ResolvedProfile};
 use sunrise_protocol::packets::{
     Empty,
@@ -236,7 +237,7 @@ impl crate::game::ServerGame<'_> {
         if t != Target::Player {
             return Err(tr_error(
                 "commands.fetchprofile.no_profile",
-                &[self.target_name(lp, t)],
+                &[self.target_name_in_own_level(lp, t)],
             ));
         }
         // The player in place: a guest's own profile while their command runs.
@@ -325,13 +326,14 @@ impl crate::game::ServerGame<'_> {
                 &[self.target_name(lp, player)],
             ));
         }
-        // EntityType.clientTrackingRange: only a marker's is zero.
+        // EntityType.clientTrackingRange: a marker's is zero, and a mod's type may be.
         if let Some(t) = target
-            && self.target_type(lp, t) == "minecraft:marker"
+            && sunrise_sim::lan::track::settings_by_name(&self.target_type_in_own_level(lp, t)).0
+                == 0
         {
             return Err(tr_error(
                 "commands.spectate.cannot_spectate",
-                &[self.target_name(lp, t)],
+                &[self.target_name_in_own_level(lp, t)],
             ));
         }
         // A guest's camera is the hub's: the view moves in the guests' tick.
@@ -349,7 +351,7 @@ impl crate::game::ServerGame<'_> {
         }
         match target {
             Some(t) => {
-                let name = self.target_name(lp, t);
+                let name = self.target_name_in_own_level(lp, t);
                 self.feedback(
                     lp,
                     Text::translate("commands.spectate.success.started", &[name]),
@@ -638,13 +640,16 @@ impl crate::game::ServerGame<'_> {
                     )
                 });
         }
-        let catalog = self.common.motion.attributes().clone();
-        let Some(key) = catalog.id("minecraft:waypoint_transmit_range") else {
-            return 0.0;
-        };
-        match self.server.cmds.0.attributes.get_mut(&t) {
-            Some(map) => map.value(key).unwrap_or(0.0),
-            None => 0.0,
+        match t {
+            Target::Stand(_) => self
+                .native_target_attribute(
+                    lp,
+                    t,
+                    "minecraft:waypoint_transmit_range",
+                    sunrise_world::attribute_map::ValueKind::Computed,
+                )
+                .unwrap_or(0.0),
+            _ => 0.0,
         }
     }
     pub fn waypoint_icon(&self, lp: &crate::game::server_side::ServerTurn, t: Target) -> Icon {

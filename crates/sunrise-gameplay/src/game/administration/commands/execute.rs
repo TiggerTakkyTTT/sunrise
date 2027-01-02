@@ -198,16 +198,10 @@ impl crate::game::ServerGame<'_> {
                     .zip(store.base(key))
                     .map_or(0.0, |(m, base)| m.eye_y(base) - base.position().y)
             }),
-            // ArmorStand.getDefaultDimensions: a marker's are empty, a small
-            // stand's are BABY_DIMENSIONS, whose eye height is 0.9875F.
-            Target::Stand(id) => match self
+            Target::Stand(id) => self
                 .store_key_by_id(lp, id)
                 .and_then(|key| lp.common.lv.bodies.armor_stands.get(key))
-            {
-                Some(a) if a.marker => 0.0,
-                Some(a) if a.small => f64::from(0.9875f32),
-                _ => self.common.type_eye_height(&self.target_type(lp, t)),
-            },
+                .map_or(0.0, |stand| f64::from(stand.dimensions()[2])),
             Target::Other(id) => self
                 .store_key_by_id(lp, id)
                 .and_then(|key| lp.common.lv.bodies.others.get(key))

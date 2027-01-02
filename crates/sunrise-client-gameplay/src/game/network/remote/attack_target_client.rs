@@ -47,7 +47,7 @@ impl crate::game::ClientGame<'_> {
         if let Some((key, mob)) =
             key.and_then(|key| Some((key, lp.common.lv.bodies.mobs.get(key)?)))
         {
-            let kind = format!("minecraft:{}", mob.kind.id.trim_start_matches("minecraft:"));
+            let kind = mob.kind.id.clone();
             self.remote_sweep_event(lp, &kind, true);
             self.remote_player_attack(lp, key);
         } else if let Some(projectile) =

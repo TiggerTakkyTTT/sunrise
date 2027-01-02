@@ -14,6 +14,7 @@ pub fn authoritative_world_for_mods(
     registry: &sunrise_world::registry::BlockRegistry,
 ) -> sunrise_level::world::World {
     let mut world = crate::game::world_for_mods(resources.facts().air, seed);
+    world.item_catalog = resources.shared_items();
     use mod_api::__private::parts_installation as parts;
     let mut containers = FxHashMap::default(); // LOOKUP
     let mut fluids = FxHashMap::default(); // LOOKUP

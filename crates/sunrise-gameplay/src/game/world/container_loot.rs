@@ -407,7 +407,7 @@ impl ServerGame<'_> {
                     id as i32,
                 )),
             ) {
-                *open = items;
+                open.items = items;
             }
         }
     }

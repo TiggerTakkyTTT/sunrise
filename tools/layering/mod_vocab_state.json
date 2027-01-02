@@ -129,6 +129,11 @@
     "category": "Parts lookup table",
     "reason": "Per-thread listen snapshot a tick phase's worker answers routing questions from, in force only for the phase's work."
   },
+  "parts/blocks.rs::LISTEN_SCOPES": {
+    "type": "AtomicUsize",
+    "category": "Parts lookup table",
+    "reason": "Count of active per-thread ListenScope guards across all threads so callers skip the thread-local lookup when no tick-phase worker scope is in force."
+  },
   "parts/datapack_registries.rs::PROCESS_DECLARATIONS": {
     "type": "OnceLock<Vec<DatapackRegistryDeclaration>>",
     "category": "test-support",

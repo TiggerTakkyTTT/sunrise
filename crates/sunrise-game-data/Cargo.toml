@@ -15,6 +15,9 @@ mod_vocab = { package = "sunrise-mod-vocab", path = "../sunrise-mod-vocab" }
 sunrise-world = { path = "../sunrise-world" }
 serde_json = { version = "1.0.151", features = ["raw_value"] }
 
+[dev-dependencies]
+sunrise-core = { path = "../sunrise-core", features = ["test-support"] }
+
 [features]
 # Mutable thread-local language publication for resource-backed game fixtures only.
 test-language-publication = []

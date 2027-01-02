@@ -119,4 +119,13 @@ def last_hurt_by_mob(full=False):
     cmd('/execute store result score #now lh run time query gametime', 'diag-clock-now', admission=False,
         diagnostic=True)
     cmd('/scoreboard players operation #now lh -= #start lh', 'clock', 152)
+    ops.append({'op': 'sync_randoms', 'uniquifier': 905121, 'entity_id': 905100, 'level_seed': 9051})
+    zombie = uuid(7)
+    cmd('/summon zombie 4.5 100 9.5 {NoAI:1b,PersistenceRequired:1b,UUID:[I;24724,0,0,7]}',
+        'zombie-summon', admission=False)
+    cmd(f'/damage {zombie} 1 minecraft:mob_attack by {A}', 'zombie-normal-hit', admission=False)
+    read('zombie-normal', zombie)
+    step(20, 'before-wind-charge')
+    cmd(f'/damage {zombie} 1 minecraft:wind_charge by {B}', 'zombie-wind-charge', admission=False)
+    read('zombie-wind', zombie)
     return ops

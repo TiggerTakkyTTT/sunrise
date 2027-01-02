@@ -583,7 +583,10 @@ impl crate::game::ServerGame<'_> {
         } else {
             None
         };
-        if name == "end_gateway" && !gateway_stands(lp, pos) {
+        // EndGatewayBlock.getPortalDestination: none without its block entity, or an exit outside the End.
+        if name == "end_gateway"
+            && (!gateway_stands(lp, pos) || self.gateway_job(lp, pos).is_none())
+        {
             self.as_player(lp, conn, |g, lp| {
                 g.server_send_overlay_message(
                     lp,
@@ -722,7 +725,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// Whether `EntityTravelToDimension` is asked at all: only a server asks, and only when a mod listens.
-    fn travel_asked(&self) -> bool {
+    pub(in crate::game::server_side) fn travel_asked(&self) -> bool {
         self.native_authoritative()
             && mod_api::__private::listened(mod_api::HookId::EntityTravelToDimension)
     }
@@ -778,9 +781,6 @@ impl crate::game::ServerGame<'_> {
         conn: u32,
         met: &[GatewayContact],
     ) -> Option<GatewayContact> {
-        if lp.common.lv.dim() != Dim::End {
-            return None;
-        }
         let open: Vec<GatewayContact> = met
             .iter()
             .copied()
@@ -803,9 +803,10 @@ impl crate::game::ServerGame<'_> {
             return None;
         }
         let ready = self.guest_portal_cooldown(conn) == 0;
-        if ready {
+        let at = [first.gateway.x, first.gateway.y, first.gateway.z];
+        // A gateway that leads nowhere still cools down, and the player with it.
+        if ready && gateway_stands(lp, at) && self.gateway_job(lp, at).is_some() {
             let mut cancel = false;
-            let at = [first.gateway.x, first.gateway.y, first.gateway.z];
             self.native_player_teleport_end_gateway(lp, id, &name, at, &mut cancel);
             if cancel
                 || !self.server_player_travel_allowed(
@@ -1613,7 +1614,7 @@ impl crate::game::ServerGame<'_> {
     }
 
     /// `TheEndGatewayBlockEntity.getPortalPosition` and the teleport within
-    /// the End (keeping the player's motion and look): straight to an exact
+    /// the level (keeping the player's motion and look): straight to an exact
     /// exit, else once the destination has loaded around the player, who
     /// waits there (its exit is found among those blocks, or built). A gateway
     /// that is gone leads nowhere.
@@ -1640,7 +1641,9 @@ impl crate::game::ServerGame<'_> {
         ) else {
             return;
         };
-        let (job, destination) = self.gateway_job(lp, gateway);
+        let Some((job, destination)) = self.gateway_job(lp, gateway) else {
+            return;
+        };
         let at = [destination.x, destination.y, destination.z];
         // Relative.union(DELTA, ROTATION).
         if let Some(host) = self.server.lan.as_mut() {

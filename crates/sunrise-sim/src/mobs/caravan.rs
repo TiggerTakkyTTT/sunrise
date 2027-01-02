@@ -21,7 +21,7 @@ pub fn head_of(m: &Mob) -> u32 {
         0
     }
 }
-fn in_caravan(m: &Mob) -> bool {
+pub(crate) fn in_caravan(m: &Mob) -> bool {
     head_of(m) != 0
 }
 fn is_leashed_seen(s: &Seen) -> bool {

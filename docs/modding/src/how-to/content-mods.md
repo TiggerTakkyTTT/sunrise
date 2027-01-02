@@ -329,6 +329,26 @@ that place these blocks: first the items generated for blocks, then the items de
 interleaves the two is not kept. In each of those two groups, declaration files come first, in sorted path order, then
 native declarations in the order the mod submits them.
 
+`keep_block_entity_from` takes a block tag, `"#<namespace>:<path>"`, and keeps the block entity, with everything in
+it, when this block replaces a block in the tag: vanilla's `BlockBehaviour.shouldChangedStateKeepBlockEntity`, which
+lets a copper chest weather, be waxed or be scraped without losing its items. It holds for every write that changes one
+block into the other, `/setblock` and a mod's own `set_block` included, and in one direction: put each stage's block in
+the tag and the key on each stage's block for changes both ways.
+
+```json
+{ "template": "minecraft:iron_block", "keep_block_entity_from": "#mymod:crate_stages" }
+```
+
+The block entity must also be valid for the new block (`BlockEntityType.isValid`), so put every stage in one type's
+blocks: list them all where a code mod declares the type, or add them to a vanilla one with
+[`block_entity_type_add_blocks`](world/block-entities.md#extending-block-entity-validity). A block entity the new block
+is not valid for is removed without its removal side effects (**nothing in it drops**), and the new block gets a fresh
+one, as it does when the replaced block had none. Without the key, another block's block entity never stays, even one of
+the same type. Every write counts by itself, inside a transaction too: a block entity ends at the first block that does
+not keep it, and a later write to one that would have kept it does not bring it back. A tag that neither the game nor an
+installed mod has is a warning in the log, not an error: the block then keeps nothing. In code,
+`Block::keep_block_entity_from` takes the tag without the `#`.
+
 `push_reaction` sets vanilla's `BlockBehaviour.Properties.pushReaction` to `"PUSH_PULL"`, `"PUSH"`, `"POPPED"`, `"IMMOVEABLE"`, or `"IGNORE_ENTITY"`.
 
 `random_ticks` makes a block tick randomly whatever its template does, as vanilla's
@@ -596,6 +616,28 @@ survival such as wall signs and torches reads): it is calculated from `collision
 template that forces solidity on or off keeps its answer, and a block that declares no shape keeps the
 template's. This is not render solidity and not sturdy-face support.
 
+Sturdy-face support (`BlockState.isFaceSturdy`, which torches, levers, repeaters, fences and the default
+spawn rule read) comes from the same shape, `collision_shapes`, else `shapes`, face by face for the
+`FULL`, `CENTER` and `RIGID` support types. An empty collision shape supports nothing on any side, and a
+block that declares no shape keeps the template's support. A template whose vanilla class has a support
+shape of its own keeps that rule: leaves, fence gates, mud, soul sand, snow layers, shulker boxes and
+chorus flowers keep the template's support, and hanging signs take it from the outline. A block with
+scaffolding's context collision supports as `minecraft:scaffolding` does.
+
+`support_shapes` declares that shape by itself, as a `getBlockSupportShape` override does in Java, in
+the same table format. It stands over all of the above, over the block's random offset (it stays
+exactly where it is declared) and over a shape its block entity publishes, and changes nothing but
+sturdy-face support. A chain with no collision that still holds a lantern below it, but no torch on
+top:
+
+```json
+{
+  "template": "minecraft:stone",
+  "collision_shapes": { "default": [] },
+  "support_shapes": { "default": [[0.4375, 0, 0.4375, 0.5625, 0.0625, 0.5625]] }
+}
+```
+
 It likewise decides the redstone conductor bit (`BlockState.isRedstoneConductor`, which chests and
 hoppers read): the bit is set exactly when the shape (`collision_shapes`, else `shapes`) is the full
 cube, as vanilla's `isCollisionShapeFullBlock` tests, and cleared for any other shape. A template that
@@ -628,7 +670,8 @@ value tuples, malformed boxes and duplicate property names reject the mod with a
 than silently ignoring a typo. Omitted `shapes` preserves the template outline (or the connecting
 block's `thickness` outline). Omitted `collision_shapes` preserves the existing behavior: a declared
 outline also becomes collision, otherwise the template collision is retained. An explicit collision
-table can be used without an outline override, and overrides `thickness` collision too.
+table can be used without an outline override, and overrides `thickness` collision too. Omitted
+`support_shapes` leaves support on the rules above.
 
 ##### Entity-context shape declarations
 
@@ -1141,6 +1184,28 @@ chunk, `/summon <id>:<name>` makes one, and it has its template's row in `entity
 it. A world opened without the
 mod keeps the saved ones as they are, frozen in place. A dispenser does not throw it.
 
+Any entity type may set how clients are told of it, as `EntityType.Builder` does:
+
+| Key | What it does | When omitted |
+| --- | --- | --- |
+| `client_tracking_range` | How many chunks away clients see it (`clientTrackingRange`), a whole number from 0 to 255. The player's view distance still caps it. 0 never shows it to a client. | the template's |
+| `update_interval` | The ticks between two position updates to clients (`updateInterval`), a whole number from 1. 2147483647 is `noUpdateInterval`: only a change the game sends at once goes out. | the template's |
+
+A Java type whose builder sets neither has a range of 5 and an interval of 3, not its superclass's values: a port of a
+cart on `EntityType.Builder.of(...)` alone declares `"client_tracking_range": 5`, where the hopper minecart has 8.
+
+Any entity type may also set `display_name`, a translation key, as a class overriding `Entity.getDisplayName` does:
+
+```json
+{ "template": "minecraft:zombie", "display_name": "entity.ruby.warden_of_the_vault" }
+```
+
+That text, with no color, hover or click of its own, is then the entity's name wherever the game shows its display name:
+command messages (`/kill`, `/data get`, `/damage`, `/tp`, `/say` run as it), selectors in text, death messages, a mob's
+name tag and the title of the menu it opens. Its custom name and its team's color, prefix and suffix are not shown
+there, though the entity keeps both: `@e[name=...]`, `Entity.getName` and a drop's name still read the custom name.
+Without it the display name is vanilla's: the custom name, or `entity.<id>.<name>`, in the team's formatting.
+
 An arrow type copies vanilla's `Arrow`. Its `item` is one of the mod's own items (one type per item): the ammo that
 shoots it, as a mod's `ArrowItem` makes its own arrow in `createArrow`, and what picking it up gives. `base_damage`
 (vanilla's 2.0 by default) is its `AbstractArrow.baseDamage`, which its speed multiplies on a hit. `onHitEntity` rounds
@@ -1217,16 +1282,20 @@ the cart's custom name:
 | `display_block` | The block whose default state the cart carries (`getDefaultDisplayBlockState`). | the template's hopper |
 | `display_block_fixed` | `true` always shows `display_block`, as a class overriding `getDisplayBlockState` does: a `DisplayState` in the cart's data is saved but not shown. | `false` |
 | `display_offset` | The block's height in the cart, in sixteenths of a block (`getDefaultDisplayOffset`). | the template's 1 |
-| `title` | A translation key for the menu's title, whatever the cart is named. | the cart's own title |
+| `title` | A translation key for the menu's title alone, whatever the cart is named. It wins over `display_name` there and changes no other place the name shows. | `display_name`, else the cart's own title |
+| `passenger_attachments` | Where its riders sit, as for a living type ([below](#passenger-attachment-points)). | the top of its box, 0.7 above its feet: an `EntityType.Builder` that sets none has that, and only vanilla's own carts set 0.1875 |
 | `menu` | The menu the cart opens: `minecraft:hopper`, or one of the mod's own [menus](client/screens.md) with exactly five plain container slots and no `data_slots`, `crafting` or other link to a block. | `minecraft:hopper` |
 
 While `item` places the cart or a dispenser does, it must be one of the mod's own items, and one type per item. With
 `placement` `none` and no `dispensable` it is only the drop, and may be any item. The thrown, arrow and living types'
-own keys are refused on a minecart, and the keys in the table on any other type.
+own keys are refused on a minecart, and the keys in the table on any other type (a living type has
+`passenger_attachments` too).
 
 The cart is saved with its chunk under its own id, `/summon <id>:<name>` makes one, `@e[type=<id>:<name>]` finds it and
 `/data` reads and writes it as a hopper minecart. It has the hopper minecart's row in `entity-types.json` and its model
-and texture. A code mod reaches it as it reaches vanilla's carts, through `MinecartRef` and entity attachments.
+and texture. A code mod reaches it as it reaches vanilla's carts, through `MinecartRef` and entity attachments, and its
+[entity part](../concepts/parts/entity-parts-and-mob-goals.md#items-a-container-entity-moves) can refuse items the game
+would move into or out of it.
 
 A living type may set optional `shadow_radius` and `shadow_strength` next to `template`:
 `{ "template": "minecraft:zombie", "shadow_radius": 0.2, "shadow_strength": 0.6 }`.
@@ -1252,7 +1321,7 @@ tamed wolf type's hits are its owner's, as a wolf's are. A parrot type rides a p
 as itself; drawing it there is its mod's (an [entity layer](client/entity-layers.md)), as vanilla draws only its own
 parrot there. A skeleton type draws and shoots the bow it holds, keeps out of the sun and flees wolves, and one that holds none
 fights in melee; a drowned type goes to water, swims, and throws a trident it holds or fights in melee, as a drowned
-does. Every living type is tracked to clients as far, and as often, as its template. It has no `item` or
+does. It is tracked to clients as far, and as often, as its template unless it says otherwise (above). It has no `item` or
 `damage`. `attributes`
 sets default attribute values that differ from its template's (`EntityAttributeCreationEvent`), by attribute id, and
 only for attributes the template has; one it lacks stops the content root's build:
@@ -1325,8 +1394,8 @@ To give an existing type, vanilla or a mod's, an attribute it lacks, a code mod 
 `Registrar::modify_entity_attributes(entity, attributes)` (NeoForge's `EntityAttributeModificationEvent`) during
 registration. Each attribute takes its base, or with `None` the attribute's own default. It changes the type's
 default after every declared set, so entities created after load have it; a later addition of the same attribute
-wins. A mod's type needs its declared set first: one that only a content file defines has no attribute row to add
-to. An attribute the game does not know, or a type without an attribute row, stops the resource load:
+wins. A mod's living type takes them on top of its declared set, or of its content file's row without one. An
+attribute the game does not know, or a type without an attribute row, stops the resource load:
 
 ```rust,ignore
 registrar.modify_entity_attributes(
@@ -1350,11 +1419,12 @@ make it immune to ordinary fire.
 
 ##### Passenger attachment points
 
-An entity type can set `passenger_attachments` to seat offsets relative to its feet.
+A living type or a minecart can set `passenger_attachments` to seat offsets relative to its feet.
 A list of exactly three plain numbers is **one** `[x, y, z]` point, not three heights.
 For multiple seats use nested points, for example `[[1, 2, 3], [-1, 4, 5]]`.
 Seats follow passenger order; extra passengers use the last point. Offsets scale with
-the entity and rotate with its yaw.
+the entity and rotate with its yaw. The rider's own seat offset still applies (a player sits 0.6 lower), and a villager
+or wandering trader sits at any minecart's feet, as `AbstractMinecart.getPassengerAttachmentPoint` has it.
 
 #### Custom attributes
 

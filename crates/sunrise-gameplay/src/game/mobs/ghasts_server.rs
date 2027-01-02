@@ -38,6 +38,7 @@ impl ServerGame<'_> {
                 });
             if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
                 m.extra.set_body_stack(held);
+                m.set_guaranteed_drop(sunrise_items::equipment::BODY);
             }
             self.server_play_sound("minecraft:entity.happy_ghast.equip", at, 1.0, 1.0);
             self.consume_held(lp);
@@ -57,7 +58,7 @@ impl ServerGame<'_> {
                 .and_then(|m| m.take_body_equipment())
         {
             self.server_play_sound("minecraft:entity.happy_ghast.unequip", at, 1.0, 1.0);
-            self.spawn_item(lp, harness, at, [0.0, 0.2, 0.0], 10);
+            self.mob_shear_drop(lp, key, harness);
             self.damage_held_tool(lp);
             self.mob_equip_event(lp, id, [pos.x, pos.y, pos.z], false);
             return true;

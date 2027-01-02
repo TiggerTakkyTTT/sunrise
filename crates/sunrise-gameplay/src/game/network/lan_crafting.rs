@@ -2358,7 +2358,7 @@ impl<'g> crate::game::ServerGame<'g> {
                 continue;
             }
             match lp.common.lv.world.block_entities.get_mut(&at) {
-                Some(BlockEntity::Chest(items)) => *items = after,
+                Some(BlockEntity::Chest(items)) => items.items = after,
                 Some(BlockEntity::Mod(m)) => {
                     for (slot, stack) in m.items.iter_mut().zip(after) {
                         *slot = stack;
@@ -2912,13 +2912,6 @@ impl<'g> crate::game::ServerGame<'g> {
         let Some(host) = self.server.lan.as_mut() else {
             return;
         };
-        let at = self
-            .server
-            .players
-            .body_view(g.player)
-            .expect(NO_RECORD)
-            .body
-            .position();
         // If the leaving level could not be opened for normal removal, put
         // its remaining cursors in the same fallback as the remaining inputs.
         let mut grid: Vec<_> = host.hub.take_closed_menu_cursors(g.conn).collect();
@@ -2954,7 +2947,7 @@ impl<'g> crate::game::ServerGame<'g> {
             }
         }
         for stack in dropped_processing {
-            self.spawn_item(lp, stack, at, [0.0, 0.1, 0.0], 40);
+            self.drop_from_player_record(lp, g.player, stack);
         }
         if grid.is_empty() {
             return;
@@ -2979,7 +2972,7 @@ impl<'g> crate::game::ServerGame<'g> {
                 .parts(),
         );
         for stack in dropped {
-            self.spawn_item(lp, stack, at, [0.0, 0.1, 0.0], 40);
+            self.drop_from_player_record(lp, g.player, stack);
         }
     }
     /// `RecipeCraftingHolder.awardUsedRecipes` for each take, in order: the `recipe_crafted`

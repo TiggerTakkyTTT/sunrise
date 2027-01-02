@@ -115,14 +115,28 @@ impl<'g, 'a> JournalLevelWrite<'g, 'a> {
         }
         let [x, y, z] = pos;
         let key = (x, y, z);
-        let replaces_entity = !self.at.g.res.behaviours().keeps_block_entity(old, state);
-        if replaces_entity && self.at.lp.common.lv.world.block_entities.contains_key(&key) {
-            self.at.g.journal_block_replacement(&mut *self.at.lp, key);
+        let b = self.at.g.res.behaviours();
+        let world = &self.at.lp.common.lv.world;
+        let resident = world.block_entities.contains_key(&key);
+        let keeps = b.keeps_block_entity(old, state);
+        let kept = world.keeps_block_entity_at(b, key, old, state);
+        // `LevelChunk.setBlockState`: another block that keeps the old one's block entity still
+        // gets its own when none is there, or when the one there is not valid for it.
+        let replaces_entity = !keeps || (!kept && b.block(old) != b.block(state));
+        if replaces_entity {
+            if keeps && (resident || world.block_entities.is_taken(&key)) {
+                self.at
+                    .g
+                    .journal_discard_block_entity(&mut *self.at.lp, key);
+            } else if resident {
+                self.at.g.journal_block_replacement(&mut *self.at.lp, key);
+            }
         }
-        if self
-            .at
-            .g
-            .captures_placement(LevelKey::of(&self.at.lp.common.lv))
+        if !kept
+            && self
+                .at
+                .g
+                .captures_placement(LevelKey::of(&self.at.lp.common.lv))
             && !self.at.lp.common.lv.world.block_entities.contains_key(&key)
         {
             self.at.g.ensure_stateful_entity_table(&mut *self.at.lp);
@@ -568,6 +582,14 @@ impl LevelWriteHost for JournalLevelWrite<'_, '_> {
         rotation: Option<[f32; 2]>,
     ) -> bool {
         self.queue_teleport(entity, Some(dimension), pos, rotation)
+    }
+
+    /// The load stays when the transaction aborts, as `LevelRef::load_chunk`'s does.
+    #[inline]
+    fn load_chunk(&mut self, pos: [i32; 2]) -> Result<(), mod_api::ChunkLoadError> {
+        self.at
+            .g
+            .level_load_chunk(&mut *self.at.lp, self.level, pos)
     }
 
     #[inline]

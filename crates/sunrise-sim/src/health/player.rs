@@ -140,7 +140,7 @@ pub enum HealthEvent {
     /// `ServerLevel.broadcastDamageEvent`: the client's
     /// `LivingEntity.handleDamageEvent` plays the source's hurt sound.
     DamageBroadcast {
-        source: DamageTypeId,
+        source: DamageEventSource<DamageTypeId>,
     },
     Criterion {
         /// The hit's damage type, for the responsible player of an accepted hit.

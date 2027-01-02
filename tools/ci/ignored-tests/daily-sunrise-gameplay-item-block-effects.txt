@@ -3,6 +3,8 @@ sunrise-gameplay game::server_side::item_block_effects_tests::a_piston_keeps_the
 sunrise-gameplay game::server_side::item_block_effects_tests::a_piston_stops_an_item_with_physics_at_a_wall lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::a_pressed_plate_counts_an_item_without_physics lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::a_pushed_item_without_physics_presses_no_plate lib daily resources
+sunrise-gameplay game::server_side::item_block_effects_tests::a_shulker_bullet_leaves_through_a_gateway_in_the_tick_it_meets_it lib daily resources
+sunrise-gameplay game::server_side::item_block_effects_tests::an_item_at_rest_meets_the_portals_of_its_last_move lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::an_item_in_a_pulled_block_rises_out_of_the_sticky_piston lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::an_item_without_physics_enters_no_end_gateway lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::an_item_without_physics_enters_no_end_portal lib daily resources
@@ -15,3 +17,4 @@ sunrise-gameplay game::server_side::item_block_effects_tests::arrows_press_block
 sunrise-gameplay game::server_side::item_block_effects_tests::items_arrows_and_tridents_press_blocks_in_their_own_tick lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::projectiles_orbs_and_boats_press_blocks_in_their_own_tick lib daily resources
 sunrise-gameplay game::server_side::item_block_effects_tests::resting_items_press_a_new_block_in_the_next_tick lib daily resources
+sunrise-gameplay game::server_side::item_block_effects_tests::whatever_lands_on_a_big_dripleaf_tilts_it lib daily resources

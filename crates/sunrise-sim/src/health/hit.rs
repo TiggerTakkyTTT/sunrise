@@ -668,6 +668,31 @@ impl<'a> DamageLevel<'a> {
         })
     }
 
+    pub(crate) fn combat_source_name(
+        &self,
+        source: HurtSource<'_>,
+    ) -> Option<crate::mobs::combat::SourceName> {
+        let wire = if source.causing != 0 {
+            source.causing
+        } else {
+            source.direct
+        };
+        let id = mod_api::EntityId::from_wire(wire)?;
+        if let Some(saved) = self
+            .attack
+            .removed_direct
+            .as_ref()
+            .filter(|saved| saved.entity.id == wire)
+        {
+            return Some(saved.clone());
+        }
+        let store = self.source_store?;
+        let key = store.by_id(id)?.entity_key()?;
+        let mut saved = crate::mobs::combat::SourceName::capture_in(store, key)?;
+        saved.falling_block = self.attack.falling_block_state;
+        Some(saved)
+    }
+
     fn assemble(
         held: HeldLevel<'a>,
         game_time: i64,
@@ -1173,6 +1198,10 @@ impl<'a> DamageLevel<'a> {
     }
     fn resident_block(&self, [x, y, z]: [i32; 3]) -> Option<sunrise_world::registry::BlockStateId> {
         Some(self.chunks.get(&(x >> 4, z >> 4))?.block(x & 15, y, z & 15))
+    }
+    /// The game time of the level the hit lands in.
+    pub(crate) fn game_time(&self) -> i64 {
+        self.game_time
     }
     /// Read a resident cell's fluid without treating a missing column as empty fluid.
     pub fn fluid_state(&self, pos: [i32; 3]) -> Option<sunrise_world::fluid::FluidState> {

@@ -116,7 +116,9 @@ fn a_menu_writes_back_the_shared_value_of_an_equal_stack() {
         let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
         let mut slots = vec![None; 27];
         slots[0] = Some(stack());
-        world.block_entities.insert(AT, BlockEntity::Chest(slots));
+        world
+            .block_entities
+            .insert(AT, BlockEntity::Chest(slots.into()));
         let swapped = stack();
         let mut write = || write_links(&mut world, &[AT], vec![Some(swapped.clone())]);
         assert_eq!(write(), [AT], "equal, with a value of its own");

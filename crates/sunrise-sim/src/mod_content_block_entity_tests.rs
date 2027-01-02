@@ -516,7 +516,8 @@ fn shapes_from_block_entity_is_refused_by_name_without_a_block_entity_type() {
     let plan = Plan::new(&base, &mods).unwrap();
     // Only the flagged block's states reach the collision and support tables' scan metadata.
     let mut table = Tag::Compound(nbt::Compound::new());
-    plan.published_states(&mut table).unwrap();
+    plan.published_states(&mut table, ShapeTable::Support)
+        .unwrap();
     let flagged = plan
         .blocks
         .iter()
@@ -530,14 +531,27 @@ fn shapes_from_block_entity_is_refused_by_name_without_a_block_entity_type() {
         Some(&Tag::IntArray(expected))
     );
     drop(plan);
-    mods[0]
-        .content
-        .blocks
-        .iter_mut()
-        .for_each(|block| block.shapes_from_block_entity = false);
+    // A published shape leaves a declared support shape alone, but is still its collision.
+    let block = |mods: &mut [ContentMod; 1], set: &dyn Fn(&mut Block)| {
+        let mut blocks = mods[0].content.blocks.iter_mut();
+        set(blocks.find(|block| block.id == "test:a").unwrap());
+    };
+    let empty: BlockShapes = serde_json::from_str(r#"{"default":[]}"#).unwrap();
+    block(&mut mods, &|block| {
+        block.support_shapes = Some(empty.clone());
+    });
+    let plan = Plan::new(&base, &mods).unwrap();
+    for (kind, listed) in [(ShapeTable::Collision, true), (ShapeTable::Support, false)] {
+        let mut table = Tag::Compound(nbt::Compound::new());
+        plan.published_states(&mut table, kind).unwrap();
+        assert_eq!(table.get("published_shapes").is_some(), listed);
+    }
+    drop(plan);
+    block(&mut mods, &|block| block.shapes_from_block_entity = false);
     let plan = Plan::new(&base, &mods).unwrap();
     let mut table = Tag::Compound(nbt::Compound::new());
-    plan.published_states(&mut table).unwrap();
+    plan.published_states(&mut table, ShapeTable::Collision)
+        .unwrap();
     assert!(table.get("published_shapes").is_none());
     fs::remove_dir_all(base).unwrap();
 }

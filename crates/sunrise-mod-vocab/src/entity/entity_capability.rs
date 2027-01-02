@@ -4,10 +4,11 @@
 use crate::content::resource::transfer_amount;
 use crate::{
     Capability, ComponentId, Direction, EnergyHandler, EntityRef, EquipmentSlot, FluidResource,
-    Host, ItemPlace, ItemResource, Overanswered, PREVENT_ARMOR_CHANGE, ResourceHandler, ServerHost,
-    Tag, TransactionContext, TransactionError, backend_of,
+    Host, ItemPlace, ItemResource, ItemStackView, Overanswered, PREVENT_ARMOR_CHANGE,
+    ResourceHandler, ServerHost, Tag, TransactionContext, TransactionError, backend_mut_of,
+    backend_of,
 };
-use std::marker::PhantomData;
+use std::{marker::PhantomData, num::NonZeroU32};
 
 // no wire: process-local capability declaration carries a provider function pointer and type identity.
 /// An entity capability: its name, the handler trait `T` it answers with, the context `C` a
@@ -47,7 +48,11 @@ pub const ENTITY_ITEMS: EntityCapabilityKey<dyn ResourceHandler<ItemResource>> =
         default: Some(|host, entity, ()| {
             if !builtin_player_inventory_type(entity.kind(host)?.id(host)?.as_str()) {
                 if let Some(size) = backend_of(host)?.entity_container_size(entity.id().get()) {
-                    return Some(Box::new(ContainerItems { entity, size }));
+                    return Some(Box::new(ContainerItems {
+                        entity,
+                        size,
+                        rules: None,
+                    }));
                 }
                 // A living entity without a container: its equipment (a mob's
                 // or an armor stand's).
@@ -64,15 +69,23 @@ pub const ENTITY_ITEMS: EntityCapabilityKey<dyn ResourceHandler<ItemResource>> =
 /// `Capabilities.Item.ENTITY_AUTOMATION`, asked for the side of the entity a hopper reaches it
 /// from. The game answers it for a chest or hopper minecart and a chest boat, the container
 /// entities `EntitySelector.CONTAINER_ENTITY_SELECTOR` picks, with the slots [`ENTITY_ITEMS`]
-/// gives them; a player and a chested mount are not reached by automation.
+/// gives them; a player and a chested mount are not reached by automation. The entity type's
+/// `EntityPart::entity_can_place_item` may refuse an insert here, asked with the side of the
+/// lookup, and `entity_can_take_item` an extract through a side, once a pending loot table is
+/// unpacked; [`ENTITY_ITEMS`] and
+/// [`ItemPlace::EntitySlot`] ask neither.
 pub const ENTITY_AUTOMATION: EntityCapabilityKey<
     dyn ResourceHandler<ItemResource>,
     Option<Direction>,
 > = EntityCapabilityKey {
     name: "sunrise:entity_automation",
-    default: Some(|host, entity, _| {
+    default: Some(|host, entity, side| {
         let size = backend_of(host)?.entity_automation_size(entity.id().get())?;
-        Some(Box::new(ContainerItems { entity, size }))
+        Some(Box::new(ContainerItems {
+            entity,
+            size,
+            rules: Some(side),
+        }))
     }),
     handler: PhantomData,
 };
@@ -135,10 +148,12 @@ fn live(host: &dyn Host, entity: EntityRef) -> bool {
 }
 
 /// The game's own [`ENTITY_ITEMS`] for a container entity: its `size` slots, each an
-/// [`ItemPlace::EntitySlot`], taking a stack of anything.
+/// [`ItemPlace::EntitySlot`], taking a stack of anything its type's parts do not refuse.
 struct ContainerItems {
     entity: EntityRef,
     size: usize,
+    /// For [`ENTITY_AUTOMATION`], the side the parts of the entity's type are asked about.
+    rules: Option<Option<Direction>>,
 }
 
 impl ContainerItems {
@@ -189,6 +204,15 @@ impl ResourceHandler<ItemResource> for ContainerItems {
         let Some(place) = self.place(host, index) else {
             return Ok(0);
         };
+        if let (Some(face), Some(amount)) = (self.rules, NonZeroU32::new(amount)) {
+            let entity = self.entity.id().get();
+            let offered = ItemStackView::from_stack(resource.as_stack()).with_count(amount);
+            if !backend_mut_of(host)
+                .is_some_and(|backend| backend.entity_can_place_item(entity, index, offered, face))
+            {
+                return Ok(0);
+            }
+        }
         let limit = max_stack(host, resource);
         fill(host, tx, &place, resource, amount, limit)
     }
@@ -203,8 +227,18 @@ impl ResourceHandler<ItemResource> for ContainerItems {
         if !host.transaction_matches(Some(tx)) {
             return Err(TransactionError::InvalidContext);
         }
-        self.place(host, index)
-            .map_or(Ok(0), |place| place.extract(host, tx, resource, amount))
+        let Some(place) = self.place(host, index) else {
+            return Ok(0);
+        };
+        if let Some(Some(face)) = self.rules {
+            let entity = self.entity.id().get();
+            if !backend_mut_of(host)
+                .is_some_and(|backend| backend.entity_can_take_item(entity, index, face))
+            {
+                return Ok(0);
+            }
+        }
+        place.extract(host, tx, resource, amount)
     }
 }
 

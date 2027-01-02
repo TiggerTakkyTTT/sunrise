@@ -794,7 +794,11 @@ impl crate::game::ClientGame<'_> {
             let fall = self
                 .common
                 .boat_fall(&lp.common, boat, base.position(), moved.y);
+            let vertical_velocity = base.velocity.y;
             self.client_set_boat_fall_distance(key, fall);
+            if let Some(boat) = lp.common.lv.bodies.boats.get_mut(key) {
+                boat.last_y_velocity = vertical_velocity;
+            }
         }
         self.client_finish_boat_ground_and_restitution(lp, selected, key, movement, moved);
     }

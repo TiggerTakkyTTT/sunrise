@@ -26,8 +26,11 @@ pub struct MinecartType {
     pub display_block_fixed: bool,
     /// `getDefaultDisplayOffset`, when not the template's.
     pub display_offset: Option<i32>,
-    /// Translation key of the menu's title, whatever the cart is named.
+    /// Translation key of the menu's title, whatever the cart is named: the declared
+    /// `title`, else its `display_name`.
     pub title: Option<&'static str>,
+    /// `EntityAttachment.PASSENGER`'s points; none is the top of the cart's box.
+    pub passenger_attachments: Vec<[f32; 3]>,
     /// The menu it opens, when not the template's.
     pub menu: Option<&'static str>,
     key: OnceLock<EntityTypeKey>,
@@ -52,7 +55,8 @@ impl MinecartType {
             display_block: t.display_block.as_ref().map(leak),
             display_block_fixed: t.display_block_fixed.unwrap_or(false),
             display_offset: t.display_offset,
-            title: t.title.as_ref().map(leak),
+            title: t.title.as_ref().or(t.display_name.as_ref()).map(leak),
+            passenger_attachments: t.passenger_attachments.clone(),
             menu: t.menu.as_ref().map(leak),
             key: OnceLock::new(),
         })

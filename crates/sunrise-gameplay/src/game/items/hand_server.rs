@@ -1,7 +1,7 @@
 use crate::game::ServerGame;
 use {
-    sunrise_items::items::ItemStack, sunrise_sim::first_person_sim::Hand,
-    sunrise_sim::first_person_sim::SwingAnimation, sunrise_sim::first_person_sim::swing_duration,
+    sunrise_sim::first_person_sim::Hand, sunrise_sim::first_person_sim::SwingAnimation,
+    sunrise_sim::first_person_sim::swing_duration,
 };
 
 impl ServerGame<'_> {
@@ -63,29 +63,10 @@ impl ServerGame<'_> {
             self.swing_arm(lp);
         }
     }
-    #[inline(always)]
-    #[allow(dead_code)]
-    pub(in crate::game) fn tick_hand_server(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        reset: bool,
-        changed: bool,
-        main: Option<&ItemStack>,
-    ) {
-        if reset {
-            lp.pl.attack_ticks = 0;
-        }
-        if changed {
-            self.apply_equipment(lp);
-        }
-        lp.pl.attack_item = main.map(|s| s.item.clone());
-    }
 }
 
 use sunrise_gameplay_common::game::side_ops::presentation::PresentationSideGameExt as _;
 
 use sunrise_gameplay_common::game::tables::GameItems as _;
-
-use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::native_hooks::item_attack::ItemAttackGameExt2 as _;

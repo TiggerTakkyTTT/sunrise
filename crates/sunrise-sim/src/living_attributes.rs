@@ -515,6 +515,11 @@ impl LivingAttributes {
         self.saved = (!kept.is_empty()).then(|| kept.into_boxed_slice());
     }
 
+    /// Whether the body has attribute state to read beyond an unmodified supplier.
+    pub fn has_stored_attributes(&self) -> bool {
+        self.map.get().is_some() || self.saved.is_some() || self.transient.is_some()
+    }
+
     /// Whether a previously equipped slot still needs comparison.
     pub fn has_worn(&self) -> bool {
         self.worn.is_some()

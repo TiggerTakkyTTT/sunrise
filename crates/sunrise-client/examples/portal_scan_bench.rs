@@ -17,7 +17,7 @@ use sunrise_core::{
 };
 use sunrise_world::{level::Behaviours, registry::BlockStateId};
 
-/// `Game::swept_portal`'s reach (`Entity.checkInsideBlocks`'s swept box).
+/// `Game::swept_portals`'s reach (`Entity.checkInsideBlocks`'s swept box).
 fn reach(from: Vec3, to: Vec3, width: f32, height: f32) -> Aabb {
     let half = f64::from(width) / 2.0;
     let bounds = Aabb::new(

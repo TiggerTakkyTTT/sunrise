@@ -2,6 +2,7 @@
 //! and block predicates (`#logs[axis=y]`), with vanilla's suggestions.
 use super::args::{BlockInput, Registries, read_identifier, suggest_resources};
 use super::{CmdResult, CommandError, Reader, SuggestionsBuilder};
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 
 #[derive(Clone, Debug)]
 enum Sugg {
@@ -142,8 +143,10 @@ impl<'r, 'a> BlockParser<'r, 'a> {
     fn read_block(&mut self) -> CmdResult<()> {
         let start = self.reader.cursor;
         self.id = read_identifier(self.reader)?;
-        match self.reg.blocks.get(&self.id) {
+        let id = resolve(AliasRegistry::Block, &self.id).to_owned();
+        match self.reg.blocks.get(&id) {
             Some(props) => {
+                self.id = id;
                 self.definition = Some(props);
                 Ok(())
             }

@@ -17,17 +17,22 @@ impl crate::game::CommonGame<'_> {
     /// Queue `pos` for a light check (`LevelLightEngine.checkBlock`) at the next light update,
     /// deduplicating repeated checks at the same position before the next ask.
     pub fn queue_light_check(&mut self, lp: &mut crate::game::CommonTurn, pos: [i32; 3]) {
-        let [x, y, z] = pos;
-        let edits = &lp.lv.world.light_edits;
-        if let Some(&i) = lp.lv.world.light_checks.get(&(x, y, z))
-            && edits.get(i).is_some_and(|edit| edit.0 == (x, y, z))
-        {
-            return;
-        }
-        lp.lv.world.light_checks.insert((x, y, z), edits.len());
-        let state = lp.lv.world.block(x, y, z).0;
-        lp.lv.world.light_edits.push(((x, y, z), state, state));
+        queue_world_light_check(&mut lp.lv.world, pos);
     }
+}
+
+/// `CommonGame::queue_light_check` in `world`.
+pub fn queue_world_light_check(world: &mut sunrise_level::world::World, pos: [i32; 3]) {
+    let [x, y, z] = pos;
+    let edits = &world.light_edits;
+    if let Some(&i) = world.light_checks.get(&(x, y, z))
+        && edits.get(i).is_some_and(|edit| edit.0 == (x, y, z))
+    {
+        return;
+    }
+    world.light_checks.insert((x, y, z), edits.len());
+    let state = world.block(x, y, z).0;
+    world.light_edits.push(((x, y, z), state, state));
 }
 
 pub fn store_light_emission(

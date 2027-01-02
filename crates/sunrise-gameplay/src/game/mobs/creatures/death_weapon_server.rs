@@ -8,7 +8,7 @@ impl crate::game::ServerGame<'_> {
         shot: u32,
         p: &Projectile,
     ) -> Attack {
-        let mut attack = match p.owner {
+        let mut attack = match self.resolved_projectile_owner(lp, p.owner, p.guest) {
             Some(Who::Player) => self
                 .player_entity_id_by_connection(lp, p.guest)
                 .or(lp.pl.combat.0.enchantment_projectile_attacker)
@@ -531,6 +531,9 @@ impl crate::game::ServerGame<'_> {
             )
         };
         self.write_back_mob(lp, key, Some(&synced));
+        if let Some(body) = lp.common.lv.bodies.mobs.get_mut(key) {
+            drops::leave_drops(body, m);
+        }
         if skulls && let Some(Who::Mob(creeper)) = damage.and_then(|d| d.attacker) {
             // Creeper.droppedSkulls: one head per charged explosion.
             lp.pl.combat.0.charged_exploders.retain(|c| *c != creeper);

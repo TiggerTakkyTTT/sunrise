@@ -161,19 +161,19 @@ visits, these distinguish a retired handle from a body the current view cannot r
 
 `EntityRef::portal_cooldown` takes `&dyn Host` and reads the remaining portal cooldown in ticks from the
 server's portal state: a player's own (the acting player inside its turn and other players outside it), and the
-level's for mobs, items, experience orbs, boats, minecarts, primed TNT, falling blocks, arrows and the thrown items
-and fireballs a chunk saves, fireworks and tridents; an ender pearl's comes from End gateways only. Zero means no
-cooldown; `None` means a kind with no portal cooldown (armor stands, wind charges, the separately modelled dragon and
-others), a client, or a stale, parked or otherwise unavailable handle. The read does not load levels.
+level's for mobs, items, experience orbs, boats, minecarts, primed TNT, falling blocks, projectiles, fireworks and
+tridents; an ender pearl's comes from End gateways only. Zero means no cooldown; `None` means a kind with no portal
+cooldown (armor stands, the separately modelled dragon and others), a client, or a stale, parked or otherwise
+unavailable handle. The read does not load levels.
 
 `EntityRef::set_portal_cooldown` takes `&mut dyn ServerHost` and writes the value the read returns, for the kinds
 whose cooldown the level's portal walk owns: mobs, items, experience orbs, boats, minecarts, primed TNT, fireworks,
-tridents, arrows and the thrown items and fireballs a chunk saves. A positive value blocks portal entry on the next
+tridents and the other projectiles. A positive value blocks portal entry on the next
 tick (and is refilled while the entity stands in a portal), and `0` lets it enter at once. A negative value, a
-client-side write and a stale handle are refused (`false`). The write also refuses a player, an acting guest, a
-falling block and an ender pearl by name: each keeps its cooldown in a store of its own (the player and guest portal
-states, the falling block's saved field, an End gateway traveller) that this write does not own, so a write can only
-reach them once that kind has its own owner decision.
+client-side write and a stale handle are refused (`false`). The write also refuses a player, an acting guest and a
+falling block by name: each keeps its cooldown in a store of its own (the player and guest portal states, the falling
+block's saved field) that this write does not own. It refuses an ender pearl too, whose cooldown only an End gateway
+sets.
 
 On the server, `EntityRef::tick_count(host)` reads the signed 32-bit `Entity.tickCount` for a player, mob, item entity, experience
 orb or minecart. A local player and the guest whose turn is running read their active `PlayerMotion`; a guest outside

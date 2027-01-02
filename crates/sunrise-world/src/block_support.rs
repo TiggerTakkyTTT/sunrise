@@ -60,6 +60,32 @@ impl SupportType {
     }
 }
 
+/// `BlockStateBase.Cache.faceSturdy` of a support shape: a bit per direction for [`SupportType::Full`],
+/// [`SupportType::Center`] and [`SupportType::Rigid`].
+pub fn sturdy_faces(shape: &VoxelShape) -> Result<[u8; 3], ShapeError> {
+    let mut flags = [0; 3];
+    for direction in Direction::ALL {
+        // Not kept on the shape: only these flags are.
+        let face = shape.face_shape_transient(direction)?;
+        for (flags, support) in
+            flags
+                .iter_mut()
+                .zip([SupportType::Full, SupportType::Center, SupportType::Rigid])
+        {
+            if support.supported_by(&face)? {
+                *flags |= 1 << direction as u8;
+            }
+        }
+    }
+    Ok(flags)
+}
+
+/// [`sturdy_faces`] as the behaviour table and [`crate::level::StateFacts::sturdy`] hold them.
+pub fn sturdy_bits(shape: &VoxelShape) -> Result<u32, ShapeError> {
+    let [full, center, rigid] = sturdy_faces(shape)?.map(u32::from);
+    Ok(full | center << 6 | rigid << 12)
+}
+
 use std::io;
 use {
     crate::{
@@ -96,24 +122,7 @@ impl<'r> CachedBlockSupportRegistry<'r> {
             let flags = if let Some(flags) = cache.get(&identity) {
                 *flags
             } else {
-                let mut flags = [0; 3];
-                for direction in Direction::ALL {
-                    // Not kept on the shape: only these flags are.
-                    let face = shape
-                        .face_shape_transient(direction)
-                        .map_err(|e| invalid(e.to_string()))?;
-                    for (i, support) in [SupportType::Full, SupportType::Center, SupportType::Rigid]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        if support
-                            .supported_by(&face)
-                            .map_err(|e| invalid(e.to_string()))?
-                        {
-                            flags[i] |= 1 << direction as u8;
-                        }
-                    }
-                }
+                let flags = sturdy_faces(shape).map_err(|e| invalid(e.to_string()))?;
                 cache.insert(identity, flags);
                 flags
             };

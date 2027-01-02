@@ -58,12 +58,17 @@ pub struct ArrowScene<'a, 'r> {
 }
 /// `EntityReference.getEntity` for an owner the arrow only knows by UUID.
 pub trait OwnerLookup {
-    /// A loaded entity other than a player has this UUID.
+    /// An entity other than a player has this UUID, in any loaded level.
     fn non_player_entity(&self, uuid: [i32; 4]) -> bool;
+    /// The owner with this entity id is still in a loaded level.
+    fn owner_present(&self, id: u32) -> bool;
 }
 impl OwnerLookup for () {
     fn non_player_entity(&self, _: [i32; 4]) -> bool {
         false
+    }
+    fn owner_present(&self, _: u32) -> bool {
+        true
     }
 }
 impl ArrowScene<'_, '_> {

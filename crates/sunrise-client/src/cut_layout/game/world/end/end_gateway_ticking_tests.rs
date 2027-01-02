@@ -122,17 +122,17 @@ fn items_past_the_simulation_distance_enter_no_end_gateway() {
             !ticking(136, 8),
             "chunk (8, 0) is past the simulation distance"
         );
-        game.find_end_gateway_portals(lp);
+        game.find_entity_portals(lp);
         assert!(
-            game.end.gateways.contains_key(&1),
+            lp.lv.portal_states.entities.contains_key(&1),
             "the ticking item went into its gateway"
         );
         assert!(
-            !game.end.gateways.contains_key(&2),
+            !lp.lv.portal_states.entities.contains_key(&2),
             "the item past the simulation distance never entered its gateway"
         );
-        // It waits there: the gateways' pass leaves it alone.
-        game.handle_end_gateway_portals(lp);
+        // It waits there: the portal pass leaves it alone.
+        game.handle_entity_portals(lp);
         assert!(
             lp.common.lv.bodies.items.iter().any(|(key, _)| lp
                 .common

@@ -22,6 +22,7 @@ pub mod encoder_cache;
 pub use container_contents::ContainerContents;
 use encoder_cache::{EncoderCache, Reads, keyed_patch};
 use sunrise_core::nbt::{Compound, JavaString, Tag};
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -2472,7 +2473,7 @@ fn template_from_with(tag: &Tag, effects: Option<&Arc<[Admitted]>>) -> Option<It
     }
     let (damage, extra) = decode_components_inner(tag.get("components"), true, effects);
     Some(ItemStack {
-        item: Arc::from(id.as_ref()),
+        item: Arc::from(resolve(AliasRegistry::Item, &id)),
         count: count as u32,
         damage,
         extra,
@@ -3233,7 +3234,8 @@ fn decode_components_map(
         Some(_) => None,
         None => incoming_components(map),
     };
-    let map = recoded.as_ref().unwrap_or(map);
+    let map = sunrise_world::datafix::aliases::renamed_components(recoded.as_ref().unwrap_or(map));
+    let map = &*map;
     let seen = Seen::read(map);
     // NbtOps.getNumberValue supplies a boxed number; Codec.INT truncates its value.
     let damage = sunrise_world::datafix::dynamic::as_int(seen.damage, 0).max(0) as u32;

@@ -102,7 +102,7 @@ impl ServerGame<'_> {
         if m.species() != Species::CopperGolem || !synced.alive() {
             return false;
         }
-        let (id, pos, eye) = (base.id.get(), base.position(), m.eye_height());
+        let (id, pos) = (base.id.get(), base.position());
         let at = pos.components();
         let waxed = m.extra.vector[0] as i64 == -2;
         let weathered = m.extra.variant > 0;
@@ -114,19 +114,13 @@ impl ServerGame<'_> {
             if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
                 set_held(m, None);
             }
-            // BehaviorUtils.throwItem: from 0.3 below the eyes towards the player's feet at 0.3 a tick.
-            let p = lp.common.pl.player.as_ref().map(|p| p.position);
-            let from = [at[0], at[1] + eye - f64::from(0.3f32), at[2]];
-            let v = p.map_or([0.0; 3], |p| {
-                let d = [p.x - at[0], p.y - at[1], p.z - at[2]];
-                let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-                if len < 1.0e-5 {
-                    return [0.0; 3];
-                }
-                let k = f64::from(0.3f32);
-                [d[0] / len * k, d[1] / len * k, d[2] / len * k]
-            });
-            self.spawn_item(lp, h, from, v, 10);
+            let target = lp
+                .common
+                .pl
+                .player
+                .as_ref()
+                .map_or(at, |p| p.position.components());
+            self.throw_mob_item(lp, key, h, target, (0.3, 0.3, 0.3), 0.3);
             return true;
         }
         let name = item;
@@ -209,7 +203,7 @@ impl ServerGame<'_> {
         {
             m.set_saddle(Some(ItemStack::new(item, 1)));
             // OfferFlowerGoal.stop: Mob.setGuaranteedDrop(antenna).
-            sunrise_sim::mobs::finalize::set_drop_chance(m, sunrise_items::equipment::SADDLE, 2.0);
+            m.set_guaranteed_drop(sunrise_items::equipment::SADDLE);
         }
     }
     /// `ContainerOpenersCounter.recheckOpeners` every five ticks.

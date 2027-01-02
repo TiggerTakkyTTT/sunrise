@@ -11,6 +11,7 @@ use super::packrat::{Grammar, Reason, State, Sugg, Term, Value, alt, ch, opt, se
 use super::{CmdResult, CommandError, Reader, SuggestionsBuilder};
 use std::rc::Rc;
 use sunrise_core::nbt::{Compound, Tag};
+use sunrise_core::registry_aliases::{AliasRegistry, read, resolve};
 use sunrise_items::item_data::component_values;
 use sunrise_items::properties::swing_animation::SwingAnimation;
 use sunrise_world::datafix::dynamic::as_number;
@@ -493,13 +494,10 @@ pub fn decode_component(id: &str, t: &Tag, reg: &Registries) -> Result<(), Strin
             Tag::Compound(c) => match c.get_str("id") {
                 None => Err(format!("Expected 'id' field in {}", snbt(t))),
                 Some(Tag::String(id)) => {
-                    let id = id.to_string_lossy();
-                    let id = if id.contains(':') {
-                        id
-                    } else {
-                        format!("minecraft:{id}")
-                    };
-                    if sunrise_game_data::block_entity_nbt::is_known_type(&id) {
+                    let raw = id.to_string_lossy();
+                    let id = read(AliasRegistry::BlockEntityType, &raw)
+                        .map_err(|error| format!("Not a valid resource location: {raw} {error}"))?;
+                    if sunrise_game_data::block_entity_nbt::is_known_type(id.as_str()) {
                         Ok(())
                     } else {
                         Err(format!(
@@ -680,12 +678,13 @@ impl ItemState<'_, '_> {
     fn parse(&mut self) -> CmdResult<ItemInput> {
         self.sugg = ISugg::Item;
         let cursor = self.reader.cursor;
-        let id = read_identifier(self.reader)?;
+        let typed = read_identifier(self.reader)?;
+        let id = resolve(AliasRegistry::Item, &typed).to_owned();
         if !self.reg.ids("minecraft:item").contains(&id) {
             self.reader.cursor = cursor;
             return Err(CommandError::tr_at(
                 "argument.item.id.invalid",
-                &[&id],
+                &[&typed],
                 self.reader,
             ));
         }
@@ -1004,8 +1003,9 @@ fn predicate_grammar() -> Grammar<IV> {
         let r = reg(s);
         let items = Rc::new(r.ids("minecraft:item").to_vec());
         lookup(s, id, items, &|id, reader| {
-            if r.ids("minecraft:item").iter().any(|i| i == id) {
-                Ok(IV::Elem(TypeRes::Item(id.to_owned())))
+            let item = resolve(AliasRegistry::Item, id);
+            if r.ids("minecraft:item").iter().any(|i| i == item) {
+                Ok(IV::Elem(TypeRes::Item(item.to_owned())))
             } else {
                 Err(CommandError::tr_at(
                     "argument.item.id.invalid",

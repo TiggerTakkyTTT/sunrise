@@ -230,3 +230,23 @@ fn a_name_no_registry_has_is_refused() {
         assert!(read(predicates).is_err(), "{predicates}");
     }
 }
+
+#[test]
+fn the_items_of_a_predicate_may_be_aliases() {
+    use sunrise_core::registry_aliases::{AliasRegistry, scope};
+    let reader = PredicateReader {
+        registries: &Names,
+        typed: false,
+    };
+    let holds = |json: &str| {
+        let filter = reader.item(&serde_json::from_str(json).unwrap(), "filter");
+        filter.unwrap().holds("demo:ruby", 1, &World, Compound::new)
+    };
+    let filters = [
+        r#"{"items":"demo:old_ruby"}"#,
+        r#"{"items":["minecraft:stick","demo:old_ruby"]}"#,
+    ];
+    assert_eq!(filters.map(holds), [false; 2]);
+    let _aliases = scope(&[(AliasRegistry::Item, "demo:old_ruby", "demo:ruby")]);
+    assert_eq!(filters.map(holds), [true; 2]);
+}

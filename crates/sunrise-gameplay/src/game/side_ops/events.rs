@@ -127,8 +127,8 @@ impl SideOps for crate::game::server_side::ServerState {
         lp: &mut crate::game::server_side::ServerTurn,
         game: &mut Self::Game<'_>,
         pos: (i32, i32, i32),
-    ) {
-        lp.lv.hoppers.remove(&pos);
+    ) -> Option<sunrise_gameplay_common::hoppers::HopperState> {
+        lp.lv.hoppers.remove(&pos)
     }
     fn side_tx_journal_block_entity(
         lp: &mut crate::game::server_side::ServerTurn,

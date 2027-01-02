@@ -497,7 +497,9 @@ impl crate::game::ServerGame<'_> {
             return Ok(());
         }
         let driven = !self.server_boat_can_simulate_movement(lp, id);
-        if !driven {
+        if driven {
+            self.tick_passive_boat_water(lp, key, pos, vel);
+        } else {
             let from = pos;
             let Some(mut b) = lp.common.lv.bodies.boats.remove(key) else {
                 return Ok(());
@@ -541,6 +543,53 @@ impl crate::game::ServerGame<'_> {
         }
         self.boat_server_passes(lp, key, driven);
         Ok(())
+    }
+
+    /// `Entity.doWaterSplashEffect` for a boat. The first passenger controls it only if a player.
+    pub(in crate::game) fn server_boat_water_splash(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        pos: Vec3,
+        velocity: Vec3,
+    ) {
+        let Some(id) = lp.common.lv.store.base(key).map(|base| base.id.get()) else {
+            return;
+        };
+        let rider = lp
+            .common
+            .lv
+            .store
+            .riding()
+            .first_passenger(ServerOccupant::Entity(key))
+            .and_then(ServerOccupant::player)
+            .and_then(|player| self.live_player_velocity(lp, player));
+        let mut sound = None;
+        if let Some(random) = lp.common.lv.store.random_mut(key) {
+            sunrise_sim::entities::water_splash_effect_with_rider(
+                pos,
+                velocity,
+                sunrise_gameplay_common::game::boats_common::WIDTH as f32,
+                rider,
+                random,
+                &mut |effect| {
+                    if let sunrise_sim::entities::ItemSplash::Sound { .. } = effect {
+                        sound = Some(effect);
+                    }
+                },
+            );
+        }
+        if !self.entity_silent(lp, id)
+            && let Some(sound) = sound
+        {
+            self.server_apply_item_splash(sound);
+        }
+        self.entity_event_by(
+            lp,
+            "minecraft:splash",
+            pos.components(),
+            Some(super::commands::Target::Boat(id)),
+        );
     }
 
     /// Admits a boat the server built into the level's store, with its body in the boat column.
@@ -906,13 +955,15 @@ impl crate::game::ServerGame<'_> {
         if !crate::game::entity_server::inside_live(lp, key) {
             return true;
         }
-        // The log's buffer goes back to the boat, emptied, for its next moves.
-        recorded.clear();
+        recorded.push(straight);
         self.journal_boat(lp, key);
-        if let Some(b) = lp.common.lv.bodies.boats.get_mut(key)
-            && b.recorded_moves.is_empty()
-        {
-            b.recorded_moves = recorded;
+        if let Some(b) = lp.common.lv.bodies.boats.get_mut(key) {
+            // The portal pass reads what these swept; the last tick's buffer goes back, emptied, for its next moves.
+            std::mem::swap(&mut b.walked_moves, &mut recorded);
+            recorded.clear();
+            if b.recorded_moves.is_empty() {
+                b.recorded_moves = recorded;
+            }
         }
         false
     }
@@ -1101,7 +1152,8 @@ impl crate::game::ServerGame<'_> {
     ) -> Vec3 {
         self.boat_dismount(lp, key, &Rider::mob(m, yaw)).0
     }
-    fn boat_dismount(
+    /// Where the boat `key` lets `rider` off, and the pose it takes there.
+    pub(in crate::game::server_side) fn boat_dismount(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         key: EntityKey,
@@ -1252,10 +1304,14 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         stack: &ItemStack,
     ) -> bool {
-        let Some((boat, at)) = self.boat_to_place(lp, stack) else {
+        let Some((boat, at)) = self.boat_at_hit(lp, stack) else {
             return false;
         };
+        // A boat that does not fit has taken its id already.
         let id = commit_next_entity_id(&mut self.server.next_entity);
+        if !self.boat_fits(lp, &boat, at) {
+            return false;
+        }
         let Some(entity_id) = mod_api::EntityId::new(id) else {
             return false;
         };
@@ -1361,11 +1417,10 @@ impl crate::game::ServerGame<'_> {
         let items = b.items.clone();
         // `startOpen` shares one container, it does not reset it.
         if !lp.common.lv.world.block_entities.contains_key(&slot) {
-            lp.common
-                .lv
-                .world
-                .block_entities
-                .insert(slot, sunrise_level::containers::BlockEntity::Chest(items));
+            lp.common.lv.world.block_entities.insert(
+                slot,
+                sunrise_level::containers::BlockEntity::Chest(items.into()),
+            );
         }
         lp.common.pl.container = Some(slot);
         lp.pl.open_container_slots = None;
@@ -1829,6 +1884,57 @@ pub(in crate::game) mod tests {
             (0..64)
                 .any(|_| { snowflake_velocity(Vec3::new(0.0, 0.0, -0.1), &mut stream).is_some() })
         );
+    }
+
+    /// `AbstractBoat.floatBoat`: recover the surface when the falling boat's hull is already under it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_fast_falling_boat_returns_to_the_water_surface() {
+        use crate::game::native_entity_refs::tests::with_game;
+
+        with_game(|game| {
+            game.with_turn(|game, lp| {
+                lp.common.lv.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                );
+                let registry = game.pack.assets.registry;
+                let water = registry.default_state("minecraft:water").unwrap();
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for x in 4..=14 {
+                    for z in 4..=14 {
+                        lp.common.lv.world.set(x, 188, z, stone).unwrap();
+                        for y in 189..=204 {
+                            lp.common.lv.world.set(x, y, z, water).unwrap();
+                        }
+                    }
+                }
+                let at = Vec3::new(9.5, 355.0, 9.5);
+                let boat = oak(at);
+                let id = commit_next_entity_id(&mut game.server.next_entity);
+                let base = EntityBase::new(
+                    mod_api::EntityId::new(id).unwrap(),
+                    boat.kind(),
+                    [0, 0, 0, id as i32],
+                    at,
+                    DEFAULT_MAX_AIR,
+                );
+                let key = game.admit_new_boat(lp, base, ColdBase::new(), boat);
+                for _ in 0..90 {
+                    game.tick_boat_body(lp, key).unwrap();
+                }
+                let body = lp.common.lv.store.base(key).unwrap();
+                // Java 26.3 after 90 ticks above a 16-block-deep source-water tank.
+                assert_eq!(
+                    body.position().y.to_bits(),
+                    204.448_373_361_294_76_f64.to_bits()
+                );
+                assert_eq!(
+                    body.velocity.y.to_bits(),
+                    0.013_121_196_581_196_263_f64.to_bits()
+                );
+            });
+        });
     }
 
     #[test]

@@ -146,7 +146,7 @@ impl InstalledRecipeSerializer {
     }
 }
 
-trait RecipeDecoder: Send + Sync {
+pub(super) trait RecipeDecoder: Send + Sync {
     fn load(self: Arc<Self>, json: &str) -> Result<Arc<dyn RecipeDispatch>, String>;
 }
 
@@ -201,22 +201,63 @@ impl LoadedCraftingRecipe {
     ) -> Option<Vec<Option<crate::ItemStack>>> {
         self.recipe.remaining_items(context, grid)
     }
-}
 
-trait RecipeDispatch: Send + Sync {
-    fn write(&self) -> Result<String, String>;
-    fn is_special(&self) -> bool;
-    fn matches(&self, context: &dyn crate::LoopContext, grid: CraftingGrid) -> bool;
-    fn assemble(
+    /// Whether a brewing kind's value brews this bottle; false for another kind.
+    pub fn brews(&self, context: &dyn crate::LoopContext, input: &BrewingInput) -> bool {
+        self.recipe.brews(context, input)
+    }
+
+    /// What the bottle becomes once [`Self::brews`] answered true.
+    pub fn brew(
         &self,
         context: &dyn crate::LoopContext,
-        grid: CraftingGrid,
-    ) -> Option<crate::ItemStack>;
+        input: &BrewingInput,
+    ) -> Option<crate::ItemStack> {
+        self.recipe.brew(context, input)
+    }
+
+    /// Match a smithing table's slots, then assemble: `None` when the recipe does not match
+    /// or is not a smithing one, `Some(None)` when it matches and makes nothing.
+    pub fn smith(
+        &self,
+        context: &dyn crate::LoopContext,
+        input: &SmithingInput,
+    ) -> Option<Option<crate::ItemStack>> {
+        self.recipe.smith(context, input)
+    }
+}
+
+/// One loaded recipe of any kind. A kind answers for its own station; the others keep
+/// these defaults, which never match.
+pub(super) trait RecipeDispatch: Send + Sync {
+    fn write(&self) -> Result<String, String>;
+    fn is_special(&self) -> bool;
+    fn matches(&self, _: &dyn crate::LoopContext, _: CraftingGrid) -> bool {
+        false
+    }
+    fn assemble(&self, _: &dyn crate::LoopContext, _: CraftingGrid) -> Option<crate::ItemStack> {
+        None
+    }
     fn remaining_items(
         &self,
-        context: &dyn CraftingRemainders,
-        grid: CraftingGrid,
-    ) -> Option<Vec<Option<crate::ItemStack>>>;
+        _: &dyn CraftingRemainders,
+        _: CraftingGrid,
+    ) -> Option<Vec<Option<crate::ItemStack>>> {
+        None
+    }
+    fn brews(&self, _: &dyn crate::LoopContext, _: &BrewingInput) -> bool {
+        false
+    }
+    fn brew(&self, _: &dyn crate::LoopContext, _: &BrewingInput) -> Option<crate::ItemStack> {
+        None
+    }
+    fn smith(
+        &self,
+        _: &dyn crate::LoopContext,
+        _: &SmithingInput,
+    ) -> Option<Option<crate::ItemStack>> {
+        None
+    }
 }
 
 struct TypedRecipe<K: CraftingRecipeKind> {
@@ -267,11 +308,12 @@ impl dyn Registrar + '_ {
         self.add_recipe_serializer(name, "minecraft:crafting", handler);
     }
 }
-/// Startup operations for crafting and read-only recipe serializers.
+/// Startup operations for crafting, smithing, brewing and read-only recipe serializers.
 pub trait RecipeSerializersRegistrar {
     /// Register the engine's native serializer owner for a recipe type.
-    /// Mods use `register_crafting_recipe_serializer` or `register_read_only_recipe_serializer`
-    /// on `dyn Registrar` to supply a typed implementation.
+    /// Mods use `register_crafting_recipe_serializer`, `register_smithing_recipe_serializer`,
+    /// `register_brewing_recipe_serializer` or
+    /// `register_read_only_recipe_serializer` on `dyn Registrar` to supply a typed implementation.
     fn add_recipe_serializer(
         &mut self,
         name: &str,
@@ -300,13 +342,21 @@ pub(crate) fn installed_crafting_recipe_kinds() -> Vec<String> {
     kinds
 }
 
+/// Whether the engine matches a mod's recipes of this vanilla recipe type.
+pub(crate) fn is_station_recipe_type(recipe_type: &str) -> bool {
+    matches!(
+        recipe_type,
+        "minecraft:crafting" | "minecraft:smithing" | "minecraft:brewing"
+    )
+}
+
 /// Resolve a serializer and its separately registered recipe type.
 pub(crate) fn installed_recipe_serializer(
     name: &str,
 ) -> Option<(String, InstalledRecipeSerializer)> {
     let (owner, recipe_type, handler) = installed()?.keys.recipe_serializers.get(name)?;
     (crate::mod_index_on(*owner)
-        && (recipe_type == "minecraft:crafting"
+        && (is_station_recipe_type(recipe_type)
             || installed()?
                 .keys
                 .recipe_types
@@ -315,7 +365,11 @@ pub(crate) fn installed_recipe_serializer(
 }
 
 pub(super) fn typed_handler<K: CraftingRecipeKind>(kind: K) -> RegisteredRecipeSerializer {
-    RegisteredRecipeSerializer(Arc::new(kind))
+    registered(kind)
+}
+
+pub(super) fn registered(decoder: impl RecipeDecoder + 'static) -> RegisteredRecipeSerializer {
+    RegisteredRecipeSerializer(Arc::new(decoder))
 }
 
 pub(crate) fn installed_recipe_serializers() -> Vec<(String, String)> {

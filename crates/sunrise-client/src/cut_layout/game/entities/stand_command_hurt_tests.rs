@@ -492,10 +492,10 @@ fn a_creative_player_breaks_the_stand_at_once_without_drops() {
             lp,
             r#",equipment:{head:{id:"minecraft:diamond_helmet",count:1}}"#,
         );
-        assert!(game.run_command(lp, "gamemode creative @p"));
+        assert!(game.run_command(lp, "gamemode creative @s"));
         assert!(game.run_command(
             lp,
-            &format!("damage {STAND} 1 minecraft:player_attack by @p")
+            &format!("damage {STAND} 1 minecraft:player_attack by @s")
         ));
         assert!(!game.run_command(lp, &format!("execute if entity {STAND}")));
         assert_eq!(items(game, lp), "Test failed");
@@ -514,10 +514,10 @@ fn a_player_who_may_not_build_cannot_hurt_the_stand() {
         game.with_turn(|game, lp| {
             with_player(game, lp);
             summon(game, lp, "");
-            assert!(game.run_command(lp, &format!("gamemode {mode} @p")));
+            assert!(game.run_command(lp, &format!("gamemode {mode} @s")));
             for _ in 0..2 {
                 assert!(
-                    !game.run_command(lp, &format!("damage {STAND} 1 minecraft:arrow by @p")),
+                    !game.run_command(lp, &format!("damage {STAND} 1 minecraft:arrow by @s")),
                     "{mode}"
                 );
             }

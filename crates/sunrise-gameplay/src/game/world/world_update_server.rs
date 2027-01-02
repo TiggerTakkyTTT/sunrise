@@ -42,6 +42,7 @@ impl crate::game::ServerGame<'_> {
                 }
             }
         });
+        self.admit_loaded_chunk_ticks(lp);
         if wait {
             // Do not replace stored entities while their load is pending.
             plan.retain_unloading_columns(|key| !lp.common.lv.world.entities_pending.contains(key));

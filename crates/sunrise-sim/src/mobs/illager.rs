@@ -366,7 +366,11 @@ fn summon_vexes(m: &mut Mob, cx: &mut Cx) {
         let life = 20 * (30 + r.next_int_bound(90).unwrap_or(0));
         cx.events.push(MobEvent::SpawnKind {
             kind: "minecraft:vex".into(),
-            at: [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])],
+            at: [
+                f64::from(p[0]) + 0.5,
+                f64::from(p[1]),
+                f64::from(p[2]) + 0.5,
+            ],
             setup: super::SpawnSetup {
                 owner_mob: Some(cx.base.id.get()),
                 home: Some(p),
@@ -981,6 +985,33 @@ mod tests {
         m.body_yaw = 90.0;
         m.base.tick_count = 7;
         m
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn vexes_appear_in_the_middle_of_a_block() {
+        crate::mobs::world::with_prepared_test_world(&[], |w, _| {
+            let mut m = evoker(1);
+            let mut test_level = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            let mut cx = Cx {
+                base: &mut m.base,
+                synced: &mut m.synced,
+                w,
+                level: &mut test_level.level(),
+                events: &mut events,
+            };
+            summon_vexes(&mut m.mob, &mut cx);
+            let mut vexes = 0;
+            for event in &events {
+                if let MobEvent::SpawnKind { at, setup, .. } = event {
+                    let [x, y, z] = setup.home.unwrap().map(f64::from);
+                    assert_eq!(*at, [x + 0.5, y, z + 0.5]);
+                    vexes += 1;
+                }
+            }
+            assert_eq!(vexes, 3);
+        });
     }
 
     /// `SpellcasterIllager.tick`: two coloured particles at the hands while a

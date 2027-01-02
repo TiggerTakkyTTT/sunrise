@@ -1285,6 +1285,12 @@ pub fn base_transform_at(
     let sleep = (m.species() == Species::Villager || avatar(m))
         .then(|| super::villager::sleep_pose(m))
         .flatten();
+    // setupRotations for Pose.SLEEPING.
+    let lying = |angle: f32| {
+        glam::Mat4::from_rotation_y(angle.to_radians())
+            * glam::Mat4::from_rotation_z(flip_degrees(m).to_radians())
+            * glam::Mat4::from_rotation_y(270.0_f32.to_radians())
+    };
     // `LivingEntityRenderer.submit` moves a sleeper toward the pillow before
     // it scales the model, so the bed offset is not scaled and the pose after
     // it is. Keep the two apart.
@@ -1306,12 +1312,11 @@ pub fn base_transform_at(
                     0.0,
                     -step[1] * head,
                 )),
-                // setupRotations for Pose.SLEEPING.
-                glam::Mat4::from_rotation_y(angle.to_radians())
-                    * glam::Mat4::from_rotation_z(90.0_f32.to_radians())
-                    * glam::Mat4::from_rotation_y(270.0_f32.to_radians()),
+                lying(angle),
             )
         }
+        // Asleep without a bed, as a mannequin can be: the body's rotation is the angle.
+        None if m.pose() == mod_api::Pose::Sleeping => (glam::Mat4::IDENTITY, lying(body)),
         None => (
             glam::Mat4::IDENTITY,
             super::aquatic::rotations(m, base, alpha, body)
@@ -6043,6 +6048,52 @@ mod random_texture_tests {
                 "element {i}: {} != {}\nscaled: {got:?}\nunscaled x2: {want:?}",
                 got[i],
                 want[i]
+            );
+        }
+    }
+
+    /// `setupRotations` for `Pose.SLEEPING` with no `bedOrientation`: a mannequin lies where it
+    /// is, turned by its body as a bed facing that way would turn it, without the bed's offset.
+    #[test]
+    fn a_mannequin_asleep_without_a_bed_lies_along_its_body() {
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.id = "minecraft:mannequin".into();
+        (kind.width, kind.height, kind.eye_height) = (0.6, 1.8, 1.62);
+        let mut m = Mob::new(std::sync::Arc::new(kind), 0.0);
+        let mob_base = render_test_base(&m);
+        let drawn = |m: &Mob| {
+            base_transform_at(
+                m,
+                &mob_base,
+                m.server_old(),
+                render_test_synced(m).read(),
+                Riding::default(),
+                0.5,
+                glam::Mat4::IDENTITY,
+            )
+        };
+        m.extra.avatar_pose = crate::pose::Pose::Sleeping;
+        // `sleep_pose`'s angle and step of a bed facing south, then west, north and east.
+        for (code, body, step) in [
+            (2, 90.0, [0.0, 1.0]),
+            (3, 0.0, [-1.0, 0.0]),
+            (1, 270.0, [0.0, -1.0]),
+            (4, 180.0, [1.0, 0.0]),
+        ] {
+            m.body_yaw = body;
+            m.set_server_old(sunrise_sim::mobs::OldLiving {
+                body_yaw: body,
+                ..m.server_old()
+            });
+            m.extra.ints[1] = 0;
+            let without = drawn(&m);
+            m.extra.ints[1] = code;
+            let head = m.kind.eye_height as f32 - 0.1;
+            let offset = glam::Vec3::new(-step[0] * head, 0.0, -step[1] * head);
+            assert_eq!(
+                glam::Mat4::from_translation(offset) * without,
+                drawn(&m),
+                "body {body}"
             );
         }
     }

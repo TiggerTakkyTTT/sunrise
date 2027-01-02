@@ -38,7 +38,9 @@ pub(crate) fn crafting_station(kind: &str) -> &'static str {
         "minecraft:campfire_cooking" => "minecraft:campfire",
         "minecraft:stonecutting" => "minecraft:stonecutter",
         "minecraft:brewing" => "minecraft:brewing_stand",
-        "minecraft:smithing_transform" | "minecraft:smithing_trim" => "minecraft:smithing_table",
+        "minecraft:smithing" | "minecraft:smithing_transform" | "minecraft:smithing_trim" => {
+            "minecraft:smithing_table"
+        }
         _ => "minecraft:crafting_table",
     }
 }

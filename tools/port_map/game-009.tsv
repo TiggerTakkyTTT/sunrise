@@ -88,7 +88,7 @@ MoveToBlockGoal.moveMobToBlock	inline	crates/sunrise-sim/src/mobs/goals.rs::Move
 MoveTowardsTargetGoal.start	inline	crates/sunrise-sim/src/mobs/golem.rs::MoveTowardsTarget::can_use	gap: minor: paths straight to the target entity in can_use, not to a random position towards it chosen in canUse
 OpenDoorGoal.canContinueToUse	port	crates/sunrise-sim/src/mobs/doors.rs::RaiderOpenDoor::can_continue	the raider goal does not close the door after, so it never continues
 PanicGoal.findRandomPosition	inline	crates/sunrise-sim/src/mobs/goals.rs::Panic::can_use	default_random_pos(5, 4)
-PanicGoal.lookForWater	inline	crates/sunrise-sim/src/mobs/goals.rs::Panic::can_use	burning (or turtle) mob not inside a solid cell looks for water by Manhattan distance
+PanicGoal.lookForWater	port	crates/sunrise-sim/src/mobs/goals/wander.rs::look_for_panic_water	burning (or turtle) mob not inside a solid cell looks for water by Manhattan distance
 PathfindToRaidGoal.canContinueToUse	port	crates/sunrise-sim/src/mobs/raider.rs::PathfindToRaid::can_continue
 RandomStandGoal.playStandSound	port	crates/sunrise-sim/src/mobs/equine.rs::RandomStand::start	ambient sound, baby variants too, donkeys and mules have the goal; tick for tick with vanilla in mob_ai *_herd_rears
 RangedCrossbowAttackGoal.canContinueToUse	port	crates/sunrise-sim/src/mobs/illager.rs::CrossbowAttack::can_continue	gap: minor: holding test looks at the main hand only

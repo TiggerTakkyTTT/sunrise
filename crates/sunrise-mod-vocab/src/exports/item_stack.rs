@@ -5,6 +5,7 @@ pub use item::item_stack::{
 mod __private {
     pub use crate::item::item_stack::{
         item_stack_components_arc, live_components, set_shared_components, shared_components,
+        stack_untouched,
     };
     mod game {
         pub use crate::item::item_stack::component_edits::{

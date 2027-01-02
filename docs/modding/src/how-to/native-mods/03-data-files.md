@@ -6,7 +6,9 @@ Native `blocks` and `items` listeners still receive each `DeclarationError` imme
 `event.register`. A returning listener's invalid declaration refuses startup even if it ignored
 the error. If a listener panics, neither its declarations nor its diagnostics join the cached
 startup/reload declaration batch.
-`Hooks::add_pack_finders` can also offer an optional bundled pack to a pack repository.
+`Hooks::add_pack_finders` can also offer an optional bundled pack to a pack repository. The pack's
+repository id is `mod/<location>`; set `PackRegistration::id` to give it one of your own, such as
+`example:high_contrast`, for `/datapack` and saved selections to use.
 `event.packs.add_pack_finders` returns and logs rejected entries; a pack does not enter the repository
 if its registration callback panics or incurs a phase refusal.
 [Server data reload listeners](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/world/server_reload.rs) register through

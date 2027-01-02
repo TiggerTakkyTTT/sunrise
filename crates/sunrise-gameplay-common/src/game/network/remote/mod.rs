@@ -190,8 +190,6 @@ impl crate::game::CommonGame<'_> {
 
     // remote_block_template: remote/use.rs
 
-    // remote_place_preview: remote/use.rs
-
     // remote_use_bucket: remote/use.rs
 
     // remote_start_held_use: remote/use.rs

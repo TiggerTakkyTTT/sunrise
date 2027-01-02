@@ -2375,7 +2375,7 @@ fn separate_input_pre_post_parity_and_receiving_screen() {
             lp.common.lv
                 .world
                 .block_entities
-                .insert(pos, BlockEntity::Chest(stacks));
+                .insert(pos, BlockEntity::Chest(stacks.into()));
             game.client
                 .remote
                 .as_mut()

@@ -515,6 +515,7 @@ impl crate::game::ServerGame<'_> {
         } else {
             Vec::new()
         };
+        self.release_riding(lp, key);
         self.ensure_host_store_scope(lp);
         let Ok(pin) = self
             .server
@@ -735,6 +736,61 @@ mod tests {
                     game.server.next_entity, next,
                     "not even the root entered construction"
                 );
+            })
+        });
+    }
+
+    /// `Entity.setRemoved` stops the ride of an entity that is refused after another got on it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_refused_join_sets_its_passenger_down() {
+        use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt5 as _;
+        use sunrise_level::chunk::Chunk;
+        use sunrise_sim::store::occupant::ServerOccupant;
+
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                lp.common
+                    .lv
+                    .world
+                    .chunks
+                    .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+                let level = game.level(lp, lp.common.lv.dim().id()).unwrap();
+                let [pig, crystal] = ["minecraft:pig", "minecraft:end_crystal"].map(|kind| {
+                    level
+                        .summon(&mut game.at(lp), kind, [1.5, 70.0, 1.5], Compound::new())
+                        .unwrap()
+                        .unwrap()
+                });
+                let vehicle = game.native_entity_target(lp, crystal).unwrap();
+                assert!(game.start_riding_target(lp, Target::Mob(pig.id().into()), vehicle, true));
+                let key = |lp: &crate::game::server_side::ServerTurn,
+                           entity: mod_api::EntityRef| {
+                    lp.common
+                        .lv
+                        .store
+                        .by_id(entity.id())
+                        .and_then(|occupant| occupant.entity_key())
+                };
+                let pig_key = key(lp, pig).unwrap();
+                let aboard = |lp: &crate::game::server_side::ServerTurn| {
+                    lp.common
+                        .lv
+                        .bodies
+                        .mobs
+                        .get(pig_key)
+                        .unwrap()
+                        .extra
+                        .passenger
+                };
+                assert!(aboard(lp));
+                let refused: std::thread::Result<()> = Err(Box::new("refused"));
+                let crystal_key = key(lp, crystal).unwrap();
+                game.retire_refused_join(lp, crystal_key, crystal.id().into(), &refused);
+                assert_eq!(key(lp, crystal), None);
+                assert!(!aboard(lp), "the pig got off");
+                let riding = lp.common.lv.store.riding();
+                assert!(!riding.is_passenger(ServerOccupant::Entity(pig_key)));
             })
         });
     }

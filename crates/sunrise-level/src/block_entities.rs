@@ -32,6 +32,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
+use sunrise_core::{java_hash_map::JavaKey, java_hash_set::JavaHashSet};
 use sunrise_mod_runtime::attachments::{Attachments, observer::AttachmentObserver};
 
 mod carry;
@@ -78,10 +79,7 @@ pub type Pos = (i32, i32, i32);
 /// The type of a block entity taken out (`take`), kept until its lease ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakenType {
-    /// A chest-backed container by its own ID, which its block can name over (a barrel or a
-    /// trapped chest).
-    Container(&'static str),
-    /// Any other vanilla block entity, by its type ID.
+    /// A vanilla block entity, by its type ID.
     Vanilla(&'static str),
     /// A mod's, which its block's factory may not name (an additional valid type): its own key,
     /// `None` for an unregistered type.
@@ -417,6 +415,24 @@ pub fn chunk_map_order(positions: impl IntoIterator<Item = Pos>) -> Vec<Pos> {
         }
     }
     slots.into_iter().rev().flatten().collect()
+}
+
+#[derive(PartialEq, Eq)]
+struct PosKey(Pos);
+impl JavaKey for PosKey {
+    fn java_hash(&self) -> i32 {
+        java_hash(self.0)
+    }
+    fn tie_break(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Less
+    }
+}
+
+/// The order of `ChunkAccess.getBlockEntitiesPos` for positions put in the chunk's map in this order.
+pub fn chunk_save_order(positions: impl IntoIterator<Item = Pos>) -> Vec<Pos> {
+    let mut set = JavaHashSet::default();
+    set.extend(chunk_map_order(positions).into_iter().map(PosKey));
+    set.iter().map(|key| key.0).collect()
 }
 
 impl BlockEntities {
@@ -969,6 +985,31 @@ impl BlockEntities {
     pub fn taken_type(&self, pos: &Pos) -> Option<TakenType> {
         self.out.get(pos).map(|taken| taken.kind)
     }
+    /// The type of the block entity at `pos`, one taken out included, as the log names it
+    /// (`Holder.getRegisteredName`); `None` where there is none.
+    pub fn type_at(&self, pos: &Pos) -> Option<&str> {
+        match (self.map.get(pos), self.taken_type(pos)) {
+            (Some(entity), _) => Some(entity.id()),
+            (None, Some(TakenType::Vanilla(id))) => Some(id),
+            (None, Some(TakenType::Mod(kind))) => Some(
+                kind.and_then(mod_api::__private::block_entity_type_name)
+                    .unwrap_or("[unregistered]"),
+            ),
+            (None, None) => None,
+        }
+    }
+    /// [`BlockEntity::fits`] of the block entity at `pos`, one taken out included.
+    pub fn fits_at(&self, pos: &Pos, name: &str) -> bool {
+        match (self.map.get(pos), self.taken_type(pos)) {
+            (Some(entity), _) => entity.fits(name),
+            (None, Some(TakenType::Vanilla(id))) => BlockEntity::type_fits(id, name),
+            // An unregistered type has no blocks to check it against.
+            (None, Some(TakenType::Mod(kind))) => kind
+                .and_then(mod_api::__private::block_entity_type_name)
+                .is_none_or(|id| BlockEntity::type_fits(id, name)),
+            (None, None) => false,
+        }
+    }
     /// Every block entity of chunk `chunk`, in no order; one taken out is listed too.
     pub fn in_chunk(&self, chunk: (i32, i32)) -> impl Iterator<Item = &Pos> {
         self.columns.get(&chunk).into_iter().flatten()
@@ -1163,6 +1204,10 @@ impl BlockEntities {
         self.wake_at(&(pos.0, pos.1 - 1, pos.2));
     }
     fn wake_at(&mut self, pos: &Pos) {
+        // `sleeping_hoppers` is a subset.
+        if self.asleep.is_empty() {
+            return;
+        }
         self.asleep.remove(pos);
         self.sleeping_hoppers.remove(pos);
     }
@@ -1330,7 +1375,6 @@ impl BlockEntities {
                     .kind()
                     .or_else(|| mod_api::__private::block_entity_type_key(entity.id())),
             ),
-            BlockEntity::Chest(_) => TakenType::Container(entity.vanilla_id().unwrap_or_default()),
             other => TakenType::Vanilla(other.vanilla_id().unwrap_or_default()),
         };
         self.out.insert(*pos, Taken { token, kind });
@@ -1841,7 +1885,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn hopper() -> BlockEntity {
-        BlockEntity::Chest(vec![None; 5])
+        BlockEntity::Chest(vec![None; 5].into())
     }
     /// States: 0 air, 1 ticks, 2 idle.
     fn level() -> BlockEntities {
@@ -2097,7 +2141,7 @@ mod tests {
         assert!(!b.any_asleep());
         b.sleep_hopper(p);
         assert!(b.any_asleep() && b.any_hopper_asleep());
-        b.insert(above, BlockEntity::Chest(vec![None; 27]));
+        b.insert(above, BlockEntity::Chest(vec![None; 27].into()));
         assert!(!b.is_asleep(&p), "a container placed above wakes it");
         b.sleep_hopper(p);
         b.get_mut(&above);
@@ -2486,6 +2530,66 @@ mod tests {
         assert_eq!(order.len(), 100);
     }
 
+    /// The expected orders are a JVM's, over `BlockPos`.
+    #[test]
+    fn a_chunk_saves_its_block_entities_in_hash_set_order() {
+        let many: Vec<Pos> = (0..30)
+            .map(|i| ((i * 7) % 16, 60 + (i * i) % 23, (i * 5) % 16))
+            .collect();
+        let cases: [(&[Pos], &[Pos]); 7] = [
+            (&[], &[]),
+            (&[(4, 100, 4), (5, 100, 4)], &[(4, 100, 4), (5, 100, 4)]),
+            (&[(5, 100, 4), (4, 100, 4)], &[(4, 100, 4), (5, 100, 4)]),
+            (&[(0, 65, 0), (1, 65, 0)], &[(1, 65, 0), (0, 65, 0)]),
+            (
+                &[(4, 64, 4), (4, 80, 4), (4, 96, 4)],
+                &[(4, 80, 4), (4, 96, 4), (4, 64, 4)],
+            ),
+            (
+                &[(-1, -60, -1), (-16, 70, -16), (-7, 3, -9), (-2, 319, -3)],
+                &[(-7, 3, -9), (-1, -60, -1), (-16, 70, -16), (-2, 319, -3)],
+            ),
+            (
+                &many,
+                &[
+                    (2, 72, 6),
+                    (8, 78, 8),
+                    (6, 68, 2),
+                    (0, 60, 0),
+                    (12, 76, 4),
+                    (9, 78, 11),
+                    (11, 68, 1),
+                    (5, 76, 15),
+                    (13, 76, 7),
+                    (1, 60, 3),
+                    (3, 64, 9),
+                    (3, 62, 9),
+                    (4, 66, 12),
+                    (13, 66, 7),
+                    (4, 62, 12),
+                    (15, 72, 13),
+                    (14, 64, 10),
+                    (14, 62, 10),
+                    (15, 64, 13),
+                    (0, 63, 0),
+                    (7, 73, 5),
+                    (6, 69, 2),
+                    (11, 73, 1),
+                    (1, 63, 3),
+                    (12, 69, 4),
+                    (7, 61, 5),
+                    (10, 73, 14),
+                    (5, 69, 15),
+                    (8, 61, 8),
+                    (10, 61, 14),
+                ],
+            ),
+        ];
+        for (put, expected) in cases {
+            assert_eq!(chunk_save_order(put.iter().copied()), expected, "{put:?}");
+        }
+    }
+
     /// A chunk loaded over a block entity already there: the new one replaces
     /// it, and keeps the old slot only while its block state ticks.
     #[test]
@@ -2506,7 +2610,7 @@ mod tests {
         // Replaced where the state has no ticker: the slot is freed, and the
         // new block entity is the one in the map.
         s.insert(p, 2);
-        b.load_chunk(vec![(p, BlockEntity::Chest(vec![None; 27]))]);
+        b.load_chunk(vec![(p, BlockEntity::Chest(vec![None; 27].into()))]);
         assert_eq!(order(&mut b, &s), [q]);
         assert!(matches!(b.get(&p), Some(BlockEntity::Chest(items)) if items.len() == 27));
         // Ticking again later appends it, as any new ticker does.
@@ -2690,9 +2794,9 @@ mod tests {
         check(&mut b, "insert sign");
         b.set_sign_editor(p, Some(7));
         check(&mut b, "set_sign_editor subfield loan");
-        b.insert(q, BlockEntity::Chest(Vec::new()));
+        b.insert(q, BlockEntity::Chest(Vec::new().into()));
         check(&mut b, "insert 0-slot chest");
-        b.replace(q, BlockEntity::Chest(vec![None; 1]));
+        b.replace(q, BlockEntity::Chest(vec![None; 1].into()));
         check(&mut b, "replace with non-5-slot container");
         b.replace(q, sign());
         check(&mut b, "replace container with sign");
@@ -2701,7 +2805,7 @@ mod tests {
         assert!(b.get_mut_if(&p, |_| false).is_none());
         check(&mut b, "get_mut_if rejected");
         if let Some(slot) = b.get_mut_if(&p, |e| matches!(e, BlockEntity::Sign(_))) {
-            *slot = BlockEntity::Chest(vec![None; 2]);
+            *slot = BlockEntity::Chest(vec![None; 2].into());
         }
         check(&mut b, "get_mut_if accepted sign->chest");
 
@@ -2730,7 +2834,7 @@ mod tests {
         // retain: mutate a kept row into a container while dropping another row.
         b.retain(|pos, entity| {
             if *pos == p {
-                *entity = BlockEntity::Chest(vec![None; 1]);
+                *entity = BlockEntity::Chest(vec![None; 1].into());
                 true
             } else {
                 *pos != q

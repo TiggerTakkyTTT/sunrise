@@ -165,40 +165,6 @@ impl crate::game::ClientGame<'_> {
     pub fn mount_menu_columns(&self) -> Option<usize> {
         self.client.mount_menu.open.as_ref().map(|o| o.columns)
     }
-    /// The menu ends when the mount dies or its box leaves the entity
-    /// interaction range plus 4 of the player's eyes
-    /// (`AbstractMountInventoryMenu.stillValid` with
-    /// `Player.isWithinEntityInteractionRange(mount, 4.0)`: 7 blocks away, 9
-    /// in creative).
-    #[allow(dead_code)]
-    pub fn tick_mount_menu(&mut self, lp: &mut crate::game::ClientTurn) {
-        // A server's menu ends when the server closes it.
-        if self.client.remote.is_some() {
-            return;
-        }
-        let Some(open) = self.client.mount_menu.open.as_ref() else {
-            return;
-        };
-        let mob = open.mob;
-        let mount = self.mount_mob_key(lp, mob).and_then(|key| {
-            let base = *self.client.replica_store.view().base(key)?;
-            let m = lp.common.lv.bodies.mobs.get(key)?;
-            let synced = sunrise_sim::mobs::mob_synced_ref(&self.client.replica_store, key)?;
-            Some((synced.alive(), m.bounds(&base)))
-        });
-        let valid = match mount {
-            Some((true, bounds)) => {
-                self.common
-                    .within_entity_interaction_range(&mut lp.common, &bounds, 4.0)
-            }
-            _ => false,
-        };
-        if !valid {
-            self.close_container_client(lp);
-            self.set_screen(lp, Screen::Playing);
-            self.capture(lp, true);
-        }
-    }
     /// Closing the screen clears the client's open mount menu copy.
     pub(in crate::game) fn mount_closed(&mut self) {
         self.client.mount_menu.open = None;

@@ -230,13 +230,13 @@ fn client_tick_entity(
             "minecraft:chest",
             7,
             vec![("facing", text("facing"))],
-            BlockEntity::Chest(vec![None; 27]),
+            BlockEntity::Chest(vec![None; 27].into()),
         ),
         "shulker" => (
             "minecraft:shulker_box",
             8,
             vec![("facing", text("facing"))],
-            BlockEntity::Chest(vec![None; 27]),
+            BlockEntity::Chest(vec![None; 27].into()),
         ),
         "bell" => (
             "minecraft:bell",

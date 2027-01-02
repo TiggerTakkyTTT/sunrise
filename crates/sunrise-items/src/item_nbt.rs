@@ -2,6 +2,7 @@
 //! slot lists.
 use std::sync::Arc;
 use sunrise_core::nbt::{Tag, parse_snbt, snbt_whitespace};
+use sunrise_core::registry_aliases::{AliasRegistry, target};
 use sunrise_game_data::nbt_value::{number, string, text};
 use sunrise_world::item_defaults::{stack_ceiling, stack_count_in_range};
 
@@ -225,9 +226,65 @@ pub fn item_from_persistent_nbt_with(
     Ok(stack)
 }
 
+/// `row` with what `ItemStackWithSlot.CODEC` reads from it (`resultOrPartial`): None without an
+/// item `has_item` knows, `count` 1 when out of range, and only the components that decode.
+pub fn readable_item_row(
+    row: &Tag,
+    is_native: impl Fn(&str) -> bool,
+    has_item: impl Fn(&str) -> bool,
+) -> Option<Tag> {
+    let id = saved_item_id(row).filter(|id| has_item(id))?;
+    let count = sunrise_world::datafix::dynamic::as_int(row.get("count"), 1);
+    let count = if stack_count_in_range(&id, count.into()) {
+        count
+    } else {
+        1
+    };
+    let mut fields = vec![("id", string(&id)), ("count", Tag::Int(count))];
+    if let Some(slot) = row.get("Slot") {
+        fields.push(("Slot", slot.clone()));
+    }
+    if let Some(Tag::Compound(components)) = row.get("components") {
+        let mut readable = sunrise_core::nbt::Compound::new();
+        for (key, value) in components {
+            if let Some(key) = readable_component(&key.to_string_lossy(), value, &is_native)
+                && !readable.contains_key(&key.as_str().into())
+            {
+                readable.insert(key.as_str().into(), value.clone());
+            }
+        }
+        if !readable.is_empty() {
+            fields.push(("components", Tag::Compound(readable)));
+        }
+    }
+    Some(Tag::compound(fields))
+}
+
+/// The full key of a `DataComponentPatch.CODEC` entry; None for one the codec leaves out.
+/// A list or a map can decode in part, so its own reader judges it.
+fn readable_component(key: &str, value: &Tag, is_native: impl Fn(&str) -> bool) -> Option<String> {
+    use sunrise_world::component_value::{is_persistent, source, types::builtin_component_id};
+    let (mark, name) = match key.strip_prefix('!') {
+        Some(name) => ("!", name),
+        None => ("", key),
+    };
+    let (namespace, path) = sunrise_world::datafix::identifier(name)?;
+    let id = format!("{namespace}:{path}");
+    let builtin = builtin_component_id(&id).is_some() && is_persistent(&id);
+    let readable = match value {
+        Tag::Compound(_) => builtin || is_native(&id),
+        _ if !mark.is_empty() => false,
+        Tag::List(_) => builtin || is_native(&id),
+        _ if builtin => source::from_component_tag(&id, value).is_ok(),
+        _ => is_native(&id),
+    };
+    readable.then(|| format!("{mark}{id}"))
+}
+
 fn saved_item_id(tag: &Tag) -> Option<String> {
     let (namespace, path) = sunrise_world::datafix::identifier(&text(tag.get("id"))?)?;
     let id = format!("{namespace}:{path}");
+    let id = target(AliasRegistry::Item, &id).map_or(id, str::to_owned);
     (id != "minecraft:air").then_some(id)
 }
 /// A stack read from a save. Earlier Sunrise saves can hold transient components
@@ -318,6 +375,7 @@ pub fn encode_items_using(
         })
         .collect()
 }
+/// `ContainerHelper.loadAllItems`: a row that is no stack leaves its slot as it is.
 pub fn decode_items(
     tag: Option<&Tag>,
     size: usize,
@@ -326,9 +384,11 @@ pub fn decode_items(
     let mut slots = vec![None; size];
     if let Some(Tag::List(items)) = tag {
         for it in items {
-            let slot = number(it.get("Slot")).unwrap_or(0) as u8 as usize;
-            if let Some(cell) = slots.get_mut(slot) {
-                *cell = item_from_nbt(it, catalog);
+            if let Some(cell) = sunrise_game_data::block_entity_nbt::saved_item_slot(it)
+                .and_then(|slot| slots.get_mut(slot))
+                && let Some(stack) = item_from_nbt(it, catalog)
+            {
+                *cell = Some(stack);
             }
         }
     }
@@ -495,6 +555,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// `ContainerHelper.loadAllItems`: only a row that holds a stack writes its slot.
+    #[test]
+    fn a_row_without_a_stack_leaves_the_slots_earlier_one() {
+        let (rows, _) = parse_snbt(
+            r#"[{Slot:0b,id:"coal"},{Slot:0b,id:"air"},{Slot:0b,count:5},{Slot:1.7d,id:"stone"},{Slot:-1b,id:"dirt"}]"#,
+        )
+        .unwrap();
+        let stack = |id: &str| Some(crate::items::ItemStack::new(id, 1));
+        assert_eq!(
+            decode_items(Some(&rows), 3, &Default::default()),
+            [stack("minecraft:coal"), stack("minecraft:stone"), None]
+        );
     }
 
     /// `/summon item_display ~ ~ ~ {item:{id:"stone"}}` shows stone in vanilla:

@@ -6,7 +6,11 @@ use crate::game::ServerGame;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
-use sunrise_core::{identifier::Identifier, nbt::Tag};
+use sunrise_core::{
+    identifier::Identifier,
+    nbt::Tag,
+    registry_aliases::{AliasRegistry, read},
+};
 use sunrise_gameplay_common::game::native_data_maps_common::{MapRegistries, load_maps};
 use sunrise_sim::block_transform::{
     Transform, assemble_extra_transformers, parse_transform_bound, provider_bindings,
@@ -313,7 +317,7 @@ pub(in crate::game) fn load(
                 .get(field)
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("expected a block identifier in {field}"))?;
-            let name = Identifier::parse(target)
+            let name = read(AliasRegistry::Block, target)
                 .map_err(|error| format!("{field}: {error}"))?
                 .to_string();
             if block_id(&name).is_none() {

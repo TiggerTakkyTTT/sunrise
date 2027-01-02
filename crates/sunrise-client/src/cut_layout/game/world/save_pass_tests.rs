@@ -169,3 +169,31 @@ fn save_requested_during_pickup_keeps_lifted_items_on_disk() {
 }
 
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+
+/// Single player runs the client and its server on two threads of one process: a transaction open
+/// on the client's thread is no reason to refuse the server's autosave.
+#[test]
+#[ignore = "daily"]
+fn an_autosave_ignores_a_save_gate_held_on_another_thread() {
+    use std::sync::Barrier;
+    use sunrise_gameplay_common::game::transactions::SaveGateLease;
+    sunrise_gameplay::game::native_entity_refs::tests::with_game(|game| {
+        for held in [false, true] {
+            let (entered, release) = (Barrier::new(2), Barrier::new(2));
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    let _lease = held.then(SaveGateLease::enter);
+                    entered.wait();
+                    release.wait();
+                });
+                entered.wait();
+                game.server.ticks_until_autosave = 1;
+                let ticked = game
+                    .with_turn(|game, lp| game.tick_server(lp, false).map_err(|e| e.to_string()));
+                release.wait();
+                assert_eq!(ticked, Ok(()), "held elsewhere: {held}");
+                assert!(game.server.ticks_until_autosave > 1, "the autosave ran");
+            });
+        }
+    });
+}

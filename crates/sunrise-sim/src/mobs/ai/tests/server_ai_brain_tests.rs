@@ -76,7 +76,6 @@ fn about_to_convert(
     m.extra.repellent = Some([7, 7, 7]);
     set_angry_at(&mut m, 3);
     if m.species() == Species::Piglin {
-        m.extra.piglin.seen_admire.set(3);
         m.extra.set_slot_id(
             sunrise_items::equipment::OFFHAND,
             Some("minecraft:gold_ingot".into()),
@@ -86,7 +85,7 @@ fn about_to_convert(
     (m, base, synced)
 }
 
-/// What one whole tick of `m` leaves: whether it converted or finished admiring, its zombification count, its sensors' wait and remembered repellent, its `ANGRY_AT`, its seen item's `ADMIRING_ITEM` and its held item's.
+/// What one whole tick of `m` leaves: whether it converted or finished admiring, its zombification count, its sensors' wait and remembered repellent, its `ANGRY_AT` and its held item's `ADMIRING_ITEM`.
 #[derive(Debug, PartialEq)]
 struct After {
     converted: bool,
@@ -95,7 +94,6 @@ struct After {
     sensor_wait: i32,
     repellent: Option<[i32; 3]>,
     angry_at: Option<i32>,
-    seen_admire: Option<i32>,
     held_admire: Option<i32>,
 }
 
@@ -126,7 +124,6 @@ fn one_tick(
         sensor_wait: m.extra.piglin.sensor_wait,
         repellent: m.extra.repellent,
         angry_at: angry_at(&m),
-        seen_admire: m.extra.piglin.seen_admire.left(),
         held_admire: m.extra.piglin.held_admire.left(),
     }
 }
@@ -175,7 +172,6 @@ fn a_row_cancelling_server_ai_step_skips_the_brain_and_the_conversion() {
                     sensor_wait: 1,
                     repellent: Some([7, 7, 7]),
                     angry_at: Some(3),
-                    seen_admire: piglin.then_some(3),
                     held_admire: piglin.then_some(0),
                 },
                 "{name}, step cancelled by the row"

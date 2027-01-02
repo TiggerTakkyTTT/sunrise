@@ -12,6 +12,14 @@ use sunrise_world::registry::BlockRegistry;
 
 /// The game's own side, for a tick that only reads it: each query builds the borrowed tables.
 impl SideLevel for crate::game::server_side::ServerAtRef<'_, '_> {
+    fn dropped_items(&self) -> Option<sunrise_sim::mobs::item_sensor::DroppedItems<'_>> {
+        let lv = &self.lp.common.lv;
+        Some(sunrise_sim::mobs::item_sensor::DroppedItems::new(
+            &lv.store,
+            &lv.bodies.items,
+        ))
+    }
+
     fn is_raining_at(&self, world: &World, pos: BlockPos) -> bool {
         sunrise_gameplay_common::game_side!(self.lp; self.g, self.g.side_game_side_meta(&self.lp.common, &self.lp.pl))
             .is_raining_at(world, pos)
@@ -87,10 +95,83 @@ impl sunrise_sim::mobs::ArmorStandRows for crate::game::server_side::ServerAtRef
     }
 }
 
+impl crate::game::server_side::ServerAtRef<'_, '_> {
+    /// `EntityReference.getEntity` resolves resident players by UUID, including dead bodies.
+    fn resident_mob_player(
+        &self,
+        uuid: [i32; 4],
+    ) -> Option<(
+        crate::game::server_side::player_resolve::PlayerView<'_>,
+        Option<&sunrise_sim::lan::guest::Guest>,
+    )> {
+        use sunrise_sim::lan::playerdata::ints_uuid;
+
+        let body = self.lp.common.lv.store.by_uuid(ints_uuid(uuid))?.player()?;
+        let player = self.g.view_player(self.lp, body.key).ok()?;
+        let guest = if let Some(identity) = player.records.identity(body.key) {
+            let host = self.g.server.lan.as_ref()?;
+            let guest = host.hub.guest(identity.conn)?;
+            if guest.is_fake() || !host.hub.here(self.lp.lv.hub_level(), guest) {
+                return None;
+            }
+            Some(guest)
+        } else {
+            None
+        };
+        Some((player, guest))
+    }
+}
+
 /// The server owns entity UUIDs: a live entity's stored UUID, else one saved for its ID.
 impl sunrise_sim::mobs::WhoLookup for crate::game::server_side::ServerAtRef<'_, '_> {
     fn who_by_uuid(&self, uuid: [i32; 4]) -> Option<sunrise_sim::mobs::Who> {
         self.g.resolve_who_by_uuid(self.lp, uuid)
+    }
+
+    /// Location and game mode of the resident that a stored player reference names.
+    fn player_location(&self, uuid: [i32; 4]) -> Option<sunrise_sim::mobs::PlayerLocation> {
+        let (player, guest) = self.resident_mob_player(uuid)?;
+        let [x, y, z] = player.body().body.position();
+        let eye = if let Some(guest) = guest {
+            guest.eye(player.body(), player.mode())
+        } else {
+            player.target.location.ok()?.eye
+        };
+        Some(sunrise_sim::mobs::PlayerLocation {
+            uuid,
+            position: Vec3::new(x, y, z),
+            eye,
+            spectator: player.mode().spectator(),
+        })
+    }
+
+    /// `LivingEntity.getLastDamageSource` and the attack memories read by the owner goals.
+    fn owner_combat(&self, uuid: [i32; 4]) -> Option<sunrise_sim::mobs::OwnerCombat> {
+        use sunrise_game_data::tags::DamageTypeTag;
+        use sunrise_sim::mobs::{OwnerCombat, Who};
+
+        let (owner, guest) = self.resident_mob_player(uuid)?;
+        let health = &owner.body().body.motion()?.health;
+        let now = self.g.common.level_data.game_time;
+        let damage = &self.g.common.health_resources.damage;
+        let attacker = health
+            .hurt
+            .last_source
+            .filter(|&source| {
+                now - health.hurt.last_stamp <= 100
+                    && !damage.in_tag(source, DamageTypeTag::NoWolfRetaliation.id())
+            })
+            .and_then(|_| owner.server().combat.0.record()?.last_hurt_by.as_ref())
+            .and_then(|&((id, _), at)| (now - at <= 100).then_some((Who::Mob(id), at)));
+        let owner_id = guest
+            .map(|guest| guest.entity_id)
+            .or_else(|| self.g.player_entity_id_by_connection(self.lp, None))
+            .map(sunrise_gameplay_common::game::entity_ids::entity_id_bits);
+        Some(OwnerCombat {
+            owner_id,
+            attacker,
+            victim: health.last_hurt_mob,
+        })
     }
 
     fn mob_uuid(&self, id: u32) -> Option<[i32; 4]> {

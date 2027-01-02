@@ -213,7 +213,8 @@ impl DynamicSupport {
     }
 }
 /// Shared no-context support and context-selected stable scaffold geometry.
-pub(crate) fn scaffolding_stable_shape() -> VoxelShape {
+/// `ScaffoldingBlock.SHAPE_STABLE`, its collision and support shape in the empty context.
+pub fn scaffolding_stable_shape() -> VoxelShape {
     scaffolding_stable_shape_ref().clone()
 }
 /// Borrowed form of [`scaffolding_stable_shape`] for hot paths that must not

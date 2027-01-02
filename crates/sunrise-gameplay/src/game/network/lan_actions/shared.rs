@@ -139,7 +139,7 @@ pub mod tests {
                                 },
                             )))
                         } else {
-                            BlockEntity::Chest(vec![None; 27])
+                            BlockEntity::Chest(vec![None; 27].into())
                         },
                     );
                     let host = game.server.lan.as_mut().unwrap();
@@ -1889,55 +1889,22 @@ pub(in crate::game) mod pickup_xp_tests {
         assert_eq!((orb, xp, delay), (Some((21, 2)), 21, 2));
     }
 
-    /// The host's own player takes the orb it stands in through its pass (`tick_experience`),
-    /// with `mods` installed: the orb left, the player's total experience and `takeXpDelay`.
-    fn host_take_orb(
-        initial_value: i32,
-        initial_count: u32,
-        mods: Vec<ModEntry>,
-    ) -> (Option<(i32, u32)>, i32, u32) {
-        let mut out = (None, 0, 0);
-        mod_platform::testing::with_mods(mods.into(), || {
-            with_game(|game| {
-                game.with_turn(|game, lp| {
-                    let console_body = Box::new(sunrise_sim::motion::PlayerMotion::new(
-                        game.motion,
-                        Vec3::new(0.5, 70.0, 0.5),
-                    ));
-                    game.with_console_body(lp, console_body, |game, lp| {
-                        crate::game::native_entity_refs::tests::bind_local_player(
-                            game, lp, 20, 123,
-                        );
-                        lp.pl.xp_delay = 0;
-                        lp.common.pl.experience = Default::default();
-                        put_orb(game, lp, initial_value, initial_count);
-                        game.tick_experience(lp);
-                        let surviving = surviving_orb(lp);
-                        out = (
-                            surviving.map(|(o, _)| (o.value, o.count)),
-                            lp.common.pl.experience.total,
-                            lp.pl.xp_delay,
-                        );
-                    })
-                })
-            });
-        });
-        out
-    }
-
-    /// `PlayerXpEvent.PickupXp` on the host's (integrated server, LAN host) own pass, as on a
-    /// guest's: the same pickup with no listener and with one that changes nothing, a cancel
-    /// keeps the orb and leaves `takeXpDelay` at 0, and a listener's live edit is what the
-    /// player takes.
+    /// `PlayerXpEvent.PickupXp` on a player's own pass: the same pickup with no listener and
+    /// with one that changes nothing, a cancel keeps the orb and leaves `takeXpDelay` at 0, and
+    /// a listener's live edit is what the player takes.
     #[test]
     #[ignore = "daily"]
-    fn pickup_xp_hears_and_can_veto_the_host_players_own_pickup() {
-        let none = host_take_orb(7, 2, Vec::new());
+    fn pickup_xp_hears_and_can_veto_a_players_own_pickup() {
+        let pickup = |value, count, mods| {
+            let (orb, xp, delay, _) = run_pickup_mods(value, count, 0, mods);
+            (orb, xp, delay)
+        };
+        let none = pickup(7, 2, Vec::new());
         assert_eq!(none, (Some((7, 1)), 7, 2));
         let listen = vec![ModEntry::new("listen", Box::new(Listen(false)))];
-        assert_eq!(host_take_orb(7, 2, listen), none);
+        assert_eq!(pickup(7, 2, listen), none);
         let cancel = vec![ModEntry::new("cancel", Box::new(Listen(true)))];
-        assert_eq!(host_take_orb(7, 2, cancel), (Some((7, 2)), 0, 0));
+        assert_eq!(pickup(7, 2, cancel), (Some((7, 2)), 0, 0));
 
         let calls = Arc::new(AtomicUsize::new(0));
         let edit = vec![ModEntry::new(
@@ -1951,7 +1918,7 @@ pub(in crate::game) mod pickup_xp_tests {
                 calls: Arc::clone(&calls),
             }),
         )];
-        assert_eq!(host_take_orb(7, 1, edit), (None, 15, 2));
+        assert_eq!(pickup(7, 1, edit), (None, 15, 2));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
 
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1966,7 +1933,7 @@ pub(in crate::game) mod pickup_xp_tests {
                 calls: Arc::clone(&calls),
             }),
         )];
-        assert_eq!(host_take_orb(7, 3, kill), (None, 0, 0));
+        assert_eq!(pickup(7, 3, kill), (None, 0, 0));
         assert_eq!(calls.load(Ordering::Relaxed), 1);
     }
 }
@@ -1981,6 +1948,10 @@ mod refused_open_tests;
 #[cfg(test)]
 #[path = "tests/player_entity_tick_tests.rs"]
 pub(in crate::game) mod player_entity_tick_tests;
+
+#[cfg(test)]
+#[path = "tests/consume_tick_order_tests.rs"]
+mod consume_tick_order_tests;
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "tests/stop_menu.rs"]

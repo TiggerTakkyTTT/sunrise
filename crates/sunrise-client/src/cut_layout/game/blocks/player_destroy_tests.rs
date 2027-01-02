@@ -180,7 +180,7 @@ fn a_part_keeping_the_block_replaces_player_will_destroy_in_creative() {
                     .lv
                     .world
                     .block_entities
-                    .insert(key, BlockEntity::Chest(slots));
+                    .insert(key, BlockEntity::Chest(slots.into()));
                 lp.common.lv.bodies.items = Default::default();
                 game.break_block(lp, POS).unwrap();
                 assert_eq!(at(game, lp), if kept { state } else { air }, "{block}");

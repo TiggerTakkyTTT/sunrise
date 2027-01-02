@@ -65,6 +65,7 @@ fn the_golems_preserved_equipment_and_a_broken_stand_reach_living_drops() {
                         &mut golem,
                         Some(ItemStack::new("minecraft:diamond", 1)),
                     );
+                    golem.set_guaranteed_drop(sunrise_items::equipment::MAINHAND);
                     let mut synced = MobSyncedWork::for_mob(&golem, None);
                     synced.set_health(0.0);
                     let base = EntityBase::new(
@@ -90,6 +91,7 @@ fn the_golems_preserved_equipment_and_a_broken_stand_reach_living_drops() {
                 // A canceled list drops nothing, the preserved stack included.
                 cancel.store(true, Ordering::SeqCst);
                 let (golem, synced, base) = spawn_golem(game);
+                game.admit_new_mob_with_synced(lp, base, ColdBase::new(), golem.clone(), &synced);
                 game.mob_die(lp, &golem, &base, synced.read());
                 assert_eq!(lp.common.lv.bodies.items.iter().len(), dropped);
                 // An armor stand that breaks fires it with nothing in the list.

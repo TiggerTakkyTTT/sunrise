@@ -41,39 +41,6 @@ impl crate::game::ClientGame<'_> {
             Err(_) => false,
         }
     }
-    /// `InteractionResult.CONSUME` for this click: the block keeps it and does nothing, so the
-    /// item in hand never gets it either (an empty flower pot, a pressed button). For the
-    /// guide's look, as `block_takes_click`.
-    pub fn block_swallows_click(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        hit: &super::super::Hit,
-        held: Option<&ItemStack>,
-    ) -> bool {
-        matches!(
-            self.remote_block_reacts(lp, hit, held, false).0,
-            InteractionResult::Consume
-        )
-    }
-    /// Whether a main-hand right click with `held` would end on the block hit, for the gameplay
-    /// guide: what `remote_block_reacts` answers on its dry level, by the templates' rules alone,
-    /// so looking asks no mod's placement or survival hook.
-    pub fn block_takes_click(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        hit: &super::super::Hit,
-        held: Option<&ItemStack>,
-    ) -> bool {
-        self.remote_block_reacts(lp, hit, held, false)
-            .0
-            .consumes_action()
-    }
-    /// The idle controller guide cannot know what these Parts will decide on a click.
-    pub fn can_hint_block_placement(stack: &ItemStack) -> bool {
-        use mod_api::{__private::item_listens, HookId};
-        !item_listens(HookId::PlacementContext, &stack.item)
-            && !item_listens(HookId::MustSurvive, &stack.item)
-    }
     /// The shared dry-level boundary for a normal block use or the empty
     /// method requested by a canceled `BLOCK` phase's `TryWithEmptyHand`.
     /// The `useItemOn` answers a client level gives without changing a block, for either hand:
@@ -147,57 +114,6 @@ impl crate::game::ClientGame<'_> {
         self.client.debug_charts.reset();
         self.client.titles.clear();
         self.client.titles.reset_times();
-    }
-    /// `ServerPlayer.dismountTo` lands a rider at the ghast's own (x, maxY, z)
-    /// (`HappyGhast.getDismountLocationForPassenger`). A vanilla client
-    /// simulates the ghast it rides, so its copy is where the server has it;
-    /// this window's copy trails the server's by the stepped interpolation and
-    /// would rise into the rider's feet, which lets the rider fall through.
-    /// Put the copy under the landing spot.
-    #[allow(dead_code)]
-    pub(in crate::game::client_side) fn place_ghast_under(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        id: u32,
-        spot: Vec3,
-    ) {
-        let Some(key) = self.client.replicas.key_by_wire_i32(id as i32) else {
-            return;
-        };
-        let Some(copy) = self
-            .client
-            .replica_store
-            .view()
-            .base(key)
-            .map(|base| base.position())
-        else {
-            return;
-        };
-        let Some(m) = lp
-            .common
-            .lv
-            .bodies
-            .mobs
-            .get_mut(key)
-            .filter(|m| m.species() == sunrise_sim::mobs::Species::HappyGhast)
-        else {
-            return;
-        };
-        let at = Vec3::new(spot.x, spot.y - f64::from(m.height()), spot.z);
-        // Only a teleport that is that dismount: right above the ghast.
-        if (at.x - copy.x).powi(2) + (at.z - copy.z).powi(2) > 25.0 || (at.y - copy.y).abs() > 5.0 {
-            return;
-        }
-        self.client
-            .replica_store
-            .edit()
-            .set_position(sunrise_sim::store::occupant::ClientOccupant(key), at);
-        if let Some(pose) = self.client.replicas.live_pose_mut(key) {
-            pose.old_pos = at;
-            if let Some(handler) = pose.stepped.as_mut() {
-                handler.cancel();
-            }
-        }
     }
     /// MultiPlayerGameMode.useItemOn inside startPrediction, for a block item:
     /// the blocks `BlockItem.place` set at `pos` are placed on this client's
@@ -279,19 +195,6 @@ impl crate::game::ClientGame<'_> {
             body,
             None,
         );
-    }
-    /// Run BlockItem.place on a disposable level for a click: where it placed
-    /// and the blocks it set. The real level supplies collision shapes and
-    /// building-blocking entities; random draws, scheduled ticks and events
-    /// stay in the preview. `ItemStack.useOn` runs it in adventure mode only
-    /// when the used stack's `can_place_on` names the clicked block.
-    pub fn remote_can_place(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        hit: &super::super::Hit,
-        stack: &ItemStack,
-    ) -> Option<DryPlace> {
-        self.remote_place_preview(lp, hit, stack, true)
     }
     pub(in crate::game) fn remote_continue_attack_inner(
         &mut self,
@@ -580,17 +483,6 @@ impl crate::game::ClientGame<'_> {
             &mut RemoteUseWorld(self, attempt, &mut *lp),
             entity,
         );
-    }
-    /// Whether a click would place `stack` (the controller guide's look): as
-    /// `remote_can_place`, by the templates' rules alone, so looking asks no
-    /// mod's placement or survival hook.
-    pub fn remote_would_place(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        hit: &super::super::Hit,
-        stack: &ItemStack,
-    ) -> bool {
-        self.remote_place_preview(lp, hit, stack, false).is_some()
     }
     /// Whether `held`'s `Item.use` needs a target this client sees none of
     /// (not SUCCESS): BucketItem.use (a fluid source or powder snow to pick

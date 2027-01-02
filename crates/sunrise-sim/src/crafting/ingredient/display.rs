@@ -1,6 +1,7 @@
 //! JSON slot displays use the same source-stack presentation as packet displays.
 use super::*;
 use sunrise_core::nbt::{Compound, Tag};
+use sunrise_core::registry_aliases::{self as aliases, AliasRegistry};
 
 pub(super) fn display_stacks(display: &Compound, items: &Items) -> Option<Vec<ItemStack>> {
     let json = sunrise_core::json_nbt::tag_to_json(&Tag::Compound(display.clone())).ok()?;
@@ -16,7 +17,7 @@ fn resolve(display: &Value, items: &Items) -> Option<Vec<ItemStack>> {
             .filter(|id| items.get(id).is_some_and(|i| i.fuel.is_some()))
             .map(|id| ItemStack::new(id, 1))
             .collect(),
-        "minecraft:item" => vec![ItemStack::new(display.get("item")?.as_str()?, 1)],
+        "minecraft:item" => vec![item(display.get("item")?.as_str()?)],
         "minecraft:item_stack" => {
             vec![super::super::Template::parse(display.get("item")?, items)?.create()]
         }
@@ -43,6 +44,10 @@ fn resolve(display: &Value, items: &Items) -> Option<Vec<ItemStack>> {
     })
 }
 
+fn item(id: &str) -> ItemStack {
+    ItemStack::new(aliases::resolve(AliasRegistry::Item, id), 1)
+}
+
 fn holder_stacks(value: &Value, items: &Items) -> Option<Vec<ItemStack>> {
     match value {
         Value::String(id) => Some(match id.strip_prefix('#') {
@@ -53,7 +58,7 @@ fn holder_stacks(value: &Value, items: &Items) -> Option<Vec<ItemStack>> {
                 .flatten()
                 .map(|id| ItemStack::new(id, 1))
                 .collect(),
-            None => vec![ItemStack::new(id, 1)],
+            None => vec![item(id)],
         }),
         Value::Array(values) => {
             let mut out = Vec::new();

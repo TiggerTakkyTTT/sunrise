@@ -3,6 +3,7 @@ use super::{DecodeError, Object, optional, required};
 use crate::tag_layers::{convention, dependency_order};
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagEntry {
@@ -106,6 +107,8 @@ pub struct TagEntryWithSource {
 }
 #[derive(Clone, Debug, Default)]
 pub struct TagDefinitions {
+    /// The bound registry, when its retired IDs may name an entry.
+    aliases: Option<AliasRegistry>,
     entries: BTreeMap<String, Vec<TagEntryWithSource>>, // LOOKUP
     insertion_order: Vec<String>,
 }
@@ -118,7 +121,10 @@ impl TagDefinitions {
     /// Start a registry's definitions with its built-in convention tags, before
     /// applying prepared resources and higher-priority pack layers.
     pub fn with_conventions(kind: &str) -> Result<Self, DecodeError> {
-        let mut definitions = Self::default();
+        let mut definitions = Self {
+            aliases: AliasRegistry::from_id(kind),
+            ..Self::default()
+        };
         for (id, json) in convention::json_entries(kind) {
             definitions.apply_json(id, "sunrise:convention", json)?;
         }
@@ -174,7 +180,8 @@ impl TagDefinitions {
         &self.entries
     }
     /// Bind a registry's merged tag definitions in dependency order.
-    /// Element lookup receives the entry's required flag. Missing optional
+    /// Element lookup receives the entry's ID, with registry aliases resolved,
+    /// and its required flag. Missing optional
     /// entries are ignored; tags with missing required entries are omitted
     /// from `BuiltTags::tags` and reported in `BuiltTags::missing`.
     pub fn bind<T: Clone + Ord>(
@@ -208,7 +215,11 @@ impl TagDefinitions {
                     } else if entry.required {
                         missing.push(sourced.clone());
                     }
-                } else if let Some(value) = lookup(&entry.id, entry.required) {
+                } else if let Some(value) = lookup(
+                    self.aliases
+                        .map_or(&entry.id, |registry| resolve(registry, &entry.id)),
+                    entry.required,
+                ) {
                     apply(&mut values, &mut seen, &value, sourced.remove);
                 } else if entry.required {
                     missing.push(sourced.clone());
@@ -267,6 +278,26 @@ mod tests {
             .unwrap();
         let built = definitions.bind(|id, _| Some(id.to_owned()));
         assert_eq!(built.tags["minecraft:a"], vec!["minecraft:three"]);
+    }
+    #[test]
+    fn a_registry_alias_names_its_entry_in_that_registrys_tags_only() {
+        let _aliases = sunrise_core::registry_aliases::scope(&[
+            (AliasRegistry::Block, "demo:old", "demo:machine"),
+            (AliasRegistry::Item, "demo:old", "minecraft:stick"),
+        ]);
+        for (kind, expected) in [
+            ("block", ["demo:machine"].as_slice()),
+            ("item", &["minecraft:stick"]),
+            ("fluid", &[]),
+        ] {
+            let mut definitions = TagDefinitions::with_conventions(kind).unwrap();
+            definitions
+                .apply_json("demo:tag", "pack", r#"{"values":["demo:old"]}"#)
+                .unwrap();
+            let built = definitions.bind(|id, _| (id != "demo:old").then(|| id.to_owned()));
+            let members = built.tags.get("demo:tag").map_or(&[][..], Vec::as_slice);
+            assert_eq!(members, expected, "{kind}");
+        }
     }
     #[test]
     fn a_higher_packs_remove_takes_entries_and_tag_members_out() {

@@ -33,7 +33,8 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
 };
-use sunrise_core::geometry::{Aabb, Axis, ShapeOp, Vec3, VoxelShape};
+use sunrise_core::geometry::{Aabb, Axis, Direction, ShapeOp, Vec3, VoxelShape};
+use sunrise_core::registry_aliases::{AliasRegistry, RegistryAlias};
 use sunrise_core::{
     nbt,
     nbt::{Compound, JavaString, Limits, Tag},
@@ -49,7 +50,10 @@ use sunrise_mod_package::manifest::{
 use sunrise_world::{
     block_collision::ScaffoldingCollision,
     block_properties::BlockDefinitionProperties,
+    block_support::sturdy_bits,
+    dynamic_support::scaffolding_stable_shape,
     fluid::{FluidKind, FluidState},
+    level::data::state_flags,
     worldgen::additions::{self, Addition},
 };
 
@@ -166,14 +170,16 @@ include!("mod_content/content.rs");
 /// Content entity rows preserve template numbers and carry sound selections.
 mod entity_sounds;
 mod light_rows;
+mod supplier_rows;
 use entity_sounds::mod_entity_row;
 
 include!("mod_content/plan.rs");
 
 /// The JSON and NBT tables rewritten for new blocks and items.
-const JSON_TABLES: [&str; 16] = [
+const JSON_TABLES: [&str; 17] = [
     "facts.json",
     "entity-types.json",
+    "attributes.json",
     "creative-inventory.json",
     "registries.json",
     "gameplay-facts.json",
@@ -814,6 +820,14 @@ impl Known {
             items.extend(o.into_iter().map(|(k, _)| k));
         }
         items.extend(plan.items.iter().map(|i| i.rename.to.clone())); // ORDER-FREE: plan's Vec, set insert
+        // A tag may name an alias: the tag loader resolves it to its entry.
+        for alias in plan.aliases {
+            match alias.registry {
+                AliasRegistry::Block => blocks.insert(alias.from.clone()),
+                AliasRegistry::Item => items.insert(alias.from.clone()),
+                AliasRegistry::BlockEntityType => false,
+            };
+        }
         let keys = |name: &str| -> Result<std::collections::BTreeSet<String>> {
             Ok(match base.join(name).exists() {
                 true => match read_json(&base.join(name))? {
@@ -853,6 +867,21 @@ impl Known {
             vanilla_tags,
         })
     }
+    /// Whether the base, a convention or an installed mod has `kind`'s `tag`, named without `#`.
+    fn has_tag(&self, kind: &str, tag: &str) -> bool {
+        let (ns, path) = tag.split_once(':').unwrap_or(("minecraft", tag));
+        let id = format!("{ns}:{path}");
+        self.tag_files
+            .contains(&format!("data/{ns}/tags/{kind}/{path}.json"))
+            || sunrise_world::tag_layers::convention::has_tag(kind, &id)
+            || match kind {
+                "worldgen/biome" => self.biome_tags.contains(&id),
+                _ => {
+                    ns == "minecraft"
+                        && (self.vanilla_tags.get(kind)).is_none_or(|tags| tags.contains(path))
+                }
+            }
+    }
     /// Whether tag `file` keeps entry `v`: a known id or an existing tag,
     /// for block, item and biome tags (other registries are kept as they
     /// are). The worldgen loader refuses a biome tag naming what it lacks
@@ -884,35 +913,20 @@ impl Known {
         };
         match id.strip_prefix('#') {
             Some(tag) => {
-                let (tns, path) = tag.split_once(':').unwrap_or(("minecraft", tag));
-                let rel = format!("data/{tns}/tags/{kind}/{path}.json");
-                if self.tag_files.contains(&rel)
-                    || sunrise_world::tag_layers::convention::has_tag(
-                        kind,
-                        &format!("{tns}:{path}"),
-                    )
+                let known = self.has_tag(kind, tag);
+                if !known
+                    && kind != "worldgen/biome"
+                    && tag
+                        .split_once(':')
+                        .is_none_or(|(tns, _)| tns == "minecraft")
+                    && v.get("required") != Some(&J::Bool(false))
+                    && v.get("remove") != Some(&J::Bool(true))
                 {
-                    return true;
+                    warnings.push(format!(
+                        "{file}: skipped {id} in tag {ns}:{tag_path}: no such tag in the base or installed mods"
+                    ));
                 }
-                match kind {
-                    "worldgen/biome" => self.biome_tags.contains(&format!("{tns}:{path}")),
-                    _ if tns != "minecraft" => false,
-                    _ => {
-                        let known = self
-                            .vanilla_tags
-                            .get(kind)
-                            .is_none_or(|tags| tags.contains(path));
-                        if !known
-                            && v.get("required") != Some(&J::Bool(false))
-                            && v.get("remove") != Some(&J::Bool(true))
-                        {
-                            warnings.push(format!(
-                                "{file}: skipped {id} in tag {ns}:{tag_path}: no such tag in the base or installed mods"
-                            ));
-                        }
-                        known
-                    }
-                }
+                known
             }
             None => ids.contains(id),
         }
@@ -960,19 +974,20 @@ fn tables(base: &Path, plan: &Plan, overlay: &Overlay<'_>, jobs: &[(&str, u64)])
                 .map_err(|e| format!("{name}: {e}"))?;
             plan.nbt(&mut named.tag);
             if name == "cached-collision.nbt" || name == "worldgen/blocks/cached-collision.nbt" {
-                plan.declared_shapes(&mut named.tag, true)?;
-                plan.published_states(&mut named.tag)?;
+                plan.declared_shapes(&mut named.tag, ShapeTable::Collision)?;
+                plan.published_states(&mut named.tag, ShapeTable::Collision)?;
                 plan.scaffolding_states(&mut named.tag)?;
             } else if name == "worldgen/blocks/cached-support.nbt" {
-                plan.published_states(&mut named.tag)?;
+                plan.declared_shapes(&mut named.tag, ShapeTable::Support)?;
+                plan.published_states(&mut named.tag, ShapeTable::Support)?;
             } else if name == "occlusion.nbt" {
-                plan.declared_shapes(&mut named.tag, false)?;
+                plan.declared_shapes(&mut named.tag, ShapeTable::Occlusion)?;
             } else if name == "worldgen/blocks/block-properties.nbt" {
                 let occlusion = named
                     .tag
                     .get_mut("occlusion")
                     .ok_or("block properties have no occlusion")?;
-                plan.declared_shapes(occlusion, false)?;
+                plan.declared_shapes(occlusion, ShapeTable::Occlusion)?;
             }
             nbt::write_named(&named, Limits::tables()).map_err(|e| format!("{name}: {e}"))?
         };
@@ -1484,6 +1499,10 @@ fn stamp(
         serde_json::to_string(inventory)?,
     ];
     parts.push(exe);
+    let aliases = mod_api::__private::registry_alias_declarations();
+    if !aliases.is_empty() {
+        parts.push(format!("aliases {aliases:?}"));
+    }
     // The root links into the base: where it really is, not how this folder reaches it.
     let base = real_base(base)?;
     parts.push(

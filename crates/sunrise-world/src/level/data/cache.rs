@@ -23,8 +23,8 @@ use std::{
 
 // Bump a version and its file name for format changes or resolution changes not reflected by the fingerprint.
 const MAGIC: &[u8; 8] = b"HZBEHAV\0";
-const VERSION: u32 = 10;
-const FILE_NAME: &str = "behaviours-v10.bin";
+const VERSION: u32 = 11;
+const FILE_NAME: &str = "behaviours-v11.bin";
 const REGISTRY_MAGIC: &[u8; 8] = b"HZREGIS\0";
 const REGISTRY_VERSION: u32 = 1;
 const REGISTRY_FILE_NAME: &str = "registry-v1.bin";
@@ -140,6 +140,7 @@ struct Block {
     link2: Option<u16>,
     support_tag: Option<Vec<u64>>,
     support_tag2: Option<Vec<u64>>,
+    keep_block_entity_from: Option<Vec<u64>>,
     feature: Option<String>,
     grow_probability: f64,
     growth_direction: u8,
@@ -189,6 +190,11 @@ impl Cache {
             for (id, json) in entries {
                 hash_str(&mut hasher, id);
                 hash_str(&mut hasher, json);
+            }
+        }
+        for (registry, from, to) in sunrise_core::registry_aliases::entries() {
+            for text in [registry, from, to] {
+                hash_str(&mut hasher, text);
             }
         }
         // The registry argument may be modified independently of facts.json.
@@ -546,6 +552,7 @@ impl Snapshot {
                 link2: block.link2.map(|v| v.0),
                 support_tag: block.support_tag.as_ref().map(|v| v.0.clone()),
                 support_tag2: block.support_tag2.as_ref().map(|v| v.0.clone()),
+                keep_block_entity_from: block.keep_block_entity_from.as_ref().map(|v| v.0.clone()),
                 feature: block.feature.as_ref().map(|v| v.to_string()),
                 grow_probability: block.grow_probability,
                 growth_direction: direction_index(block.growth_direction),
@@ -750,6 +757,9 @@ impl Snapshot {
                     link2: wire.link2.map(BlockId),
                     support_tag: wire.support_tag.map(|v| Arc::new(BlockSet(v))),
                     support_tag2: wire.support_tag2.map(|v| Arc::new(BlockSet(v))),
+                    keep_block_entity_from: wire
+                        .keep_block_entity_from
+                        .map(|v| Arc::new(BlockSet(v))),
                     feature: wire.feature.map(Arc::from),
                     grow_probability: wire.grow_probability,
                     growth_direction: direction(wire.growth_direction)?,

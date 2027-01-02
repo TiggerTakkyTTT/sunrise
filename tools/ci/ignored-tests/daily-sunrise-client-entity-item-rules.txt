@@ -1,0 +1,8 @@
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_cart_asks_its_rules_from_where_its_tick_moved_it lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_cart_pulling_or_picking_up_asks_its_rules_with_no_face lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_dropper_and_a_crafter_ask_a_chest_boats_rules lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_hopper_above_or_below_asks_the_carts_rules_with_its_face lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_pending_loot_table_is_unpacked_before_automation_asks lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_rule_on_one_type_leaves_an_unknown_item_in_another_alone lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::a_take_rule_reads_the_container_taking_the_item lib daily child-process
+sunrise-client cut_layout::game::minecarts::entity_item_rules_tests::entity_automation_asks_the_rules_and_a_plain_slot_write_does_not lib daily child-process

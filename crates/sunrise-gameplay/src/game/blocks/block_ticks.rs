@@ -2,9 +2,10 @@
 use super::*;
 use sunrise_gameplay_common::game::LevelEntities;
 use sunrise_gameplay_common::game::entity::Entity;
+use sunrise_gameplay_common::game::minecarts::MinecartRailGameExt as _;
 use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
 use sunrise_sim::store::{
-    column::SlotColumn, family::Family, key::EntityKey, occupant::ServerOccupant,
+    base::BaseFlags, column::SlotColumn, family::Family, key::EntityKey, occupant::ServerOccupant,
 };
 
 /// Touches the box of `entity` when it triggers blocks, sweeps them and ticks in a chunk `entity_ticking` accepts.
@@ -118,6 +119,73 @@ impl crate::game::ServerGame<'_> {
             let _ = self.edit_server(lp).set_position(who, own);
         }
         pressed.map(|()| stays)
+    }
+
+    /// Big dripleaves react to the entity `key`, whose own tick began at `from` and is done: the flat leaves its move passed start to tilt when it stands on the ground. A falling block says so itself in `landing`, before it becomes a block or an item.
+    pub(in crate::game) fn tilt_dripleaves_under(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        family: Family,
+        from: Vec3,
+        landing: bool,
+    ) -> Result<()> {
+        // Feet this high in their block are above the leaf's lowest top less 4/16. Whoever stands on whole blocks stops here, before any block is read.
+        let above = |y: f64| y - y.floor() > 0.6875;
+        let bodies = &lp.common.lv.bodies;
+        let Some(base) = (lp.common.lv.store.base(key)).filter(|base| !base.is_removed()) else {
+            return Ok(());
+        };
+        let at = base.position();
+        if !(above(at.y) || above(from.y)) || base.flags.contains(BaseFlags::NO_PHYSICS) {
+            return Ok(());
+        }
+        // The kinds whose tick applies the effects of the blocks they are in. What flies without `Entity.move` is never on the ground.
+        let grounded = match family {
+            Family::Mob => base.flags.contains(BaseFlags::ON_GROUND),
+            Family::Falling => landing,
+            Family::Hook => (bodies.hooks.get(key))
+                .is_some_and(|hook| hook.applies_block_effects() && hook.ground.on_ground),
+            Family::Item
+            | Family::Orb
+            | Family::Tnt
+            | Family::Boat
+            | Family::Cart
+            | Family::ArmorStand
+            | Family::Rocket
+            | Family::General => sunrise_gameplay_common::level_body!(
+                walked, get, bodies, family, key, mob = none,
+                e => Entity::on_ground(e, base) && !e.no_physics()
+            )
+            .unwrap_or(false),
+            _ => false,
+        };
+        if !grounded {
+            return Ok(());
+        }
+        let Some(bounds) = lp.common.lv.store.bounds(key) else {
+            return Ok(());
+        };
+        // An `OldMinecartBehavior` cart looks only where it is; so does one its tick teleported.
+        let still = family == Family::Cart && !self.minecart_improvements()
+            || from.distance_squared(at) > 64.0;
+        let from = if still { at } else { from };
+        let movement = sunrise_sim::entities::Movement {
+            from,
+            to: at,
+            wanted: Some(at.subtract(from)),
+        };
+        let leaves =
+            self.flat_dripleaves_along(lp, &[movement], |p| bounds.move_by(p.subtract(at)));
+        if leaves.is_empty() {
+            return Ok(());
+        }
+        self.with_level(lp, |b, level, ticks| {
+            for leaf in leaves {
+                b.entity_on_big_dripleaf(level, ticks, leaf, true, at.y);
+            }
+        });
+        self.server_process_level_events(lp)
     }
 
     /// `ServerLevel.tick` up to `ServerChunkCache.tick`'s broadcast and save: scheduled ticks, random ticks in the chunks the tickets simulate.

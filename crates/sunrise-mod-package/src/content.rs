@@ -635,6 +635,7 @@ struct BlockFile {
     properties: BlockProperties,
     shapes: Option<BlockShapes>,
     collision_shapes: Option<BlockShapes>,
+    support_shapes: Option<BlockShapes>,
     #[serde(default)]
     outline_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
     #[serde(default)]
@@ -650,6 +651,8 @@ struct BlockFile {
     default_state: BTreeMap<String, String>,
     #[serde(default)]
     connects_to: Option<String>,
+    #[serde(default)]
+    keep_block_entity_from: Option<String>,
     #[serde(default)]
     thickness: Option<f32>,
     #[serde(default)]
@@ -748,6 +751,8 @@ pub struct Block {
     pub properties: BlockProperties,
     pub shapes: Option<BlockShapes>,
     pub collision_shapes: Option<BlockShapes>,
+    /// `getBlockSupportShape`, over the template class's own; without it support follows the collision shape.
+    pub support_shapes: Option<BlockShapes>,
     /// Independent overrides for actual entity queries; omitted kinds use the defaults.
     pub outline_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
     pub collision_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
@@ -794,6 +799,9 @@ pub struct Block {
     /// without the chorus plant's rules): the block tag, without `#`, whose
     /// blocks it joins besides itself (a cable's machines).
     pub connects_to: Option<String>,
+    /// Block tag, without `#`, of prior blocks whose block entity survives when
+    /// replaced by this block (`BlockBehaviour.shouldChangedStateKeepBlockEntity`).
+    pub keep_block_entity_from: Option<String>,
     /// A connecting block's width in pixels (2 to 14): its shapes, the
     /// chorus plant's (10) when unset.
     pub thickness: Option<f32>,
@@ -2102,12 +2110,22 @@ impl Content {
                     "{name}: connects_to is a block tag, #namespace:path"
                 ));
             }
+            if file
+                .keep_block_entity_from
+                .as_ref()
+                .is_some_and(|t| !t.starts_with('#'))
+            {
+                return Err(format!(
+                    "{name}: keep_block_entity_from is a block tag, #namespace:path"
+                ));
+            }
             let block = Block {
                 id: block,
                 template: file.template,
                 properties: file.properties,
                 shapes: file.shapes,
                 collision_shapes: file.collision_shapes,
+                support_shapes: file.support_shapes,
                 outline_context_shapes: file.outline_context_shapes,
                 collision_context_shapes: file.collision_context_shapes,
                 interaction_shapes: file.interaction_shapes,
@@ -2126,6 +2144,9 @@ impl Content {
                 suspicious_stew_effects: file.suspicious_stew_effects,
                 connects_to: file
                     .connects_to
+                    .map(|t| t.trim_start_matches('#').to_owned()),
+                keep_block_entity_from: file
+                    .keep_block_entity_from
                     .map(|t| t.trim_start_matches('#').to_owned()),
                 thickness: file.thickness,
                 wood_type: file.wood_type,
@@ -2265,6 +2286,7 @@ impl Content {
                     file.template
                 ));
             }
+            file.validate_shared_keys(&name)?;
             file.validate_minecart_keys(&name)?;
             if file.is_living() {
                 // a mob is spawned, not thrown: nothing throws it, and its
@@ -2286,11 +2308,6 @@ impl Content {
                     }
                     if !value.is_finite() {
                         return Err(format!("{name}: attribute {attribute} is a finite number"));
-                    }
-                }
-                for pt in &file.passenger_attachments {
-                    if !pt.iter().all(|f| f.is_finite()) {
-                        return Err(format!("{name}: passenger attachments are finite numbers"));
                     }
                 }
                 self.entity_types.push(EntityType { id: kind, ..file });
@@ -2657,6 +2674,7 @@ fn check_block(file: &Block) -> Result<(), String> {
         .shapes
         .iter()
         .chain(file.collision_shapes.iter())
+        .chain(file.support_shapes.iter())
         .chain(file.outline_context_shapes.values())
         .chain(file.collision_context_shapes.values())
         .chain(file.interaction_shapes.iter())
@@ -2775,6 +2793,19 @@ fn check_block(file: &Block) -> Result<(), String> {
             .is_some_and(|(ns, path)| valid(ns) && valid(path))
         {
             return Err("connects_to is a block tag, #namespace:path".into());
+        }
+    }
+    if let Some(tag) = &file.keep_block_entity_from {
+        let valid = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
+        };
+        if !tag
+            .split_once(':')
+            .is_some_and(|(ns, path)| valid(ns) && valid(path))
+        {
+            return Err("keep_block_entity_from is a block tag, #namespace:path".into());
         }
     }
     match file.thickness {
@@ -3100,17 +3131,18 @@ capabilities = ["registries"]
         ] {
             let shapes: BlockShapes = serde_json::from_str(value).unwrap();
             assert!(shapes.check().is_err(), "{value}");
-            let declaration =
-                format!(r#"{{"template":"minecraft:stone","collision_shapes":{value}}}"#);
-            assert!(
-                smod(
-                    "bad-collision",
-                    MANIFEST_TEXT,
-                    &[("data/ruby/sunrise/block/a.json", declaration.as_bytes(),)]
-                )
-                .is_err(),
-                "{value}"
-            );
+            for field in ["collision_shapes", "support_shapes"] {
+                let declaration = format!(r#"{{"template":"minecraft:stone","{field}":{value}}}"#);
+                assert!(
+                    smod(
+                        "bad-shape-table",
+                        MANIFEST_TEXT,
+                        &[("data/ruby/sunrise/block/a.json", declaration.as_bytes(),)]
+                    )
+                    .is_err(),
+                    "{field}: {value}"
+                );
+            }
         }
         let many = BlockShapes(StateValues {
             property: String::new(),
@@ -3515,6 +3547,45 @@ capabilities = ["registries"]
     }
 
     #[test]
+    fn keep_block_entity_from_parses_tag_on_any_template_and_rejects_bad_tags() {
+        let block = |json: &str| {
+            let files: &[(&str, &[u8])] =
+                &[("data/ruby/sunrise/block/stage.json", json.as_bytes())];
+            smod("keep-be", MANIFEST_TEXT, files)
+        };
+        let content = block(
+            r##"{"template": "minecraft:hopper", "keep_block_entity_from": "#ruby:stages"}"##,
+        )
+        .unwrap();
+        assert_eq!(
+            content.blocks[0].keep_block_entity_from.as_deref(),
+            Some("ruby:stages")
+        );
+        for bad in ["ruby:stages", "#stages", "#ruby:BAD", "#ruby:", "#:stages"] {
+            let json =
+                format!(r#"{{"template": "minecraft:hopper", "keep_block_entity_from": "{bad}"}}"#);
+            let e = block(&json).unwrap_err();
+            assert!(e.contains("keep_block_entity_from"), "{bad}: {e}");
+        }
+        let mut declared = Content::declared("ruby");
+        declared
+            .declare(
+                &[Block {
+                    id: "ruby:stage".into(),
+                    template: "minecraft:hopper".into(),
+                    keep_block_entity_from: Some("ruby:stages".into()),
+                    ..Block::default()
+                }],
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            declared.blocks[0].keep_block_entity_from.as_deref(),
+            Some("ruby:stages")
+        );
+    }
+
+    #[test]
     fn content_only_mod_round_trips() {
         let files: &[(&str, &[u8])] = &[
             ("data/ruby/sunrise/block/ruby_block.json", BLOCK),
@@ -3534,6 +3605,7 @@ capabilities = ["registries"]
                 template: "minecraft:iron_block".into(),
                 shapes: None,
                 collision_shapes: None,
+                support_shapes: None,
                 outline_context_shapes: BTreeMap::new(),
                 collision_context_shapes: BTreeMap::new(),
                 interaction_shapes: None,
@@ -3557,6 +3629,7 @@ capabilities = ["registries"]
                 components: BTreeMap::new(),
                 suspicious_stew_effects: None,
                 connects_to: None,
+                keep_block_entity_from: None,
                 thickness: None,
                 wood_type: None,
                 wall_block: None,

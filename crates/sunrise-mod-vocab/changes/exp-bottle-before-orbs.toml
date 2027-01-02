@@ -1,0 +1,3 @@
+ids = ["hook:exp_bottle", "hook:exp_bottle.experience", "method:Hooks::exp_bottle", "type:ExpBottleEvent", "type:ExpBottleEvent.experience"]
+why = "exp_bottle becomes version 2: it fires after ThrownExperienceBottle.onHit rolled the experience and before the orbs spawn, brings the thrown stack with its components, and `experience` is an `i32` the listener may change. Version 1 fired after the orbs had spawned, so a mod could neither read which bottle broke nor change what it gave."
+migrate = "`event.experience` is now an `i32`. Assign to it to award another amount, or 0 to spawn no orbs; `event.stack` is the bottle that was thrown. A listener that looked for the new orbs in the level no longer finds them there: they spawn after the hook."

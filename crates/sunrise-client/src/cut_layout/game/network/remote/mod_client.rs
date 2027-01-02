@@ -324,8 +324,7 @@ pub(crate) mod tests {
                                     client.pack.assets.registry.default_state(block).unwrap();
                                 lp.common.lv.world.set(x, y, z, client_state).unwrap();
                                 client.client.audio.0.capture = Some(Vec::new());
-                                let (answer, dry) =
-                                    client.remote_block_reacts(lp, &hit, None, true);
+                                let (answer, dry) = client.remote_block_reacts(lp, &hit, None);
                                 assert!(answer.consumes_action());
                                 client.predict_use(lp, &dry, 1);
                                 assert!(

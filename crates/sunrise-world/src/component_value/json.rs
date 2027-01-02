@@ -14,6 +14,7 @@ use sunrise_core::{
     java_number::float_to_string,
     json_nbt::{json_to_tag, tag_to_json},
     nbt::{Compound, JavaString, Tag, discard_tag, with_tree_stack},
+    registry_aliases::{AliasRegistry, resolve},
 };
 
 /// Failure encoding or decoding an `ItemStack` JSON document.
@@ -236,10 +237,11 @@ pub fn optional_item_stack_from_json_with(
         Some(_) => return Err(JsonError::field("id", "expected string")),
     };
     let id = source::identifier(raw_id).map_err(|error| JsonError::field("id", error))?;
+    let id = resolve(AliasRegistry::Item, &id);
     if id == "minecraft:air" {
         return Err(JsonError::field("id", "air is not a valid item"));
     }
-    if !has_item(&id) {
+    if !has_item(id) {
         return Err(JsonError::field("id", format!("unknown item {id}")));
     }
 
@@ -248,14 +250,14 @@ pub fn optional_item_stack_from_json_with(
         Some(value) => decode_json_int(value)
             .map_err(|error| JsonError::field("count", error))
             .and_then(|count| {
-                source::validate_template_count(&id, count)
+                source::validate_template_count(id, count)
                     .map_err(|error| JsonError::field("count", error))?;
                 Ok(count)
             })?,
     };
 
     let mut root = Compound::new();
-    root.insert(JavaString::from("id"), Tag::String(id.as_str().into()));
+    root.insert(JavaString::from("id"), Tag::String(id.into()));
     root.insert(JavaString::from("count"), Tag::Int(count));
     match map.get("components") {
         None | Some(JsonValue::Null) => {}

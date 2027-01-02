@@ -31,7 +31,7 @@ fn idle_tick_does_no_index_work_with_ten_thousand_bound_holders() {
                         )]),
                     ),
                 ]);
-                game.load_painting(lp, entity, Some(uuid), (0, 0));
+                game.load_painting(lp, entity, Some(uuid));
             }
             assert_eq!(lp.common.lv.bodies.paintings.iter().len(), 10_000);
             let index = game.attachment_indexes[&Dim::Overworld].clone();

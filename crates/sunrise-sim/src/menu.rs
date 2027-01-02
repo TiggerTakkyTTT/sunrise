@@ -919,6 +919,7 @@ impl Menu {
                 enchant_button: None,
                 may_build: true,
                 mount: None,
+                mount_put: [false; 2],
                 sources: Vec::new(),
             },
         }
@@ -2041,6 +2042,13 @@ impl Menu {
             && self.state.containers[MAIN][slot.index].is_none()
         {
             self.state.data[slot.index] = 0;
+        }
+        if matches!(self.state.kind, Kind::Mount(_))
+            && slot.container == MAIN
+            && stack.is_some()
+            && let Some(put) = self.state.mount_put.get_mut(slot.index)
+        {
+            *put = true;
         }
         self.store(env, s, stack);
     }
@@ -5294,6 +5302,7 @@ pub(crate) mod tests {
     mod crafted_stat_tests;
     mod mod_container_tests;
     mod mod_grid_tests;
+    mod mod_smithing_tests;
     mod server_stonecutter_tests;
 
     /// Extra sources (`native_recipe_sources`) count as more inventory: the

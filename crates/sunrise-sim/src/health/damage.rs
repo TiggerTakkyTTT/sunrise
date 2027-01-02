@@ -417,6 +417,26 @@ pub struct BlowSource {
     pub direct_entity: Option<DamageEntity>,
 }
 
+/// Source fields owned by an accepted hit until `ClientboundDamageEventPacket` is sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DamageEventSource<T> {
+    pub kind: T,
+    pub cause: Option<i32>,
+    pub direct: Option<i32>,
+    pub position: Option<[f64; 3]>,
+}
+
+impl<T> DamageEventSource<T> {
+    pub fn with_kind<U>(self, kind: U) -> DamageEventSource<U> {
+        DamageEventSource {
+            kind,
+            cause: self.cause,
+            direct: self.direct,
+            position: self.position,
+        }
+    }
+}
+
 /// A successful hit and its source are replaced as a unit, independently of hook subscriptions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CommittedBlow {
@@ -438,6 +458,8 @@ impl CommittedBlow {
             let wire = mod_api::EntityId::from_wire(id)?;
             attack
                 .removed_direct
+                .as_ref()
+                .map(|saved| saved.entity)
                 .filter(|entity| entity.id == id)
                 .or_else(|| lookup(wire))
         };
@@ -479,7 +501,7 @@ pub struct Attack {
     /// Command and explicit explosion sources can name nonliving causes.
     pub explicit_causing: Option<i32>,
     /// An entity discarded before the blast starts.
-    pub removed_direct: Option<DamageEntity>,
+    pub removed_direct: Option<crate::mobs::combat::SourceName>,
     /// The projectile delivering this hit, if any (`DamageSource.getDirectEntity`).
     pub projectile: Option<i32>,
     /// The class family of [`Self::projectile`] (`AbstractArrow`, `LargeFireball`, or another `Projectile`).
@@ -494,8 +516,12 @@ pub struct Attack {
     pub direct_kind: Option<DirectEntity>,
     /// The entity type of an explicitly supplied direct entity.
     pub direct_type: Option<String>,
+    /// The block state named by the source when a falling block lands.
+    pub falling_block_state: Option<sunrise_world::registry::BlockStateId>,
     /// `DamageSource.getSourcePosition`, as supplied by the hit's factory.
     pub position: Option<[f64; 3]>,
+    /// `DamageSource.sourcePositionRaw`, supplied only by positional factories.
+    pub raw_position: Option<[f64; 3]>,
     /// An arrow's fired-from weapon or a thrown trident's complete stack.
     pub projectile_weapon: Option<crate::items::ItemStack>,
     /// The verified causing player's UUID, when the attacker is a player.
@@ -529,7 +555,9 @@ pub static NO_ATTACK: Attack = Attack {
     direct: None,
     direct_kind: None,
     direct_type: None,
+    falling_block_state: None,
     position: None,
+    raw_position: None,
     projectile_weapon: None,
     player_uuid: None,
     attacker_uuid: None,

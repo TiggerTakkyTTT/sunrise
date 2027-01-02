@@ -52,6 +52,7 @@ pub mod illager;
 pub mod illusioner;
 pub mod invulnerable;
 pub mod item_break;
+pub mod item_sensor;
 pub mod keyframes;
 pub mod landing;
 pub mod leash;
@@ -134,6 +135,8 @@ pub mod wither;
 
 #[cfg(test)]
 mod equine_graze_tests;
+#[cfg(test)]
+mod equine_step_tests;
 #[cfg(test)]
 mod invisible_follow_tests;
 #[cfg(test)]
@@ -551,7 +554,7 @@ impl MobTypes {
 }
 /// The damage data types, re-exported from the crate both the damage rules and the
 /// simulation meet in, so `crate::mobs::Damage` and friends keep resolving here.
-pub use sunrise_entity_data::damage::{Damage, DamageKind, NamedDamage};
+pub use sunrise_entity_data::damage::{Damage, DamageKind, NamedDamage, remembers_mob_attacker};
 pub use sunrise_game_data::who::Who;
 
 /// `damage` with the species of the mob that caused it, recorded as its portable id.
@@ -817,9 +820,6 @@ pub struct Extra {
     /// its `yBodyRotO` and `yBodyRot`: a rider of a living vehicle is drawn
     /// from that body (`LivingEntityRenderer.solveBodyRot`), not its own.
     pub vehicle_body: Option<(u32, f32, f32)>,
-    /// `Entity.boardingCooldown`: ticks after leaving a boat before a boat
-    /// can pick this mob up again.
-    pub boarding_cooldown: i32,
     /// A chicken carrying a zombie (`IsChickenJockey`).
     pub jockey: bool,
     /// A skeleton horse waiting to spring its trap, and how long it has waited.
@@ -827,8 +827,8 @@ pub struct Extra {
     pub trap_time: i32,
     /// Enchantments on the equipment.
     pub gear: Option<Box<gear::Gear>>,
-    /// `Mob.dropChances` by `EquipmentSlot` (`drops::SLOTS` order) when set
-    /// explicitly; None uses the defaults of `drops::drop_chance`.
+    /// `Mob.dropChances` by `EquipmentSlot` (`drops::SLOTS` order) once a slot's
+    /// was set; None is `DropChances.DEFAULT`.
     pub drop_chances: Option<Box<[f32; 8]>>,
     /// `Zombie.canBreakDoors`.
     pub can_break_doors: bool,
@@ -1070,7 +1070,7 @@ pub struct Mob {
     /// Client-visible hurt animation ticks (`handleDamageEvent`), separate from server `hurt_time`.
     pub hurt_animation_time: i32,
     /// Enabled damage-event hits waiting for the LAN flush, in hit order.
-    pub pending_damage_events: Vec<(&'static str, Option<i32>, Option<i32>)>,
+    pub pending_damage_events: Vec<crate::health::DamageEventSource<&'static str>>,
     /// `LivingEntity.damageCooldownTime`: 20 after a hit, counting down;
     /// while it is above 10 a weaker hit does only the difference.
     pub invulnerable: i32,
@@ -1571,9 +1571,8 @@ pub enum MobEvent {
     /// the blast, so its victims' loot cannot look it up, nor the death
     /// message its name (`name`, `getDisplayName`).
     ExplosionSource {
-        entity: crate::health::DamageEntity,
+        source: combat::SourceName,
         charged: bool,
-        name: crate::text::Text,
         /// `Entity.isInWater` of the source: `BlockAttached.ignoreExplosion`.
         in_water: bool,
         /// Its entity type: a player the blast kills is still credited to it
@@ -1803,6 +1802,17 @@ pub enum MobEvent {
         at: [f64; 3],
         motion: [f64; 3],
         pickup_delay: i32,
+    },
+    AllayThrowItem {
+        mob: u32,
+        stack: crate::items::ItemStack,
+        target: [f64; 3],
+    },
+    /// `AllayAi.throwItem` credits the player whose item the allay holds.
+    AllayDropItemOnBlock {
+        player: [i32; 4],
+        pos: [i32; 3],
+        stack: crate::items::ItemStack,
     },
     /// `Goat.dropHorn`: a horn from goat `mob` (`Goat.createHorn` picks the
     /// instrument from its UUID), thrown with `motion` as
@@ -2058,9 +2068,11 @@ pub enum MobEvent {
     },
     /// `AbstractVillager.getOffers` for a villager whose offers are not made
     /// yet: the level rolls them (the brain has no trade data), so the
-    /// behaviour that asked reads them from the next tick on.
+    /// behaviour that asked reads them from the next tick on. A work step's
+    /// new offers then catch up with the restocks the villager missed.
     VillagerOffers {
         mob: u32,
+        missed_restocks: i32,
     },
     /// Two villagers make a baby (`VillagerMakeLove.tryToGiveBirth`): the
     /// parent has eaten and, with a bed for the child, rests; the partner
@@ -2093,8 +2105,8 @@ pub enum MobEvent {
     },
     /// A villager throws a hero's gift (a loot table) toward the player.
     ThrowGift {
+        mob: u32,
         table: String,
-        from: [f64; 3],
         to: [f64; 3],
     },
     /// A patrol leader hands its patrol target to a companion.
@@ -2481,8 +2493,10 @@ impl Mob {
         row.passenger = vehicle.is_some();
         row.vehicle = vehicle;
         let pushable_unclimbed = m.pushable_with(synced, false, first_passenger);
-        row.pushable = pushable_unclimbed && !m.on_climbable;
-        row.climbable_suppressed_push = pushable_unclimbed && m.on_climbable;
+        // A parrot is pushed on a climbable block too.
+        let suppressed = m.on_climbable && species != Species::Parrot;
+        row.pushable = pushable_unclimbed && !suppressed;
+        row.climbable_suppressed_push = pushable_unclimbed && suppressed;
         row.climbing = m.climbing;
         row.fall_flying = synced.fall_flying();
         row.sleeping =
@@ -3788,6 +3802,28 @@ impl MobWorld<'_> {
         }
     }
 
+    /// The active view and entity ID of the player this UUID names, if the tick has its view.
+    pub(super) fn player_view_by_uuid(&self, uuid: [i32; 4]) -> Option<(&PlayerView, Option<u32>)> {
+        if let Some(player) = self.selected_player().filter(|player| player.uuid == uuid) {
+            return Some((player, self.selected_player_identity().map(|(_, id)| id)));
+        }
+        let player = self.player_selection?.by_uuid(uuid)?;
+        Some((&player.view, Some(player.entity_id)))
+    }
+
+    /// Resolve a location in this level even when the player is absent from the tick's AI roster.
+    pub(super) fn player_location_by_uuid(&self, uuid: [i32; 4]) -> Option<PlayerLocation> {
+        if let Some((player, _)) = self.player_view_by_uuid(uuid) {
+            return Some(PlayerLocation {
+                uuid,
+                position: player.position,
+                eye: player.eye,
+                spectator: player.spectator,
+            });
+        }
+        self.who_lookup?.player_location(uuid)
+    }
+
     /// Capture a player-directed event's recipient after a listener switches
     /// the selected player. Before the first switch retain the plain event and
     /// the existing allocation-free routing path.
@@ -3868,12 +3904,38 @@ impl MobWorld<'_> {
         visibility.clamp(0.0, 10.0)
     }
 }
+/// The location and game mode of a player referenced by UUID.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerLocation {
+    pub uuid: [i32; 4],
+    pub position: Vec3,
+    pub eye: [f64; 3],
+    pub spectator: bool,
+}
+
+/// A resident player's combat memories read by tame animals.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnerCombat {
+    pub owner_id: Option<u32>,
+    /// A recent attacker, when the last damage source permits retaliation.
+    pub attacker: Option<(Who, i64)>,
+    pub victim: Option<(u32, i32)>,
+}
+
 /// `Level.getEntity(UUID)` for a reference a mob stored: the entity that UUID
 /// names while it is in the level, never some other entity as a stand-in. Only
 /// the game layer keeps entity UUIDs, so it answers this (`Game::who_by_uuid`)
 /// and the mob layer reaches it through `MobWorld`.
 pub trait WhoLookup {
     fn who_by_uuid(&self, uuid: [i32; 4]) -> Option<Who>;
+    /// A player resident in this level, including on the death screen.
+    fn player_location(&self, _uuid: [i32; 4]) -> Option<PlayerLocation> {
+        None
+    }
+    /// A resident player's combat memories, including when the player is dead.
+    fn owner_combat(&self, _uuid: [i32; 4]) -> Option<OwnerCombat> {
+        None
+    }
     /// The identity of a particular live mob, including the one lent out for this tick.
     fn mob_uuid(&self, id: u32) -> Option<[i32; 4]>;
 }
@@ -3954,7 +4016,7 @@ impl Mob {
     }
     /// Stage construction-time `register_behaviors`: `NoBrain` for species with no
     /// brain, or the already-built brain for species whose brain is constructed inside
-    /// `ai::register` (warden, axolotl, tadpole). Lazy-brain species stage when their
+    /// `ai::register` (warden, axolotl, tadpole, camel, armadillo). Lazy-brain species stage when their
     /// brain is built.
     fn stage_initial_mod_behaviors(&mut self) {
         if !mod_api::__private::entity_part_hooked(
@@ -4018,6 +4080,20 @@ impl Mob {
     }
     /// [`Self::remote`] with its own random: a client's copy seeds it with [`entity_random`] from its id and first position.
     pub fn remote_with_random(kind: Arc<MobType>, yaw: f32, random: LegacyRandom) -> Self {
+        let mut mob = Self::without_registered_ai(kind, yaw, random);
+        ai::register(&mut mob);
+        mob
+    }
+
+    /// Decode an armadillo's live NBT without constructing a second entity's brain.
+    /// The data command keeps the resident selectors and installs only a decoded brain.
+    pub(crate) fn armadillo_live_load(live: &Self, yaw: f32) -> Self {
+        let mut mob = Self::without_registered_ai(live.kind.clone(), yaw, live.random.clone());
+        mob.extra.egg_time = live.extra.egg_time;
+        mob
+    }
+
+    fn without_registered_ai(kind: Arc<MobType>, yaw: f32, random: LegacyRandom) -> Self {
         let mut mob = Self {
             attachment_lifetime: Default::default(),
             previous: Vec3::ZERO,
@@ -4126,7 +4202,6 @@ impl Mob {
         mob.extra.explosion_radius = 3;
         // The PathNavigation constructor: the base follow range.
         mob.ai.nav.max_visited_nodes = (mob.kind.follow_range * 16.0).floor() as i32;
-        ai::register(&mut mob);
         mob
     }
     /// `Mob.canPickUpLoot`, with the overrides: an allay that holds
@@ -4221,9 +4296,21 @@ impl Mob {
         )
     }
     /// `CombatTracker.recordDamage`: records a hit that took `damage` health with the fall it ends.
-    pub fn record_damage(&mut self, base: &EntityBase, source: Damage, damage: f32) {
+    pub fn record_damage(
+        &mut self,
+        base: &EntityBase,
+        source: Damage,
+        damage: f32,
+        level: Option<&crate::health::DamageLevel<'_>>,
+    ) {
+        let hit = level.map(|level| crate::health::mob_source(&source, level.attack()));
         let entry = combat::Entry {
             source,
+            causing: hit.and_then(|hit| mod_api::EntityId::from_wire(hit.causing)),
+            direct: hit.and_then(|hit| mod_api::EntityId::from_wire(hit.direct)),
+            source_name: level
+                .zip(hit)
+                .and_then(|(level, hit)| level.combat_source_name(hit)),
             damage,
             in_water: base.flags.contains(BaseFlags::IN_WATER),
             fall_distance: base.fall_distance as f32,
@@ -4564,6 +4651,9 @@ impl Mob {
         } else {
             incoming
         };
+        if camel::is_camel(self.species()) {
+            camel::stand_up_when_hurt(self, base, level);
+        }
         // Wolf.actuallyHurt wears armor using the outer argument, not the container's
         // live damage, and skips LivingEntity.actuallyHurt entirely.
         let absorbed = self.wolf_armor_absorbs(&source, tags);
@@ -4796,7 +4886,7 @@ impl Mob {
         // recorded (`CombatTracker.recordDamage`), with the fall it ends;
         // Wolf.actuallyHurt keeps a hit its armor takes out of it.
         if !absorbed && dealt != 0.0 {
-            self.record_damage(base, source, dealt);
+            self.record_damage(base, source, dealt, Some(level));
         }
         container.record_health_damage(through);
         // LivingEntity.hurtArmor: `Horse` is the only mob that overrides it, and
@@ -4823,7 +4913,7 @@ impl Mob {
         }
         // Animal.actuallyHurt: damage taken ends love mode (`resetLove`);
         // Wolf.actuallyHurt does not call super.actuallyHurt when wolf armor absorbs.
-        if !absorbed && drops::is_animal(self.species()) {
+        if !absorbed && species::is_animal(self.species()) {
             self.extra.in_love = 0;
         }
         // A hit blocked whole is not a success: vanilla records the source and runs the
@@ -4837,17 +4927,14 @@ impl Mob {
         // `onBlocked` requires a raised `BlocksAttacks` item (no mob has one), so synthetic blocks still broadcast.
         if knock {
             self.hurt_animation_time = 10;
-            let hit = crate::health::mob_source(&source, level.attack());
-            let cause = (hit.causing != 0).then_some(hit.causing);
+            let attack = level.attack();
+            let hit = crate::health::mob_source(&source, attack);
+            let event = attack.damage_event(crate::health::source_damage_type(source), hit);
             if self.species() == Species::Villager {
-                villager::ext_mut(self).pending_hurt_damage = Some((source, cause));
+                villager::ext_mut(self).pending_hurt_damage = Some(event);
             } else {
                 // Capture both identities while the attack is lent. The mob may target a different guest by the flush.
-                self.pending_damage_events.push((
-                    crate::health::source_damage_type(source),
-                    cause,
-                    (hit.direct != 0).then_some(hit.direct),
-                ));
+                self.pending_damage_events.push(event);
             }
         }
         // dealDefaultKnockback, unless the damage type is tagged no_knockback or
@@ -5914,6 +6001,12 @@ impl Mob {
             .equipment
             .set(sunrise_items::equipment::SADDLE, saddle);
     }
+    /// `Mob.setGuaranteedDrop`: what the mob has in `slot` (`EquipmentSlot`
+    /// ordinal) drops whole, whoever kills it. Taking the item off keeps the
+    /// chance, as `setItemSlot` never writes it.
+    pub fn set_guaranteed_drop(&mut self, slot: usize) {
+        finalize::set_drop_chance(self, slot, drops::PRESERVE_DROP_CHANCE);
+    }
 }
 
 /// `LivingEntity.elytraAnimationState`: eased wing angles and render interpolation.
@@ -6080,8 +6173,11 @@ impl Mob {
 
 /// The server bodies of the mob `onSyncedDataUpdated` overrides the generated `on_set` lists name.
 pub mod server_effects {
-    use super::{Mob, camel, finalize, frog, sniffer, warden};
-    use crate::store::{column::SlotColumn, entity_store::ServerEdit, occupant::ServerOccupant};
+    use super::{Mob, armadillo, camel, finalize, frog, sniffer, warden};
+    use crate::store::{
+        classes_generated::ArmadilloC, column::SlotColumn, entity_store::ServerEdit,
+        occupant::ServerOccupant,
+    };
 
     type Mobs = SlotColumn<Mob>;
 
@@ -6111,12 +6207,18 @@ pub mod server_effects {
 
     /// `Armadillo.onSyncedDataUpdated(ARMADILLO_STATE)`: the new state starts its count at zero.
     pub fn armadillo_reset_state_ticks(
-        _edit: &mut ServerEdit<'_>,
+        edit: &mut ServerEdit<'_>,
         mobs: &mut Mobs,
         at: ServerOccupant,
     ) {
-        if let Some(mob) = row(mobs, at) {
-            mob.extra.armadillo.in_state_ticks = 0;
+        if let Some(mob) = row(mobs, at)
+            && let Some(mut synced) = edit.synced(at)
+            && let Some(view) = synced.view::<ArmadilloC>()
+        {
+            let state = view.get(ArmadilloC::ARMADILLO_STATE).0;
+            if let Ok(state) = u8::try_from(state) {
+                armadillo::set_state(mob, state);
+            }
         }
     }
 
@@ -6535,10 +6637,7 @@ pub mod sensor_scan_tests {
             max_head_x_rot: 40.0,
             max_head_y_rot: 75.0,
             ambient_interval: 120,
-            flags: Flags {
-                animal: true,
-                ..Default::default()
-            },
+            flags: Flags::default(),
             brain: Brain::Passive,
             anim: Anim::Rabbit,
             sounds: [""; 3],
@@ -9892,7 +9991,12 @@ mod live_damage_reduction_tests {
         assert_eq!(mob.hurt_animation_time, 10);
         assert_eq!(
             mob.pending_damage_events,
-            [("minecraft:mob_attack", Some(77), Some(77))]
+            [crate::health::DamageEventSource {
+                kind: "minecraft:mob_attack",
+                cause: Some(77),
+                direct: Some(77),
+                position: None,
+            }]
         );
         assert!(mob.base.velocity.x < 0.0);
     }

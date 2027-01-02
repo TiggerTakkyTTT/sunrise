@@ -6,26 +6,6 @@ use sunrise_sim::mobs::sheep_dye;
 use sunrise_sim::store::key::EntityKey;
 
 impl ClientGame<'_> {
-    /// Whether `interact_sheep_dye` would act on a client, on a copy of the sheep.
-    pub(in crate::game::client_side) fn sheep_would_take_dye(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        key: EntityKey,
-        hand: Hand,
-    ) -> bool {
-        let Some(mut stack) = self.with_hand(lp, hand, |g, lp| g.held(&lp.common).cloned()) else {
-            return false;
-        };
-        let Some(mob) = lp.common.lv.bodies.mobs.get(key) else {
-            return false;
-        };
-        let Some(synced) = sunrise_sim::mobs::mob_synced_ref(&self.client.replica_store, key)
-        else {
-            return false;
-        };
-        sheep_dye::interact(&mut mob.clone(), synced, &mut stack, true)
-    }
-
     /// Client-side sheep dyeing prediction: plays local sound and leaves wool/dye to server sync.
     pub(in crate::game) fn client_interact_sheep_dye(
         &mut self,

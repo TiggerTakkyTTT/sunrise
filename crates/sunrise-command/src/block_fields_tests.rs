@@ -236,3 +236,13 @@ fn a_click_payload_keeps_its_number_types() {
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(snbt(&tag), snbt(&parse_snbt(&given).unwrap().0));
 }
+
+#[test]
+fn a_field_that_names_an_alias_keeps_its_entry() {
+    use sunrise_core::registry_aliases::{AliasRegistry, scope};
+    let _aliases = scope(&[(AliasRegistry::Item, "demo:old_stick", "minecraft:stick")]);
+    let given = r#"{lock:{items:"demo:old_stick"},Items:[{Slot:0b,id:"demo:old_stick",count:2}]}"#;
+    let kept = r#"{lock:{items:"minecraft:stick"},Items:[{Slot:0b,id:"minecraft:stick",count:2}]}"#;
+    let (tag, errors) = settled("barrel", given);
+    assert_eq!((tag, errors), (parse_snbt(kept).unwrap().0, Vec::new()));
+}

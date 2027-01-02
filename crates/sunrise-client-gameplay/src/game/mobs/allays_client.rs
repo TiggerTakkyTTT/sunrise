@@ -22,37 +22,6 @@ impl crate::game::ClientGame<'_> {
     }
 
     /// The client's `Allay.mobInteract` runs before the server's response.
-    /// Whether `predict_allay_interaction` would act, on a copy of the allay.
-    pub(in crate::game::client_side) fn allay_would_take(
-        &self,
-        lp: &crate::game::ClientTurn,
-        key: EntityKey,
-        hand: Hand,
-        offered: Option<ItemStack>,
-    ) -> bool {
-        let duplicates = offered.as_ref().is_some_and(|s| {
-            self.items()
-                .item_tags
-                .get("minecraft:duplicates_allays")
-                .is_some_and(|tag| tag.contains(&*s.item))
-        });
-        let Some(mob) = lp.common.lv.bodies.mobs.get(key) else {
-            return false;
-        };
-        let Some(synced) = mob_synced_ref(&self.client.replica_store, key) else {
-            return false;
-        };
-        allay::interaction::predict(
-            &mut mob.clone(),
-            synced,
-            offered.as_ref(),
-            hand == Hand::Main,
-            duplicates,
-            self.client_acting_uuid(),
-        )
-        .is_some()
-    }
-
     pub(in crate::game::client_side) fn predict_allay_interaction(
         &mut self,
         lp: &mut crate::game::ClientTurn,

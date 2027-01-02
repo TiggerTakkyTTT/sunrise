@@ -164,12 +164,20 @@ mod tests {
         x: i32,
         z: i32,
     ) -> C {
-        let chest = game
-            .pack
-            .assets
-            .registry
+        let chest = (game.pack.assets.registry)
             .default_state("minecraft:chest")
             .unwrap();
+        column_with(chest, x, z, true)
+    }
+
+    /// A column of stone at `x, z` with `chest` at (3, 70, 5) in it, and its block entity if
+    /// `listed`.
+    fn column_with(
+        chest: sunrise_world::registry::BlockStateId,
+        x: i32,
+        z: i32,
+        listed: bool,
+    ) -> C {
         let section = |states: &[i32]| Section {
             non_empty: 4096,
             fluids: 0,
@@ -187,12 +195,14 @@ mod tests {
             chunk: ChunkData {
                 heightmaps: Vec::new(),
                 buffer: ChunkData::from_sections(&sections),
-                block_entities: vec![BlockEntityInfo {
+                block_entities: (listed.then_some(BlockEntityInfo {
                     packed_xz: (3 << 4) | 5,
                     y: 70,
                     kind: 1,
                     tag: Tag::End,
-                }],
+                }))
+                .into_iter()
+                .collect(),
             },
             light: LightData {
                 sky_mask: Vec::new(),
@@ -418,6 +428,73 @@ mod tests {
                 Some(7),
                 "the turned chest keeps them"
             );
+        });
+    }
+
+    /// A viewed block that keeps the old one's block entity: it stays with its data when valid for
+    /// the new block, and the new block gets its own when it is not or when none was there.
+    #[test]
+    #[ignore = "daily"]
+    fn a_viewed_block_that_keeps_a_block_entity_gets_its_own_when_none_fits() {
+        let mut resources = None;
+        let mut game = client(&mut resources);
+        game.with_here(|game, lp| {
+            with_chests(game);
+            std::sync::Arc::make_mut(&mut game.client.remote.as_mut().unwrap().builtin)
+                .registries
+                .insert(
+                    "minecraft:block_entity_type".into(),
+                    sunrise_protocol::registry::Ids::from_names(vec![
+                        "minecraft:chest".into(),
+                        "minecraft:furnace".into(),
+                    ]),
+                );
+            let registry = &game.pack.assets.registry;
+            let copper = registry.default_state("minecraft:copper_chest").unwrap();
+            let exposed = registry
+                .default_state("minecraft:exposed_copper_chest")
+                .unwrap();
+            let listed = |game: &sunrise_client_gameplay::game::ClientGame<'_>, column| {
+                let nether = game.client.remote.as_ref().unwrap().viewed.get(1).unwrap();
+                let infos = nether.block_entities.get(&column).into_iter().flatten();
+                infos
+                    .map(|info| (info.packed_xz, info.kind))
+                    .collect::<Vec<_>>()
+            };
+            let at = (3 << 4) | 5;
+            game.handle_packet(lp, open(1, NETHER)).unwrap();
+            // A copper chest the server listed no block entity for.
+            game.handle_packet(lp, run(1, &[column_with(copper, 6, 5, false)]))
+                .unwrap();
+            assert!(listed(game, (6, 5)).is_empty());
+            game.handle_packet(lp, run(1, &[block(99, 70, 85, exposed)]))
+                .unwrap();
+            assert_eq!(listed(game, (6, 5)), [(at, -1)], "its own, no data yet");
+
+            game.handle_packet(lp, run(1, &[column(5, 5), block(83, 70, 85, copper)]))
+                .unwrap();
+            // Data of a type not valid for the block it goes to.
+            let C::BlockEntityData(mut data) = diamonds([83, 70, 85]) else {
+                unreachable!()
+            };
+            data.kind = 1;
+            game.handle_packet(lp, run(1, &[C::BlockEntityData(data)]))
+                .unwrap();
+            assert_eq!(listed(game, (5, 5)), [(at, 1)]);
+            game.handle_packet(lp, run(1, &[block(83, 70, 85, exposed)]))
+                .unwrap();
+            assert_eq!(listed(game, (5, 5)), [(at, -1)], "replaced by its own");
+            // A valid one stays, with its data, through the next change and the travel.
+            game.handle_packet(
+                lp,
+                run(1, &[diamonds([83, 70, 85]), block(83, 70, 85, copper)]),
+            )
+            .unwrap();
+            assert_eq!(listed(game, (5, 5)), [(at, 0)]);
+            game.handle_packet(lp, respawn(NETHER, 3)).unwrap();
+            game.handle_packet(lp, swap(1)).unwrap();
+            assert_eq!(diamonds_at(game, lp, (83, 70, 85)), Some(7));
+            assert_eq!(diamonds_at(game, lp, (99, 70, 85)), None);
         });
     }
 

@@ -361,6 +361,26 @@ fn identifier_by_separator(id: &str, sep: char) -> Option<String> {
 /// An identifier vanilla's `Identifier` constructor rejects (it throws).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidIdentifier;
+/// The registered entry the retired `key` of vanilla's statistic type `ty` (`mined`) now names.
+pub fn stat_entry(ty: &str, key: &str) -> Option<&'static str> {
+    use sunrise_core::registry_aliases::{AliasRegistry, target};
+    let registry = match ty {
+        "mined" => AliasRegistry::Block,
+        "crafted" | "used" | "broken" | "picked_up" | "dropped" => AliasRegistry::Item,
+        _ => return None,
+    };
+    target(registry, key)
+}
+/// A saved criteria's name, with a statistic's retired registry ID renamed.
+fn saved_criteria(name: String) -> String {
+    let renamed = || {
+        let (ty, key) = name.split_once(':')?;
+        let ty = ty.strip_prefix("minecraft.")?;
+        let entry = stat_entry(ty, &identifier_by_separator(key, '.')?)?;
+        Some(stat_criteria(ty, entry))
+    };
+    renamed().unwrap_or(name)
+}
 /// `ObjectiveCriteria.byName`: the criteria's canonical name (statistics are
 /// named `minecraft.<type>:<namespace>.<path>` whatever the spelling used),
 /// `Ok(None)` for no such criteria and `Err` where vanilla throws on an
@@ -380,6 +400,7 @@ pub fn criteria_by_name(name: &str, reg: &Registries) -> Result<Option<String>, 
         return Ok(None);
     };
     let key = identifier_by_separator(&name[colon + 1..], '.').ok_or(InvalidIdentifier)?;
+    let key = stat_entry(ty, &key).map_or(key, str::to_owned);
     let known = match ty {
         "mined" => reg.blocks.is_empty() || reg.blocks.contains_key(&key),
         "crafted" | "used" | "broken" | "picked_up" | "dropped" => {
@@ -1567,6 +1588,7 @@ impl Scoreboard {
     }
     /// `ServerScoreboard.load` of the decoded save data.
     pub fn unpack(data: &Tag) -> Self {
+        let data = &*sunrise_world::datafix::aliases::renamed_texts(data);
         let mut sb = Scoreboard::default();
         let list = |k: &str| match data.get(k) {
             Some(Tag::List(l)) => l.clone(),
@@ -1576,7 +1598,8 @@ impl Scoreboard {
             let Some(name) = string_of(o.get("Name")) else {
                 continue;
             };
-            let criteria = string_of(o.get("CriteriaName")).unwrap_or_else(|| "dummy".into());
+            let criteria =
+                string_of(o.get("CriteriaName")).map_or_else(|| "dummy".into(), saved_criteria);
             sb.add_objective(
                 &name,
                 &criteria,
@@ -1884,6 +1907,43 @@ mod tests {
         // `{"text":"reds"}` or its short form `"reds"`: the same component.
         let value = &inner["hover_event"]["value"];
         assert!(value == "reds" || value["text"] == "reds", "{value}");
+    }
+
+    #[test]
+    fn a_statistic_of_a_registry_alias_is_its_entrys() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let mut reg = Registries::default();
+        reg.blocks.insert("demo:machine".into(), vec![]);
+        reg.items = vec!["demo:gem".into()];
+        let mined = "minecraft.mined:demo.old_machine";
+        assert_eq!(criteria_by_name(mined, &reg), Ok(None));
+        let shown = serde_json::json!({"text": "a", "hover_event": {"action": "show_item", "id": "demo:old_gem"}});
+        let mut saved = Scoreboard::default();
+        for (name, criteria) in [("a", mined), ("b", "minecraft.used:demo.old_gem")] {
+            saved.add_objective(
+                name,
+                criteria,
+                shown.clone(),
+                RenderType::Integer,
+                false,
+                Some(NumberFormat::Fixed(shown.clone())),
+            );
+        }
+        saved.add_team("reds").prefix = shown;
+        let saved = saved.pack();
+
+        let _aliases = scope(&[
+            (AliasRegistry::Block, "demo:old_machine", "demo:machine"),
+            (AliasRegistry::Item, "demo:old_gem", "demo:gem"),
+        ]);
+        assert_eq!(
+            criteria_by_name(mined, &reg),
+            Ok(Some("minecraft.mined:demo.machine".into()))
+        );
+        let loaded = format!("{:?}", Scoreboard::unpack(&saved));
+        assert!(loaded.contains("minecraft.mined:demo.machine"), "{loaded}");
+        assert!(loaded.contains("minecraft.used:demo.gem"), "{loaded}");
+        assert!(!loaded.contains("old_"), "{loaded}");
     }
 
     /// An objective added under a removed one's name is another objective, and a board put back

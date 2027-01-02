@@ -878,7 +878,7 @@ pub(crate) mod tests {
                 slots[0] = Some(sunrise_items::items::ItemStack::new("minecraft:apple", 2));
                 lp.common.lv.world.block_entities.insert(
                     (3, 64, 0),
-                    sunrise_level::containers::BlockEntity::Chest(slots),
+                    sunrise_level::containers::BlockEntity::Chest(slots.into()),
                 );
                 game.lan_guest_packet(
                     lp, 12,

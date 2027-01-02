@@ -1,0 +1,2 @@
+# An armor stand's click on a block ends there whether the stand fits or not (prepared resources).
+sunrise-client cut_layout::game::server_side::remote_server::tests::click_ending_tests::an_armor_stand_click_on_a_block_ends_there lib daily resources

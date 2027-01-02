@@ -1,8 +1,8 @@
 //! `set_removed` through a real game (#6257): live removal/displacement paths, transactions, and unload exclusion.
 use mod_api::{
     BlockEdit, BlockEntityPart, BlockEntityRef, BlockPart, BlockRun, BlockUpdateFlags, Hooks,
-    HostTransaction, LevelRandomHost, PreRemoveSideEffectsEvent, Registrar, ServerHost,
-    SetRemovedEvent, TransactionError,
+    HostTransaction, LevelRandomHost, LevelWriteHost, OnPlaceEvent, PreRemoveSideEffectsEvent,
+    Registrar, ServerHost, SetRemovedEvent, TransactionError,
 };
 use std::sync::{Arc, Mutex};
 use sunrise_gameplay::game::server_side::{ServerAt, ServerTurn};
@@ -25,6 +25,14 @@ const OTHER: (i32, i32, i32) = (3, 64, 2);
 const KIND: &str = "set_removed:press";
 /// A replaceable block owned by the same block entity type.
 const FLOWER: &str = "set_removed:flower";
+/// A block of the same type whose `onPlace` turns it into a [`FLOWER`].
+const TURNING: &str = "set_removed:turning";
+/// A block that keeps the block entity of plain stone, which a press is valid for.
+const HEIR: &str = "set_removed:heir";
+/// A block that keeps the block entity of plain stone, which a press is not valid for.
+const FOREIGN: &str = "set_removed:foreign";
+/// A [`FOREIGN`] block whose `onPlace` turns it into an [`HEIR`], which keeps nothing of it.
+const LANDING: &str = "set_removed:landing";
 /// A second mod block entity type without a `set_removed` subscriber.
 const SILENT_KIND: &str = "set_removed:silent";
 /// One notice: the position, the departing handle, and the type.
@@ -64,6 +72,19 @@ impl BlockEntityPart for Press {
     }
 }
 
+/// Turns its block into another in `onPlace`.
+#[derive(Clone)]
+struct TurnsInto(&'static str);
+
+#[mod_api::sunrise_part]
+impl BlockPart for TurnsInto {
+    fn on_place(&self, level: &mut dyn LevelWriteHost, event: &mut OnPlaceEvent) {
+        let p = event.pos;
+        let block = level.block_state_id(self.0).expect("a registered block");
+        level.set_block([p.x, p.y, p.z], block, BlockUpdateFlags::CLIENTS);
+    }
+}
+
 struct Mod {
     press: Press,
 }
@@ -71,16 +92,37 @@ struct Mod {
 #[mod_api::__subscriptions]
 impl Hooks for Mod {
     fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
-        let kind = r.block_entity_type("press").blocks(&[KIND, FLOWER]).build();
+        let kind = r
+            .block_entity_type("press")
+            .blocks(&[KIND, FLOWER, TURNING, HEIR])
+            .build();
+        let foreign = r
+            .block_entity_type("foreign")
+            .blocks(&[FOREIGN, LANDING])
+            .build();
+        r.block_entity_part(&foreign, self.press.clone()).unwrap();
         let _silent = r.block_entity_type("silent").blocks(&[]).build();
         r.block_entity_part(&kind, self.press.clone()).unwrap();
+        for (block, into) in [(TURNING, FLOWER), (LANDING, HEIR)] {
+            let block = r.block_key(block);
+            r.block_part(block, TurnsInto(into));
+        }
     }
 
     fn blocks(&self, _: &mod_api::RegistrationContext, event: &mut mod_api::BlocksEvent<'_>) {
-        for (id, template) in [(KIND, "minecraft:stone"), (FLOWER, "minecraft:poppy")] {
+        for (id, template) in [
+            (KIND, "minecraft:stone"),
+            (FLOWER, "minecraft:poppy"),
+            (TURNING, "minecraft:stone"),
+        ] {
             event
                 .register(mod_api::Block::new(id, template).with_item(false))
                 .unwrap();
+        }
+        for id in [HEIR, FOREIGN, LANDING] {
+            let mut block = mod_api::Block::new(id, "minecraft:stone").with_item(false);
+            block.keep_block_entity_from = Some("minecraft:base_stone_overworld".into());
+            event.register(block).unwrap();
         }
     }
 }
@@ -327,7 +369,7 @@ fn an_explicit_removal_is_told_once_and_a_rolled_back_one_not_at_all() {
             .spill
             .0
             .removed
-            .push(([0, 0, 0], BlockEntity::Chest(vec![])));
+            .push(([0, 0, 0], BlockEntity::Chest(vec![].into())));
         assert_eq!(silent.remove(&mut ServerAt { g: game, lp }), Ok(()));
         assert_eq!(game.server.spill.0.removed.len(), 1);
         game.server.spill.0.removed.clear();
@@ -564,6 +606,155 @@ fn a_clone_tells_the_displaced_instance_once_and_never_the_new_one() {
                 }
                 expected.extend(old.map(|old| (vec3(OTHER), old, kind())));
                 assert_eq!(*press.removed.lock().unwrap(), expected, "{case}");
+            }
+        }
+    });
+}
+
+/// `CloneCommands` ends an instance in its barrier step, in its second write over a block that
+/// `onPlace` turned into another, and nowhere else.
+#[test]
+#[ignore = "daily"]
+fn a_clone_tells_each_removed_instance_once_and_no_kept_one() {
+    const NAME: &str = "cut_layout::game::native_hooks::set_removed_tests::a_clone_tells_each_removed_instance_once_and_no_kept_one";
+    with_press(NAME, |game, lp, press| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        let level = game.level(lp, lp.common.lv.dim().id()).unwrap();
+        let dirt = default_state(game, "minecraft:dirt");
+        for x in 1..9 {
+            lp.common.lv.world.set(x, 63, 2, dirt).unwrap();
+        }
+        // The source and destination of three cells each, apart and overlapping by two.
+        for (to, mode) in [
+            (6, ""),
+            (6, " strict"),
+            (6, " replace move"),
+            (6, " strict replace move"),
+            (2, " replace force"),
+            (2, " replace move"),
+            (2, " strict replace move"),
+        ] {
+            for block in [KIND, TURNING] {
+                let case = format!("{block}{mode} to {to}");
+                let mut set = |x: i32, block: &str| {
+                    let edit = single_cell_edit(game, (x, 64, 2), block);
+                    let _ = level.edit_blocks(&mut ServerAt { g: game, lp }, &edit);
+                    game.block_entity(lp, level, [x, 64, 2])
+                };
+                for x in 1..9 {
+                    set(x, "minecraft:air");
+                }
+                let mut before: Vec<_> = (1..4).map(|x| set(x, block)).collect();
+                before.extend((4..9).map(|x| (x >= to).then(|| set(x, FLOWER)).flatten()));
+                press.removed.lock().unwrap().clear();
+                let command = format!("clone 1 64 2 3 64 2 {to} 64 2{mode}");
+                assert!(game.run_command(lp, &command), "{case}");
+
+                let after: Vec<_> = (1..9)
+                    .map(|x| game.block_entity(lp, level, [x, 64, 2]))
+                    .collect();
+                let mut told: Vec<_> = (press.removed.lock().unwrap().iter())
+                    .map(|(pos, entity, _)| (pos[0], *entity))
+                    .collect();
+                let (moves, strict) = (mode.contains("move"), mode.contains("strict"));
+                let turned = block == TURNING && !strict;
+                for x in 1..9 {
+                    let at = x as usize - 1;
+                    let (was, now) = (before[at], after[at]);
+                    let placed = (to..to + 3).contains(&x);
+                    let cleared = moves && x < 4;
+                    assert_eq!(
+                        now.is_some(),
+                        placed || was.is_some() && !cleared,
+                        "{case}: {x}"
+                    );
+                    let gone = was.filter(|_| placed || cleared);
+                    assert_eq!(now == was, gone.is_none() && !placed, "{case}: {x}");
+                    let count = told.iter().filter(|told| Some(told.1) == was).count();
+                    assert_eq!(count, usize::from(gone.is_some()), "{case}: {x}, before");
+                    told.retain(|told| Some(told.1) != was);
+                    assert!(
+                        told.iter().all(|told| Some(told.1) != now),
+                        "{case}: {x}, kept"
+                    );
+                    // What the first `onPlace` made, which the second write ends.
+                    let between: Vec<_> = told.iter().filter(|told| told.0 == x).collect();
+                    assert_eq!(between.len(), usize::from(placed && turned), "{case}: {x}");
+                }
+            }
+        }
+    });
+}
+
+/// `LevelChunk.setBlockState` ends a block entity the new block keeps only when it is not valid for
+/// the block that is there after `onPlace`; a commit settles the same way.
+#[test]
+#[ignore = "daily"]
+fn a_kept_instance_is_told_only_when_the_landed_block_ends_it() {
+    const NAME: &str = "cut_layout::game::native_hooks::set_removed_tests::a_kept_instance_is_told_only_when_the_landed_block_ends_it";
+    with_press(NAME, |game, lp, press| {
+        game.build_registries();
+        let level = game.level(lp, lp.common.lv.dim().id()).unwrap();
+        for (block, landed, kept) in [
+            (HEIR, HEIR, true),
+            (FOREIGN, FOREIGN, false),
+            // The write in `onPlace` is one of its own, and ends what it does not keep.
+            (LANDING, HEIR, false),
+        ] {
+            let state = default_state(game, block).try_into_api().unwrap();
+            let flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+            for mode in ["live", "commit", "nested", "abort"] {
+                let case = format!("{block}, {mode}");
+                lp.common.lv.world.block_entities.remove(&AT);
+                game.with_level(lp, |_, level, _| level.drain_retired_mod_block_entities());
+                let old = place_press(game, lp, "minecraft:stone", AT);
+                press.removed.lock().unwrap().clear();
+                let mut staged = None;
+                let host: &mut dyn ServerHost = &mut ServerAt { g: game, lp };
+                if mode == "live" {
+                    assert_eq!(level.set_block(host, vec3(AT), state, flags), Ok(true));
+                } else {
+                    let done: Result<(), TransactionError<()>> = host.transaction(|host, _| {
+                        if mode == "nested" {
+                            let inner: Result<(), TransactionError<()>> =
+                                host.transaction(|host, _| {
+                                    let set = level.set_block(host, vec3(AT), state, flags);
+                                    assert_eq!(set, Ok(true));
+                                    Ok(())
+                                });
+                            assert_eq!(inner, Ok(()));
+                        } else {
+                            let set = level.set_block(host, vec3(AT), state, flags);
+                            assert_eq!(set, Ok(true));
+                        }
+                        staged = host.block_entity(level, vec3(AT));
+                        assert!(press.removed.lock().unwrap().is_empty(), "{case}");
+                        if mode == "abort" { Err(()) } else { Ok(()) }
+                    });
+                    assert_eq!(done.is_ok(), mode != "abort", "{case}");
+                }
+                let kept = kept || mode == "abort";
+                let block = if mode == "abort" {
+                    "minecraft:stone"
+                } else {
+                    landed
+                };
+                let world = &lp.common.lv.world;
+                assert_eq!(
+                    world.block(AT.0, AT.1, AT.2),
+                    default_state(game, block),
+                    "{case}"
+                );
+                let now = game.block_entity(lp, level, vec3(AT)).unwrap();
+                assert_eq!(now == old, kept, "{case}");
+                let told: Vec<_> = (press.removed.lock().unwrap().iter())
+                    .map(|(_, entity, _)| *entity)
+                    .collect();
+                // One the transaction staged for a block that did not stay goes too, first.
+                let gone = staged.filter(|&gone| gone != now && gone != old && mode != "abort");
+                let expected: Vec<_> = gone.into_iter().chain((!kept).then_some(old)).collect();
+                assert_eq!(told, expected, "{case}");
             }
         }
     });

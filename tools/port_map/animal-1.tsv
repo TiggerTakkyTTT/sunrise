@@ -29,21 +29,22 @@ Allay.getLeashOffset	port	crates/sunrise-sim/src/mobs/leash.rs::Holder::leash_of
 Allay.handleEntityEvent	port	crates/sunrise-level/src/particle_options.rs::entity_event_burst	event 18, three hearts
 Allay.spawnHeartParticle	port	crates/sunrise-level/src/particle_options.rs::around_self	one heart's random placement
 Allay.VibrationUser.canReceiveVibration	port	crates/sunrise-sim/src/mobs/allay.rs::can_receive_vibration	no AI; the liked block only, within 1024 blocks in its dimension
-AllayAi.initCoreActivity	inline	crates/sunrise-sim/src/mobs/allay.rs::register	panic goal; the cooldown countdowns are plain ints
-AllayAi.initIdleActivity	inline	crates/sunrise-sim/src/mobs/allay.rs::register	fetch, deliver, stay close, stroll and look as goals instead of a brain
+AllayAi.initCoreActivity	port	crates/sunrise-sim/src/mobs/animal_brain/allay_schedule.rs::allay_package
+AllayAi.initIdleActivity	port	crates/sunrise-sim/src/mobs/animal_brain/allay_schedule.rs::allay_package
 AllayAi.hearNoteblock	port	crates/sunrise-sim/src/mobs/allay.rs::hear_noteblock	the note_block_play vibration: remembers the block and waits 600 ticks; a block it already likes restarts the wait
-AllayAi.getItemDepositPosition	port	crates/sunrise-sim/src/mobs/allay.rs::deposit
-AllayAi.shouldDepositItemsAtLikedNoteblock	inline	crates/sunrise-sim/src/mobs/allay.rs::deposit	cooldown test only; the note block's existence and distance are not rechecked
-AllayAi.getLikedPlayerPositionTracker	port	crates/sunrise-gameplay/src/allays.rs::ServerGame::allay_liked_player
+AllayAi.getItemDepositPosition	port	crates/sunrise-sim/src/mobs/allay.rs::deposit_target
+AllayAi.shouldDepositItemsAtLikedNoteblock	port	crates/sunrise-sim/src/mobs/allay.rs::noteblock_deposit
+AllayAi.getLikedPlayerPositionTracker	inline	crates/sunrise-sim/src/mobs/allay.rs::deposit_target
+AllayAi.getLikedPlayer	inline	crates/sunrise-sim/src/mobs/allay.rs::liked_player
 Armadillo.shouldSwitchToScaredState	inline	crates/sunrise-sim/src/mobs/armadillo.rs::ball_up_tick	rolling past its animation length
 Armadillo.onSyncedDataUpdated	port	crates/sunrise-sim/src/mobs/armadillo.rs::set_state	resets in_state_ticks on a state change
 Armadillo.addAdditionalSaveData	inline	crates/sunrise-sim/src/entity_nbt/mob_write.rs::mob_to_nbt	state is written as its ArmadilloState name, always, beside scute_time
 Armadillo.readAdditionalSaveData	inline	crates/sunrise-sim/src/entity_nbt/mob_load.rs::mob_from_nbt	state goes through switchToState, idle when the save names none; scute_time keeps the constructor's value when absent
 Armadillo.checkArmadilloSpawnRules	port	crates/sunrise-sim/src/mobs/spawn_rules.rs::check_spawn_rules
 Armadillo.brushOffScute	port	crates/sunrise-gameplay/src/game/mobs/creatures/mod_client_server.rs::Game::interact_armadillo	brush use; dispenser.rs dispense_brush does the same for a dispenser
-ArmadilloAi.initCoreActivity	inline	crates/sunrise-sim/src/mobs/armadillo.rs::register	float and panic goals; rolling out is in server_ai_step
-ArmadilloAi.initIdleActivity	inline	crates/sunrise-sim/src/mobs/armadillo.rs::register	gap: only look, stroll and random look; no AnimalMakeLove, FollowTemptation or BabyFollowAdult, so armadillos never seek a partner, follow food or have babies follow adults
-ArmadilloAi.initScaredActivity	inline	crates/sunrise-sim/src/mobs/armadillo.rs::server_ai_step	the PANIC activity and ArmadilloBallUp
+ArmadilloAi.initCoreActivity	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::armadillo_package	swim, panic, look and walk sinks, countdowns, and rolling out
+ArmadilloAi.initIdleActivity	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::armadillo_package	player gaze, breeding, temptation and adult-follow gate, random gaze, and stroll gate
+ArmadilloAi.initScaredActivity	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::armadillo_package	PANIC requires remembered danger and no environmental panic
 Axolotl.<init>	port	crates/sunrise-sim/src/mobs/aquatic.rs::register	the Axolotl arm: smooth swimming move and look control, amphibious navigation, water malus 0
 Axolotl.removeWhenFarAway	port	crates/sunrise-sim/src/mobs/aquatic.rs::named_keeps_it	the same pair as AbstractFish's
 Axolotl.defineSynchedData	port	crates/sunrise-sim/src/store/classes_generated.rs::class_spec	the class's synched slots are generated from the vanilla class (store/classes_generated.rs, AxolotlC)
@@ -117,10 +118,10 @@ Camel.isCamelVisuallySitting	inline	crates/sunrise-sim/src/mobs/camel.rs::animat
 Camel.isInPoseTransition	port	crates/sunrise-sim/src/mobs/camel.rs::in_transition
 Camel.isVisuallySittingDown	inline	crates/sunrise-sim/src/mobs/camel.rs::animation_states
 Camel.getEquipSound	port	crates/sunrise-gameplay/src/dispense_rules.rs::equip_sound	gap: saddling by hand in interact_mount plays the horse sound for camels
-CamelAi.initCoreActivity	inline	crates/sunrise-sim/src/mobs/camel.rs::register	float and CamelPanic goals
-CamelAi.initIdleActivity	inline	crates/sunrise-sim/src/mobs/camel.rs::register	breed, tempt, follow parent, stroll, random sitting, look
-CamelAi.CamelPanic.checkExtraStartConditions	port	crates/sunrise-sim/src/mobs/camel.rs::CamelPanic::can_use
-CamelAi.RandomSitting.checkExtraStartConditions	port	crates/sunrise-sim/src/mobs/camel.rs::RandomSitting::can_use	not in water, 20 s in the pose, not leashed, on ground, no controlling passenger, and room for the other pose (`canCamelChangePose`)
+CamelAi.initCoreActivity	port	crates/sunrise-sim/src/mobs/animal_brain.rs::camel_package	the Core entries
+CamelAi.initIdleActivity	port	crates/sunrise-sim/src/mobs/animal_brain.rs::camel_package	the Idle entries
+CamelAi.CamelPanic.checkExtraStartConditions	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::camel_package	the AnimalPanic entry
+CamelAi.RandomSitting.checkExtraStartConditions	port	crates/sunrise-sim/src/mobs/camel.rs::may_sit_or_stand	not in water, 20 s in the pose, not leashed, on ground, no controlling passenger, and room for the other pose (`canCamelChangePose`)
 Chicken.isFlapping	port	crates/sunrise-sim/src/mobs/farm.rs::chicken_process_flapping	strict flyDist > nextFlap, used by air movement and live Game flap dispatch
 Chicken.onFlap	port	crates/sunrise-sim/src/mobs/farm.rs::chicken_process_flapping	nextFlap = flyDist + flapSpeed / 2, no sound
 Chicken.registerGoals	port	crates/sunrise-sim/src/mobs/farm.rs::register

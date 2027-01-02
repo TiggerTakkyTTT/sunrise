@@ -143,8 +143,8 @@ pub trait EventsSideGameExt<'__sg>: crate::game::SideGame<'__sg> {
         &mut self,
         lp: &mut crate::game::Turn<Self::TurnSide>,
         pos: (i32, i32, i32),
-    ) {
-        <Self::State as SideOps>::side_tx_invalidate_placement_hopper(lp, self, pos);
+    ) -> Option<crate::hoppers::HopperState> {
+        <Self::State as SideOps>::side_tx_invalidate_placement_hopper(lp, self, pos)
     }
 
     fn side_tx_journal_block_entity(
@@ -246,7 +246,8 @@ pub trait SideOps: Sized + crate::game::HasTurn {
         _lp: &mut crate::game::Turn<Self::TurnSide>,
         _game: &mut Self::Game<'_>,
         _pos: (i32, i32, i32),
-    ) {
+    ) -> Option<crate::hoppers::HopperState> {
+        None
     }
     fn side_tx_journal_block_entity(
         lp: &mut crate::game::Turn<Self::TurnSide>,

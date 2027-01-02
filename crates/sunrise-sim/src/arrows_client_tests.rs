@@ -54,6 +54,9 @@ fn shape_tag(shape: &VoxelShape) -> Tag {
 }
 
 const TNT: u32 = 20;
+const WATER_CAULDRON: u32 = 21;
+const POWDER_SNOW: u32 = 22;
+#[derive(Clone, Copy)]
 struct Rules<'o> {
     mob_griefing: bool,
     owners: &'o dyn OwnerLookup,
@@ -101,6 +104,8 @@ fn run_in(
         definitions.push(("bubble_column", Some(("drag", drag.to_string()))));
     }
     definitions.push(("tnt", None));
+    definitions.push(("water_cauldron", Some(("level", "2".into()))));
+    definitions.push(("powder_snow", None));
     let states: Vec<_> = definitions
         .iter()
         .map(|(name, property)| {
@@ -122,6 +127,8 @@ fn run_in(
                 ("minecraft:water", Tag::Int(2)),
                 ("minecraft:bubble_column", Tag::Int(18)),
                 ("minecraft:tnt", Tag::Int(TNT as i32)),
+                ("minecraft:water_cauldron", Tag::Int(WATER_CAULDRON as i32)),
+                ("minecraft:powder_snow", Tag::Int(POWDER_SNOW as i32)),
             ]),
         ),
     ]))
@@ -138,7 +145,7 @@ fn run_in(
         serde_json::json!({"states":(0..states.len()).map(|id|serde_json::json!({"id":id,"sound":{"identity":"other"}})).collect::<Vec<_>>()} ).to_string(),
     )
     .unwrap();
-    let behaviours = serde_json::json!({"states":(0..states.len()).map(|id|if id==1||id==20{[63,0]}else{[0,0]}).collect::<Vec<_>>(),"blocks":(["air","stone","water","bubble_column","tnt"].iter().map(|name|serde_json::json!({"name":format!("minecraft:{name}"),"class":["Block"]})).collect::<Vec<_>>())});
+    let behaviours = serde_json::json!({"states":(0..states.len()).map(|id|if id==1||id==20{[63,0]}else{[0,0]}).collect::<Vec<_>>(),"blocks":(["air","stone","water","bubble_column","tnt","water_cauldron","powder_snow"].iter().map(|name|serde_json::json!({"name":format!("minecraft:{name}"),"class":["Block"]})).collect::<Vec<_>>())});
     let facts = BlockFacts::load_with_behaviour_json(&root, &registry, &behaviours).unwrap();
     std::fs::remove_dir_all(root).unwrap();
     let table = Tag::compound([
@@ -153,7 +160,7 @@ fn run_in(
         ),
         (
             "cached_shapes",
-            Tag::IntArray((0..21).map(|id| i32::from(id == 1 || id == TNT)).collect()),
+            Tag::IntArray((0..23).map(|id| i32::from(id == 1 || id == TNT)).collect()),
         ),
     ]);
     let collision = BlockCollisionRegistry::new(Arc::new(
@@ -252,14 +259,21 @@ impl OwnerLookup for ArmorStand {
     fn non_player_entity(&self, uuid: [i32; 4]) -> bool {
         uuid == [1, 2, 3, 4]
     }
+    fn owner_present(&self, id: u32) -> bool {
+        id == 5
+    }
 }
 fn primes_tnt(owner_uuid: Option<[i32; 4]>, mob_griefing: bool) -> bool {
+    primes_tnt_of(None, owner_uuid, mob_griefing)
+}
+fn primes_tnt_of(mob: Option<u32>, owner_uuid: Option<[i32; 4]>, mob_griefing: bool) -> bool {
     let rules = Rules {
         mob_griefing,
         owners: &ArmorStand,
         server: true,
     };
     let steps = run_in(&[([1, 18, 0], TNT)], 2, false, rules, |p, _| {
+        p.owner = mob.map(Who::Mob);
         p.owner_ref = owner_uuid
             .map(|u| crate::store::owner::EntityOwner::new(crate::store::base::uuid_to_u128(u)));
     });
@@ -283,6 +297,9 @@ fn an_arrow_owned_by_an_armor_stand_needs_mob_griefing_to_prime_tnt() {
     // An owner that isn't loaded is no owner (getOwner is null).
     assert!(primes_tnt(Some([9, 9, 9, 9]), false));
     assert!(primes_tnt(None, false));
+    // Nor is a mob that is gone, but one that is there needs the rule.
+    assert!(primes_tnt_of(Some(6), Some([9, 9, 9, 9]), false));
+    assert!(!primes_tnt_of(Some(5), Some([9, 9, 9, 9]), false));
 }
 
 #[test]
@@ -509,5 +526,53 @@ fn a_client_arrow_hitting_stone_or_entering_water_plays_no_sound_itself() {
             !events.iter().any(|e| matches!(e, ArrowEvent::Sound { .. })),
             "{events:?}"
         );
+    }
+}
+
+#[test]
+fn a_burning_arrow_goes_out_in_a_cauldron_and_powder_snow() {
+    let rules = Rules {
+        server: true,
+        ..CLIENT
+    };
+    for block in [WATER_CAULDRON, POWDER_SNOW] {
+        for burning in [true, false] {
+            let steps = run_in(&[([1, 18, 0], block)], 1, false, rules, |p, _| {
+                p.owner = Some(Who::Player);
+                p.guest = Some(7);
+                if !burning {
+                    p.arrow.as_mut().unwrap().fire_ticks = 0;
+                }
+            });
+            let arrow = steps[0].arrow.as_ref().unwrap();
+            assert_eq!(arrow.fire_ticks, 0);
+            let events: Vec<_> = arrow
+                .events
+                .iter()
+                .filter(|event| {
+                    matches!(
+                        event,
+                        ArrowEvent::Douse { .. }
+                            | ArrowEvent::Sound {
+                                sound: ArrowSound::Extinguish,
+                                ..
+                            }
+                    )
+                })
+                .collect();
+            if !burning {
+                assert!(events.is_empty());
+                continue;
+            }
+            // The block changes before the hiss.
+            let douse = ArrowEvent::Douse {
+                pos: BlockPos::new(1, 18, 0),
+                state: BlockStateId(block),
+                owner: Some(Who::Player),
+                guest: Some(7),
+            };
+            assert_eq!(events.len(), 2);
+            assert_eq!(*events[0], douse);
+        }
     }
 }

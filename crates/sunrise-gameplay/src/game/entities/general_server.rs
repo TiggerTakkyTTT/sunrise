@@ -122,7 +122,7 @@ impl crate::game::ServerGame<'_> {
                 && record.passengers.iter().all(missing_types_owned)
         }
         let missing_tree = general_type_catalog().slot(kind).is_some()
-            && read_general_record(tag, &|rider| self.loads_as_mob_passenger(rider))
+            && read_general_record(tag, &|rider| self.loads_beside_general(rider))
                 .is_ok_and(|record| missing_types_owned(&record));
         if mod_namespace_loaded(namespace) && !missing_tree {
             log::warn!(
@@ -246,7 +246,7 @@ impl crate::game::ServerGame<'_> {
         tag: &Tag,
         mount: Option<u32>,
     ) -> Result<Option<u32>, ()> {
-        let record = match read_general_record(tag, &|rider| self.loads_as_mob_passenger(rider)) {
+        let record = match read_general_record(tag, &|rider| self.loads_beside_general(rider)) {
             Ok(record) => record,
             Err(error) => {
                 log::warn!(
@@ -339,12 +339,18 @@ impl crate::game::ServerGame<'_> {
         let id = self.insert_general_row(lp, slot, record, tag, mount);
         if let Some(Tag::List(list)) = tag.get(format::PASSENGERS) {
             let mut general = riders.into_iter();
-            for rider in list {
-                if self.loads_as_mob_passenger(rider) {
-                    self.load_mob(lp, rider.clone(), Some(id));
-                } else if let Some(record) = general.next() {
-                    self.insert_general_record(lp, record, rider, Some(id));
-                }
+            let mut after = None;
+            for (ordinal, rider) in list.iter().enumerate() {
+                let seated = if self.loads_beside_general(rider) {
+                    self.load_passenger(lp, id, rider.clone(), ordinal, after)
+                } else {
+                    general
+                        .next()
+                        .map(|record| self.insert_general_record(lp, record, rider, Some(id)))
+                        .and_then(mod_api::EntityId::new)
+                        .map(sunrise_sim::store::codec::SiblingMark::Live)
+                };
+                after = seated.or(after);
             }
         }
         id
@@ -396,7 +402,6 @@ impl crate::game::ServerGame<'_> {
             under_water: false,
             payload_version: record.envelope.payload_version,
             payload_bytes: record.envelope.payload_bytes,
-            boarding_cooldown: 0,
             attachment_lifetime: Default::default(),
         };
         self.bind_saved_entity_attachments(lp, id, &mut row.attachment_lifetime);

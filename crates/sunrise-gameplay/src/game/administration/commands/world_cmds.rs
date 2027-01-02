@@ -2,10 +2,13 @@
 //! `/particle`, `/attribute`, `/ride` and `/spreadplayers`.
 use super::{Arg, Context, R, Target, err, wrap_degrees};
 use crate::game::living_attributes::AttributeWrite;
+use crate::game::mounts::Rider;
+use crate::game::server_side::boarding::RideExit;
 use crate::game::server_side::native_mob_refs::mob_row;
 use sunrise_core::geometry::trig;
 use sunrise_core::random::RandomSource;
 use sunrise_game_data::text::Text;
+use sunrise_gameplay_common::game::native_living_body::NativeLivingBodyGameExt6 as _;
 use sunrise_level::sim_settings::SOUND_SOURCES;
 use sunrise_sim::{
     mobs::{DamageKind, MobEvent, Who, finalize},
@@ -161,20 +164,38 @@ impl crate::game::ServerGame<'_> {
             Some(Arg::Entity(_)) => self.entities(lp, ctx, "cause", false)?.first().copied(),
             _ => None,
         };
-        let from = match ctx.get("location") {
+        let raw_position = match ctx.get("location") {
             Some(Arg::Coords(_)) => self.position_arg(lp, ctx, "location"),
-            _ => by.and_then(|t| self.target_position(lp, t)),
+            _ => None,
         };
+        let from = raw_position.or_else(|| by.and_then(|t| self.target_position(lp, t)));
         // Destruction can remove the target before its success message is built.
         let prior_name = matches!(
             target,
-            Target::Item(_) | Target::Boat(_) | Target::Cart(_) | Target::Mob(_)
+            Target::Item(_)
+                | Target::Boat(_)
+                | Target::Cart(_)
+                | Target::Mob(_)
+                | Target::Frame(_)
+                | Target::Painting(_)
+                | Target::Cushion(_)
+                | Target::Knot(_)
+                | Target::Other(_)
         )
         .then(|| self.target_name(lp, target));
         // `DamageCommand` hurts in the source's level, whose `broadcastDamageEvent` tracks no player elsewhere.
         let tracked = self.target_level(lp, target) == lp.common.lv.dim();
-        let hurt =
-            self.hurt_target_tracked(lp, target, amount, &ty, by, cause.or(by), from, tracked);
+        let hurt = self.hurt_target_tracked(
+            lp,
+            target,
+            amount,
+            &ty,
+            by,
+            cause.or(by),
+            from,
+            raw_position,
+            tracked,
+        );
         if !hurt {
             return Err(err("commands.damage.invulnerable", &[]));
         }
@@ -210,7 +231,7 @@ impl crate::game::ServerGame<'_> {
         cause: Option<Target>,
         from: Option<[f64; 3]>,
     ) -> bool {
-        self.hurt_target_tracked(lp, target, amount, ty, by, cause, from, true)
+        self.hurt_target_tracked(lp, target, amount, ty, by, cause, from, None, true)
     }
 
     /// `hurt_target` for a hit whose level may not track the player it hurts (`tracked`).
@@ -223,6 +244,7 @@ impl crate::game::ServerGame<'_> {
         by: Option<Target>,
         cause: Option<Target>,
         from: Option<[f64; 3]>,
+        raw_position: Option<[f64; 3]>,
         tracked: bool,
     ) -> bool {
         // Resolve the damage registry at the shared command/API boundary before
@@ -234,7 +256,8 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         let attacker = cause.and_then(|t| self.network_entity_id(lp, t));
-        let attack = self.command_attack(lp, attacker.unwrap_or(0), by);
+        let mut attack = self.command_attack(lp, attacker.unwrap_or(0), by);
+        attack.raw_position = raw_position;
         self.with_attack(lp, attack, |g, lp| {
             g.hurt_target_from_source(lp, target, amount, ty, by, cause, from, tracked)
         })
@@ -940,18 +963,42 @@ impl crate::game::ServerGame<'_> {
         };
         let catalog = self.common.motion.attributes().clone();
         let key = catalog.id(attribute).ok_or_else(no_attribute)?;
-        let map = self
-            .generic_attributes(lp, target)
-            .ok_or_else(no_attribute)?;
-        if !map.has(key) {
-            return Err(no_attribute());
-        }
+        let stand_id = match target {
+            Target::Stand(stand) => Some(stand),
+            _ => None,
+        };
+        let map = if stand_id.is_some() {
+            catalog
+                .default_base("minecraft:armor_stand", key)
+                .ok_or_else(no_attribute)?;
+            None
+        } else {
+            let map = self
+                .generic_attributes(lp, target)
+                .ok_or_else(no_attribute)?;
+            if !map.has(key) {
+                return Err(no_attribute());
+            }
+            Some(map)
+        };
         let (message, args, result) = match id {
             "attribute.get" | "attribute.base.get" => {
-                let v = if id == "attribute.get" {
-                    map.value(key).map_err(|_| no_attribute())?
+                let computed = id == "attribute.get";
+                let v = if let Some(map) = map {
+                    if computed {
+                        map.value(key)
+                    } else {
+                        map.base_value(key)
+                    }
+                    .map_err(|_| no_attribute())?
                 } else {
-                    map.base_value(key).map_err(|_| no_attribute())?
+                    let kind = if computed {
+                        ValueKind::Computed
+                    } else {
+                        ValueKind::Base
+                    };
+                    self.native_target_attribute(lp, target, attribute, kind)
+                        .ok_or_else(no_attribute)?
                 };
                 let k = if id == "attribute.get" {
                     "commands.attribute.value.get.success"
@@ -980,10 +1027,14 @@ impl crate::game::ServerGame<'_> {
             "attribute.base.reset" => {
                 self.write_attribute(lp, target, attribute, AttributeWrite::ResetBase)
                     .ok_or_else(no_attribute)?;
-                let v = self
-                    .generic_attributes(lp, target)
-                    .and_then(|map| map.base_value(key).ok())
-                    .unwrap_or(0.0);
+                let v = if stand_id.is_some() {
+                    self.native_target_attribute(lp, target, attribute, ValueKind::Base)
+                        .ok_or_else(no_attribute)?
+                } else {
+                    self.generic_attributes(lp, target)
+                        .and_then(|map| map.base_value(key).ok())
+                        .unwrap_or(0.0)
+                };
                 (
                     "commands.attribute.base_value.reset.success",
                     vec![description.clone(), name.clone(), java_double_text(v)],
@@ -1033,9 +1084,30 @@ impl crate::game::ServerGame<'_> {
                 )
             }
             _ => {
-                let v = map
-                    .modifier_value(key, modifier_id)
-                    .map_err(|_| no_modifier())?;
+                let v = if let Some(stand) = stand_id {
+                    let lv = &lp.common.lv;
+                    mod_api::EntityId::new(stand)
+                        .and_then(|id| lv.store.by_id(id))
+                        .and_then(|row| row.entity_key())
+                        .and_then(|key| lv.bodies.armor_stands.get(key))
+                        .and_then(|stand| {
+                            stand.live.modifiers(
+                                &catalog,
+                                "minecraft:armor_stand",
+                                attribute,
+                                Vec::new,
+                            )
+                        })
+                        .and_then(|modifiers| {
+                            modifiers
+                                .iter()
+                                .find(|modifier| modifier.id() == modifier_id)
+                        })
+                        .map(sunrise_world::attributes::Modifier::amount)
+                } else {
+                    map.and_then(|map| map.modifier_value(key, modifier_id).ok())
+                }
+                .ok_or_else(no_modifier)?;
                 (
                     "commands.attribute.modifier.value.get.success",
                     vec![
@@ -1078,12 +1150,13 @@ impl crate::game::ServerGame<'_> {
                     match target {
                         Target::Player => g.stop_riding(lp),
                         Target::Mob(rider) => g.dismount_mob(lp, rider),
-                        Target::Bolt(rider) => {
-                            if let Some(actor) = g.mint_wire_actor(lp, rider) {
-                                let _ = g.stop_riding_actor(lp, actor, true);
+                        _ => {
+                            if let (Some(rider), Some(vehicle)) =
+                                (target.entity_id(), vehicle.entity_id())
+                            {
+                                g.dismount_entity(lp, rider, vehicle, RideExit::Vehicle);
                             }
                         }
-                        _ => {}
                     }
                     Some(vehicle_name)
                 })
@@ -1281,54 +1354,16 @@ impl crate::game::ServerGame<'_> {
         let Some(actor) = self.mint_wire_actor(lp, rider) else {
             return;
         };
+        let exit = match (removed_y, cart) {
+            (Some(y), _) => RideExit::Removed(y),
+            (None, Some((_, cart))) => RideExit::Cart(cart),
+            (None, None) => RideExit::Vehicle,
+        };
         // The dismount veto already ran through `native_mob_may_ride` or the notice that called here.
-        if !matches!(self.stop_riding_actor(lp, actor, true), Ok(true)) {
-            return;
-        }
-        // LivingEntity.dismountVehicle leaves a removed rider at its own position.
-        if removing_rider {
-            if let Some(mob) = self.mob_object_mut(lp, rider) {
-                mob.extra.passenger = false;
-            }
-            return;
-        }
-        let at = if let Some(y) = removed_y {
-            mob_row(lp, rider).map(|(mob, base)| {
-                self.common.removed_vehicle_dismount_point(
-                    &lp.common,
-                    base.position(),
-                    f64::from(mob.width()),
-                    f64::from(mob.height()),
-                    y,
-                )
-            })
-        } else {
-            match cart.filter(|(id, _)| *id == v) {
-                Some((_, cart)) => super::entity_key_of(&lp.common.lv.store, v)
-                    .and_then(|key| lp.common.lv.store.base(key))
-                    .zip(mob_row(lp, rider))
-                    .and_then(|(cart_base, (rider, _))| {
-                        self.cart_dismount_point_from(lp, (cart, cart_base), rider)
-                    }),
-                None => self.mob_dismount_point(lp, v, rider),
-            }
-        };
-        let key = rider_key;
-        let Some(mut base) = lp.common.lv.store.base(key).copied() else {
-            return;
-        };
-        let at = at.unwrap_or(base.position());
-        let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) else {
-            return;
-        };
-        m.extra.passenger = false;
-        m.extra.boarding_cooldown = super::super::boat_passengers::BOARDING_COOLDOWN;
-        sunrise_sim::mobs::living::teleports::snap_to(m, &mut base, at);
-        self.commit_base(lp, key, &base);
-        self.snap_mob_passengers(lp, rider);
+        let _ = self.stop_riding_to(lp, actor, true, exit);
     }
     /// Where `dismount_mob` sets object `rider` down off the vehicle `v`: None when
-    /// `v` is no boat, cart or mob.
+    /// `v` seats nothing.
     pub(in crate::game::server_side) fn mob_dismount_point(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -1393,17 +1428,14 @@ impl crate::game::ServerGame<'_> {
                 y,
             ));
         }
-        if let Some(key) = super::entity_key_of(store, v).filter(|&key| bodies.boats.contains(key))
-        {
-            return Some(self.boat_mob_dismount_target(lp, key, mob, mob_base.yaw));
-        }
-        self.horse_dismount_point(lp, v, rider)
-            .or_else(|| self.cart_dismount_point(lp, v, rider))
-            .or_else(|| {
-                // Entity.getDismountLocationForPassenger: on top of the vehicle.
-                let (vehicle, vehicle_base) = mob_row(lp, v)?;
-                Some(super::super::mounts::on_top(vehicle, vehicle_base))
-            })
+        let synced = sunrise_sim::mobs::mob_synced_ref(store, self.mob_key_by_id(lp, rider)?)?;
+        let rider = Rider {
+            main_arm_left: synced.main_arm_left(),
+            ..Rider::mob(mob, mob_base.yaw)
+        };
+        self.vehicle_dismount(lp, v, &rider)
+            .map(|d| d.0)
+            .or_else(|| self.seat(lp, v).map(|seat| seat.dismount()))
     }
 
     // ---- /spreadplayers -----------------------------------------------------------------------

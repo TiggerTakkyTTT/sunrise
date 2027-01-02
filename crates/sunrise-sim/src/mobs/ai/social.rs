@@ -1,5 +1,6 @@
 //! Despawning, ambient/eating/movement sounds, feeding, aging, breeding reactions, and neutral forgiveness.
 use super::*;
+use crate::mobs::species::is_animal;
 
 /// `Mob.playAmbientSound` on demand: a spawn egg or a mob bucket just placed `m`.
 pub fn ambient_sound(
@@ -202,7 +203,10 @@ pub(super) fn check_despawn(
     );
     let removable = !(never_removed_when_far(m.species())
         || crate::mobs::aquatic::named_keeps_it(m, synced)
-        || m.kind.category == "creature" && m.kind.flags.animal && !m.extra.jockey && !feline_goes
+        || m.kind.category == "creature"
+            && is_animal(m.species())
+            && !m.extra.jockey
+            && !feline_goes
         || crate::mobs::raider::keeps_alive(m, d)
         || crate::mobs::zombie_villager::keeps_alive(m)
         || crate::mobs::riders::keeps_alive(base.id.get(), rides));
@@ -757,9 +761,6 @@ pub fn walk_target_value(m: &Mob, base: &EntityBase, w: &MobWorld, p: [i32; 3]) 
     if UNIFORM_STROLLERS.contains(&m.species()) {
         return 0.0;
     }
-    if m.hostile() && !LIGHT_BLIND_HOSTILES.contains(&m.species()) {
-        return -light();
-    }
     // MushroomCow.getWalkTargetValue replaces Animal's: mycelium is the best ground and any other is scored by the light, grass or not.
     if m.species() == Species::Mooshroom {
         return if w.block_name(p[0], p[1] - 1, p[2]) == "minecraft:mycelium" {
@@ -768,11 +769,15 @@ pub fn walk_target_value(m: &Mob, base: &EntityBase, w: &MobWorld, p: [i32; 3]) 
             light()
         };
     }
-    if m.kind.flags.animal {
+    // Animal.getWalkTargetValue, before the monsters: a zombie horse and a camel husk spawn as monsters, but their class is an animal's.
+    if is_animal(m.species()) {
         if w.block_name(p[0], p[1] - 1, p[2]) == "minecraft:grass_block" {
             return 10.0;
         }
         return light();
+    }
+    if m.hostile() && !LIGHT_BLIND_HOSTILES.contains(&m.species()) {
+        return -light();
     }
     0.0
 }

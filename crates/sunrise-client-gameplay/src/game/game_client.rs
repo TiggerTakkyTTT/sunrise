@@ -4396,6 +4396,7 @@ impl crate::game::ClientGame<'_> {
                 LevelEvent::GameEvent { .. }
                 | LevelEvent::ContextualGameEvent { .. }
                 | LevelEvent::PushEntitiesUp { .. }
+                | LevelEvent::ChunksLoaded
                 | LevelEvent::Sound { .. }
                 | LevelEvent::DropResources { .. }
                 | LevelEvent::BlockEvent {

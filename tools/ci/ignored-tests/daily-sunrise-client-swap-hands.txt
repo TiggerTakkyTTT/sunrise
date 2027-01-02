@@ -1,0 +1,2 @@
+# The swap-hands packet asks its hook for each hand and skips a spectator; needs a Game with prepared resources.
+sunrise-client cut_layout::game::server_side::use_stop_tests::guest_swap_asks_the_listener_for_each_hand lib daily resources

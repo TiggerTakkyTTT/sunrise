@@ -1394,10 +1394,7 @@ impl crate::game::ClientGame<'_> {
             if m.species() == sunrise_sim::mobs::Species::Rabbit {
                 sunrise_sim::mobs::rabbit::base_tick(m, &base, synced);
             }
-            if sunrise_sim::mobs::equine::is_equine(m.species())
-                && !sunrise_sim::mobs::camel::is_camel(m.species())
-                && !sunrise_sim::mobs::llama::is_llama(m.species())
-            {
+            if sunrise_sim::mobs::equine::is_equine(m.species()) {
                 sunrise_sim::mobs::equine::tail_tick(m);
             }
             if m.species() == sunrise_sim::mobs::Species::Creeper {

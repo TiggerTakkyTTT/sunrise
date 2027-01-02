@@ -3370,7 +3370,7 @@ impl Binder<'_> {
             },
             LootFunctionKind::SetName => FunctionBody::SetName {
                 name: match opt(obj, "name") {
-                    Some(v) => Some(self.b_json(v, &at(p, "name"))?),
+                    Some(v) => Some(self.b_text(v, &at(p, "name"))?),
                     None => None,
                 },
                 entity: match opt(obj, "entity") {
@@ -3471,7 +3471,7 @@ impl Binder<'_> {
                     &at(p, "lore"),
                     256,
                     false,
-                    |s, v, p| s.b_json(v, p),
+                    |s, v, p| s.b_text(v, p),
                 )?,
                 operation: self.b_list_op(obj, p, 256)?,
                 entity: match opt(obj, "entity") {
@@ -3610,7 +3610,7 @@ impl Binder<'_> {
                 },
             },
             LootFunctionKind::SetWrittenBookPages => FunctionBody::SetWrittenBookPages {
-                pages: self.b_json(req(obj, "pages", p)?, &at(p, "pages"))?,
+                pages: self.b_book_pages(req(obj, "pages", p)?, &at(p, "pages"))?,
                 operation: self.b_list_op(obj, p, usize::MAX)?,
             },
             LootFunctionKind::SetWritableBookPages => FunctionBody::SetWritableBookPages {

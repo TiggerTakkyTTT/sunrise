@@ -6,7 +6,7 @@ use super::slot_changes::{SlotChangedBacking, SlotChangedMenu, SlotSnapshots};
 use crate::game::server_side::native_hooks_server::block_entity_tick::ResidentBlockEntityAccess;
 use crate::game::server_side::players::ServerPlayers;
 use mod_api::{BlockEntityRef, BlockEntityScope, BlockEntityTypeKey};
-use sunrise_gameplay_common::game::api_values::{TryIntoApi, slot_write};
+use sunrise_gameplay_common::game::api_values::{TryIntoApi, slot_keeps, slot_write};
 use sunrise_gameplay_common::game::transactions::After;
 use sunrise_items::items::ItemStack;
 use sunrise_level::{
@@ -315,7 +315,7 @@ impl crate::game::ServerGame<'_> {
                     // grid it leaves, not to a fresh result computed from that grid.
                     Source::CraftingResult(_) => Some(&clicked),
                 };
-                if source_stack != Some(&clicked) || (panicked && !handled) {
+                if !slot_keeps(source_stack, Some(&clicked)) || (panicked && !handled) {
                     return Err(QuickMoveOutcome::Rejected);
                 }
                 if !handled {
@@ -364,7 +364,7 @@ impl crate::game::ServerGame<'_> {
                             .get_mut(&pos)
                             .and_then(|entity| entity.slot_mut(slot))
                             .ok_or(QuickMoveOutcome::Rejected)?;
-                        if *dest != remainder {
+                        if !slot_keeps(dest.as_ref(), remainder.as_ref()) {
                             *dest = remainder;
                             game.after_commit(lp, After::Changed(pos));
                         }
@@ -455,7 +455,7 @@ impl crate::game::ServerGame<'_> {
         held: &Option<mod_api::ItemStack>,
         original: &Option<mod_api::ItemStack>,
     ) -> Result<Option<ItemStack>, QuickMoveOutcome> {
-        if held == original {
+        if mod_api::__private::stack_untouched(held.as_ref(), original.as_ref()) {
             Ok(Some(clicked.clone()))
         } else {
             slot_write(held.as_ref(), Some(clicked), self.items()).map_err(|error| {

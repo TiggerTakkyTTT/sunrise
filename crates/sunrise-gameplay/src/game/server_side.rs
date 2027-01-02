@@ -52,6 +52,9 @@ pub(in crate::game) mod native_mob_crossbow;
 pub(in crate::game) mod native_player_post_effects;
 #[path = "modding/native_saved_chunks.rs"]
 pub(in crate::game) mod native_saved_chunks;
+#[cfg(test)]
+#[path = "entities/ride_rules_tests.rs"]
+mod ride_rules_tests;
 #[path = "world/world_border_server.rs"]
 pub(in crate::game) mod world_border;
 
@@ -65,6 +68,9 @@ pub mod ahead;
 pub(in crate::game) mod allays;
 #[path = "modding/api_values_server.rs"]
 pub(in crate::game) mod api_values_server;
+#[cfg(test)]
+#[path = "entities/armor_stand_placement_tests.rs"]
+mod armor_stand_placement_tests;
 #[path = "entities/armor_stands.rs"]
 pub(in crate::game) mod armor_stands;
 #[path = "modding/attachment_index/mod.rs"]
@@ -95,6 +101,9 @@ pub mod boats;
 pub(in crate::game) mod books_server;
 #[path = "interface/bossbars.rs"]
 pub mod bossbars;
+#[cfg(test)]
+#[path = "modding/brewing_recipe_kind_tests.rs"]
+mod brewing_recipe_kind_tests;
 #[path = "blocks/brewing_remainder.rs"]
 pub(in crate::game) mod brewing_remainder;
 #[path = "items/bucket_empty.rs"]
@@ -233,6 +242,9 @@ pub(in crate::game) mod item_hurt;
 pub mod item_use;
 #[path = "modding/journal_level_write.rs"]
 pub mod journal_level_write;
+#[cfg(test)]
+#[path = "blocks/keep_block_entity_tests.rs"]
+mod keep_block_entity_tests;
 #[path = "network/lan/mod.rs"]
 pub mod lan;
 #[path = "network/lan_attributes.rs"]
@@ -423,6 +435,9 @@ pub mod ride_transitions;
 #[cfg(test)]
 #[path = "modding/shared_component_tests.rs"]
 mod shared_component_tests;
+#[cfg(test)]
+#[path = "modding/smithing_recipe_kind_tests.rs"]
+mod smithing_recipe_kind_tests;
 
 #[path = "modding/native_hanging.rs"]
 pub(in crate::game) mod native_hanging;
@@ -1278,9 +1293,9 @@ pub struct ServerState {
     /// The boats and minecarts `native_vehicle_moved` follows (lan_vehicles.rs).
     #[allow(dead_code)]
     pub(in crate::game::server_side) watched_vehicles: Vec<lan_vehicles::WatchedVehicle>,
-    /// Vehicles that gained a rider this tick whose `START_RIDING_TRIGGER` was
-    /// not fired yet (`game/entities/boarding.rs`), for a guest's turn.
-    pub(in crate::game::server_side) started_riding: Vec<u32>,
+    /// The players whose `START_RIDING_TRIGGER` waits for the hub (`game/entities/boarding.rs`).
+    pub(in crate::game::server_side) started_riding:
+        Vec<sunrise_sim::lan::player_record::PlayerBody>,
     /// The vehicle the player's file names, waiting for it to be in the world
     /// (`ServerPlayer.loadAndSpawnParentVehicle`).
     pub(in crate::game::server_side) pending_vehicle: Option<[i32; 4]>,
@@ -1609,8 +1624,6 @@ pub struct ServerPlayer {
     /// What `ServerPlayer` last recorded for the guest's scoreboard criteria
     /// (`lastRecordedHealthAndAbsorption` and the others).
     pub(in crate::game) score_recorded: sunrise_gameplay_common::game::scoreboard_common::Recorded,
-    /// The guest's player-mount entry of the sculk tables (`SculkState::mounts`), while it is out of them.
-    pub(in crate::game) sculk_mount: Option<(u32, [f64; 3])>,
     /// The pose the mods last heard for the player (`lan_guest_poses`).
     pub(in crate::game) pose_heard: sunrise_sim::pose::Pose,
     /// `ServerPlayer.levitationStartPos` and `levitationStartTime`.
@@ -1623,8 +1636,6 @@ pub struct ServerPlayer {
     pub adv_unlocked: Vec<String>,
     /// Enchantment attribute modifiers on the player: (attribute, id, amount, operation).
     pub potion_enchant_modifiers: Vec<(String, String, f64, String)>,
-    /// The mount entity id whose seat last posed this player (`position_rider`).
-    pub(in crate::game) posed_rider: Option<u32>,
 }
 
 impl ServerPlayer {
@@ -1798,14 +1809,12 @@ impl ServerState {
             inventory_heard: Default::default(),
             left_game: Default::default(),
             score_recorded: Default::default(),
-            sculk_mount: Default::default(),
             pose_heard: Default::default(),
             adv_levitation: Default::default(),
             adv_marks: Default::default(),
             adv_changed: Default::default(),
             adv_unlocked: Default::default(),
             potion_enchant_modifiers: Default::default(),
-            posed_rider: None,
         });
         let server = Box::new(Self {
             fishing_turns: Vec::new(),

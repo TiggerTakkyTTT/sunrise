@@ -3,6 +3,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, value::RawValue};
 use std::collections::{BTreeMap, BTreeSet};
 use sunrise_core::identifier::Identifier;
+use sunrise_core::registry_aliases::{AliasRegistry, target};
 
 type RawObject = BTreeMap<String, Box<RawValue>>;
 
@@ -92,6 +93,24 @@ struct File<T, R = ()> {
 }
 
 impl<T: Clone, R> File<T, R> {
+    /// Every key that is a registry alias names its entry.
+    fn resolve_aliases(&mut self, registry: &str) {
+        let Some(registry) = AliasRegistry::from_id(registry) else {
+            return;
+        };
+        let values = self.values.iter_mut().map(|(key, _, _)| key);
+        let remove = self.remove.iter_mut().map(|removal| match removal {
+            Removal::Full(key) | Removal::Partial(key, _) => key,
+        });
+        for key in values.chain(remove) {
+            if let Key::Entry(id) = key
+                && let Some(entry) = target(registry, id)
+            {
+                *id = entry.to_owned();
+            }
+        }
+    }
+
     fn filter_disallowed_tags(&mut self, id: &Identifier, registry: &str, context: &str) {
         let disallowed: Vec<String> = self
             .values
@@ -328,6 +347,7 @@ fn merge_versions<T: Clone, R, I: IntoIterator<Item: AsRef<str>>>(
             );
             match prepare(bytes, &source) {
                 Ok(mut file) => {
+                    file.resolve_aliases(registry);
                     if !policy.supports_tags {
                         file.filter_disallowed_tags(id, registry, &source);
                     }
@@ -577,6 +597,35 @@ mod condition_tests {
         );
         assert_eq!(values, expected);
         assert_eq!(conditions.check_errors(), Ok(()));
+    }
+
+    #[test]
+    fn a_key_that_is_an_alias_sets_and_removes_its_entry() {
+        let files = vec![(
+            "data_maps/test:item/fuel".to_owned(),
+            vec![
+                br#"{"values":{"demo:old_ruby":2,"demo:old_gem":3,"minecraft:coal":4}}"#.to_vec(),
+                br#"{"values":{},"remove":["demo:old_gem"]}"#.to_vec(),
+            ],
+        )];
+        let _aliases = sunrise_core::registry_aliases::scope(&[
+            (AliasRegistry::Item, "demo:old_ruby", "demo:ruby"),
+            (AliasRegistry::Item, "demo:old_gem", "demo:gem"),
+        ]);
+        let (values, _) = load(
+            &Identifier::parse("test:fuel").unwrap(),
+            "minecraft:item",
+            BTreeMap::new(),
+            &sunrise_world::loot::PackOverlay::new(&files),
+            |_| std::iter::empty::<String>(),
+            |raw| Ok(entry_value(raw)?.as_i64().unwrap()),
+            |id| !id.starts_with("demo:old"),
+        );
+        let expected = [
+            ("demo:ruby".to_owned(), 2),
+            ("minecraft:coal".to_owned(), 4),
+        ];
+        assert_eq!(values, expected.into());
     }
 
     #[test]

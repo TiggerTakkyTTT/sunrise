@@ -30,6 +30,7 @@ pub fn main() -> sunrise_client::Result<()> {
     )?;
     let brewing = Brewing::load(&root, &items, &PackOverlay::NONE);
     let providers = Providers::load(&root);
+    let loop_context = crate::test_resources::server_loop_context();
     let mut out = String::new();
     for (n, line) in input
         .lines()
@@ -54,7 +55,7 @@ pub fn main() -> sunrise_client::Result<()> {
             let mut brews = 0;
             for _ in 0..ticks {
                 brews += stand
-                    .tick(&brewing, &items, &providers, &|s| {
+                    .tick(loop_context, &brewing, &items, &providers, &|s| {
                         sunrise_client::crafting::CraftingRemainder::crafting_remainder(&items, s)
                     })
                     .brewed as u32;

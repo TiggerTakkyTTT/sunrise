@@ -201,7 +201,9 @@ impl crate::game::ClientGame<'_> {
         held.filter(|stack| &*stack.item == "minecraft:armor_stand")
             .is_some_and(|stack| {
                 self.common
-                    .armor_stand_spawn(&lp.common, hit, stack)
+                    .armor_stand_spawn(&lp.common, hit, stack, |room| {
+                        self.client_entity_in(lp, room)
+                    })
                     .is_some()
             })
     }
@@ -681,7 +683,6 @@ impl crate::game::ClientGame<'_> {
                         state,
                         held.as_ref(),
                         split.then_some(UseBranch::ItemOn),
-                        true,
                     )
                 })
         } else {
@@ -749,7 +750,6 @@ impl crate::game::ClientGame<'_> {
                     state,
                     held.as_ref(),
                     Some(UseBranch::WithoutItem),
-                    true,
                 );
                 (result.unwrap_or(InteractionResult::Pass), changes)
             }
@@ -1005,9 +1005,11 @@ impl crate::game::ClientGame<'_> {
                 self.with_hand(lp, hand, PresentationSideGameExt::swing_arm);
                 return true;
             }
-            "minecraft:armor_stand" if stand_fits => {
-                // ArmorStandItem.useOn succeeds once the stand fits.
-                self.with_hand(lp, hand, PresentationSideGameExt::swing_arm);
+            "minecraft:armor_stand" => {
+                // ArmorStandItem.useOn: SUCCESS where the stand fits, FAIL elsewhere. Either ends the click.
+                if stand_fits {
+                    self.with_hand(lp, hand, PresentationSideGameExt::swing_arm);
+                }
                 return true;
             }
             item if item.ends_with("_spawn_egg") => {

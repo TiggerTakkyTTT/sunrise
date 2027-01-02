@@ -206,7 +206,7 @@ impl crate::game::ClientGame<'_> {
                         recipes_used: std::collections::HashMap::new(),
                     })
                 } else {
-                    BlockEntity::Chest(vec![None; slots])
+                    BlockEntity::Chest(vec![None; slots].into())
                 };
                 lp.common.lv.world.block_entities.insert(POS, entity);
                 lp.common.pl.container = Some(POS);

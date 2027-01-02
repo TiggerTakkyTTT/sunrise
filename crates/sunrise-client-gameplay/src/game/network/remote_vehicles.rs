@@ -15,11 +15,10 @@ use sunrise_gameplay_common::game::{
     boats_common::{BoatStatusGameExt as _, BoatsCommonGameExt1 as _},
     creatures::ModGameExt1 as _,
     entity_sections::EntitySectionsGameExt1 as _,
-    minecarts::{CartKind, MinecartRailGameExt as _, player_cart_seat},
+    minecarts::{CartKind, CartRider, MinecartRailGameExt as _, cart_seat},
     mounts_common::charge_mount_jump_state,
     native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _,
     native_hooks::can_start_swimming::SprintGameExt as _,
-    passengers_common::is_minecart_kind,
     remote::wrap_degrees,
 };
 use sunrise_protocol::packets::play::{self, Serverbound as S};
@@ -674,7 +673,8 @@ impl crate::game::ClientGame<'_> {
         let view = self.client.replica_store.view();
         let cart = view.riding().vehicle_of(ClientOccupant(rider))?.key();
         let base = view.base(cart)?;
-        if !is_minecart_kind(base.kind) {
+        // `instanceof Minecart`: the rideable cart alone, no variant and no mod's.
+        if base.kind != vt::MINECART {
             return None;
         }
         let (mut position, _, _) = self.remote_minecart_lerp(base.id.get(), partial)?;
@@ -844,14 +844,22 @@ impl crate::game::ClientGame<'_> {
                     );
                 }
             }
-            if let Some(at) = self
-                .client
-                .replica_store
-                .view()
-                .base(vehicle)
-                .map(EntityBase::position)
+            let scale = lp.common.pl.player.as_ref().map_or(1.0, |p| p.scale);
+            let view = self.client.replica_store.view();
+            let place = self
+                .local_key()
+                .and_then(|me| view.riding().seat_of(ClientOccupant(me)))
+                .map_or(0, usize::from);
+            if let Some(base) = view.base(vehicle)
+                && let Some(cart) = lp.common.lv.bodies.carts.get(vehicle)
             {
-                self.place_local_rider(lp, wire, player_cart_seat(at), None, teleport);
+                let seat = cart_seat(
+                    cart,
+                    base.position(),
+                    base.yaw,
+                    CartRider::player(place, scale),
+                );
+                self.place_local_rider(lp, wire, seat, None, teleport);
             }
             return;
         }
@@ -1221,6 +1229,9 @@ impl crate::game::ClientGame<'_> {
         for key in keys {
             let driven = self.controls_vehicle(key);
             if !driven {
+                if let Some(base) = self.client.replica_store.view().base(key) {
+                    self.tick_passive_boat_water(lp, key, base.position(), base.velocity);
+                }
                 // The non-authoritative copy keeps no motion for the next time this player steers it.
                 self.write_boat_velocity(key, Vec3::ZERO);
                 if let Some(b) = lp.common.lv.bodies.boats.get_mut(key) {
@@ -1261,6 +1272,48 @@ impl crate::game::ClientGame<'_> {
                     .random_mut(key)
                     .expect("boat key is a live replica");
                 Self::tick_boat_paddles(b, pos, yaw, random, &mut self.client.audio.0);
+            }
+        }
+    }
+
+    /// The client particles for `Entity.doWaterSplashEffect` at the boat.
+    pub(in crate::game) fn client_boat_water_splash(
+        &mut self,
+        lp: &mut crate::game::ClientTurn,
+        key: EntityKey,
+        pos: Vec3,
+        velocity: Vec3,
+    ) {
+        let view = self.client.replica_store.view();
+        let rider = view
+            .riding()
+            .first_passenger(ClientOccupant(key))
+            .and_then(|rider| {
+                let base = view.base(rider.key())?;
+                (base.kind == vt::PLAYER).then_some(base.velocity)
+            });
+        let rider = if self.controls_boat(key) {
+            lp.common
+                .pl
+                .player
+                .as_ref()
+                .map(|motion| motion.velocity)
+                .or(rider)
+        } else {
+            rider
+        };
+        if let Some(random) = self.client.replica_store.random_mut(key) {
+            let mut effects = Vec::new();
+            sunrise_sim::entities::water_splash_effect_with_rider(
+                pos,
+                velocity,
+                sunrise_gameplay_common::game::boats_common::WIDTH as f32,
+                rider,
+                random,
+                &mut |effect| effects.push(effect),
+            );
+            for effect in effects {
+                self.client_apply_item_splash(effect);
             }
         }
     }

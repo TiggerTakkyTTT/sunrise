@@ -5,7 +5,7 @@ use sunrise_core::{position::BlockPos, random::RandomSource};
 use sunrise_gameplay_common::game::jukebox_common::{
     jukebox_playable, jukebox_signals, song_of_record,
 };
-use sunrise_world::level::flags as level_flags;
+use sunrise_world::{level::flags as level_flags, registry::BlockStateId};
 use {
     sunrise_items::items::ItemStack, sunrise_level::containers::BlockEntity,
     sunrise_level::containers::Jukebox, sunrise_level::particle_options::ParticleType,
@@ -358,6 +358,18 @@ impl ServerGame<'_> {
         self.stop_song(lp, pos);
     }
 
+    /// `JukeboxBlockEntity.setRemoved` after a direct block edit bypasses the
+    /// ordinary removal path. The game event carries the removed block state.
+    pub(in crate::game) fn jukebox_removed_by_bulk_edit(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        pos: [i32; 3],
+        old: BlockStateId,
+    ) {
+        self.post_block_game_event(lp, "minecraft:jukebox_stop_play", pos, None, Some(old));
+        self.stop_song(lp, pos);
+    }
+
     /// `JukeboxSongPlayer.tick` of the jukebox at `key`, while it plays.
     pub fn tick_jukebox(
         &mut self,
@@ -423,3 +435,103 @@ use sunrise_gameplay_common::game::tables::GameItems as _;
 use sunrise_gameplay_common::game::GameGameExt1 as _;
 
 use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use crate::game::native_entity_refs::tests::{
+        prepare_entity_ticking_neighborhood, with_game_at,
+    };
+    use mod_api::{BlockEdit, BlockRun, Hooks, ModEntry, VanillaGameEventEvent};
+    use mod_platform::testing::with_mods;
+    use std::sync::{Arc, Mutex};
+    use sunrise_core::{
+        position::ChunkPos,
+        prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS},
+    };
+    use sunrise_gameplay_common::game::api_values::{TryIntoApi, TryIntoEngine};
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+    use sunrise_world::registry::BlockStateId;
+
+    #[test]
+    #[ignore = "daily"]
+    fn replacing_a_jukebox_posts_one_stop_with_its_old_state() {
+        type Stops = Arc<Mutex<Vec<([f64; 3], BlockStateId)>>>;
+        struct Heard(Stops);
+
+        #[mod_api::__subscriptions]
+        impl Hooks for Heard {
+            fn vanilla_game_event(
+                &self,
+                _host: &mut dyn mod_api::ServerHost,
+                event: &mut VanillaGameEventEvent<'_>,
+            ) -> mod_api::Flow {
+                if event.event == "minecraft:jukebox_stop_play" {
+                    let state = event.affected_state.expect("the removed jukebox state");
+                    self.0
+                        .lock()
+                        .unwrap()
+                        .push((event.pos, state.try_into_engine(&()).unwrap()));
+                }
+                mod_api::Flow::Continue
+            }
+        }
+
+        let heard = Stops::default();
+        let mods = vec![ModEntry::new("heard", Box::new(Heard(heard.clone())))].into();
+        let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS, WORLDGEN_INPUTS]);
+        with_mods(mods, || {
+            with_game_at(root, |game| {
+                game.with_turn(|game, lp| {
+                    prepare_entity_ticking_neighborhood(game, lp, ChunkPos::new(0, 0));
+                    game.set_allow_commands(true);
+                    game.build_registries();
+                    for (x, command) in [
+                        (2, "setblock 2 64 4 minecraft:jukebox"),
+                        (4, "setblock 4 64 4 minecraft:jukebox"),
+                    ] {
+                        assert!(game.run_command(lp, command), "{command}");
+                        if x == 4 {
+                            assert!(game.run_command(lp, "item replace block 4 64 4 container.0 with minecraft:music_disc_cat"));
+                        }
+                        let old = lp.common.lv.world.block(x, 64, 4);
+                        heard.lock().unwrap().clear();
+                        let stone = game.common.pack.assets.registry.default_state("minecraft:stone").unwrap();
+                        let edit = BlockEdit {
+                            palette: vec![stone.try_into_api().unwrap()],
+                            filters: vec![],
+                            runs: vec![BlockRun { x, y: 64, z: 4, height: 1, block: 0, surface: None, only: None }],
+                        };
+                        assert_eq!(game.apply_block_edit(lp, &edit), Ok(1));
+                        assert_eq!(*heard.lock().unwrap(), vec![([f64::from(x) + 0.5, 64.5, 4.5], old)]);
+                    }
+                    assert!(game.run_command(lp, "setblock 10 64 4 minecraft:stone"));
+                    assert!(game.run_command(lp, "setblock 11 64 4 minecraft:jukebox"));
+                    for (command, keeps) in [
+                        ("setblock 4 64 4 minecraft:air", false),
+                        ("setblock 4 64 4 minecraft:stone", false),
+                        ("setblock 4 64 4 minecraft:jukebox[has_record=false]", true),
+                        ("fill 4 64 4 4 64 4 minecraft:air", false),
+                        ("fill 4 64 4 4 64 4 minecraft:air strict", false),
+                        ("clone 10 64 4 10 64 4 4 64 4", false),
+                        ("clone 11 64 4 11 64 4 4 64 4", false),
+                    ] {
+                        let pos = (4, 64, 4);
+                        game.run_command(lp, "setblock 4 64 4 minecraft:air");
+                        assert!(game.run_command(lp, "setblock 4 64 4 minecraft:jukebox"));
+                        assert!(game.run_command(lp, "item replace block 4 64 4 container.0 with minecraft:music_disc_cat"));
+                        let old = lp.common.lv.world.block(4, 64, 4);
+                        let generation = lp.common.lv.world.block_entities.generation(&pos).unwrap();
+                        heard.lock().unwrap().clear();
+
+                        assert!(game.run_command(lp, command), "{command}");
+
+                        let kept = lp.common.lv.world.block_entities.generation(&pos) == Some(generation);
+                        assert_eq!(kept, keeps, "{command}");
+                        let expected = if keeps { vec![] } else { vec![([4.5, 64.5, 4.5], old)] };
+                        assert_eq!(*heard.lock().unwrap(), expected, "{command}");
+                    }
+                });
+            });
+        });
+    }
+}

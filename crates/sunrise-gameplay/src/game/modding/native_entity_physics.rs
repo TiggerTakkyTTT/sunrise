@@ -197,6 +197,7 @@ impl crate::game::ServerGame<'_> {
 
     /// Takes `key` out of the level's store; its body column row is the caller's to drop.
     fn discard_stored(&mut self, lp: &mut crate::game::server_side::ServerTurn, key: EntityKey) {
+        self.release_riding(lp, key);
         self.ensure_host_store_scope(lp);
         let Ok(pin) = self
             .server
@@ -263,28 +264,6 @@ impl crate::game::ServerGame<'_> {
                 None
             );
             self.discard_stored(lp, key);
-        }
-    }
-
-    /// Drop every breath cloud the predicate rejects (the dragon's flame going).
-    #[allow(dead_code)]
-    pub(in crate::game::server_side) fn retain_breath_clouds(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        mut keep: impl FnMut(&sunrise_gameplay_common::game::dragon_common::Breath) -> bool,
-    ) {
-        let gone: Vec<(EntityKey, u32)> = lp
-            .common
-            .lv
-            .bodies
-            .clouds
-            .iter()
-            .filter(|(_, c)| !keep(c))
-            .filter_map(|(key, _)| Some((key, lp.common.lv.store.base(key)?.id.get())))
-            .collect();
-        for (key, id) in gone {
-            self.discard_cloud(lp, key, id);
-            self.forget_entity(lp, id);
         }
     }
 

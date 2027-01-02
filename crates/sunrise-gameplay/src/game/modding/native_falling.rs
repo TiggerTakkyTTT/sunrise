@@ -120,6 +120,9 @@ mod tests {
         lp: &mut crate::game::server_side::ServerTurn,
     ) {
         let keys: Vec<_> = falling_ids(lp).into_iter().map(|(key, _)| key).collect();
+        for &key in &keys {
+            game.release_riding(lp, key);
+        }
         game.ensure_host_store_scope(lp);
         let pin = game
             .server

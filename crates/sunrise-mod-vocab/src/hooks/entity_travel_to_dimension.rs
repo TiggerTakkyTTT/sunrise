@@ -15,7 +15,7 @@ pub trait Hooks {
     /// Asked for server players, and for the other entities that cross a
     /// portal or a command's teleport: items, mobs, boats, minecarts, arrows
     /// and other projectiles, experience orbs, primed TNT, tridents,
-    /// fireworks and falling blocks. A vehicle and its passengers are asked
+    /// fireworks, falling blocks and end crystals. A vehicle and its passengers are asked
     /// recursively. A refused passenger stays in the source level, dismounted,
     /// with its own passengers; it does not veto the vehicle's travel. An entity
     /// discarded during a callback never travels. A falling block is held out of the level while it

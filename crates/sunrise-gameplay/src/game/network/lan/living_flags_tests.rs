@@ -11,14 +11,14 @@ use sunrise_sim::lan::Out;
 use sunrise_sim::motion::PlayerMotion;
 
 use crate::game::ServerGame;
-use crate::game::native_entity_refs::tests::with_resident_game;
+use crate::game::native_entity_refs::tests::{prepare_entity_ticking_neighborhood, with_game_at};
 use crate::game::native_guest_turn_tests::{
     add_fixture_guest_listening, give_admitted_guest_body, open_fixture_hub, with_guest_body,
 };
 use crate::game::server_side::ServerTurn;
 
 /// The guest who draws the bow; its connection and entity id.
-const ARCHER: u32 = 12;
+pub(super) const ARCHER: u32 = 12;
 /// The guest watching it.
 const WATCHER: u32 = 13;
 /// `ServerboundPlayerActionPacket.Action.RELEASE_USE_ITEM`.
@@ -75,7 +75,7 @@ fn offhand_counts(packets: &[Clientbound]) -> Vec<u32> {
 }
 
 /// One server tick, and what the archer and the watcher were sent in it.
-fn tick(
+pub(super) fn tick(
     game: &mut ServerGame<'_>,
     lp: &mut ServerTurn,
     archer: &Receiver<Out>,
@@ -86,11 +86,15 @@ fn tick(
 }
 
 /// Runs `run` once the watcher tracks the archer, who has a bow in slot 0 and holds hotbar slot `selected`.
-fn with_tracked_archer(
+pub(super) fn with_tracked_archer(
     selected: usize,
     run: impl FnOnce(&mut ServerGame<'_>, &mut ServerTurn, &Receiver<Out>, &Receiver<Out>),
 ) {
-    with_resident_game(|game| {
+    with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
+        game.with_turn(|game, lp| {
+            let origin = sunrise_core::position::ChunkPos::new(0, 0);
+            prepare_entity_ticking_neighborhood(game, lp, origin);
+        });
         game.with_turn(|game, lp| {
             open_fixture_hub(game, lp);
             let archer = add_fixture_guest_listening(game, ARCHER);

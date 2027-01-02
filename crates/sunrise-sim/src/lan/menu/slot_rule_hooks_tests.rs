@@ -345,9 +345,10 @@ fn installed_slot_rules_change_mod_menu_placement() {
                        entity: bool| {
         let mut world = crate::world::World::new(sunrise_world::registry::BlockStateId(0), 0);
         if entity {
-            world
-                .block_entities
-                .insert(k, crate::containers::BlockEntity::Chest(vec![None; 27]));
+            world.block_entities.insert(
+                k,
+                crate::containers::BlockEntity::Chest(vec![None; 27].into()),
+            );
         }
         let guest = guest();
         let mut record = TestRecord::new();

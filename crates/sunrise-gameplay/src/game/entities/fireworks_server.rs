@@ -72,9 +72,7 @@ impl crate::game::ServerGame<'_> {
             return;
         };
         let _id = base.id.wire() as u32;
-        let mut edit = self.edit_server(lp);
-        edit.remove(key, RemovalReason::Discarded);
-        drop(edit);
+        self.set_removed(lp, key, RemovalReason::Discarded);
         lp.common.lv.bodies.rockets.remove(key);
         crate::game::record_departure!(
             lp.common.lv.dim(),

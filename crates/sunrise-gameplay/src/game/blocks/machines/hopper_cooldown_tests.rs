@@ -91,7 +91,7 @@ fn reset_slots(lp: &mut crate::game::server_side::ServerTurn, slot0: Option<Item
         .lv
         .world
         .block_entities
-        .insert(DEST_KEY, BlockEntity::Chest(slots));
+        .insert(DEST_KEY, BlockEntity::Chest(slots.into()));
 }
 
 #[test]
@@ -662,7 +662,7 @@ fn dropper_push_tells_a_mod_hopper_no_tick() {
                 .lv
                 .world
                 .block_entities
-                .insert(DEST_KEY, BlockEntity::Chest(slots));
+                .insert(DEST_KEY, BlockEntity::Chest(slots.into()));
             // A tick left behind by an earlier hopper there is not the dropper's.
             let state = HopperState {
                 cooldown: 0,

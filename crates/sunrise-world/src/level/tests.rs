@@ -166,6 +166,14 @@ impl TestLevel {
 }
 impl crate::level::BlockEntityNeighbors for TestLevel {}
 impl LevelAccess for TestLevel {
+    /// The id counts the events so far, so a test sees when the entity was made.
+    fn construct_entity(&mut self) -> Option<NewEntity> {
+        Some(NewEntity {
+            id: self.events.len() as u32,
+            random: (0, None),
+            uuid: [0; 4],
+        })
+    }
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         self.cake_asks.set(self.cake_asks.get() + 1);
         self.cake_answer.unwrap_or(vanilla)
@@ -618,6 +626,107 @@ fn max_local_raw_brightness_is_full_outside_the_gate() {
     assert_eq!((at(-30_000_001, 0), at(30_000_000, 0)), (15, 15));
     assert_eq!((at(0, -30_000_000), at(0, 29_999_999)), (0, 0));
     assert_eq!((at(0, -30_000_001), at(0, 30_000_000)), (15, 15));
+}
+
+/// A level that hears no neighbour update has the updates its blocks ignore passed over, and
+/// ends every write with the blocks and ticks of one that hears them all.
+#[test]
+#[ignore = "daily"]
+fn updates_blocks_ignore_change_nothing_when_passed_over() {
+    struct Listener {
+        inner: TestLevel,
+        hears: bool,
+        heard: u32,
+    }
+    impl crate::level::BlockEntityNeighbors for Listener {}
+    impl LevelAccess for Listener {
+        fn block_state(&self, pos: BlockPos) -> BlockStateId {
+            self.inner.block_state(pos)
+        }
+        fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
+            self.inner.set_raw(pos, state)
+        }
+        fn is_loaded(&self, pos: BlockPos) -> bool {
+            self.inner.is_loaded(pos)
+        }
+        fn random(&mut self) -> &mut LevelRandom {
+            self.inner.random()
+        }
+        fn game_time(&self) -> i64 {
+            self.inner.game_time()
+        }
+        fn hears_neighbor_changed(&self, _: BlockStateId) -> bool {
+            self.hears
+        }
+        fn hears_shape_update(&self, _: BlockStateId) -> bool {
+            self.hears
+        }
+        fn observe_neighbor_changed(
+            &mut self,
+            _: &mut Ticks,
+            _: BlockPos,
+            _: BlockStateId,
+            _: BlockId,
+            _: bool,
+        ) {
+            self.heard += 1;
+        }
+    }
+    let f = fixture();
+    let b = &f.behaviours;
+    let states = [
+        "air",
+        "stone",
+        "barrier",
+        "oak_log",
+        "glass",
+        "diamond_ore",
+        "grass_block",
+        "snow_block",
+        "oak_fence",
+        "redstone_wire",
+        "redstone_block",
+        "torch",
+        "sand",
+        "water",
+    ]
+    .map(|name| {
+        f.registry
+            .default_state(&format!("minecraft:{name}"))
+            .unwrap()
+    });
+    let run = |hears| {
+        let mut level = Listener {
+            inner: TestLevel::new(b),
+            hears,
+            heard: 0,
+        };
+        let mut ticks = Ticks::new(0);
+        ticks
+            .add_empty_chunk(BlockPos::new(0, 64, 0).chunk())
+            .unwrap();
+        let mut random = LegacyRandom::new(7);
+        let mut roll = |bound| random.next_int_bound(bound).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..600 {
+            let pos = BlockPos::new(roll(4), 64 + roll(4), roll(4));
+            let state = states[roll(states.len() as i32) as usize];
+            b.set_block(&mut level, &mut ticks, pos, state, flags::UPDATE_ALL);
+            for cell in 0..64 {
+                let at = BlockPos::new(cell & 3, 64 + (cell >> 2 & 3), cell >> 4);
+                seen.push(level.block_state(at));
+            }
+            seen.push(BlockStateId(ticks.blocks.count() as u32));
+            seen.push(BlockStateId(ticks.fluids.count() as u32));
+        }
+        (seen, level.heard)
+    };
+    let ((all, heard_all), (fewer, heard_fewer)) = (run(true), run(false));
+    assert!(all == fewer);
+    assert!(
+        0 < heard_fewer && heard_fewer < heard_all,
+        "{heard_fewer} of {heard_all}"
+    );
 }
 
 #[test]
@@ -1370,6 +1479,33 @@ fn snowy_grass_and_chests_pair() {
 
 #[test]
 #[ignore = "daily"]
+fn a_falling_block_is_made_before_its_write_drops_what_stood_on_it() {
+    for dependent in ["torch", "sea_pickle", "rail", "white_carpet"] {
+        let mut w = world!();
+        let at = BlockPos::new(0, 5, 0);
+        w.put(at, w.id("sand", &[]));
+        let carried = w.id(dependent, &[]);
+        w.put(BlockPos::new(0, 6, 0), carried);
+        let sand = w.get(at);
+        w.b().sim(&mut w.level, &mut w.ticks).tick_block(sand, at);
+        let events = &w.level.events;
+        let dropped = events
+            .iter()
+            .position(|e| matches!(e, LevelEvent::DropResources { state, .. } if *state == carried))
+            .unwrap_or_else(|| panic!("{dependent} drops: {events:?}"));
+        let made = events.iter().find_map(|e| match e {
+            LevelEvent::FallingBlock { entity, .. } => *entity,
+            _ => None,
+        });
+        assert!(
+            made.is_some_and(|entity| entity.id as usize <= dropped),
+            "{dependent} dropped before the sand was made: {events:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "daily"]
 fn sand_falls_and_concrete_solidifies() {
     let mut w = world!();
     let sand = w.id("sand", &[]);
@@ -1398,6 +1534,36 @@ fn sand_falls_and_concrete_solidifies() {
         landing,
         falling::Landing::Placed(w.id("white_concrete", &[]))
     );
+}
+
+#[test]
+#[ignore = "daily"]
+fn falling_waterloggable_blocks_only_accept_still_water() {
+    let mut w = world!();
+    w.floor(0, 4, "stone");
+    for (x, block, water_level, expected) in [
+        (0, "scaffolding", "0", "true"),
+        (1, "scaffolding", "1", "false"),
+        (2, "oak_slab", "0", "true"),
+        (3, "oak_slab", "1", "false"),
+    ] {
+        let pos = BlockPos::new(x, 1, 0);
+        let water = w.id("water", &[("level", water_level)]);
+        w.put(pos, water);
+        let carried = w.id(block, &[]);
+        let landing = w
+            .b()
+            .falling_block_landed(&mut w.level, &mut w.ticks, pos, carried, false);
+        assert!(
+            matches!(landing, falling::Landing::Placed(_)),
+            "{block}: {landing:?}"
+        );
+        assert_eq!(
+            w.prop(pos, "waterlogged"),
+            expected,
+            "{block}, water level {water_level}"
+        );
+    }
 }
 
 #[test]

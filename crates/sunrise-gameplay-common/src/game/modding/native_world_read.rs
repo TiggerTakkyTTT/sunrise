@@ -24,7 +24,8 @@ pub fn block_face_sturdy(
     }
     let state = world.block(pos[0], pos[1], pos[2]);
     let direction = block_face_direction(face);
-    if !b.has_cached_support(state) || binding.publishes_shapes(state) {
+    let publishes = binding.publishes_shapes(state) && !b.declares_support(state);
+    if !b.has_cached_support(state) || publishes {
         use sunrise_level::collisions::SceneCollisions;
         use sunrise_world::{block_support::SupportType, dynamic_support::DynamicSupport};
         let mut scene = SceneCollisions {
@@ -39,7 +40,7 @@ pub fn block_face_sturdy(
             _ => unreachable!("mod_api::SupportType: unhandled variant"),
         };
         // A state that may publish takes its block entity's shape, else its declared one.
-        if binding.publishes_shapes(state) {
+        if publishes {
             let shape = binding.collision_shape(&mut scene, state, pos).ok()?;
             return support.is_supporting(&shape, direction).ok();
         }

@@ -117,25 +117,6 @@ pub fn apply_block_contact(
     p.arrow = Some(st);
 }
 
-/// Run drag, gravity and the projectile base tick after a block contact. Returns false if the arrow expired. The caller publishes `PROJECTILE_LAND` first when the contact was accepted.
-pub fn finish_block_contact(p: &mut Projectile, body: ArrowBody<'_>, scene: &ArrowScene) -> bool {
-    let Some(mut st) = p.arrow.take() else {
-        return false;
-    };
-    Ticker {
-        p,
-        body,
-        st: &mut st,
-        scene,
-        client: false,
-    }
-    .finish();
-    p.stuck = st.in_ground;
-    let keep = !st.removed;
-    p.arrow = Some(st);
-    keep
-}
-
 /// One arrow tick whose hit is canceled (`ProjectileImpactEvent`): the arrow flies through its full movement: not stuck, nothing hurt, no hit.
 pub fn tick_through(
     p: &mut Projectile,
@@ -777,7 +758,9 @@ impl Ticker<'_, '_, '_, '_> {
         // Projectile.onHitBlock: BlockState.onProjectileHit.
         if !self.client
             && self.st.on_fire()
-            && let Some(reaction) = self.block_reaction(state)
+            && let Some(reaction) = self.scene.burning_reaction(state, || {
+                self.scene.may_interact(self.p.owner, self.p.owner_ref)
+            })
         {
             self.st.events.push(ArrowEvent::Block {
                 pos,
@@ -804,57 +787,13 @@ impl Ticker<'_, '_, '_, '_> {
         self.st.pierced_killed.clear();
         self.st.pierce_step = None;
     }
-    /// `Projectile.mayInteract`: a mob's arrows need `mob_griefing`, or a mod's yes for the owner (NeoForge's `canEntityGrief(level, owner)`).
-    fn may_interact(&self) -> bool {
-        match self.p.owner {
-            Some(Who::Mob(owner)) => match self.scene.mob_hooks {
-                Some(hooks) => hooks.can_grief(owner, self.scene.mob_griefing),
-                None => self.scene.mob_griefing,
-            },
-            None => {
-                !self
-                    .p
-                    .owner_ref
-                    .map(|o| crate::store::base::u128_to_uuid(o.uuid()))
-                    .is_some_and(|u| self.scene.owners.non_player_entity(u))
-                    || self.scene.mob_griefing
-            }
-            Some(Who::Player) => true,
-        }
-    }
-    /// `onProjectileHit` of the blocks a burning projectile lights.
-    fn block_reaction(&self, state: BlockStateId) -> Option<BlockReaction> {
-        let name = self.scene.registry.state(state)?.name.as_str();
-        let flag = |key: &str| self.scene.property(state, key) == Some("true");
-        let lit = || {
-            let mut definition = self.scene.registry.state(state)?.clone();
-            definition.properties.insert("lit".into(), "true".into());
-            self.scene.registry.id(&definition)
-        };
-        match name {
-            "minecraft:tnt" if self.may_interact() && self.scene.tnt_explodes => {
-                Some(BlockReaction::PrimeTnt)
-            }
-            "minecraft:campfire" | "minecraft:soul_campfire"
-                if self.may_interact() && !flag("lit") && !flag("waterlogged") =>
-            {
-                lit().map(BlockReaction::Light)
-            }
-            // AbstractCandleBlock: candles also must be dry (CandleBlock.canBeLit).
-            _ if name.ends_with("candle_cake") && !flag("lit") => lit().map(BlockReaction::Light),
-            _ if name.ends_with("candle") && !flag("lit") && !flag("waterlogged") => {
-                lit().map(BlockReaction::Light)
-            }
-            _ => None,
-        }
-    }
     /// `Entity.applyEffectsFromBlocks`: the sweep keeps the arrow's bubble-column pushes and applies the fire effects; the part's contact fires at the batch that ticks it (Game::sweep_projectile_inside), on the shared walk, as items' and the other projectiles' do — this own walk no longer records it for the drain.
     fn apply_effects_from_blocks(&mut self, from: Vec3, to: Vec3) {
         if self.st.removed || self.st.no_physics {
             return;
         }
         let scene = self.scene;
-        let (fire_ticks, extinguished) =
+        let (fire_ticks, extinguished, doused) =
             scene.apply_block_effects(from, to, self.st.fire_ticks, |state, p, precise| {
                 let name = &*scene.facts.get(state).name;
                 if name == "minecraft:bubble_column" && precise {
@@ -862,6 +801,16 @@ impl Ticker<'_, '_, '_, '_> {
                 }
             });
         self.st.fire_ticks = fire_ticks;
+        if !self.client {
+            for (pos, state) in doused {
+                self.st.events.push(ArrowEvent::Douse {
+                    pos,
+                    state,
+                    owner: self.p.owner,
+                    guest: self.p.guest,
+                });
+            }
+        }
         if extinguished {
             // Entity.playEntityOnFireExtinguishedSound: keep the entity RNG order.
             let pitch = 1.6 + (self.body.random.next_float() - self.body.random.next_float()) * 0.4;
@@ -894,6 +843,55 @@ impl Ticker<'_, '_, '_, '_> {
     }
 }
 impl ArrowScene<'_, '_> {
+    /// `Projectile.mayInteract`: a projectile owned by anything but a player needs `mob_griefing`, or a mod's yes for a mob owner (NeoForge's `canEntityGrief(level, owner)`). A player's own answer is the caller's.
+    pub fn may_interact(
+        &self,
+        owner: Option<Who>,
+        owner_ref: Option<crate::store::owner::EntityOwner>,
+    ) -> bool {
+        match owner {
+            Some(Who::Mob(owner)) if self.owners.owner_present(owner) => match self.mob_hooks {
+                Some(hooks) => hooks.can_grief(owner, self.mob_griefing),
+                None => self.mob_griefing,
+            },
+            // A mob that is gone is no owner, unless its UUID is found: under a new id, or back.
+            Some(Who::Mob(_)) | None => {
+                !owner_ref
+                    .map(|o| crate::store::base::u128_to_uuid(o.uuid()))
+                    .is_some_and(|u| self.owners.non_player_entity(u))
+                    || self.mob_griefing
+            }
+            Some(Who::Player) => true,
+        }
+    }
+    /// `onProjectileHit` of the blocks a burning projectile lights.
+    pub fn burning_reaction(
+        &self,
+        state: BlockStateId,
+        may_interact: impl Fn() -> bool,
+    ) -> Option<BlockReaction> {
+        let name = self.registry.state(state)?.name.as_str();
+        let flag = |key: &str| self.property(state, key) == Some("true");
+        let lit = || {
+            let mut definition = self.registry.state(state)?.clone();
+            definition.properties.insert("lit".into(), "true".into());
+            self.registry.id(&definition)
+        };
+        match name {
+            "minecraft:tnt" if may_interact() && self.tnt_explodes => Some(BlockReaction::PrimeTnt),
+            "minecraft:campfire" | "minecraft:soul_campfire"
+                if may_interact() && !flag("lit") && !flag("waterlogged") =>
+            {
+                lit().map(BlockReaction::Light)
+            }
+            // AbstractCandleBlock: candles also must be dry (CandleBlock.canBeLit).
+            _ if name.ends_with("candle_cake") && !flag("lit") => lit().map(BlockReaction::Light),
+            _ if name.ends_with("candle") && !flag("lit") && !flag("waterlogged") => {
+                lit().map(BlockReaction::Light)
+            }
+            _ => None,
+        }
+    }
     /// `Entity.isInRain`: at the feet or the top of the arrow-sized box.
     pub fn in_rain(&self, at: Vec3) -> bool {
         let p = BlockPos::containing(at);
@@ -939,15 +937,16 @@ impl ArrowScene<'_, '_> {
         }
         false
     }
-    /// `Entity.applyEffectsFromBlocks` for arrows. The caller handles `isAffectedByBlocks`, initial water/rain clearing and `baseTick`. `visit` preserves arrow contact hooks and bubble pushes. Returns the fire timer and whether to play the extinguishing sound.
+    /// `Entity.applyEffectsFromBlocks` for arrows. The caller handles `isAffectedByBlocks`, initial water/rain clearing and `baseTick`. `visit` preserves arrow contact hooks and bubble pushes. Returns the fire timer, whether to play the extinguishing sound, and the cauldrons and powder snow it put its fire out in, with the states met.
     pub fn apply_block_effects(
         &self,
         from: Vec3,
         to: Vec3,
         mut fire_ticks: i32,
         mut visit: impl FnMut(BlockStateId, BlockPos, bool),
-    ) -> (i32, bool) {
+    ) -> (i32, bool, Vec<(BlockPos, BlockStateId)>) {
         let previous_fire = fire_ticks;
+        let mut doused = Vec::new();
         let mut visited = crate::fast_hash::FxHashSet::default(); // LOOKUP
         let mut effects = Collector::default();
         let mut walk = ArrowInside {
@@ -965,7 +964,11 @@ impl ArrowScene<'_, '_> {
             &mut visited,
             &mut effects,
         );
-        for effect in effects.finish() {
+        for (effect, before) in effects.finish() {
+            // Each block is asked while the arrow still burns.
+            if fire_ticks > 0 {
+                doused.extend(before);
+            }
             match effect {
                 Effect::ClearFreeze => {}
                 Effect::FireIgnite => {
@@ -990,7 +993,7 @@ impl ArrowScene<'_, '_> {
             // -getFireImmuneTicks(): zero for AbstractArrow.
             fire_ticks = 0;
         }
-        (fire_ticks, extinguished)
+        (fire_ticks, extinguished, doused)
     }
     /// `Entity.collidedWithFluid`: the fluid's box swept from `from` to `to`.
     fn collided_with_fluid(&self, fluid: FluidState, p: BlockPos, from: Vec3, to: Vec3) -> bool {
@@ -1035,9 +1038,23 @@ impl<F: FnMut(BlockStateId, BlockPos, bool)> crate::block_contact::InsideWalk
     fn is_air(&self, state: BlockStateId) -> bool {
         self.scene.is_air(state)
     }
-    fn inside_shape(&mut self, _: BlockStateId, _: BlockPos) -> crate::block_contact::InsideShape {
-        // getEntityInsideCollisionShape: the whole block for these.
-        crate::block_contact::InsideShape::Full
+    fn inside_shape(
+        &mut self,
+        state: BlockStateId,
+        at: BlockPos,
+    ) -> crate::block_contact::InsideShape {
+        // getEntityInsideCollisionShape: the whole block but for filled cauldrons.
+        self.scene.registry.state(state).map_or(
+            crate::block_contact::InsideShape::Full,
+            |definition| {
+                crate::block_contact::cauldron_inside_shape(
+                    self.scene.collision,
+                    state,
+                    definition,
+                    at,
+                )
+            },
+        )
     }
     fn collided_with_fluid(&self, at: BlockPos, from: Vec3, to: Vec3) -> bool {
         let fluid = self.scene.fluids.fluid(self.scene.block(at));
@@ -1052,13 +1069,25 @@ impl<F: FnMut(BlockStateId, BlockPos, bool)> crate::block_contact::InsideWalk
         effects: &mut Collector,
     ) -> Result<(), std::convert::Infallible> {
         (self.visit)(state, at, precise);
-        if matches!(
-            &*self.scene.facts.get(state).name,
-            "minecraft:fire" | "minecraft:soul_fire"
-        ) {
+        match &*self.scene.facts.get(state).name {
             // BaseFireBlock.entityInside (its inFire hurt does nothing to arrows).
-            effects.apply(Effect::ClearFreeze);
-            effects.apply(Effect::FireIgnite);
+            "minecraft:fire" | "minecraft:soul_fire" => {
+                effects.apply(Effect::ClearFreeze);
+                effects.apply(Effect::FireIgnite);
+            }
+            // As lava (lavaHurt does nothing to arrows).
+            "minecraft:lava_cauldron" => {
+                effects.apply(Effect::ClearFreeze);
+                effects.apply(Effect::LavaIgnite);
+            }
+            // The block changes while the arrow still burns, then the fire goes out.
+            "minecraft:water_cauldron"
+            | "minecraft:powder_snow_cauldron"
+            | "minecraft:powder_snow" => {
+                effects.douses.push((at, state));
+                effects.apply(Effect::Extinguish);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -1094,7 +1123,7 @@ impl FluidHeightWorld for &ArrowScene<'_, '_> {
         Ok(self.fluids.sturdy(state, Direction::Down))
     }
 }
-/// `InsideBlockEffectType`s an arrow meets, in their apply order (FREEZE needs powder snow, which an arrow's collision context passes through).
+/// `InsideBlockEffectType`s an arrow meets, in their apply order (FREEZE is left out: nothing reads an arrow's frozen ticks).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Effect {
     ClearFreeze,
@@ -1112,13 +1141,16 @@ const EFFECT_ORDER: [Effect; 4] = [
 struct Collector {
     last_step: i32,
     step: [bool; 4],
-    effects: Vec<Effect>,
+    /// The step's `runBefore(EXTINGUISH)` blocks.
+    douses: Vec<(BlockPos, BlockStateId)>,
+    effects: Vec<(Effect, Vec<(BlockPos, BlockStateId)>)>,
 }
 impl Default for Collector {
     fn default() -> Self {
         Self {
             last_step: -1,
             step: [false; 4],
+            douses: Vec::new(),
             effects: Vec::new(),
         }
     }
@@ -1138,11 +1170,15 @@ impl Collector {
     fn flush(&mut self) {
         for effect in EFFECT_ORDER {
             if std::mem::take(&mut self.step[effect as usize]) {
-                self.effects.push(effect);
+                let before = match effect {
+                    Effect::Extinguish => std::mem::take(&mut self.douses),
+                    _ => Vec::new(),
+                };
+                self.effects.push((effect, before));
             }
         }
     }
-    fn finish(mut self) -> Vec<Effect> {
+    fn finish(mut self) -> Vec<(Effect, Vec<(BlockPos, BlockStateId)>)> {
         self.flush();
         self.effects
     }

@@ -612,7 +612,7 @@ fn can_survive_uses_the_parked_level_for_vanilla_and_part_reads() {
                     .lv
                     .world
                     .block_entities
-                    .insert(chest_pos, BlockEntity::Chest(chest_slots));
+                    .insert(chest_pos, BlockEntity::Chest(chest_slots.into()));
                 game.set_root_dim(lp, Dim::Overworld).unwrap();
 
                 assert_eq!(

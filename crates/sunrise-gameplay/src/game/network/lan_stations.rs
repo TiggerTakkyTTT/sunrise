@@ -992,7 +992,7 @@ impl ServerGame<'_> {
                         &mut carried,
                     )
                 });
-                if carried != original_carried
+                if !ItemStack::slot_keeps(original_carried.as_ref(), carried.as_ref())
                     && let Some(host) = self.server.lan.as_mut()
                     && let Some(gi) = host.hub.guests.connection_index(conn)
                 {

@@ -301,6 +301,16 @@ impl GameLevel<'_> {
         changed
     }
 
+    /// Whether a write left something that waits for the server: a level event, a spill, or a
+    /// queued sound, particle or `set_removed` notice.
+    pub fn has_unsettled_effects(&self) -> bool {
+        let sent = self.sound_seeds.is_some()
+            && (!self.native_sounds.is_empty() || !self.native_particles.is_empty());
+        sent || !self.events.is_empty()
+            || !self.spill.is_empty()
+            || self.world.block_entities.has_retired_mods()
+    }
+
     pub fn finish_native_block(
         &mut self,
         pos: [i32; 3],
@@ -309,11 +319,22 @@ impl GameLevel<'_> {
         changed: bool,
     ) {
         let landed = self.world.block(pos[0], pos[1], pos[2]);
+        if self.world.block_entities.entityless(landed.0) {
+            return;
+        }
+        let key = (pos[0], pos[1], pos[2]);
+        let name = &self.facts.get(landed).name;
+        // The write has settled: a block entity still here is the landed block's.
+        if self.behaviours.keeps_block_entity(previous, landed)
+            && self.world.block_entities.fits_at(&key, name)
+        {
+            return;
+        }
         if !self.world.block_entities.stateful_entity(landed.0)
             && block_entity_to_create(self.facts, changed, previous, state, landed).is_some()
             && let Some(entity) = self.new_block_entity_for_state(landed)
         {
-            put_block_entity(self.world, pos, entity);
+            put_block_entity(self.world, pos, name, entity);
         }
     }
     /// `Level.removeBlock`: replace a block with its fluid's legacy block.
@@ -830,18 +851,24 @@ fn block_entity_to_create(
         .then(|| new.to_string())
 }
 
-/// Stores a new block entity at `pos`, keeping an existing one of the same kind.
-fn put_block_entity(world: &mut sunrise_level::world::World, pos: [i32; 3], entity: BlockEntity) {
+/// Stores a new block entity of block `name` at `pos`, keeping an existing one valid for that
+/// block (`BlockEntity.isValidBlockState`): two mod types are not one kind.
+fn put_block_entity(
+    world: &mut sunrise_level::world::World,
+    pos: [i32; 3],
+    name: &str,
+    entity: BlockEntity,
+) {
     let key = (pos[0], pos[1], pos[2]);
     if let Some(existing) = world.block_entities.get(&key) {
-        if std::mem::discriminant(existing) == std::mem::discriminant(&entity) {
+        if existing.fits(name) {
             return;
         }
         // During a spill join the old row can still be in place. Retire its saved tag
         // before installing the replacement; the outer removal skips the new generation.
         world.forget_block_entity_source(key);
     }
-    world.block_entities.insert(key, entity);
+    world.block_entities.replace(key, entity);
 }
 
 #[cfg(test)]

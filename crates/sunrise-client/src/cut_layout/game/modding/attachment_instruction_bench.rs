@@ -74,7 +74,7 @@ fn attachment_instruction_count() {
                     for x in 0..20 {
                         lp.common.lv.world.block_entities.insert(
                             (x, 201, z),
-                            sunrise_gameplay_common::game::BlockEntity::Chest(vec![None; 5]),
+                            sunrise_gameplay_common::game::BlockEntity::Chest(vec![None; 5].into()),
                         );
                         holders.push(mod_api::Holder::BlockEntity([x, 201, z]));
                     }

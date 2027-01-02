@@ -1,0 +1,3 @@
+# Client passenger trees seated root first: a game fixture from prepared resources.
+sunrise-client-gameplay game::client_side::passengers_client::passenger_tree_tests::a_minecart_seats_every_rider_that_is_no_mob lib daily resources
+sunrise-client-gameplay game::client_side::passengers_client::passenger_tree_tests::a_passenger_tree_follows_its_moving_root_in_one_pass lib daily resources

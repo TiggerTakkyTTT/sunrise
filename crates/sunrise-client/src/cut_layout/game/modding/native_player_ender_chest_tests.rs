@@ -274,7 +274,7 @@ fn a_written_slot_is_what_the_open_ender_chest_menu_shows_and_clicks() {
             let new = api_item(game, lp, BOOK).unwrap();
             lp.common.lv.world.block_entities.insert(
                 (1, 64, 1),
-                sunrise_level::containers::BlockEntity::Chest(Vec::new()),
+                sunrise_level::containers::BlockEntity::Chest(Vec::new().into()),
             );
             let hub = &mut game.server.lan.as_mut().unwrap().hub;
             hub.open_container(

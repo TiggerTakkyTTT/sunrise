@@ -19,6 +19,8 @@ impl MobGround {
             horizontal_collision: self.horizontal_collision,
             on_ground_no_blocks: self.on_ground_no_blocks,
             supporting_block: self.supporting_block,
+            // A mob keeps its whole moves (`Mob::moves`).
+            walks_z_first: None,
         }
     }
 

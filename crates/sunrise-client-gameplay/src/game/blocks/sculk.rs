@@ -54,16 +54,6 @@ impl ClientGame<'_> {
 
     // ---- darkness ----
 
-    /// The darkness effect's blend, where this game ticks the player in its
-    /// own level (a server's client ticks it in `tick_client_effects`).
-    #[allow(dead_code)]
-    pub(in crate::game::client_side) fn tick_darkness_blend(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-    ) {
-        self.client.darkness_blend =
-            darkness_blend_tick(&lp.common.pl.potion_effects, self.client.darkness_blend);
-    }
     /// The darkness effect's blend factor at the partial tick.
     pub(in crate::game) fn darkness_blend(&self, partial: f32) -> f32 {
         darkness_blend_at(self.client.darkness_blend, partial)

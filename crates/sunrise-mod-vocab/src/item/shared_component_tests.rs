@@ -267,3 +267,25 @@ fn a_craft_changes_the_value_as_a_server_host_does() {
         );
     });
 }
+
+#[test]
+fn a_lent_stack_is_untouched_only_with_the_shared_values_it_came_with() {
+    use crate::__private::stack_untouched;
+    with_shared_components(&["test:charge"], || {
+        let lent = charged(1);
+        assert!(stack_untouched(None, None));
+        assert!(stack_untouched(Some(&lent), Some(&lent.clone())));
+        assert!(!stack_untouched(None, Some(&lent)));
+        assert!(!stack_untouched(Some(&lent), None));
+        assert!(!stack_untouched(Some(&charged(2)), Some(&lent)));
+        let anew = charged(1);
+        assert_eq!(anew, lent);
+        assert!(!stack_untouched(Some(&anew), Some(&lent)), "set anew");
+        let original = lent.clone();
+        set_in_place(&lent, 5);
+        assert!(stack_untouched(Some(&lent), Some(&original)), "in place");
+        let plain = ItemStack::of(ItemKey(3));
+        assert!(stack_untouched(Some(&plain), Some(&plain.clone())));
+        assert!(!stack_untouched(Some(&plain), Some(&lent)), "taken off");
+    });
+}

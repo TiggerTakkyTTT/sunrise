@@ -24,8 +24,9 @@ use sunrise_gameplay_common::game::transactions::{
     After, AfterAt, BlockReplay, BlockStep, BodyGuard, ClosingPhase, DeferredEffect, Frame, Kept,
     KeptAttachments, KeptBlock, KeptClick, KeptEnergy, KeptEquipment, KeptMenus, KeptMobEffects,
     KeptMobHealth, KeptPlayer, KeptPlayerHealth, KeptSlot, LevelJournal, LevelKey, LivingUndoFrame,
-    MenuDataJournal, PlayerKey, Pos, QuickMoveNotice, QuickMoveNoticeOutcome, QuickMoveSkip,
-    RemovedRow, StorageSettlement, Tagged, WindowGuard, entities, entities::TellState,
+    MenuDataJournal, PlacedRow, PlayerKey, Pos, QuickMoveNotice, QuickMoveNoticeOutcome,
+    QuickMoveSkip, RemovedRow, StorageSettlement, Tagged, WindowGuard, entities,
+    entities::TellState,
 };
 use sunrise_items::items::ItemStack;
 use sunrise_level::{
@@ -117,8 +118,14 @@ struct LevelRun {
     key: LevelKey,
     blocks: indexmap::IndexMap<Pos, KeptBlock, FxBuild>, // ORDER: first-write replay order (no vanilla field)
     now: FxHashMap<Pos, BlockStateId>,                   // LOOKUP
+    /// The state whose block the block entity left at each position was made for or kept by.
+    entity_state: FxHashMap<Pos, BlockStateId>, // LOOKUP
     absent: FxHashSet<Pos>,                              // LOOKUP
+    /// Positions whose block entity a write ended and whose landed block gets a new one.
+    renewed: FxHashSet<Pos>, // LOOKUP
     detached: FxHashMap<Pos, RemovedRow>,                // LOOKUP
+    /// `LevelJournal::displaced`, for the landed blocks.
+    displaced: FxHashMap<Pos, PlacedRow>, // LOOKUP
     clean_groups: Vec<(Pos, ConnectionCell)>,
     cells: FxHashSet<Pos>,                                // LOOKUP
     told: FxHashSet<Result<Pos, Pos>>,                    // LOOKUP
@@ -133,8 +140,11 @@ impl LevelRun {
             key,
             blocks: Default::default(),
             now: Default::default(),
+            entity_state: Default::default(),
             absent: Default::default(),
+            renewed: Default::default(),
             detached: Default::default(),
+            displaced: Default::default(),
             clean_groups: Vec::new(),
             cells: FxHashSet::default(),
             told: FxHashSet::default(),
@@ -222,10 +232,17 @@ fn apply_body_rows(
 ) {
     if let Some(kept) = rows.equipment {
         match kept {
-            KeptEquipment::Mob { slots, gear } => {
+            KeptEquipment::Mob {
+                slots,
+                gear,
+                drop_chances,
+                persistent,
+            } => {
                 if let Some(mob) = mob_mut(level, id, true) {
                     mob.extra.equipment = *slots;
                     mob.extra.gear = gear;
+                    mob.extra.drop_chances = drop_chances;
+                    mob.persistent = persistent;
                 }
             }
             KeptEquipment::Stand(slots) => {
@@ -398,14 +415,6 @@ fn restore_energy_only(world: &mut World, entries: &mut FxHashMap<Pos, KeptEnerg
             }
         }
     }
-}
-
-fn reinstate(world: &mut World, pos: Pos, row: BlockEntity, generation: u64) {
-    let entities = &mut world.block_entities;
-    entities.remove_without_retirement(&pos);
-    entities.insert(pos, row);
-    entities.restore_generation(pos, generation);
-    entities.reattach_retired(pos, generation);
 }
 
 fn block_entity_replaced(journal: &LevelJournal, world: &World, pos: Pos) -> bool {
@@ -2066,6 +2075,7 @@ impl crate::game::ServerGame<'_> {
         let key = journal.key;
         let mut run = LevelRun::new(key);
         run.blocks = std::mem::take(&mut journal.blocks);
+        run.displaced = std::mem::take(&mut journal.displaced);
         let watched = self.common.level_data.sculk_watched.clone();
         let b = self.common.res.behaviours();
         let facts = self.common.res.facts();
@@ -2103,8 +2113,9 @@ impl crate::game::ServerGame<'_> {
             let now = world.block(pos.0, pos.1, pos.2);
             run.now.insert(pos, now);
             world.modified.insert((pos.0 >> 4, pos.2 >> 4));
-            // A hopper's cooldown is the hopper's: a replacement that is no hopper does not inherit it.
-            if is_hopper(kept.state) && !is_hopper(now) {
+            // A hopper's cooldown is the hopper's: a replacement does not inherit it.
+            let replaced = (kept.replay).is_some_and(|replay| replay.clear_connection_group);
+            if is_hopper(kept.state) && (replaced || !is_hopper(now)) {
                 server.hoppers.remove(&pos);
             }
             let removed = journal.removed_block_entities.remove(&pos);
@@ -2120,18 +2131,18 @@ impl crate::game::ServerGame<'_> {
             {
                 run.absent.insert(pos);
             }
-            let same = b.block(now) == b.block(was);
-            let keeps = b.keeps_block_entity(was, now);
+            if replay.clear_connection_group
+                && removed.is_some()
+                && b.keeps_block_entity(was, now)
+                && world.block_entities.get(&pos).is_none()
+                && !journal.no_creation.contains(&pos)
+            {
+                run.renewed.insert(pos);
+            }
             let mut retired_watch: Option<WatchedWrite> = None;
             let watches = |id: u32| watched.get(id as usize).copied().unwrap_or(false);
-            if same || (replay.replay_removal && keeps) {
-                if let Some(RemovedRow {
-                    row, generation, ..
-                }) = removed
-                {
-                    reinstate(world, pos, *row, generation);
-                }
-            } else {
+            // Set by any write that did not keep the block entity; no later write brings it back.
+            if replay.clear_connection_group || b.block(now) != b.block(was) {
                 if now != was && (watches(was.0) || watches(now.0)) {
                     if let Some(removed) = removed.as_ref() {
                         retired_watch = Some(WatchedWrite::from_retiring(
@@ -2159,12 +2170,13 @@ impl crate::game::ServerGame<'_> {
                     run.detached.insert(pos, removed);
                 }
             }
+            let entity_old = if block_entity_replaced(journal, world, pos) {
+                now
+            } else {
+                was
+            };
+            run.entity_state.insert(pos, entity_old);
             if now != was {
-                let entity_old = if block_entity_replaced(journal, world, pos) {
-                    now
-                } else {
-                    was
-                };
                 if let Some(write) = retired_watch {
                     let loaded = world.chunks.contains_key(&(pos.0 >> 4, pos.2 >> 4));
                     world.record_stored_write_with_entity_old(
@@ -2207,8 +2219,10 @@ impl crate::game::ServerGame<'_> {
         after: &mut [Tagged],
     ) {
         for tagged in after {
-            let (AfterAt::Level(key), After::BulkBlocks(publication, tracked, watched, _, steps)) =
-                (tagged.at, &mut tagged.after)
+            let (
+                AfterAt::Level(key),
+                After::BulkBlocks(publication, tracked, watched, _, steps, _),
+            ) = (tagged.at, &mut tagged.after)
             else {
                 continue;
             };
@@ -2283,7 +2297,10 @@ impl crate::game::ServerGame<'_> {
             After::Biome(column) if !run.biome_columns.insert(column) => {}
             After::ConnectionCell(pos, _) => self.publish_cell_once(lp, run, pos),
             After::Block(step) => self.publish_block_step(lp, run, step),
-            After::BulkBlocks(_, _, _, removed, steps) => {
+            After::BulkBlocks(_, _, _, removed, steps, mismatched) => {
+                for line in mismatched {
+                    log::warn!("{line}");
+                }
                 for (pos, step) in steps {
                     if step.clear_connection_group {
                         self.publish_cell_once(lp, run, pos);
@@ -2346,32 +2363,55 @@ impl crate::game::ServerGame<'_> {
         };
         let detached = run.detached.remove(&pos);
         let absent = run.absent.contains(&pos);
+        let at = BlockPos::new(pos.0, pos.1, pos.2);
         if clear_connection_group {
             self.publish_cell_once(lp, run, pos);
+            (lp.common.lv.block_ticks.comparator_outputs).remove(&at);
         }
-        if now == was && detached.is_none() {
+        let renewed = run.renewed.remove(&pos);
+        if now == was && detached.is_none() && !renewed {
             return;
         }
-        let at = BlockPos::new(pos.0, pos.1, pos.2);
+        let entity_state = run.entity_state.get(&pos).copied().unwrap_or(was);
         let removal_runs =
             flags & sunrise_world::level::flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0;
         let mut removal_updates = None;
-        if let Some(mut removed) = detached
+        if let Some(removed) = detached
             && removal_runs
         {
             self.ensure_stateful_entity_table(lp);
-            let (updates, spawns, orbs) = self.with_level_access(lp, false, |_, level, _| {
-                let spawn_start = level.spill.spawns.len();
-                let orb_start = level.spill.orbs.len();
-                let pre = level.pre_remove_detached(at, was, true, &mut removed);
-                let updates = level.finish_remove_detached(at, was, pre, removed);
-                let spawns = level.spill.spawns.split_off(spawn_start);
-                let orbs = level.spill.orbs.split_off(orb_start);
-                (updates, spawns, orbs)
-            });
-            removal_updates = Some(updates);
-            self.publish_removal_spawns(lp, spawns, orbs);
+            removal_updates = Some(self.remove_detached_row(lp, at, was, removed));
         }
+        if renewed {
+            self.ensure_stateful_entity_table(lp);
+            self.with_level_access(lp, false, |_, level, _| {
+                if level.world.block(pos.0, pos.1, pos.2) == now
+                    && level.world.block_entities.get(&pos).is_none()
+                    && let Some(entity) = level.new_block_entity_for_state(now)
+                {
+                    level.world.block_entities.insert(pos, entity);
+                }
+            });
+        }
+        // `LevelChunk.setBlockState` drops a kept block entity only after `onPlace`, which finds it.
+        let mut displaced = false;
+        let mut staged = None;
+        if let Some(row) = run.displaced.remove(&pos)
+            && lp.common.lv.world.block(pos.0, pos.1, pos.2) == now
+        {
+            let hopper = lp.lv.hoppers.remove(&pos);
+            staged = PlacedRow::take(&mut lp.common.lv.world, hopper, pos);
+            let hopper = row.put_back(&mut lp.common.lv.world, pos);
+            lp.lv.hoppers.extend(hopper.map(|hopper| (pos, hopper)));
+            displaced = true;
+        }
+        let put_back = displaced;
+        let mut settle = |world: &mut World| {
+            std::mem::take(&mut displaced).then(|| {
+                drop(PlacedRow::take(world, None, pos));
+                staged.take().and_then(|staged| staged.put_back(world, pos))
+            })
+        };
         self.with_level(lp, |b, level, ticks| {
             let changed = b.publish_committed_block(
                 level,
@@ -2381,9 +2421,19 @@ impl crate::game::ServerGame<'_> {
                 now,
                 flags,
                 removal_updates.unwrap_or(0),
-                |level, at, state| {
+                |level, at, _, state| {
+                    if put_back {
+                        level.warn_mismatched_entity(at, state);
+                    }
+                    if let Some(hopper) = settle(level.world) {
+                        level.positions.hoppers.remove(&pos);
+                        level
+                            .positions
+                            .hoppers
+                            .extend(hopper.map(|hopper| (pos, hopper)));
+                    }
                     if !absent {
-                        level.ensure_block_entity(at, state);
+                        level.ensure_block_entity(at, entity_state, state);
                     }
                 },
             );
@@ -2391,7 +2441,39 @@ impl crate::game::ServerGame<'_> {
                 level.finish_native_block([pos.0, pos.1, pos.2], was, now, true);
             }
         });
+        if lp.common.lv.world.block(pos.0, pos.1, pos.2) == now
+            && let Some(hopper) = settle(&mut lp.common.lv.world)
+        {
+            lp.lv.hoppers.remove(&pos);
+            lp.lv.hoppers.extend(hopper.map(|hopper| (pos, hopper)));
+        }
+        if let Some(staged) = staged
+            && staged.holds_items()
+        {
+            self.remove_detached_row(lp, at, now, staged.removed);
+        }
         let _ = self.server_process_level_events(lp);
+    }
+
+    /// `preRemoveSideEffects` and `removeBlockEntity` of a row out of its cell; the updates it owes.
+    fn remove_detached_row(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        at: BlockPos,
+        state: BlockStateId,
+        mut removed: RemovedRow,
+    ) -> u8 {
+        let (updates, spawns, orbs) = self.with_level_access(lp, false, |_, level, _| {
+            let spawn_start = level.spill.spawns.len();
+            let orb_start = level.spill.orbs.len();
+            let pre = level.pre_remove_detached(at, state, true, &mut removed);
+            let updates = level.finish_remove_detached(at, state, pre, removed);
+            let spawns = level.spill.spawns.split_off(spawn_start);
+            let orbs = level.spill.orbs.split_off(orb_start);
+            (updates, spawns, orbs)
+        });
+        self.publish_removal_spawns(lp, spawns, orbs);
+        updates
     }
 
     /// A panic in the notifications leaves storage committed: finish the removals and retirement the tell still owed.
@@ -3370,7 +3452,7 @@ impl crate::game::ServerGame<'_> {
                 }
             },
             After::Drop(pos, stack) => {
-                self.spawn_item(lp, stack, pos.map(|p| f64::from(p) + 0.5), [0.0; 3], 10);
+                self.spawn_item_thrown(lp, stack, pos.map(|p| f64::from(p) + 0.5), [0.0; 3], 10);
             }
             After::PlayerDrop { .. }
             | After::PlayerRespawn { .. }
@@ -3389,7 +3471,7 @@ impl crate::game::ServerGame<'_> {
                     self.lan_send_station(lp, conn);
                 }
             }
-            After::Spawn(at, stack) => self.spawn_item(lp, stack, at, [0.0; 3], 10),
+            After::Spawn(at, stack) => self.spawn_item_thrown(lp, stack, at, [0.0; 3], 10),
             After::Emptied(id) => {
                 let lv = &lp.common.lv;
                 let emptied = entity_key_of(&lv.store, id).filter(|&key| {

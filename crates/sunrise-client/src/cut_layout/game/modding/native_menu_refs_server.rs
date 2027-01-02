@@ -516,12 +516,12 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(a, BlockEntity::Chest(vec![None; 2]));
+                    .insert(a, BlockEntity::Chest(vec![None; 2].into()));
                 lp.common
                     .lv
                     .world
                     .block_entities
-                    .insert(b, BlockEntity::Chest(vec![Some(stone.clone()); 3]));
+                    .insert(b, BlockEntity::Chest(vec![Some(stone.clone()); 3].into()));
                 game.server.lan.as_mut().unwrap().hub.open_container(
                     &lp.common.lv.world,
                     1,
@@ -550,11 +550,10 @@ pub(crate) mod tests {
                     Some(Some(stone.try_into_api().unwrap()))
                 );
                 let vehicle = (i32::MAX - 15, VEHICLE_KEY_Y, 42);
-                lp.common
-                    .lv
-                    .world
-                    .block_entities
-                    .insert(vehicle, BlockEntity::Chest(vec![Some(stone.clone())]));
+                lp.common.lv.world.block_entities.insert(
+                    vehicle,
+                    BlockEntity::Chest(vec![Some(stone.clone())].into()),
+                );
                 game.server.lan.as_mut().unwrap().hub.open_container(
                     &lp.common.lv.world,
                     1,
@@ -593,7 +592,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(a, BlockEntity::Chest(vec![Some(gold.clone())]));
+                    .insert(a, BlockEntity::Chest(vec![Some(gold.clone())].into()));
                 let title = sunrise_core::nbt::Tag::String("dimension".into());
                 game.server.lan.as_mut().unwrap().hub.open_container(
                     &lp.common.lv.world,
@@ -621,7 +620,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(a, BlockEntity::Chest(vec![Some(emerald.clone())]));
+                    .insert(a, BlockEntity::Chest(vec![Some(emerald.clone())].into()));
                 let key = player_key(game, 2, 456);
                 let mut nether_guest = guest();
                 nether_guest.player = key;

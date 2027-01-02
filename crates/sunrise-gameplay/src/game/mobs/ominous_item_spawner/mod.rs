@@ -8,6 +8,7 @@ use crate::game::server_side::lan_entities::commit_next_entity_id;
 use sunrise_core::geometry::{Aabb, Vec3};
 use sunrise_gameplay_common::game::ominous_item_spawner_common::OminousItemSpawner;
 use sunrise_items::items::ItemStack;
+use sunrise_sim::save::Constructed;
 use sunrise_sim::store::{
     base::{DEFAULT_MAX_AIR, EntityBase, RemovalReason},
     classes_generated::OminousItemSpawnerC,
@@ -81,7 +82,7 @@ impl ServerGame<'_> {
         delay: i32,
     ) {
         let id = self.take_entity_id();
-        let uuid = sunrise_sim::save::random_uuid();
+        let Constructed { random, uuid } = Constructed::fresh();
         let body = OminousItemSpawner {
             attachment_lifetime: Default::default(),
             item,
@@ -90,7 +91,13 @@ impl ServerGame<'_> {
             uuid,
             raw: None,
         };
-        self.spawn_ominous_spawner(lp, (id, uuid), position, body);
+        self.spawn_ominous_spawner(
+            lp,
+            (id, uuid),
+            ColdBase::with_random(random),
+            position,
+            body,
+        );
     }
     /// A saved spawner, as `readAdditionalSaveData` leaves it: its tick
     /// count starts again from 0.
@@ -106,7 +113,8 @@ impl ServerGame<'_> {
         };
         let id = commit_next_entity_id(&mut self.server.next_entity);
         let saved = sunrise_sim::entity_nbt::uuid(&tag);
-        let uuid = saved.unwrap_or_else(sunrise_sim::save::random_uuid);
+        let made = Constructed::fresh();
+        let uuid = saved.unwrap_or(made.uuid);
         // Its saved UUID and the attachments saved under it (#7398).
         self.remember_sidecars(lp, id, Some(uuid), &tag);
         // Entity.load's `setYRot`, `setXRot`, and `setRot`; the save writes the rotation back from this tag.
@@ -117,7 +125,7 @@ impl ServerGame<'_> {
         let Some(base) = spawner_base((id, uuid), at) else {
             return;
         };
-        let mut loaded = (base, ColdBase::new());
+        let mut loaded = (base, ColdBase::with_random(made.random));
         if let sunrise_core::nbt::Tag::Compound(fields) = &tag
             && EntityBaseCodec.read_base(fields, &mut loaded).is_err()
         {
@@ -142,15 +150,17 @@ impl ServerGame<'_> {
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         entity: (u32, [i32; 4]),
+        cold: ColdBase,
         at: [f64; 3],
         body: OminousItemSpawner,
     ) -> Option<EntityKey> {
         let base = spawner_base(entity, Vec3::new(at[0], at[1], at[2]))?;
-        let key = self.spawn_ominous_spawner_with_base(lp, base, ColdBase::new(), body)?;
+        let key = self.spawn_ominous_spawner_with_base(lp, base, cold, body)?;
+        self.native_joins_flush(lp, false, 0);
         self.lan_add_joined(lp, key);
         Some(key)
     }
-    /// `spawn_ominous_spawner` with the common fields and the unknown saved keys a loaded spawner carried.
+    /// `spawn_ominous_spawner` with the common fields and the unknown saved keys a loaded spawner carried; the load pass tells its join.
     fn spawn_ominous_spawner_with_base(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -167,7 +177,6 @@ impl ServerGame<'_> {
         edit.commit()?;
         lp.common.lv.bodies.ominous_spawners.insert(key, body);
         self.sync_family_slots(lp, key);
-        self.native_joins_flush(lp, false, 0);
         Some(key)
     }
     /// `OminousItemSpawner.setItem`: writes the spawner `key`'s item into its synced slot.
@@ -203,7 +212,7 @@ impl ServerGame<'_> {
             "minecraft:ominous_item_spawner",
             Some("discarded")
         );
-        self.edit_server(lp).remove(key, RemovalReason::Discarded);
+        self.set_removed(lp, key, RemovalReason::Discarded);
         lp.common.lv.bodies.ominous_spawners.remove(key);
         self.forget_finished_spawner(lp, id);
         self.native_entity_left(lp, id);
@@ -279,5 +288,61 @@ impl ServerGame<'_> {
         }
         self.server_level_event_at(lp, 3021, at, 1);
         self.post_block_game_event(lp, "minecraft:entity_place", at, None, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_ominous_item_spawner_draws_its_uuid_from_its_own_random() {
+        use crate::game::native_entity_refs::tests::with_game_at;
+        use sunrise_core::nbt::Tag;
+        use sunrise_level::random_source::{record_seeds, replay_seeds, unique_seed};
+        with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
+            game.with_turn(|game, lp| {
+                for loaded in [false, true] {
+                    let before = game.server.next_entity;
+                    let (seed, tape) = record_seeds(unique_seed);
+                    replay_seeds(tape.clone(), || {
+                        if loaded {
+                            let pos = [4.5_f64, 100.0, 4.5].map(|v| Tag::Double(v.to_bits()));
+                            let tag = Tag::compound([
+                                ("id", Tag::String("minecraft:ominous_item_spawner".into())),
+                                ("Pos", Tag::List(pos.to_vec())),
+                                ("spawn_item_after_ticks", Tag::Long(60)),
+                            ]);
+                            game.load_ominous_item_spawner(lp, tag);
+                        } else {
+                            let stack = ItemStack::new("minecraft:arrow", 1);
+                            game.add_ominous_item_spawner(lp, stack, [4.5, 100.0, 4.5], 60);
+                        }
+                    });
+                    assert!(
+                        tape.complete(),
+                        "one entity takes one seed, loaded: {loaded}"
+                    );
+                    let (key, spawner) = lp
+                        .common
+                        .lv
+                        .bodies
+                        .ominous_spawners
+                        .iter()
+                        .find(|(key, _)| {
+                            let base = lp.common.lv.store.base(*key).unwrap();
+                            base.id.get() > before
+                        })
+                        .unwrap();
+                    let mut random = sunrise_core::random::LegacyRandom::new(seed);
+                    let uuid = sunrise_sim::save::insecure_uuid(&mut random);
+                    assert_eq!(lp.common.lv.store.base(key).unwrap().uuid, uuid);
+                    assert_eq!(spawner.uuid, uuid, "loaded: {loaded}");
+                    let cold = lp.common.lv.store.cold(key).unwrap();
+                    assert_eq!(cold.random.as_ref().unwrap().state(), random.state());
+                }
+            });
+        });
     }
 }

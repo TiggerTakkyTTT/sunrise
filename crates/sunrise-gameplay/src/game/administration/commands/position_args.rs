@@ -32,23 +32,6 @@ impl crate::game::ServerGame<'_> {
         }
         Ok(())
     }
-    /// `Level.setBlock`'s gate (`isInValidBounds`, the build height and not the
-    /// chunks' wider column, and the chunk is resident): a write it refuses
-    /// changes nothing, so `CloneCommands.clone` does not count it.
-    pub(in crate::game::server_side) fn clone_writable(
-        &self,
-        lp: &crate::game::server_side::ServerTurn,
-        pos: [i32; 3],
-    ) -> bool {
-        pos[1] >= lp.common.lv.world.shape.min_y
-            && pos[1] < lp.common.lv.world.shape.max_y()
-            && lp
-                .common
-                .lv
-                .world
-                .chunks
-                .contains_key(&(pos[0] >> 4, pos[2] >> 4))
-    }
     /// BlockPosArgument.getSpawnablePos: no loaded-chunk or build-height check,
     /// only `Level.isInSpawnableBounds` (upper bounds exclusive).
     pub(in crate::game) fn spawnable_pos_arg(

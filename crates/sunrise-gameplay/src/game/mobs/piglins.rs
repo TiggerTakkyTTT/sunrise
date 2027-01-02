@@ -64,14 +64,6 @@ impl ServerGame<'_> {
         self.set_event_ai_target(lp, mob, Some(target), player);
     }
 
-    /// `ItemStack.has(DataComponents.BLOCKS_ATTACKS)` for an item id.
-    fn item_blocks_attacks(&self, item: &str) -> bool {
-        self.common
-            .res
-            .items()
-            .get(item)
-            .is_some_and(|i| i.blocks_attacks.is_some())
-    }
     /// `PiglinAi.isLovedItem` or a preferred weapon (`Piglin.canReplaceCurrentItem`).
     fn piglin_wanted(&self, m: &Mob, item: &str) -> bool {
         self.piglin_loved(item)
@@ -194,12 +186,14 @@ impl ServerGame<'_> {
         let old = item_stack(m, slot);
         let chance = stored_drop_chance(m, slot);
         let drop_old = old.is_some() && (m.random.next_float() - 0.1).max(0.0) < chance;
-        // The piglin keeps the stack whole: its components, enchantments and trim.
+        // The piglin keeps the stack whole: its components, enchantments and trim, and in a hand
+        // its count (`EquipmentSlot.limit`: only an armour slot holds one).
+        let count = if slot > 1 { 1 } else { stack.count };
         set_item_stack(
             m,
             slot,
             ItemStack {
-                count: 1,
+                count,
                 ..stack.clone()
             },
         );
@@ -246,9 +240,7 @@ impl ServerGame<'_> {
         key: EntityKey,
         stack: ItemStack,
     ) {
-        // Nuggets keep their whole stack in the inventory (a hand slot here
-        // holds one item id only).
-        if &*stack.item == "minecraft:gold_nugget" || !self.piglin_equip(lp, key, &stack) {
+        if !self.piglin_equip(lp, key, &stack) {
             self.piglin_stash(lp, key, stack);
         }
     }
@@ -263,24 +255,7 @@ impl ServerGame<'_> {
         target_pos: [f64; 3],
         stack: ItemStack,
     ) {
-        let Some((m, base)) = piglin_row(lp, key) else {
-            return;
-        };
-        let at = base.position();
-        let from = [at.x, m.eye_y(base) - 0.3, at.z];
-        let d = [
-            target_pos[0] - at.x,
-            target_pos[1] - at.y,
-            target_pos[2] - at.z,
-        ];
-        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-        const VELOCITY: f64 = 0.30000001192092896;
-        let v = [
-            d[0] / len * VELOCITY,
-            d[1] / len * VELOCITY,
-            d[2] / len * VELOCITY,
-        ];
-        self.spawn_item(lp, stack, from, v, 10);
+        self.throw_mob_item(lp, key, stack, target_pos, (0.3, 0.3, 0.3), 0.3);
     }
     /// `PiglinAi.isWearingSafeArmor` for the acting player: a stack in an armour
     /// slot (feet, legs, chest, head, `EquipmentSlotGroup.ARMOR`'s order) in
@@ -335,9 +310,7 @@ impl ServerGame<'_> {
             .ui
             .rules
             .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING);
-        if !griefing && !self.grief_hooked() {
-            return;
-        }
+        let may_grief = griefing || self.grief_hooked();
         let keys: Vec<EntityKey> = lp.common.lv.bodies.mobs.species_keys(Species::Piglin);
         for key in keys {
             let Some((m, base)) = piglin_row(lp, key) else {
@@ -347,6 +320,7 @@ impl ServerGame<'_> {
             let Some(synced) = sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key) else {
                 continue;
             };
+            let no_ai = synced.no_ai();
             if m.species() != Species::Piglin
                 || !synced.alive()
                 || !lp.lv.was_ticked(&lp.common.lv.bodies, key)
@@ -354,7 +328,14 @@ impl ServerGame<'_> {
                 continue;
             }
             // `Piglin.wantsToPickUp`: NeoForge's `canEntityGrief` for the piglin.
-            if !self.entity_grief(lp, id, griefing) {
+            if !may_grief || !self.entity_grief(lp, id, griefing) {
+                // It wants no item, so an admired one it only saw is forgotten too.
+                if !no_ai {
+                    self.admire_seen_item(lp, key, None, false);
+                    if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
+                        m.extra.point = None;
+                    }
+                }
                 continue;
             }
             let pos = base.position();
@@ -392,7 +373,10 @@ impl ServerGame<'_> {
                     .get(k)
                     .is_some_and(|e| self.piglin_loved(&e.stack.item))
             });
-            self.admire_seen_item(lp, key, nearest.map(|(_, d)| d), loved);
+            // Without AI the brain doesn't run, so the memory stays as it was.
+            if !no_ai {
+                self.admire_seen_item(lp, key, nearest.map(|(_, d)| d), loved);
+            }
             let best = nearest.filter(|(_, d)| *d <= 81.0);
             let Some((item_key, _)) = best else {
                 if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
@@ -553,8 +537,10 @@ impl ServerGame<'_> {
     /// stopped it (`piglin::stop_admiring`, which bars the barter). An adult
     /// barters currency after admiring it, loses it to a hit, and equips or keeps
     /// anything else. Babies equip the admired item, or hold it in the main hand
-    /// after stashing or throwing the old item. An empty off hand (a second stop
-    /// of the same hit) does nothing.
+    /// after stashing or throwing the old item. An item that blocks attacks stays
+    /// in the hand until a hit, which puts it away like any other: a shield goes
+    /// back to the off hand, now sure to drop. An empty off hand (a second stop of
+    /// the same hit) does nothing.
     pub fn finish_admiring(&mut self, lp: &mut crate::game::server_side::ServerTurn, mob: u32) {
         let Some(key) = self.mob_key_by_id(lp, mob) else {
             return;
@@ -563,14 +549,14 @@ impl ServerGame<'_> {
             return;
         };
         let barter = !std::mem::take(&mut m.extra.piglin.hit_stop);
-        if let Some(item) = m.extra.off_hand_id()
-            && self.item_blocks_attacks(item)
-        {
-            return;
-        }
         let Some(stack) = item_stack(m, OFFHAND) else {
             return;
         };
+        if barter
+            && stack.carries_component(self.items().get(&stack.item), "minecraft:blocks_attacks")
+        {
+            return;
+        }
         m.extra
             .set_slot_stack(sunrise_items::equipment::OFFHAND, None);
         set_slot_enchantments(m, OFFHAND, Vec::new());
@@ -617,6 +603,25 @@ impl ServerGame<'_> {
             )
             .unwrap_or_default();
         self.piglin_throw_items(lp, key, items);
+    }
+    /// Piglin `mob` answers the blow that killed it, struck by a mob that is no piglin:
+    /// it puts its off hand away though dead. A living piglin answers a mob's blow in its AI step.
+    pub(in crate::game::server_side) fn piglin_killed_by_mob(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        mob: u32,
+        attacker: u32,
+    ) {
+        if self
+            .mob_object(lp, attacker)
+            .is_some_and(|m| m.species() == Species::Piglin)
+        {
+            return;
+        }
+        if let Some(body) = self.mob_object_mut(lp, mob) {
+            body.extra.piglin.hit_stop = true;
+            self.finish_admiring(lp, mob);
+        }
     }
     /// `PiglinAi.throwItems`: barters and a baby's unwanted main-hand item
     /// use the same player-directed throw.

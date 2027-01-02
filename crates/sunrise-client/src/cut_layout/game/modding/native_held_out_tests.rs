@@ -132,6 +132,7 @@ fn statue_conversion_refuses_a_write_from_an_item_spawn_hook() {
                 .clone();
             let mut golem = Mob::new(kind, 0.0);
             transport_items::set_held(&mut golem, Some(ItemStack::new("minecraft:diamond", 1)));
+            golem.set_guaranteed_drop(sunrise_items::equipment::MAINHAND);
             let base = EntityBase::new(
                 EntityId::new(101).unwrap(),
                 golem.kind.type_key,

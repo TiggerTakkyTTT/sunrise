@@ -1,0 +1,2 @@
+# /data makes a camel's brain again: boots a game in its own process.
+sunrise-gameplay game::server_side::commands_server::data::camel_brain_tests::data_makes_a_camels_brain_again_only_with_a_saved_one lib daily child-process

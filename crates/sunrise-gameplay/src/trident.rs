@@ -92,10 +92,13 @@ mod tests {
     #[test]
     fn a_trident_that_starts_falling_restarts_its_life() {
         let mut t = ThrownTrident::remote(Vec3::ZERO, 0.0, 0.0);
-        (t.in_ground, t.life) = (true, 1199);
+        (t.in_ground, t.life, t.in_ground_time) = (true, 1199, 5);
         let mut vel = Vec3::ZERO;
         t.start_falling(&mut vel, &mut LegacyRandom::new(1));
-        assert_eq!((t.in_ground, t.life), (false, 0));
+        // Its next tick starts the time in the ground over, after it read the five ticks as damage dealt.
+        assert_eq!((t.in_ground, t.life, t.in_ground_time), (false, 0, 5));
+        t.tick_timers();
+        assert!(t.dealt_damage);
     }
 
     /// A block registry with air and stone, for save round trips.

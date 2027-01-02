@@ -37,7 +37,9 @@ fn replacement_columns_keep_surviving_ticker_slots_in_order() {
     world.block_entities.set_states(vec![Ticking::Yes]);
     let [kept, omitted, other, added] = [(1, 64, 1), (2, 64, 1), (17, 64, 1), (3, 64, 1)];
     for pos in [kept, omitted, other] {
-        world.block_entities.insert(pos, BlockEntity::Chest(vec![]));
+        world
+            .block_entities
+            .insert(pos, BlockEntity::Chest(vec![].into()));
     }
     let before = world.block_entities.tickers(|_| 0);
     assert_eq!(
@@ -47,8 +49,8 @@ fn replacement_columns_keep_surviving_ticker_slots_in_order() {
     world.load_chunk_block_entities(
         (0, 0),
         vec![
-            (kept, BlockEntity::Chest(vec![])),
-            (added, BlockEntity::Chest(vec![])),
+            (kept, BlockEntity::Chest(vec![].into())),
+            (added, BlockEntity::Chest(vec![].into())),
         ],
     );
     let after = world.block_entities.tickers(|_| 0);
@@ -65,7 +67,7 @@ fn replacement_columns_keep_surviving_ticker_slots_in_order() {
 fn scope_installation_binds_existing_maps_and_retires_the_old_scope() {
     let mut entities = BlockEntities::default();
     let p = (1, 64, 1);
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     let mut saved = Attachments::default();
     VALUE.set(&mut saved, Holder::Level, 7).unwrap();
     entities.restore_attachments(p, saved.clone());
@@ -97,7 +99,7 @@ fn taken_maps_restore_and_retire_without_reviving_removed_residency() {
     let mut entities = BlockEntities::default();
     let index = observe(&mut entities);
     let p = (1, 64, 1);
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     VALUE
         .set(entities.attachments_mut(p).unwrap(), Holder::Level, 1)
         .unwrap();
@@ -110,7 +112,7 @@ fn taken_maps_restore_and_retire_without_reviving_removed_residency() {
     entities.restore_attachments(p, saved);
     assert_eq!(values(&index), [1]);
     assert!(entities.put(lease, held));
-    entities.insert(p, BlockEntity::Chest(vec![None]));
+    entities.insert(p, BlockEntity::Chest(vec![None].into()));
     assert_eq!(values(&index), [1]);
     entities.insert(p, BlockEntity::Jukebox(Default::default()));
     assert!(values(&index).is_empty());
@@ -124,7 +126,7 @@ fn taken_maps_restore_and_retire_without_reviving_removed_residency() {
     assert!(!entities.put(lease, held));
     assert!(!entities.contains_key(&p));
     assert!(values(&index).is_empty());
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     VALUE
         .set(entities.attachments_mut(p).unwrap(), Holder::Level, 4)
         .unwrap();
@@ -139,17 +141,17 @@ fn taken_maps_restore_and_retire_without_reviving_removed_residency() {
 fn held_replacements_retire_the_exact_identity_before_a_late_put() {
     let replacements: [fn(&mut BlockEntities); 2] = [
         |b| {
-            b.insert((1, 64, 1), BlockEntity::Chest(vec![]));
+            b.insert((1, 64, 1), BlockEntity::Chest(vec![].into()));
         },
         |b| {
-            b.get_or_insert_with((1, 64, 1), || BlockEntity::Chest(vec![]));
+            b.get_or_insert_with((1, 64, 1), || BlockEntity::Chest(vec![].into()));
         },
     ];
     for replace in replacements {
         let mut entities = BlockEntities::default();
         let index = observe(&mut entities);
         let p = (1, 64, 1);
-        entities.insert(p, BlockEntity::Chest(vec![]));
+        entities.insert(p, BlockEntity::Chest(vec![].into()));
         VALUE
             .set(entities.attachments_mut(p).unwrap(), Holder::Level, 1)
             .unwrap();
@@ -212,7 +214,7 @@ fn all_retirement_paths_drop_payloads_after_the_index_guard() {
         map
     };
     let p = (1, 64, 1);
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     entities.restore_attachments(p, payload());
     entities.set_attachments(p, None);
     entities.restore_attachments(p, payload());
@@ -220,16 +222,16 @@ fn all_retirement_paths_drop_payloads_after_the_index_guard() {
     entities.restore_attachments(p, payload());
     entities.insert(p, BlockEntity::Jukebox(Default::default()));
     entities.restore_attachments(p, payload());
-    entities.load_chunk(vec![(p, BlockEntity::Chest(vec![]))]);
+    entities.load_chunk(vec![(p, BlockEntity::Chest(vec![].into()))]);
     entities.restore_attachments(p, payload());
     entities.unload(|_| true);
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     entities.restore_attachments(p, payload());
     entities.remove(&p);
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     entities.restore_attachments(p, payload());
     entities.clear();
-    entities.insert(p, BlockEntity::Chest(vec![]));
+    entities.insert(p, BlockEntity::Chest(vec![].into()));
     entities.restore_attachments(p, payload());
     drop(entities);
     assert_eq!(*drops.lock().unwrap(), [true; 8]);

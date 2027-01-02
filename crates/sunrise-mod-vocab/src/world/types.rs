@@ -2407,13 +2407,38 @@ pub trait LevelWriteHost: LevelTicksHost + LevelRandomHost {
         unimplemented!("LevelWriteHost::entity_teleport_to_level")
     }
 
+    /// Load chunk `pos` (`[x, z]`, in chunks) of this level from its save, or generate it, to
+    /// FULL, as a block read in vanilla does: `LevelRef::load_chunk` for a hook that
+    /// holds the level, with its wait, its ticket and its answers. **It blocks the server tick
+    /// until the chunk is there.** After `Ok`, this host's reads and writes find the chunk, and
+    /// ticks scheduled in it, by a call or by a block that a write updates, are kept: they run
+    /// once the chunk ticks, and are saved with it if it unloads first. A chunk already full
+    /// answers `Ok` at once.
+    ///
+    /// The `chunk_load` listeners of the chunks it brings in run during the call inside an open
+    /// transaction; otherwise they run when the write that runs the hook is done, in order with
+    /// its level events, and a `dynamic_light` block there lights by its state alone until the
+    /// level's next light update.
+    /// An abort does not unload the chunk.
+    ///
+    /// [`ChunkLoadError::Unloaded`](crate::ChunkLoadError::Unloaded) off an authoritative server,
+    /// for a chunk past `ChunkPos.isValid`, while the level's generation is paused or stopped,
+    /// and from a host that does not implement it;
+    /// [`ChunkLoadError::Failed`](crate::ChunkLoadError::Failed) when a generation the chunk needs
+    /// panicked.
+    fn load_chunk(&mut self, _pos: [i32; 2]) -> Result<(), crate::ChunkLoadError> {
+        Err(crate::ChunkLoadError::Unloaded)
+    }
+
     /// Replace the block at `pos` with `state` through `Level.setBlock(pos, state, flags)`, as
     /// `LevelRef::set_block` does: the old block's block entity goes and the new block's is
     /// created in the write, its neighbour and shape updates run per `flags`, and its level events
     /// queue in order with the caller's. A mod block entity starts with the data its
     /// `block_entity` hook gives, which gets this level. True when the block changed; false off an
     /// authoritative server, for a position that is not loaded or outside the build height, an
-    /// invalid state, or the state it already is. It never loads a chunk.
+    /// invalid state, or the state it already is. It never loads the chunk of `pos`: call
+    /// [`load_chunk`](Self::load_chunk) first. Its neighbour and shape updates load the chunks
+    /// they reach, as vanilla's do.
     fn set_block(&mut self, _pos: [i32; 3], _state: BlockState, _flags: BlockUpdateFlags) -> bool {
         unimplemented!("LevelWriteHost::set_block")
     }

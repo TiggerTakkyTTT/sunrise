@@ -1,7 +1,48 @@
 //! An end crystal's construction and the blocks its tick reads.
+use sunrise_core::position::BlockPos;
+use sunrise_gameplay_common::game::GameGameExt1 as _;
 use sunrise_sim::store::key::EntityKey;
 
 impl crate::game::ServerGame<'_> {
+    /// The block the crystal `key` stands in, where its tick would light its fire.
+    pub(in crate::game::server_side) fn crystal_block(
+        lp: &crate::game::server_side::ServerTurn,
+        key: EntityKey,
+    ) -> Option<BlockPos> {
+        let crystal = lp.common.lv.bodies.crystals.get(key)?;
+        Some(BlockPos::containing(crystal.position))
+    }
+    /// The fire the crystal `key` lights in a level with a dragon fight, once its portal is behind it: in the air
+    /// where it came out in this level, or at `left` for one that changed level. One that waits for its exit to load
+    /// is on its way and lights none.
+    pub(in crate::game::server_side) fn light_crystal(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        left: BlockPos,
+    ) {
+        if !self.dimension_type(lp).has_ender_dragon_fight {
+            return;
+        }
+        let id = lp.common.lv.bodies.crystals.get(key).map(|c| c.id);
+        let mut waiting = lp.lv.portal_states.gateway_arrivals.iter();
+        if waiting.any(|arrival| Some(arrival.traveller) == id) {
+            return;
+        }
+        let at = Self::crystal_block(lp, key).unwrap_or(left);
+        let world = &lp.common.lv.world;
+        if self
+            .common
+            .res
+            .facts()
+            .is_air(world.block(at.x, at.y, at.z))
+            && world.loaded(at.x, at.z)
+        {
+            // Soul fire on its base blocks, and fire shaped by what burns around it elsewhere.
+            let fire = self.with_level(lp, |b, level, ticks| b.fire_state_for(level, ticks, at));
+            let _ = self.level_set(lp, [at.x, at.y, at.z], fire);
+        }
+    }
     /// `EndCrystal.tick`'s `applyEffectsFromBlocks` for the crystal `key`, which never moves: a cobweb or powder snow in its box (2 x 2 x 2, deflated by `1.0E-5F`) calls `makeStuckInBlock`, which resets its fall distance. Powder snow's inside shape for a fall over 2.5 is only 0.9 tall (`FALLING_COLLISION_SHAPE`). A bubble column's reset and `stepOn` for a grounded crystal are not ported.
     pub(in crate::game::server_side) fn crystal_block_effects(
         &mut self,

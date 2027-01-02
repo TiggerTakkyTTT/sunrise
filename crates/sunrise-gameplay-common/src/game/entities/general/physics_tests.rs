@@ -28,7 +28,6 @@ fn row() -> GeneralRow {
         under_water: false,
         payload_version: 1,
         payload_bytes: Vec::new(),
-        boarding_cooldown: 0,
         attachment_lifetime: Default::default(),
     }
 }
@@ -93,13 +92,11 @@ fn lava(_: Aabb, _: Vec3, _: f64, velocity: &mut Vec3) -> Fluids {
 }
 
 /// `Entity.commonTick`: the tick count goes up by one and wraps as Java's `int` does, the old
-/// position and rotation are the ones the tick began with, and the boarding cooldown counts
-/// down to zero and no further.
+/// position and rotation are the ones the tick began with.
 #[test]
-fn the_base_tick_counts_remembers_and_cools_down() {
+fn the_base_tick_counts_and_remembers() {
     let mut row = row();
     row.tick_count = i32::MAX;
-    row.boarding_cooldown = 1;
     let at = Vec3::new(3.0, 70.0, 4.0);
     let mut velocity = Vec3::ZERO;
     row.rotation = [30.0, 40.0];
@@ -107,10 +104,8 @@ fn the_base_tick_counts_remembers_and_cools_down() {
     assert_eq!(row.tick_count, i32::MIN);
     assert_eq!(row.previous, Vec3::new(3.0, 70.0, 4.0));
     assert_eq!(row.previous_rotation, [30.0, 40.0]);
-    assert_eq!(row.boarding_cooldown, 0);
     assert!(tick(&mut row, (at, &mut velocity), false, dry));
     assert_eq!(row.tick_count, i32::MIN + 1);
-    assert_eq!(row.boarding_cooldown, 0);
 }
 
 /// A passenger's velocity is zero when its tick begins (`rideTick`), and the current then pushes

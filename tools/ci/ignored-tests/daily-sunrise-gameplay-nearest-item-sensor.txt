@@ -1,0 +1,2 @@
+sunrise-gameplay game::server_side::allays::tests::allay_remembers_the_same_drop_between_item_sensor_ticks lib daily resources
+sunrise-gameplay mob_level::test_store::nearest_wanted_drop_uses_section_order_and_vertical_range lib daily resources

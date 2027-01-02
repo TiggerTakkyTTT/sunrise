@@ -94,9 +94,6 @@ impl crate::game::ClientGame<'_> {
         for chunk in &unloaded {
             lp.common.lv.world.modified.unloaded(&(chunk.x, chunk.z));
         }
-        for chunk in &unloaded {
-            lp.common.lv.world.modified.unloaded(&(chunk.x, chunk.z));
-        }
         if !unloaded.is_empty() {
             let gone: sunrise_level::fast_hash::FxHashSet<(i32, i32)> = // LOOKUP
                 unloaded.iter().map(|c| (c.x, c.z)).collect();

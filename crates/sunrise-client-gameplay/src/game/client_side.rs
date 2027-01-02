@@ -1152,9 +1152,6 @@ pub(in crate::game) mod piston_push_client;
 #[path = "player_identity_client.rs"]
 pub(in crate::game) mod player_identity_client;
 #[cfg(feature = "client")]
-#[path = "world/player_spawn_client.rs"]
-pub(in crate::game) mod player_spawn_client;
-#[cfg(feature = "client")]
 #[path = "blocks/potent_sulfur_client.rs"]
 pub(in crate::game) mod potent_sulfur_client;
 #[cfg(feature = "client")]

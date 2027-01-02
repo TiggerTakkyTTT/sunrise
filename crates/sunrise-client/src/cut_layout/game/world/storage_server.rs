@@ -92,7 +92,7 @@ pub(crate) mod reach_tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(key, BlockEntity::Chest(vec![None; 27]));
+                    .insert(key, BlockEntity::Chest(vec![None; 27].into()));
             }
             game.open_block_effect_menu(lp, [8, 64, 8]);
             assert_eq!(
@@ -155,7 +155,7 @@ pub(crate) mod lock_tests {
                 .lv
                 .world
                 .block_entities
-                .insert(key, BlockEntity::Chest(vec![None; 27]));
+                .insert(key, BlockEntity::Chest(vec![None; 27].into()));
             let lock = Tag::compound([(
                 "lock",
                 Tag::compound([("items", Tag::String("minecraft:gold_ingot".into()))]),
@@ -235,7 +235,7 @@ pub(crate) mod lock_tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(key, BlockEntity::Chest(vec![None; 27]));
+                    .insert(key, BlockEntity::Chest(vec![None; 27].into()));
             }
             // The right half holds the lock; the player clicks the left one.
             let lock = Tag::compound([(

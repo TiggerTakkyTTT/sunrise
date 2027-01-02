@@ -96,6 +96,15 @@ impl SideOps for crate::game::server_side::ServerState {
     ) {
         game.server_tick_boat_leash(lp, id, b, pos, vel);
     }
+    fn side_boat_water_splash(
+        lp: &mut crate::game::server_side::ServerTurn,
+        game: &mut Self::Game<'_>,
+        key: EntityKey,
+        pos: Vec3,
+        velocity: Vec3,
+    ) {
+        game.server_boat_water_splash(lp, key, pos, velocity);
+    }
     fn side_finish_body_restitution(
         lp: &mut crate::game::server_side::ServerTurn,
         game: &mut Self::Game<'_>,

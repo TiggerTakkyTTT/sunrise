@@ -419,6 +419,7 @@ impl ServerGame<'_> {
                         stack,
                         [center[0], center[1] + 0.7 - 0.125, center[2]],
                         v,
+                        0,
                     )
                 }
             }

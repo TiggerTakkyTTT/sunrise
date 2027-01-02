@@ -1157,6 +1157,20 @@ fn a_scheduled_ticks_level_view_reads_its_game_time_and_the_block_entity_it_lend
     assert_eq!(data.get(&"Progress".into()), Some(&Tag::Int(41)));
 }
 
+#[test]
+fn a_write_host_with_no_way_to_load_chunks_refuses_one() {
+    let level = LevelRef::new(WorldEpoch::new(1), DimensionKey::OVERWORLD);
+    let mut host = ContainerLevel {
+        entity: crate::__private::game::block_entity_ref(level, [0, 64, 0], 1),
+        tag: Compound::new(),
+    };
+    let host: &mut dyn LevelWriteHost = &mut host;
+    assert_eq!(
+        host.load_chunk([3, -2]),
+        Err(crate::ChunkLoadError::Unloaded)
+    );
+}
+
 /// Compile-only: the level queries as a mod calls them, the reads on any host and the drop
 /// roll, which moves the level's random, on a server host.
 #[allow(dead_code)]

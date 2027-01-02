@@ -317,7 +317,7 @@ impl crate::game::ServerGame<'_> {
         let items = (0..columns * 3)
             .map(|k| menu.slot(2 + k).cloned())
             .collect();
-        self.mount_store(lp, mob, menu.slot(0).cloned(), body, items);
+        self.mount_store(lp, mob, menu.slot(0).cloned(), body, items, menu.mount_put);
     }
 
     pub(in crate::game) fn restore_mount_drag(
@@ -443,7 +443,7 @@ impl crate::game::ServerGame<'_> {
         Some((m.saddle_item(), body, items))
     }
 
-    /// The menu's slots back on mount `mob` (`body` None: not its slot), with the equip sound of what was put on (`Equippable.equipSound`).
+    /// The menu's slots back on mount `mob` (`body` None: not its slot; `put`: `Menu::mount_put`), with the equip sound of what was put on (`Equippable.equipSound`).
     pub(in crate::game) fn mount_store(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -451,6 +451,7 @@ impl crate::game::ServerGame<'_> {
         saddle: Option<ItemStack>,
         body: Option<Option<ItemStack>>,
         items: Vec<Option<ItemStack>>,
+        put: [bool; 2],
     ) {
         let Some((m, base)) = mob_ref(lp, mob) else {
             return;
@@ -488,6 +489,17 @@ impl crate::game::ServerGame<'_> {
         m.set_saddle(saddle);
         if let Some(body) = body {
             m.extra.set_body_stack(body);
+        }
+        // `Mob.createEquipmentSlotContainer`: `setTheItem` marks both the guaranteed drop and
+        // `PersistenceRequired` for any non-empty stack, without comparing the previous stack.
+        for (put, slot) in put.into_iter().zip([
+            sunrise_items::equipment::SADDLE,
+            sunrise_items::equipment::BODY,
+        ]) {
+            if put {
+                m.set_guaranteed_drop(slot);
+                m.persistent = true;
+            }
         }
         if !items.is_empty() {
             self.server_journal_entity(lp, mob);

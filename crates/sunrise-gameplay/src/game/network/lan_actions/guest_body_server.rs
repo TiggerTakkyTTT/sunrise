@@ -2,7 +2,10 @@ use super::*;
 use sunrise_core::geometry::Vec3;
 pub(in crate::game::server_side) use sunrise_gameplay_common::game::lan_actions::guest_body::initialize;
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1 as _;
-use sunrise_sim::{lan::hub::CommittedMove, landing::PlayerLandingPause};
+use sunrise_sim::{
+    lan::{guest::GuestMove, hub::CommittedMove},
+    landing::PlayerLandingPause,
+};
 
 impl crate::game::ServerGame<'_> {
     /// Install a newly constructed guest body and start its row-owned state from defaults.
@@ -27,7 +30,6 @@ impl crate::game::ServerGame<'_> {
         play.server.potion_enchant_modifiers = Default::default();
         play.server.sculk_steps = Default::default();
         play.server.sculk_last_health = Default::default();
-        play.server.sculk_mount = Default::default();
         play.server.score_recorded = Default::default();
         play.server.combat.0 = Default::default();
         Some(())
@@ -78,6 +80,14 @@ macro_rules! settle_guest_hit {
             $world = motion_world!($lp; $game, $side, player);
         }
     };
+}
+
+/// Where the first of `moves` began, or `at` with none.
+fn moves_start(moves: &[GuestMove], at: Vec3) -> Vec3 {
+    moves.first().map_or(at, |first| {
+        let ([x, y, z], [dx, dy, dz]) = (first.position, first.delta);
+        Vec3::new(x, y, z).subtract(Vec3::new(dx, dy, dz))
+    })
 }
 
 impl crate::game::ServerGame<'_> {
@@ -427,8 +437,9 @@ impl crate::game::ServerGame<'_> {
             }
         }
     }
-    /// The guest's connection-path body: fluid and block effects, hazards,
-    /// regeneration, food and travel (`ServerPlayer.doTick`). Accepted reports
+    /// The guest's connection-path body (`ServerPlayer.doTick`), in the order of
+    /// `LivingEntity.tick`: `baseTick` up to the effects, then the item in use,
+    /// then `aiStep` with the hurt of the blocks it touches. Accepted reports
     /// have already run their fall checks; the body still walks their history
     /// for `Entity.applyEffectsFromBlocks` and the movement a glide reads.
     pub fn guest_server_tick(
@@ -437,114 +448,54 @@ impl crate::game::ServerGame<'_> {
         conn: u32,
         body: bool,
     ) {
-        // The last move's fall stands in for the server's delta movement.
-        let Some(host) = self.server.lan.as_mut() else {
+        if !self.guest_base_tick(lp, conn, body) {
             return;
+        }
+        self.guest_use_tick(lp, conn, body);
+        self.guest_ai_step(lp, conn, body);
+    }
+    /// `LivingEntity.baseTick` for a guest: fire, air, the void, walls, the
+    /// world border and `tickEffects`. Returns false when the guest's body is
+    /// gone.
+    fn guest_base_tick(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        conn: u32,
+        body: bool,
+    ) -> bool {
+        let Some(g) = self.command_guest_read(lp, conn) else {
+            return false;
         };
-        let fell = host
-            .hub
-            .guest(conn)
-            .and_then(|g| g.moves.last().map(|m| m.delta[1]))
-            .unwrap_or(0.0);
-        self.guest_glide_tick(lp, conn, fell);
-        let Some(on_ground) = self
-            .command_guest_read(lp, conn)
-            .map(|g| g.body.body.on_ground())
-        else {
-            return;
-        };
-        let Some((moves, from_ground)) = self.server.lan.as_mut().and_then(|host| {
-            host.hub.update_guest(conn, |g| {
-                let moves = std::mem::take(&mut g.moves);
-                let from_ground = if moves.is_empty() {
+        let id = g.entity_id as u32;
+        let on_ground = g.body.body.on_ground();
+        let (spectator, sleeping) = (g.spectator(), g.mode.is_sleeping());
+        let (at, dimensions) = (g.position(), g.dimensions());
+        let Some((first_start, from_ground)) = self.server.lan.as_mut().and_then(|lan| {
+            lan.hub.update_guest(conn, |g| {
+                let first_start = g.moves.first().map(|_| moves_start(&g.moves, Vec3::ZERO));
+                let from_ground = if g.moves.is_empty() {
                     on_ground
                 } else {
                     g.moves_from_ground
                 };
-                (moves, from_ground)
+                (first_start, from_ground)
             })
         }) else {
-            return;
+            return false;
         };
-        let g = self.command_guest_read(lp, conn).unwrap();
-        let id = g.entity_id as u32;
-        if g.spectator() {
+        if spectator {
             // ServerPlayer.doTick runs the player's whole tick for a spectator
             // too, unless its box touches an unloaded chunk
-            // (`touchingUnloadedChunk`, `guest_body_ticks`): its effects
-            // (LivingEntity.baseTick), Player.aiStep's shoulder entities and
-            // tickRegeneration, and foodData.tick go on while it watches
-            // (#11312). The hazards, the travel and the movement statistics
-            // below are what a spectator's body skips.
-            if !body {
-                return;
+            // (`touchingUnloadedChunk`, `guest_body_ticks`): its effects go on
+            // while it watches (#11312). The hazards are what it skips.
+            if body {
+                self.as_player(lp, conn, |game, lp| game.tick_mob_effects(lp));
             }
-            self.as_player(lp, conn, |game, lp| game.tick_mob_effects(lp));
-            self.as_player(lp, conn, |game, lp| {
-                game.handle_shoulder_entities(lp);
-                let rules = game.level_data.health_rules;
-                let blocking = game.player_blocking_component(lp).is_some();
-                let Some(player) = lp.common.pl.player.as_mut() else {
-                    return;
-                };
-                player.health.advance_body_clock();
-                let _ = player.peaceful_regeneration(
-                    &game.common.loop_context,
-                    &|| crate::game::entity_server::hit_reads_of!(lp; game),
-                    rules,
-                );
-                let _ = player.food_tick(
-                    &game.common.loop_context,
-                    crate::game::entity_server::damage_level_of!(lp;
-                        game,
-                        &sunrise_sim::health::NO_ATTACK,
-                        no_push,
-                        None,
-                        acting_equipment!(lp.common.pl)
-                    ),
-                    &game.common.health_resources,
-                    rules,
-                );
-                game.finish_guest_damage(lp);
-                let Some(player) = lp
-                    .common
-                    .pl
-                    .player
-                    .as_mut()
-                    .filter(|p| p.entity_id as u32 == id)
-                else {
-                    return;
-                };
-                player.body_yaw = sunrise_sim::mobs::living::player_body_yaw(
-                    player.body_yaw,
-                    lp.common.pl.yaw,
-                    0.0,
-                    0.0,
-                    lp.common.pl.swing.animation > 0.0,
-                    blocking,
-                );
-                let events = std::mem::take(&mut player.events);
-                game.record_combat(lp, &events);
-            });
-            return;
-        }
-        let at = g.position();
-        let dimensions = g.dimensions();
-        let (sneaking, sleeping) = (g.body.presence.sneaking, g.mode.is_sleeping());
-        let riding = self.server_player_vehicle_id(lp, g.row.player).is_some();
-        if g.body
-            .body
-            .motion()
-            .is_some_and(|m| m.auto_spin_attack_ticks > 0)
-        {
-            self.as_player(lp, conn, |game, lp| game.server_spin_attack(lp));
+            return true;
         }
         let in_wall = !sleeping && self.in_wall(lp, conn, at, dimensions);
-        let events = self.as_player(lp, conn, |game, lp| {
-            let (rules, motion) = (game.level_data.health_rules, game.motion);
-            let health = &motion.health;
+        let Some((events, ticked)) = self.as_player(lp, conn, |game, lp| {
             let leather_boots = super::super::worn_boots::leather_boots(&lp.common.pl.armor);
-            let freeze_immune = game.wears_freeze_immune(&lp.common);
             let boat = game.riding_boat_fluid_box(lp);
             let swim_listener = game.has_swim_eligibility_listener();
             let Some(player) = lp.common.pl.player.as_mut() else {
@@ -574,6 +525,118 @@ impl crate::game::ServerGame<'_> {
                     w.finish_fluid_base_tick();
                 }
             }
+            let _ = w.update_soul_speed_block();
+            // LivingEntity.baseTick's air supply: decided here, then `living_breathe` is
+            // asked with the game itself, which `w` borrows, and its answer applied.
+            if let Ok(step) = w.decide_air() {
+                // This tick's events so far, kept if the hook leaves no acting player.
+                let mut collected = std::mem::take(&mut w.player.events);
+                let answer = match step {
+                    Some(step) if sunrise_sim::breathing::heard() => game
+                        .ask_player_breath(lp, step)
+                        .map(|breath| (step, breath)),
+                    step => step.map(|step| (step, step.vanilla)),
+                };
+                let Some(player) = lp.common.pl.player.as_mut() else {
+                    return (collected, None);
+                };
+                collected.append(&mut player.events);
+                player.events = collected;
+                side = server_game_side!(lp; game);
+                w = motion_world!(lp; game, side, player);
+                if let Some((step, breath)) = answer {
+                    let _ = w.apply_air(step, breath);
+                    settle_guest_hit!(lp; game, side, w, id);
+                }
+            }
+            if w.check_below_world().is_ok() {
+                settle_guest_hit!(lp; game, side, w, id);
+                if in_wall {
+                    let _ = w.suffocation_hurt();
+                    settle_guest_hit!(lp; game, side, w, id);
+                }
+            }
+            let start = first_start.unwrap_or(w.player.position);
+            let mut events = std::mem::take(&mut w.player.events);
+            // `LivingEntity.baseTick` runs the equipment tick before location effects.
+            game.tick_equipment_enchantments(lp, crate::game::commands::Target::Player, id);
+            // LivingEntity.baseTick: a new block position runs the worn
+            // enchantments' location_changed effects (frost walker).
+            game.location_changed_effects(lp, [start.x, start.y, start.z], from_ground);
+            // LivingEntity.baseTick: outside the world border, then tickEffects.
+            game.border_damage(lp);
+            game.tick_mob_effects(lp);
+            // A death ends the use before `updatingUsingItem` could finish it.
+            game.finish_guest_damage(lp);
+            let Some(player) = lp
+                .common
+                .pl
+                .player
+                .as_mut()
+                .filter(|p| p.entity_id as u32 == id)
+            else {
+                return (events, None);
+            };
+            events.append(&mut player.events);
+            game.record_guest_motion_combat(lp, &events);
+            (events, Some(()))
+        }) else {
+            return false;
+        };
+        self.guest_motion_events(lp, conn, at, events);
+        ticked.is_some()
+    }
+    /// `LivingEntity.aiStep` for a guest, with the block contacts along the
+    /// accepted moves and its travel, then what `Player.tick` and
+    /// `ServerPlayer.doTick` do after it.
+    fn guest_ai_step(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        conn: u32,
+        body: bool,
+    ) {
+        // Take the moves after `guest_use_tick` so a teleport during it clears them.
+        let moves = self
+            .server
+            .lan
+            .as_mut()
+            .and_then(|lan| lan.hub.update_guest(conn, |g| std::mem::take(&mut g.moves)))
+            .unwrap_or_default();
+        // The last move's fall stands in for the server's delta movement.
+        let fell = moves.last().map_or(0.0, |m| m.delta[1]);
+        self.guest_glide_tick(lp, conn, fell);
+        let Some(g) = self.command_guest_read(lp, conn) else {
+            return;
+        };
+        let id = g.entity_id as u32;
+        if g.spectator() {
+            // Player.aiStep's shoulder entities and tickRegeneration, and
+            // foodData.tick go on for a spectator. The block contacts, the
+            // travel and the movement statistics are what its body skips.
+            if body {
+                self.guest_spectator_ai_step(lp, conn, id);
+            }
+            return;
+        }
+        let at = g.position();
+        let (sneaking, sleeping) = (g.body.presence.sneaking, g.mode.is_sleeping());
+        let riding = self.server_player_vehicle_id(lp, g.row.player).is_some();
+        if g.body
+            .body
+            .motion()
+            .is_some_and(|m| m.auto_spin_attack_ticks > 0)
+        {
+            self.as_player(lp, conn, |game, lp| game.server_spin_attack(lp));
+        }
+        let events = self.as_player(lp, conn, |game, lp| {
+            let (rules, motion) = (game.level_data.health_rules, game.motion);
+            let health = &motion.health;
+            let freeze_immune = game.wears_freeze_immune(&lp.common);
+            let Some(player) = lp.common.pl.player.as_mut() else {
+                return (Vec::new(), None);
+            };
+            let mut side = server_game_side!(lp; game);
+            let mut w = motion_world!(lp; game, side, player);
             // Player.aiStep: a flying player that isn't riding starts every tick
             // with no fall distance, so flying down in creative and switching to
             // survival lands without the flight's distance.
@@ -588,10 +651,7 @@ impl crate::game::ServerGame<'_> {
                 sum.add_vector(vector(accepted.delta))
             });
             // Entity.move's movementThisTick, using the actual accepted endpoints.
-            let end = w.player.position;
-            let start = moves.first().map_or(end, |first| {
-                vector(first.position).subtract(vector(first.delta))
-            });
+            let start = moves_start(&moves, w.player.position);
             w.player.history.clear();
             let mut from = start;
             for accepted in &moves {
@@ -650,58 +710,21 @@ impl crate::game::ServerGame<'_> {
             }
             let _ = w.finish_server_block_damage_freezing();
             settle_guest_hit!(lp; game, side, w, id);
-            let _ = w.update_soul_speed_block();
-            // LivingEntity.baseTick's air supply: decided here, then `living_breathe` is
-            // asked with the game itself, which `w` borrows, and its answer applied.
-            if let Ok(step) = w.decide_air() {
-                // This tick's events so far, kept if the hook leaves no acting player.
-                let mut collected = std::mem::take(&mut w.player.events);
-                let answer = match step {
-                    Some(step) if sunrise_sim::breathing::heard() => game
-                        .ask_player_breath(lp, step)
-                        .map(|breath| (step, breath)),
-                    step => step.map(|step| (step, step.vanilla)),
-                };
-                let Some(player) = lp.common.pl.player.as_mut() else {
-                    return (collected, None);
-                };
-                collected.append(&mut player.events);
-                player.events = collected;
-                side = server_game_side!(lp; game);
-                w = motion_world!(lp; game, side, player);
-                if let Some((step, breath)) = answer {
-                    let _ = w.apply_air(step, breath);
-                    settle_guest_hit!(lp; game, side, w, id);
-                }
-                let _ = w.tick_lava_contact();
-                settle_guest_hit!(lp; game, side, w, id);
-            }
+            // LavaFluid.entityInside, along those moves too.
+            let _ = w.tick_lava_contact();
+            settle_guest_hit!(lp; game, side, w, id);
             w.reset_unlit_fire();
-            if w.check_below_world().is_ok() {
-                settle_guest_hit!(lp; game, side, w, id);
-                if in_wall {
-                    let _ = w.suffocation_hurt();
-                    settle_guest_hit!(lp; game, side, w, id);
-                }
-            }
             let mut events = std::mem::take(&mut w.player.events);
             // Powder snow and cauldrons put the fire out along those moves.
             game.block_extinguish_player(lp, &events);
-            // Entity.baseTick: rain puts out a burning player.
+            // Rain puts out a burning player after them.
             game.rain_extinguish_player(lp);
             // WitherRoseBlock.entityInside along those moves.
             game.apply_player_inside_events(lp, &events);
-            // `LivingEntity.baseTick` runs the equipment tick before location effects.
-            game.tick_equipment_enchantments(lp, crate::game::commands::Target::Player, id);
-            // LivingEntity.baseTick: a new block position runs the worn
-            // enchantments' location_changed effects (frost walker).
-            game.location_changed_effects(lp, [start.x, start.y, start.z], from_ground);
-            // LivingEntity.baseTick: outside the world border, then tickEffects.
-            game.border_damage(lp);
-            game.tick_mob_effects(lp);
-            // `LivingEntity.baseTick` ran effects before the remaining dirty
-            // attributes refresh in `LivingEntity.tick`. `Player.tick` then
-            // chooses its pose, including for a passenger (#4509 / #3308).
+            // Player.tick, after LivingEntity.tick and before the pose.
+            game.turtle_helmet_tick(lp);
+            // The dirty attributes left over refresh, then `Player.tick` chooses
+            // its pose, including for a passenger (#4509 / #3308).
             let Some(player) = lp.common.pl.player.as_mut() else {
                 return (events, None);
             };
@@ -821,6 +844,61 @@ impl crate::game::ServerGame<'_> {
                 }));
             }
         }
+    }
+    /// What a spectator's body does after its effects.
+    fn guest_spectator_ai_step(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        conn: u32,
+        id: u32,
+    ) {
+        self.as_player(lp, conn, |game, lp| {
+            game.handle_shoulder_entities(lp);
+            game.turtle_helmet_tick(lp);
+            let rules = game.level_data.health_rules;
+            let blocking = game.player_blocking_component(lp).is_some();
+            let Some(player) = lp.common.pl.player.as_mut() else {
+                return;
+            };
+            player.health.advance_body_clock();
+            let _ = player.peaceful_regeneration(
+                &game.common.loop_context,
+                &|| crate::game::entity_server::hit_reads_of!(lp; game),
+                rules,
+            );
+            let _ = player.food_tick(
+                &game.common.loop_context,
+                crate::game::entity_server::damage_level_of!(lp;
+                    game,
+                    &sunrise_sim::health::NO_ATTACK,
+                    no_push,
+                    None,
+                    acting_equipment!(lp.common.pl)
+                ),
+                &game.common.health_resources,
+                rules,
+            );
+            game.finish_guest_damage(lp);
+            let Some(player) = lp
+                .common
+                .pl
+                .player
+                .as_mut()
+                .filter(|p| p.entity_id as u32 == id)
+            else {
+                return;
+            };
+            player.body_yaw = sunrise_sim::mobs::living::player_body_yaw(
+                player.body_yaw,
+                lp.common.pl.yaw,
+                0.0,
+                0.0,
+                lp.common.pl.swing.animation > 0.0,
+                blocking,
+            );
+            let events = std::mem::take(&mut player.events);
+            game.record_combat(lp, &events);
+        });
     }
     pub(in crate::game::server_side) fn record_guest_motion_combat(
         &mut self,

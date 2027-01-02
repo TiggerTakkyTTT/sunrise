@@ -1,0 +1,4 @@
+# Daily-lane tests (PACKAGE TEST TARGET daily REASON; exact sorted libtest identities, checked in CI).
+sunrise-gameplay game::server_side::lan::player_score_tests::a_dead_players_score_changes_and_a_stale_handles_does_not lib daily resources
+sunrise-gameplay game::server_side::lan::player_score_tests::the_player_and_a_watcher_are_told_the_new_score_once lib daily resources
+sunrise-gameplay game::server_side::lan::player_score_tests::the_score_takes_signed_points_and_wraps_wherever_the_player_is lib daily resources

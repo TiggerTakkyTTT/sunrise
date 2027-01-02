@@ -65,7 +65,9 @@ pub(in crate::game) fn ruby_types_root_from(
             .unwrap();
     let declared = sunrise_sim::mod_content::entity_types(&mods);
     assert!(sunrise_sim::lan::track::register_templates(
-        declared.iter().map(|t| (t.id.clone(), t.template.clone()))
+        declared
+            .iter()
+            .map(|t| (t.id.clone(), t.template.clone(), (*t).into()))
     ));
     assert!(sunrise_sim::projectiles::register_thrown_types(
         declared

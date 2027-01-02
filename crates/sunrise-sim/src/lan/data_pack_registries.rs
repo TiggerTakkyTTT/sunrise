@@ -17,7 +17,8 @@ use sunrise_items::{
     items::{Instrument, Items, Song},
 };
 use sunrise_world::{
-    environment_timeline::Timeline, item_defaults::ItemDefaults, loot::PackOverlay,
+    datafix::aliases::rename_definition, environment_timeline::Timeline,
+    item_defaults::ItemDefaults, loot::PackOverlay,
 };
 
 /// One data-driven registry kind: `RegistryDataLoader.WORLD_REGISTRIES`'s entry for a
@@ -415,13 +416,14 @@ impl PackRegistryDefinitions {
                     // Reserve the winner even if it fails admission or its condition is false.
                     let definition = entries.entry(key).or_insert(None);
                     let file = format!("data/{}/{kind}/{}.json", id.namespace(), id.path());
-                    let value: Value = serde_json::from_slice(PackOverlay::top(files))
+                    let mut value: Value = serde_json::from_slice(PackOverlay::top(files))
                         .map_err(|error| format!("{file}: {error}"))?;
                     if overlay
                         .conditions
                         .allows_file_isolated(&value, &file)
                         .map_err(|error| format!("{file}: {error}"))?
                     {
+                        rename_definition(&mut value);
                         *definition = Some((
                             (table.decode)(&mut decoder, &id.to_string(), value)
                                 .map_err(|error| format!("{file}: {error}"))?,
@@ -450,7 +452,8 @@ impl PackRegistryDefinitions {
                 let had_candidates = !entries.is_empty() || !prepared.is_empty();
                 // The pack winner (even if refused or skipped) hides resources below it.
                 prepared.retain(|(key, _, _)| !entries.contains_key(key));
-                for (key, value, from_pack) in prepared {
+                for (key, mut value, from_pack) in prepared {
+                    rename_definition(&mut value);
                     if !overlay
                         .conditions
                         .allows_parts(&value, kind, &key.0, &key.1)
@@ -3229,6 +3232,117 @@ mod tests {
         );
         let (_, refused) = stage(&files, |sound| !sound.ends_with(".push"));
         assert!(refused.unwrap_err().contains("push_sound: unknown holder"));
+    }
+
+    #[test]
+    fn synced_definitions_name_the_entry_of_a_registry_alias() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let _aliases = scope(&[
+            (AliasRegistry::Item, "demo:old_ruby", "demo:ruby"),
+            (AliasRegistry::Block, "demo:old_ore", "demo:ore"),
+        ]);
+        let locked = json!({"minecraft:lock": {"items": "demo:old_ruby"}});
+        let particles = |particle: Value| {
+            json!({"type": "minecraft:spawn_particles", "particle": particle,
+                "horizontal_position": {"type": "in_bounding_box"},
+                "vertical_position": {"type": "in_bounding_box"},
+                "horizontal_velocity": {}, "vertical_velocity": {}, "speed": 1.0})
+        };
+        let enchantment = json!({
+            "description": "Keen", "max_level": 1, "weight": 1, "anvil_cost": 1,
+            "min_cost": {"base": 1, "per_level_above_first": 0},
+            "max_cost": {"base": 2, "per_level_above_first": 0},
+            "slots": ["mainhand"], "supported_items": "demo:old_ruby",
+            "primary_items": ["demo:old_ruby", "minecraft:stick"],
+            "effects": {"minecraft:tick": [
+                {"effect": {"type": "minecraft:all_of", "effects": [
+                    particles(json!({"type": "item", "item": "demo:old_ruby"})),
+                    particles(json!({"type": "item", "item": {"id": "demo:old_ruby", "components": locked}})),
+                    particles(json!({"type": "block", "block_state": "demo:old_ore"})),
+                    particles(json!({"type": "block", "block_state": {"id": "demo:old_ore"}})),
+                    {"type": "minecraft:explode", "radius": 1.0, "block_interaction": "none",
+                     "immune_blocks": "demo:old_ore", "sound": "test:hammer",
+                     "small_particle": {"type": "falling_dust", "block_state": "demo:old_ore"},
+                     "large_particle": {"type": "block_marker", "block_state": "demo:old_ore"}},
+                    {"type": "minecraft:replace_block", "block_state":
+                        {"type": "minecraft:simple_state_provider", "state": {"id": "demo:old_ore"}}}
+                ]}, "requirements": {"condition": "minecraft:all_of", "terms": [
+                    {"condition": "minecraft:block_state_property", "block": "demo:old_ore"},
+                    {"condition": "minecraft:match_tool", "predicate":
+                        {"items": "demo:old_ruby", "components": locked}}
+                ]}}
+            ]}
+        });
+        let shown = json!({"text": "Ruby", "hover_event":
+            {"action": "show_item", "id": "demo:old_ruby", "components": locked}});
+        let song = json!({"sound_event": "test:hammer", "length_in_seconds": 1.0,
+            "comparator_output": 1, "description": shown});
+        let horn = json!({"sound_event": "test:hammer", "use_duration": 1.0, "range": 16.0,
+            "description": shown});
+        let ambient = json!([
+            {"particle": {"type": "block", "block_state": "demo:old_ore"}, "probability": 0.5},
+            {"particle": {"type": "item", "item": {"id": "demo:old_ruby", "components": locked}},
+             "probability": 0.5}
+        ]);
+        let dimension = json!({"min_y": 0, "height": 64, "logical_height": 64,
+            "has_skylight": true, "has_ceiling": false, "has_ender_dragon_fight": false,
+            "infiniburn": "#minecraft:infiniburn_overworld", "coordinate_scale": 1,
+            "ambient_light": 0, "monster_spawn_light_level": 0,
+            "monster_spawn_block_light_limit": 0, "attributes": {
+                "minecraft:visual/ambient_particles": ambient,
+                "minecraft:visual/default_dripstone_particle":
+                    {"type": "block", "block_state": "demo:old_ore"}}});
+        let mut listed = archetype_file("");
+        listed["items"] = json!(["demo:old_ruby"]);
+        let transformer = json!([{
+            "block_state_provider": {"type": "minecraft:rule_based", "rules": [{
+                "if_true": {"type": "minecraft:matching_blocks", "blocks": "demo:old_ore"},
+                "then": {"id": "demo:old_ore"}
+            }]},
+            "sound": {"sound_id": "test:hammer"}, "drop_strategy": "clicked_face"
+        }]);
+        let files = [
+            pack("enchantment/test:keen", enchantment),
+            pack(
+                "sulfur_cube_archetype/test:one",
+                archetype_file("demo:old_ruby"),
+            ),
+            pack("sulfur_cube_archetype/test:two", listed),
+            pack("block_transformer/test:hammer", transformer),
+            pack("jukebox_song/test:ruby", song),
+            pack("instrument/test:ruby", horn),
+            pack("dimension_type/test:ruby", dimension),
+            pack(
+                "trim_material/test:ruby",
+                json!({"palette_id": "test:ruby", "description": shown}),
+            ),
+        ];
+        let (staged, result) = stage(&files, |_| true);
+        result.unwrap();
+        let built = crate::mobs::sulfur_cube::build(
+            &staged.validated("minecraft:sulfur_cube_archetype"),
+            &Default::default(),
+        );
+        assert_eq!(built.len(), 2);
+        assert!(built.iter().all(|cube| cube.items.contains("demo:ruby")));
+        for (registry, count, entry) in [
+            ("minecraft:enchantment", 1, "demo:ruby"),
+            ("minecraft:sulfur_cube_archetype", 2, "demo:ruby"),
+            ("minecraft:block_transformer", 1, "demo:ore"),
+            ("minecraft:jukebox_song", 1, "demo:ruby"),
+            ("minecraft:instrument", 1, "demo:ruby"),
+            ("minecraft:dimension_type", 1, "demo:ore"),
+            ("minecraft:trim_material", 1, "demo:ruby"),
+        ] {
+            let mut wire = Vec::new();
+            staged.append_encoded(registry, &mut wire);
+            assert_eq!(wire.len(), count);
+            for (_, tag, _) in wire {
+                let sent = sunrise_world::snbt_text::to_snbt(&tag);
+                assert!(sent.contains(entry), "{sent}");
+                assert!(!sent.contains("demo:old"), "{sent}");
+            }
+        }
     }
 
     #[test]

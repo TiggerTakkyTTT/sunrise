@@ -682,7 +682,7 @@ pub(crate) mod tests {
                     Some(25)
                 );
 
-                // No portal cooldown: an armor stand, a wind charge, a stale handle, a parked level.
+                // No portal cooldown: an armor stand, a stale handle, a parked level.
                 let base = base_of(
                     46,
                     mod_api::__private::entity_types::ARMOR_STAND,
@@ -702,26 +702,29 @@ pub(crate) mod tests {
                     }),
                     None
                 );
-                let (_, charge_id) = game
-                    .add_projectile(
-                        lp,
-                        Projectile::new(ProjectileKind::WindCharge, Vec3::ZERO, None),
-                        Vec3::ZERO,
-                        sunrise_sim::save::Constructed::from_random(
-                            sunrise_core::random::EntityRandom::own(
-                                sunrise_core::random::LegacyRandom::new(0),
+                // Every projectile has one, those no portal takes too.
+                for kind in [ProjectileKind::WindCharge, ProjectileKind::LlamaSpit] {
+                    let (_, id) = game
+                        .add_projectile(
+                            lp,
+                            Projectile::new(kind, Vec3::ZERO, None),
+                            Vec3::ZERO,
+                            sunrise_sim::save::Constructed::from_random(
+                                sunrise_core::random::EntityRandom::own(
+                                    sunrise_core::random::LegacyRandom::new(0),
+                                ),
                             ),
-                        ),
-                    )
-                    .unwrap();
-                let charge = game.entity(lp, charge_id).unwrap();
-                assert_eq!(
-                    charge.portal_cooldown(&sunrise_gameplay::game::server_side::ServerAtRef {
-                        g: game,
-                        lp: &*lp
-                    }),
-                    None
-                );
+                        )
+                        .unwrap();
+                    let shot = game.entity(lp, id).unwrap();
+                    assert_eq!(
+                        shot.portal_cooldown(&sunrise_gameplay::game::server_side::ServerAtRef {
+                            g: game,
+                            lp: &*lp
+                        }),
+                        Some(0)
+                    );
+                }
                 let stale = EntityRef::new(
                     WorldEpoch::new(mob.epoch().get() + 1),
                     mob.id(),

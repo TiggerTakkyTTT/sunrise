@@ -1435,6 +1435,25 @@ pub fn of_vanilla_id(id: &str) -> Option<Species> {
             });
     BY_NAME.get(id.strip_prefix("minecraft:")?).copied()
 }
+/// Whether the class of a species extends vanilla's `Animal`, as the entity class table has it. The one answer to that question: a hoglin is an animal and a monster, an allay neither. A content mod's mob answers as the species it copies.
+pub fn is_animal(s: Species) -> bool {
+    use crate::store::classes_generated::{ClassId, KINDS};
+    static ANIMALS: std::sync::LazyLock<Vec<bool>> = std::sync::LazyLock::new(|| {
+        let mut animals = Vec::new();
+        for d in ALL {
+            let index = d.species as usize;
+            if animals.len() <= index {
+                animals.resize(index + 1, false);
+            }
+            let id = vanilla_id(d.species);
+            animals[index] = KINDS
+                .iter()
+                .any(|kind| kind.id == id && kind.has_class(ClassId::Animal));
+        }
+        animals
+    });
+    ANIMALS.get(s as usize).copied().unwrap_or(false)
+}
 impl Def {
     /// Model layer families to load for this entity (adult, baby, variants).
     pub fn layer_prefixes(&self) -> Vec<&'static str> {
@@ -1588,13 +1607,6 @@ impl Def {
             // takes LivingEntity.baseTick's air like a land mob.
             needs_water: (aquatic && s != S::Dolphin) || s == S::Nautilus,
             water_sensitive: matches!(s, S::Enderman | S::Blaze | S::SnowGolem | S::Strider),
-            animal: !matches!(s, S::Bat | S::SulfurCube | S::Mannequin)
-                && !self.hostile_class()
-                && !aquatic
-                && !matches!(
-                    s,
-                    S::Villager | S::WanderingTrader | S::IronGolem | S::SnowGolem | S::CopperGolem
-                ),
             // `EntityType.Builder.notInPeaceful` on the vanilla type.
             not_in_peaceful: matches!(
                 s,
@@ -1638,51 +1650,6 @@ impl Def {
                     | S::ZombifiedPiglin
             ),
         }
-    }
-    fn hostile_class(&self) -> bool {
-        use Species as S;
-        matches!(
-            self.species,
-            S::Zombie
-                | S::Husk
-                | S::Drowned
-                | S::ZombieVillager
-                | S::Skeleton
-                | S::Stray
-                | S::Bogged
-                | S::Parched
-                | S::WitherSkeleton
-                | S::Creeper
-                | S::Spider
-                | S::CaveSpider
-                | S::Enderman
-                | S::Endermite
-                | S::Silverfish
-                | S::Slime
-                | S::MagmaCube
-                | S::Witch
-                | S::Phantom
-                | S::Pillager
-                | S::Vindicator
-                | S::Piglin
-                | S::PiglinBrute
-                | S::ZombifiedPiglin
-                | S::Hoglin
-                | S::Zoglin
-                | S::Ghast
-                | S::Blaze
-                | S::Guardian
-                | S::ElderGuardian
-                | S::Shulker
-                | S::Evoker
-                | S::Illusioner
-                | S::Vex
-                | S::Ravager
-                | S::Wither
-                | S::Warden
-                | S::Breeze
-                | S::Creaking
-        )
     }
     /// The item tag Animal.isFood tests.
     pub fn food_tag(&self) -> Option<&'static str> {
@@ -1796,10 +1763,8 @@ impl Def {
             S::Ocelot => 900,
             // Guardian.getAmbientSoundInterval (the elder too).
             S::Guardian | S::ElderGuardian => 160,
-            // Hoglin extends Animal; Shulker extends AbstractGolem.
-            S::Hoglin | S::Shulker => 120,
-            // Allay is a PathfinderMob: the Mob default.
-            S::Allay => 80,
+            // Shulker extends AbstractGolem.
+            S::Shulker => 120,
             S::Squid
             | S::GlowSquid
             | S::Cod
@@ -1808,11 +1773,10 @@ impl Def {
             | S::TropicalFish
             | S::Pufferfish
             | S::Dolphin
-            | S::Axolotl
             | S::IronGolem
             | S::SnowGolem
             | S::CopperGolem => 120,
-            _ if self.flags(false).animal => 120,
+            s if is_animal(s) => 120,
             _ => 80,
         }
     }
@@ -1843,4 +1807,30 @@ pub fn body_slot(s: Species) -> bool {
             | Species::SulfurCube
             | Species::Wolf
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hoglin is an animal that lives as a monster; the allay and the giant are neither villager nor fish and still no animals.
+    #[test]
+    fn only_the_classes_under_animal_are_animals() {
+        let animals = ALL.iter().filter(|d| is_animal(d.species)).count();
+        assert_eq!(animals, 34);
+        for (s, animal, interval) in [
+            (Species::Hoglin, true, 120),
+            (Species::CamelHusk, true, 400),
+            (Species::Axolotl, true, 120),
+            (Species::Cow, true, 120),
+            (Species::Zoglin, false, 80),
+            (Species::Allay, false, 80),
+            (Species::Giant, false, 80),
+            (Species::Squid, false, 120),
+            (Species::Bat, false, 80),
+        ] {
+            assert_eq!(is_animal(s), animal, "{s:?}");
+            assert_eq!(def(s).ambient_interval(), interval, "{s:?}");
+        }
+    }
 }

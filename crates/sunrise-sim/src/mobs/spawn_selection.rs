@@ -12,9 +12,10 @@
 //! [`NaturalLevel`] so the game and the differential test world
 //! (tools/test_natural_spawn_parity.py) run the same code; random draws follow
 //! vanilla's order.
+use super::finalize::Group;
 use super::spawn_cap::CapIndex;
 use super::spawn_rules::{self, Reason, SpawnLevel};
-use super::{MobType, Species};
+use super::{MobType, Species, species::is_animal};
 use crate::biome::SpawnEntry;
 use crate::fast_hash::FxHashMap;
 use mod_api::{SpawnCheck, SpawnFlags, SpawnLimits};
@@ -290,22 +291,6 @@ fn removed_when_far(s: Species) -> bool {
         | S::Warden => false,
         _ => !is_animal(s),
     }
-}
-fn is_animal(s: Species) -> bool {
-    use Species as S;
-    matches!(walk_target(s), WalkTarget::Animal)
-        || matches!(
-            s,
-            S::Axolotl
-                | S::Nautilus
-                | S::ZombieNautilus
-                | S::Mooshroom
-                | S::Turtle
-                | S::Strider
-                | S::Hoglin
-                | S::Bee
-                | S::HappyGhast
-        )
 }
 /// `Mob.getMaxSpawnClusterSize`.
 pub fn max_cluster_size(s: Species) -> i32 {
@@ -1501,6 +1486,8 @@ pub struct SpawnCluster {
     groups: u8,
     group_index: u32,
     current: Option<(SpawnEntry, Option<Category>, [i32; 3])>,
+    /// The `SpawnGroupData` this pack's members share, each finalizeSpawn's result for the next.
+    pub group: Option<Group>,
     x: i32,
     z: i32,
     attempt: i32,
@@ -1544,6 +1531,7 @@ impl SpawnCluster {
             groups: 0,
             group_index: 0,
             current: None,
+            group: None,
             x,
             z,
             attempt: 0,
@@ -1567,6 +1555,7 @@ impl SpawnCluster {
                 self.groups += 1;
                 (self.x, self.z) = (x0, z0);
                 self.current = None;
+                self.group = None;
                 self.group_index = 0;
                 self.attempt = 0;
                 self.max = (random.next_float() * 4.0).ceil() as i32;

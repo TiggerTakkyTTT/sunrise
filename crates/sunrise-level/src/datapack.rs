@@ -1807,6 +1807,41 @@ pub fn select_enabled(
     selected_ids(packs.iter(), &enabled)
 }
 
+/// [`select_enabled`] for `/reload` in a loaded world whose selection was `live`: every available
+/// pack neither list names comes on, whatever feature flags it asks for, and none goes off for them
+/// (`ReloadCommand.discoverNewPacks`). Of the packs mods bring, only one registered as a feature pack
+/// comes on this way; the others wait to be turned on by hand.
+pub fn reselect_enabled(
+    saved: &SavedSelection,
+    live: &SavedSelection,
+    packs: &[DataPack],
+    enabled_features: &[String],
+    vanilla_disabled: bool,
+) -> Vec<String> {
+    let mut enabled = Vec::new();
+    for id in &saved.enabled {
+        let there = match id.as_str() {
+            "vanilla" => !vanilla_disabled,
+            id => packs.iter().any(|pack| pack.id == id),
+        };
+        if there && !enabled.contains(id) {
+            enabled.push(id.clone());
+        }
+    }
+    if !vanilla_disabled && !enabled.iter().any(|id| id == "vanilla") {
+        enabled.insert(0, "vanilla".into());
+    }
+    for pack in packs {
+        let id = &pack.id;
+        let new = !enabled.contains(id) && !saved.disabled.contains(id);
+        if new && (id.starts_with("file/") || pack.is_feature() && !live.disabled.contains(id)) {
+            enabled.push(id.clone());
+        }
+    }
+    force_feature_packs(packs, enabled_features, &mut enabled);
+    selected_ids(packs.iter(), &enabled)
+}
+
 /// Safe mode's selection beside `vanilla`: the feature packs the world's flags force on and the
 /// packs that cannot be turned off. What the world's own settings say is not asked.
 pub fn safe_mode_selection(packs: &[DataPack], enabled_features: &[String]) -> Vec<String> {
@@ -3422,6 +3457,24 @@ mod tests {
         );
         assert!(store.function_tags["demo:unknown"].is_empty());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reload_turns_new_packs_on_without_asking_for_their_feature_flags() {
+        let flags = br#"{"features":{"enabled":["minecraft:redstone_experiments"]}}"#;
+        let pack =
+            |id: &str| memory_pack(id, &[("pack.mcmeta", std::str::from_utf8(flags).unwrap())]);
+        let packs = ["file/a", "file/b", "file/c", "mod/d"].map(pack);
+        let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+        let saved = SavedSelection {
+            enabled: ids(&["file/c", "file/gone", "vanilla"]),
+            disabled: ids(&["file/b"]),
+        };
+        assert_eq!(select_enabled(&saved, &packs, &[], false), ["vanilla"]);
+        assert_eq!(
+            reselect_enabled(&saved, &saved, &packs, &[], false),
+            ["file/c", "vanilla", "file/a"]
+        );
     }
 
     #[test]

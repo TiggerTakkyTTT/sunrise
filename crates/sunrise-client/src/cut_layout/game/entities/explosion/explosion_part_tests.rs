@@ -224,7 +224,7 @@ fn block_parts_xp_and_explosion_contract() {
                 contents[0] = Some(sunrise_items::items::ItemStack::new("minecraft:diamond", 3));
                 lp.common.lv.world.block_entities.insert(
                     (1, 64, 1),
-                    sunrise_level::containers::BlockEntity::Chest(contents),
+                    sunrise_level::containers::BlockEntity::Chest(contents.into()),
                 );
                 assert_eq!(drop(game, lp, chest, None, None), 7);
                 cancel_blast.store(true, Ordering::Relaxed);
@@ -286,7 +286,7 @@ fn block_parts_xp_and_explosion_contract() {
                         Some(sunrise_items::items::ItemStack::new("minecraft:diamond", 3));
                     lp.common.lv.world.block_entities.insert(
                         (1, 64, 1),
-                        sunrise_level::containers::BlockEntity::Chest(contents),
+                        sunrise_level::containers::BlockEntity::Chest(contents.into()),
                     );
                     blast.1.store(mode, Ordering::Relaxed);
                     let mut drops = Vec::new();

@@ -8,6 +8,7 @@ sunrise-gameplay game::server_side::boat_leads::tests::aborted_transaction_rolls
 sunrise-gameplay game::server_side::boat_leads::tests::expiring_saved_boat_leash_stamps_boat_domain lib daily resources
 sunrise-gameplay game::server_side::boat_passengers::tests::a_retained_broken_cart_stays_removal_pending_after_destroying_clears lib daily resources
 sunrise-gameplay game::server_side::boats::tests::boat_stamp_in_a_host_frame_publishes_only_on_commit lib daily resources
+sunrise-gameplay game::server_side::boats::tests::a_fast_falling_boat_returns_to_the_water_surface lib daily resources
 sunrise-gameplay game::server_side::boats::tests::client_move_stamps_boat_on_ground_and_fall_distance_changes lib daily resources
 sunrise-gameplay game::server_side::creatures_server::borrowed_tick::turn_removal_tests::a_creaking_torn_down_by_its_heart_leaves_at_once lib daily resources
 sunrise-gameplay game::server_side::creatures_server::borrowed_tick::turn_removal_tests::a_ticking_mobs_own_mark_still_leaves_through_its_outcome lib daily resources
@@ -24,6 +25,7 @@ sunrise-gameplay game::server_side::creatures_server::seen_cache::tests::a_reins
 sunrise-gameplay game::server_side::creatures_server::unregistered_kind_tests::an_unregistered_mob_kind_is_admitted_as_a_mob_whose_synced_write_reaches_the_wire lib daily resources
 sunrise-gameplay game::server_side::falling_blocks::tests::a_block_crossing_into_the_end_lands_in_its_source_and_stays_for_its_copy lib daily resources
 sunrise-gameplay game::server_side::falling_blocks::tests::a_block_crossing_through_a_nether_portal_does_not_land_in_its_source lib daily resources
+sunrise-gameplay game::server_side::falling_blocks::tests::concrete_powder_lands_where_it_meets_water lib daily resources
 sunrise-gameplay game::server_side::falling_blocks::tests::only_a_block_waiting_on_an_end_crossing_holds_still lib daily resources
 sunrise-gameplay game::server_side::ghasts::tests::getting_off_starts_the_still_timeout_through_its_edge lib daily resources
 sunrise-gameplay game::server_side::infiniburn::tests::boat_and_store_writes_share_one_turn_changes_feed lib daily resources

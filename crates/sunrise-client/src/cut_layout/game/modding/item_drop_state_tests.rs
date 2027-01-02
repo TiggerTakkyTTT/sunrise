@@ -160,6 +160,7 @@ fn golem_dies(
         &mut golem,
         Some(ItemStack::new("minecraft:diamond", 1)),
     );
+    golem.set_guaranteed_drop(sunrise_items::equipment::MAINHAND);
     let mut synced = sunrise_sim::mobs::MobSyncedWork::for_mob(&golem, None);
     synced.set_health(0.0);
     let base = EntityBase::new(

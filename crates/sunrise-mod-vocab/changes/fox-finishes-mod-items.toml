@@ -1,0 +1,3 @@
+ids = ["hook:living_entity_use_item_finish"]
+why = "living_entity_use_item_finish version 5 also fires when a fox finishes a mod's item in its mouth, as vanilla's Fox.aiStep calls ItemStack.finishUsingItem. It runs on the server with the fox's id in entity, the main hand in hand and what the consumable left in result. A replacement goes into the fox's mouth, and an empty answer changes nothing. Vanilla items in a fox's mouth don't fire it. Before, such a food left nothing behind unless it had a use_remainder component."
+migrate = "Rebuild for hook version 5; the signature is unchanged. A listener that expects only players should check that entity is one."

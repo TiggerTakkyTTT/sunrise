@@ -468,9 +468,13 @@ impl crate::game::ClientGame<'_> {
             };
             // StringDecomposer.iterateFormatted: `§` codes a server leaves
             // inside the team prefix or the name itself apply at draw time.
-            let mut shown = match team {
-                Some(t) => t.formatted_name(member),
-                None => member,
+            let fixed = (!player)
+                .then(|| sunrise_sim::entity_display_names::display_name(&m.kind.id))
+                .flatten();
+            let mut shown = match (fixed, team) {
+                (Some(name), _) => name,
+                (None, Some(t)) => t.formatted_name(member),
+                (None, None) => member,
             };
             // Every frame: build the username only for a mod that listens.
             if player

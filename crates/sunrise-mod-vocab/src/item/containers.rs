@@ -142,6 +142,23 @@ impl std::ops::DerefMut for ModBlockEntity {
         &mut self.fields
     }
 }
+/// The container an item leaves a slot for: the target a `Container`'s `canTakeItem` gets.
+#[non_exhaustive]
+// no wire: borrows the container's live slots for one ask.
+pub struct TakingContainer<'a> {
+    /// Whose container it is: a hopper's block entity, or a hopper minecart.
+    pub holder: AttachmentHolder,
+    /// Its slots as they are before the item arrives.
+    pub items: InventoryView<'a>,
+}
+impl<'a> TakingContainer<'a> {
+    /// Lend `holder`'s slots for one ask.
+    // hidden: the game lends the container it is moving an item into.
+    #[doc(hidden)]
+    pub fn new(holder: AttachmentHolder, items: InventoryView<'a>) -> Self {
+        Self { holder, items }
+    }
+}
 /// The declared admission rule for a slot, beside its face rules and stack limits.
 /// In world insertion, [`crate::BlockEntityPart::can_place_item`] replaces this rule when
 /// it returns `Some`; `None` keeps it. Menu slots keep the declared rule and

@@ -258,14 +258,7 @@ fn moves_go_out_at_the_declared_interval() {
     let [sunrise, _] = run([0.5, 64.0, 0.5], 21, moving);
     let moved = |id: i32| -> Vec<u32> {
         (1..21)
-            .filter(|&t| {
-                sunrise.sent[t as usize].iter().any(|b| match decode(b) {
-                    play::Clientbound::MoveEntityPos(play::MoveEntityPos(m))
-                    | play::Clientbound::MoveEntityPosRot(play::MoveEntityPosRot(m)) => m.id == id,
-                    play::Clientbound::EntityPositionSync(p) => p.id == id,
-                    _ => false,
-                })
-            })
+            .filter(|&t| names_move(&sunrise.sent[t as usize], id))
             .collect()
     };
     assert_eq!(moved(7), (1..21).collect::<Vec<_>>());
@@ -350,4 +343,72 @@ fn general_rows_take_no_start_under_a_viewed_levels_cap() {
             .count(),
         room
     );
+}
+
+/// A content type's own range and interval, in the tracker: `ruby:cart` copies the hopper
+/// minecart (8 chunks, every 3 ticks) with a range of 5 and an interval of 10, and `ruby:hidden`
+/// has a range of 0. Entity-type registries are set once per process, so the body runs in a
+/// fresh child process.
+#[test]
+#[ignore = "daily"]
+fn a_content_type_pairs_and_moves_at_its_own_range_and_interval() {
+    if !crate::fresh_process::in_fresh_test_process(
+        "lan::entity::general_pair_tests::a_content_type_pairs_and_moves_at_its_own_range_and_interval",
+    ) {
+        return;
+    }
+    let names = ["ruby:cart", "ruby:hidden", "ruby:plain"];
+    let vanilla = entity_types::VANILLA_NAMES.iter().copied();
+    mod_api::__private::resolve_entity_types(vanilla.chain(names), |_| None).unwrap();
+    let own = |range, interval| track::OwnTracking { range, interval };
+    let declared = [own(Some(5), Some(10)), own(Some(0), None), own(None, None)];
+    assert!(track::register_templates(
+        names.into_iter().zip(declared).map(|(id, own)| (
+            id.into(),
+            "minecraft:hopper_minecart".into(),
+            own
+        ))
+    ));
+    let row = |id: i32, kind: &str, x: f64| {
+        let kind = mod_api::__private::resolved_entity_type_key(kind).unwrap();
+        FixtureRow::new(id, 0x1000 + id as u128, kind).at([x, 64.0, 0.5])
+    };
+    let rows = |tick: u32| {
+        let x = 0.5 + f64::from(tick) * 0.25;
+        vec![
+            row(7, "ruby:cart", x),
+            row(8, "ruby:hidden", x),
+            row(9, "ruby:plain", x),
+        ]
+    };
+    let paired = |out: &[Body]| -> Vec<i32> {
+        let mut ids: Vec<i32> = out
+            .iter()
+            .filter_map(|b| match decode(b) {
+                play::Clientbound::AddEntity(p) => Some(p.id),
+                _ => None,
+            })
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+    let moves =
+        |client: &Client, id: i32| (1..31).filter(|&t| names_move(&client.sent[t], id)).count();
+    // 70 blocks away: within both 5 chunks (80 blocks) and the template's 8 (128).
+    let [near, _] = run([70.5, 64.0, 0.5], 31, rows);
+    assert_eq!(paired(&near.sent[0]), [7, 9]);
+    assert_eq!((moves(&near, 7), moves(&near, 9)), (3, 10));
+    // 100 blocks away: past the cart's 5 chunks, within the template's.
+    let [far, _] = run([100.5, 64.0, 0.5], 1, rows);
+    assert_eq!(paired(&far.sent[0]), [9]);
+}
+
+/// Whether `out` moves entity `id`.
+fn names_move(out: &[Body], id: i32) -> bool {
+    out.iter().any(|b| match decode(b) {
+        play::Clientbound::MoveEntityPos(play::MoveEntityPos(m))
+        | play::Clientbound::MoveEntityPosRot(play::MoveEntityPosRot(m)) => m.id == id,
+        play::Clientbound::EntityPositionSync(p) => p.id == id,
+        _ => false,
+    })
 }

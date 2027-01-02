@@ -1,7 +1,6 @@
 // Test module extracted without changing its logical path.
 use super::{base_at, mounted_on};
 use sunrise_gameplay::game::{ServerGame, server_side::ServerTurn};
-use sunrise_gameplay_common::minecart_seat::PASSENGER_Y;
 use sunrise_sim::store::cold::ColdBase;
 use sunrise_sim::store::key::EntityKey;
 
@@ -299,10 +298,10 @@ fn a_tnt_cart_detonates_only_when_a_collision_stops_a_moving_one() {
 }
 use sunrise_gameplay::game::server_side::minecarts_server::CartIndex;
 use sunrise_gameplay_common::game::minecarts::{
-    BlockStateId, CartKind, Minecart, Species, Vec3, can_ride_cart, cart_is_destroyed, cart_key,
+    BlockStateId, CartKind, CartRider, Minecart, Species, Vec3, cart_is_destroyed, cart_key,
     cart_seat, container_keep, default_display_offset, display_offset, forget_unreadable_display,
-    offered_pickup, pickup_instead_of_push, player_cart_seat, push_along, shown_unless_air,
-    takes_push_from_cart, tnt_ignites_by_collision,
+    offered_pickup, pickup_instead_of_push, push_along, shown_unless_air, takes_push_from_cart,
+    tnt_ignites_by_collision,
 };
 
 /// Issue #8624: chest and hopper carts keep 0.995 of their speed when
@@ -600,28 +599,21 @@ fn a_spawner_cart_keeps_its_spawner_and_drops_a_minecart() {
 #[test]
 fn a_cow_boards_an_empty_cart_and_an_iron_golem_does_not() {
     assert!(pickup_instead_of_push(Species::Cow, false, false));
-    assert!(can_ride_cart(Species::Cow, 0));
     assert!(!pickup_instead_of_push(Species::IronGolem, false, false));
     assert!(!pickup_instead_of_push(Species::Cow, false, true));
     assert!(!pickup_instead_of_push(Species::Cow, true, false));
-    assert!(!can_ride_cart(Species::Cow, 60));
-    assert!(!can_ride_cart(Species::Warden, 0));
-}
-
-/// `WitherBoss.canRide` returns false, so a moving cart cannot scoop the boss up.
-#[test]
-fn a_wither_never_rides_a_cart() {
-    assert!(!can_ride_cart(Species::Wither, 0));
 }
 
 #[test]
 fn a_cart_seat_matches_the_player_offset() {
     let at = Vec3::new(1.0, 10.0, 2.0);
-    assert!((cart_seat(at, PASSENGER_Y).y - 10.1875).abs() < 1e-12);
+    let cart = Minecart::new(CartKind::Rideable, at);
+    let seat = cart_seat(&cart, at, 30.0, CartRider::general(0));
+    assert_eq!((seat.x, seat.y, seat.z), (1.0, 10.1875, 2.0));
     // (31.95 + 0.1875) - 0.6 as `positionRider` adds it; 31.95 + (0.1875 - 0.6) is 31.537499999999998.
-    assert_eq!(player_cart_seat(Vec3::new(1.0, 31.95, 2.0)).y, 31.5375);
-    assert_eq!(cart_seat(at, 0.0).x, 1.0);
-    assert_eq!(cart_seat(at, 0.0).z, 2.0);
+    let at = Vec3::new(1.0, 31.95, 2.0);
+    let player = CartRider::player(0, 1.0);
+    assert_eq!(cart_seat(&cart, at, 0.0, player).y, 31.5375);
 }
 
 #[test]
@@ -756,7 +748,6 @@ fn a_cart_picks_up_a_shulker_but_not_a_dead_one() {
     assert!(!offered_pickup(false, Species::Bat, true));
     assert!(offered_pickup(true, Species::Cow, true));
     assert!(pickup_instead_of_push(Species::Shulker, false, false));
-    assert!(can_ride_cart(Species::Shulker, 0));
 }
 
 /// A shulker already riding a boat is no pickup candidate and `Shulker.push` is a no-op.

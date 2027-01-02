@@ -341,7 +341,7 @@ impl crate::game::ServerGame<'_> {
             self.lan_entity_event(lp, mob as i32, DROWN_EVENT, at);
         }
     }
-    /// The display name of a mob: its custom name or its type's name.
+    /// The display name of a mob (`mob_name`).
     pub(in crate::game::server_side) fn mob_display_name(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -482,6 +482,15 @@ impl crate::game::ServerGame<'_> {
             Some((false, _)) => {}
         }
     }
+    /// `LivingEntity.resolveMobResponsibleForDamage` for the current player body.
+    fn remembers_player_attacker(&self, damage_type: &str) -> bool {
+        sunrise_sim::mobs::remembers_mob_attacker(
+            damage_type,
+            mod_api::__private::entity_types::PLAYER,
+            server_damage_tags!(self),
+        )
+    }
+
     /// Commit accepted hurt memories while its source is still in the pending queue.
     /// Knockback needs this before the later event drain consumes RecordedDamage.
     pub(in crate::game::server_side) fn commit_pending_hurt_memories(
@@ -498,7 +507,7 @@ impl crate::game::ServerGame<'_> {
         };
         let id = pending.attacker.0;
         // `resolveMobResponsibleForDamage`: a cause that is not living leaves the last attacker.
-        if pending.living {
+        if pending.living && self.remembers_player_attacker(damage_type) {
             lp.pl.combat.0.last_hurt_by = pending
                 .credit
                 .then(|| (pending.attacker.clone(), self.level_data.game_time));
@@ -603,7 +612,7 @@ impl crate::game::ServerGame<'_> {
             let (fall_location, fall_distance) = self.fall_location(lp);
             let now = self.level_data.game_time;
             if let Some(a) = &attacker {
-                if living {
+                if living && self.remembers_player_attacker(&name) {
                     lp.pl.combat.0.last_hurt_by = credit.then(|| (a.clone(), now));
                 }
                 recorded = Some((name.clone(), a.0));
@@ -927,6 +936,39 @@ impl crate::game::ServerGame<'_> {
             self.server_system_message(lp, message);
         }
     }
+    pub(in crate::game) fn recorded_damage_name(
+        &self,
+        saved: &sunrise_sim::mobs::combat::SourceName,
+        kind: &str,
+    ) -> Text {
+        if let Some(name) = saved.display_name.as_deref() {
+            return name.clone();
+        }
+        let plain = saved
+            .custom_name
+            .as_deref()
+            .and_then(sunrise_sim::entity_nbt::decode_custom_name_text)
+            .map(|text| sunrise_game_data::scoreboard::remove_click_events(&text))
+            .unwrap_or_else(|| {
+                if let Some(state) = saved.falling_block {
+                    sunrise_gameplay_common::game::CommonGame::falling_block_type_name(
+                        &self.common.res.facts().get(state).name,
+                    )
+                } else {
+                    Text::translate(&format!("entity.{}", kind.replace(':', ".")), &[])
+                }
+            });
+        let team = (!self.common.score.board.teams.is_empty())
+            .then(|| sunrise_sim::save::uuid_text(saved.entity.uuid))
+            .and_then(|name| self.common.score.board.players_team(&name));
+        sunrise_gameplay_common::game::CommonGame::decorate_entity_display_name_with_uuid(
+            kind,
+            Some(saved.entity.uuid),
+            team,
+            plain,
+        )
+    }
+
     /// `CombatTracker.getDeathMessage` for a mob, from the hits it recorded
     /// (`Mob::combat`), told the way the player's own tracker tells them.
     pub fn mob_death_message(
@@ -962,7 +1004,7 @@ impl crate::game::ServerGame<'_> {
         killer: Option<Option<u32>>,
         source_display: Option<Text>,
     ) -> Text {
-        use sunrise_sim::mobs::{DamageKind, Who};
+        use sunrise_sim::mobs::Who;
         let me = mob_name(m, synced);
         // The player behind a `Who::Player` hit: the last one to hurt it, or
         // the one in place (a server with nobody acting has none).
@@ -1112,19 +1154,33 @@ impl crate::game::ServerGame<'_> {
             .entries
             .iter()
             .map(|e| {
-                let attacker = e.source.attacker.and_then(|w| name(self, lp, w));
+                let saved_name = |id: mod_api::EntityId| {
+                    let saved = e.source_name.as_ref()?;
+                    if saved.entity.id != id.wire() {
+                        return None;
+                    }
+                    let kind = mod_api::__private::entity_type_name(saved.entity.kind)?;
+                    Some((id.get(), self.recorded_damage_name(saved, kind)))
+                };
+                let attacker = e
+                    .source
+                    .attacker
+                    .and_then(|who| name(self, lp, who))
+                    .or_else(|| {
+                        let id = e.causing?;
+                        saved_name(id).or_else(|| name(self, lp, Who::Mob(id.get())))
+                    });
                 let item = (e.source.attacker == Some(Who::Player))
                     .then(|| player_item.clone())
                     .flatten();
-                // AbstractArrow.onHitEntity: an arrow nobody shot is its own
-                // cause; a rocket nobody fired still names itself.
-                let direct = match e.source.kind {
-                    _ if attacker.is_some() => None,
-                    DamageKind::Arrow => Some(Text::translate("entity.minecraft.arrow", &[])),
-                    DamageKind::Fireworks => {
-                        Some(Text::translate("entity.minecraft.firework_rocket", &[]))
-                    }
-                    _ => None,
+                let direct = if attacker.is_some() {
+                    None
+                } else {
+                    e.direct
+                        .and_then(|id| {
+                            saved_name(id).or_else(|| name(self, lp, Who::Mob(id.get())))
+                        })
+                        .map(|(_, text)| text)
                 };
                 Entry {
                     damage_type: sunrise_sim::health::source_damage_type(e.source).to_owned(),
@@ -1162,11 +1218,15 @@ pub(in crate::game::server_side) fn has_custom_name(
         && stack.data().is_some_and(|d| d.custom_name.is_some())
 }
 
-/// `Entity.getDisplayName` of a mob: its custom name or its type's name.
+/// `Entity.getDisplayName` of a mob: its type's own fixed one, else its custom name or its
+/// type's name.
 pub(in crate::game::server_side) fn mob_name(
     m: &Mob,
     synced: sunrise_sim::mobs::MobSyncedRef<'_>,
 ) -> Text {
+    if let Some(name) = sunrise_sim::entity_display_names::display_name(&m.kind.id) {
+        return name;
+    }
     match synced
         .custom_name()
         .and_then(sunrise_sim::entity_nbt::decode_custom_name_text)

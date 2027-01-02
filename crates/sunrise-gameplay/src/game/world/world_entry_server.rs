@@ -1518,6 +1518,10 @@ fn known_without_file(items: &Items, modded: bool, kind: &str, id: &str) -> Opti
         | "worldgen/material_rule_type"
         | "worldgen/structure_pool_element"
         | "worldgen/structure_type" => {
+            let id = sunrise_core::registry_aliases::AliasRegistry::from_id(kind)
+                .map_or(id, |registry| {
+                    sunrise_core::registry_aliases::resolve(registry, id)
+                });
             let ids = items.component_registry.ids(&format!("minecraft:{kind}"));
             ids.is_empty()
                 || ids.binary_search_by(|known| known.as_str().cmp(id)).is_ok()

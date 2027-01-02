@@ -44,6 +44,8 @@ pub use sunrise_sim::{lan, orb_limits, save};
 mod fresh_process;
 #[cfg(any(test, feature = "parity-fixtures"))]
 mod test_game_dir;
+#[cfg(all(test, feature = "client"))]
+mod test_log;
 
 // The one way a unit test gets prepared data: `SUNRISE_TEST_RESOURCES`, else the checkout's
 // `.local/sunrise-client/<version>`, with every input it names required.

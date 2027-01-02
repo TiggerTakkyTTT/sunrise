@@ -185,6 +185,22 @@ impl ServerGame<'_> {
         })
     }
 
+    /// `Player.increaseScore`: a wrapping add that asks nothing of the body, dead or alive.
+    pub fn player_increase_score(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        player: PlayerRef,
+        points: i32,
+    ) -> bool {
+        if let Some((_, record)) = self.suspended_record_mut(lp, player) {
+            record.common.player_score = record.common.player_score.wrapping_add(points);
+            return true;
+        }
+        self.native_as_resident_player(lp, player, |_game, lp| {
+            lp.common.pl.player_score = lp.common.pl.player_score.wrapping_add(points);
+        })
+    }
+
     /// `ExperienceOrb.repairPlayerItems` for `player` (#5593): the orb pickup's Mending, the
     /// points left over.
     pub fn player_repair_items_with_xp(

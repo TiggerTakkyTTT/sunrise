@@ -104,11 +104,16 @@ fn eligible_trader_llama_delay_advances_in_actual_no_ai_tick() {
                 let (mut mob, mut mob_base, mut mob_synced) = fresh();
                 mob.extra.ints[0] = initial;
                 mob_synced.set_health(mob.attrs.max_health - 2.0);
-                let health = mob_synced.health();
+                let mut health = mob_synced.health();
                 let steps = if initial == 0 { 1 } else { 5 };
                 for elapsed in 1..=steps {
                     let mut expected_random = mob.random.clone();
-                    expected_random.next_int_bound(1000).unwrap(); // Existing Mob.baseTick ambient draw only.
+                    // Mob.baseTick's ambient draw, then AbstractHorse.aiStep's tail and heal: NoAI skips neither.
+                    expected_random.next_int_bound(1000).unwrap();
+                    expected_random.next_int_bound(200).unwrap();
+                    if expected_random.next_int_bound(900).unwrap() == 0 {
+                        health += 1.0;
+                    }
                     let mut test_level = crate::health::TestLevel::new(0);
                     let mut events = Vec::new();
                     let old_pos = mob.server_old().pos;
@@ -127,12 +132,12 @@ fn eligible_trader_llama_delay_advances_in_actual_no_ai_tick() {
                     assert_eq!(
                         mob_synced.health(),
                         health,
-                        "NoAI must not run unrelated llama healing"
+                        "one draw in 900 heals a NoAI llama"
                     );
                     assert_eq!(
                         mob.random.state(),
                         expected_random.state(),
-                        "NoAI must not add the healing draw"
+                        "NoAI draws for the sound, the tail and the heal"
                     );
                     let expected = initial - elapsed;
                     let removed = mob_base.is_removed() || mob_synced.pending_removal().is_some();

@@ -90,28 +90,17 @@ impl crate::game::ServerGame<'_> {
         let combat = self.guest_combat_record(lp, conn);
         let player_credit = combat.and_then(|c| c.player_credit(now));
         let who = if let Some(credit) = player_credit {
-            self.resolve_player_credit(lp, credit)
+            self.resolve_player_credit(lp, credit).flatten()
         } else {
             combat.and_then(|c| c.kill_credit(now)).and_then(|id| {
-                if self.server.players.actor_conn().is_none()
-                    && lp
-                        .common
-                        .pl
-                        .player
-                        .as_ref()
-                        .is_some_and(|p| p.entity_id as u32 == id)
-                {
-                    Some(None)
-                } else {
-                    host.hub
-                        .guests
-                        .iter()
-                        .find(|g| g.entity_id as u32 == id)
-                        .map(|g| Some(g.conn))
-                }
+                host.hub
+                    .guests
+                    .iter()
+                    .find(|g| g.entity_id as u32 == id)
+                    .map(|g| g.conn)
             })
         };
-        let Some(who) = who else { return };
+        let Some(kconn) = who else { return };
         let (damage, attacker) = combat
             .and_then(|c| c.killing_blow())
             .unwrap_or_else(|| ("minecraft:player_attack".into(), None));
@@ -136,37 +125,24 @@ impl crate::game::ServerGame<'_> {
             ),
             ..Default::default()
         };
-        // The damage's causing entity: the player in place, another guest, or
-        // a mob (`DamageSource.getEntity`).
+        // The damage's causing entity: another guest, or a mob
+        // (`DamageSource.getEntity`).
         let source = attacker.and_then(|id| {
-            if self.server.players.actor_conn().is_none()
-                && lp
-                    .common
-                    .pl
-                    .player
-                    .as_ref()
-                    .is_some_and(|p| p.entity_id as u32 == id)
-            {
-                Some(self.player_entity_for_any(lp, &["minecraft:kill_mob_near_sculk_catalyst"]))
-            } else {
-                host.hub
-                    .guests
-                    .iter()
-                    .find(|g| g.entity_id as u32 == id)
-                    .map(|g| {
-                        let (position, sneaking) = self.guest_stance(lp, g);
-                        sunrise_sim::advancements::EntityView {
-                            kind: "minecraft:player".into(),
-                            position,
-                            sneaking,
-                            input_sneak: g.input & 32 != 0,
-                            ..Default::default()
-                        }
-                    })
-                    .or_else(|| {
-                        live_mob(lp, id).map(|r| self.mob_entity(lp, r.mob, r.base, r.synced))
-                    })
-            }
+            host.hub
+                .guests
+                .iter()
+                .find(|g| g.entity_id as u32 == id)
+                .map(|g| {
+                    let (position, sneaking) = self.guest_stance(lp, g);
+                    sunrise_sim::advancements::EntityView {
+                        kind: "minecraft:player".into(),
+                        position,
+                        sneaking,
+                        input_sneak: g.input & 32 != 0,
+                        ..Default::default()
+                    }
+                })
+                .or_else(|| live_mob(lp, id).map(|r| self.mob_entity(lp, r.mob, r.base, r.synced)))
         });
         let projectile = match damage.as_str() {
             "minecraft:arrow" => Some("minecraft:arrow"),
@@ -191,24 +167,14 @@ impl crate::game::ServerGame<'_> {
             ..Default::default()
         };
         // CatalystListener: trigger(player, killedEntity, damageSource).
-        match who {
-            None => self.trigger_killed_as(
+        self.as_player(lp, kconn, |g, lp| {
+            g.trigger_killed_as(
                 lp,
                 "minecraft:kill_mob_near_sculk_catalyst",
                 &view,
                 Some(&blow),
-            ),
-            Some(kconn) => {
-                self.as_player(lp, kconn, |g, lp| {
-                    g.trigger_killed_as(
-                        lp,
-                        "minecraft:kill_mob_near_sculk_catalyst",
-                        &view,
-                        Some(&blow),
-                    );
-                });
-            }
-        }
+            );
+        });
     }
     /// The combat history follows the body into and out of an acting turn.
     pub(in crate::game) fn guest_combat_record<'a>(
@@ -387,7 +353,6 @@ impl crate::game::ServerGame<'_> {
             let cause = if acting {
                 lp.common.pl.mining = None;
                 lp.pl.destroy_delay = 0;
-                self.clear_using_item(lp);
                 lp.pl.data.last_death = last_death;
                 lp.common.pl.death_cause.take()
             } else {
@@ -1109,21 +1074,38 @@ impl crate::game::ServerGame<'_> {
         self.unlink_old_player(lp, conn, entity);
     }
 
-    /// The callbacks that precede the removal: the riders get off and the menus close. The placed player's entity id.
+    /// `Player.remove(reason)` before unlinking the old body: on-death mob effects
+    /// (`KILLED`), dismounting and ejecting riders (`Entity.remove`), then closing
+    /// menus and dropping carried items. Shared by `guest_tick_death` (tick 20) and
+    /// respawn (including before tick 20 and `immediate_respawn`).
     pub(in crate::game) fn prepare_old_player_removal(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         conn: u32,
         was_death: bool,
     ) -> Option<u32> {
-        let entity = self
-            .server
-            .lan
-            .as_ref()
-            .and_then(|h| h.hub.guest(conn))
-            .filter(|g| g.placed)
-            .map(|g| g.entity_id as u32)?;
+        let (gi, entity, key, death_canceled) = self.server.lan.as_ref().and_then(|h| {
+            let gi = h.hub.guests.connection_index(conn)?;
+            let g = &h.hub.guests[gi];
+            if !g.placed {
+                return None;
+            }
+            let players = ServerPlayersRef::new(&self.server.players, &lp.common.pl, &lp.pl);
+            let death_canceled = players
+                .body_view(g.player)
+                .is_some_and(|v| v.death.death_canceled);
+            Some((gi, g.entity_id as u32, g.player, death_canceled))
+        })?;
+        // LivingEntity.remove(KILLED): trigger on-death mob effects before dismounting.
+        if was_death {
+            self.as_player(lp, conn, |game, lp| {
+                game.trigger_player_death_mob_effects(lp);
+            });
+        }
+        // Entity.remove: dismount vehicle and eject passengers.
+        let _ = self.stop_player_riding(lp, key, true);
         self.eject_player_riders(lp, Some(entity));
+        // Player.remove: close menus and drop any carried stack.
         self.guest_close_menus(
             lp,
             conn,
@@ -1133,6 +1115,9 @@ impl crate::game::ServerGame<'_> {
                 MenuRemoval::ChangedDimension
             },
         );
+        if was_death && !death_canceled {
+            self.guest_drop_carried(lp, gi);
+        }
         Some(entity)
     }
 
@@ -1155,6 +1140,8 @@ impl crate::game::ServerGame<'_> {
         conn: u32,
         entity: Option<u32>,
     ) {
+        // Replacement ServerPlayer starts with no active item use (PlayerList.respawn).
+        self.as_player(lp, conn, |g, lp| g.clear_using_item(lp));
         let Some(entity) = entity else {
             return;
         };

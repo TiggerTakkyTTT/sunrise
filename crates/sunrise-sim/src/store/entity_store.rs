@@ -2,7 +2,7 @@ use std::{
     cmp::Ordering,
     fmt,
     ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Sub, SubAssign},
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 
 use mod_api::{__private::entity_types as vt, EntityId, EntityTypeKey};
@@ -2270,6 +2270,33 @@ pub struct CompactionReport {
     pub tick_entries: usize,
 }
 
+/// A position reference that follows a row while it is resident and keeps its
+/// final coordinates after the row is retired.
+#[derive(Clone, Debug)]
+pub struct RememberedPosition {
+    pub id: EntityId,
+    key: EntityKey,
+    final_position: Arc<Mutex<Vec3>>,
+}
+
+impl RememberedPosition {
+    pub fn position<O: OccupantKey>(&self, store: Option<&EntityStore<O>>) -> Vec3 {
+        store
+            .and_then(|store| store.base(self.key))
+            .filter(|base| base.id == self.id)
+            .map_or_else(
+                || *self.final_position.lock().unwrap(),
+                EntityBase::position,
+            )
+    }
+}
+
+impl PartialEq for RememberedPosition {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.final_position, &other.final_position)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RemovedEntity {
     pub key: EntityKey,
@@ -2835,6 +2862,7 @@ fn unsynced_base_snapshot(base: &EntityBase) -> UnsyncedBaseSnapshot {
         fall_distance: base.fall_distance,
         fire_ticks: base.fire_ticks,
         portal_cooldown: base.portal_cooldown,
+        boarding_cooldown: base.boarding_cooldown,
         tick_count: base.tick_count,
         flags: base.flags,
     }
@@ -2848,6 +2876,7 @@ fn restore_unsynced_base(base: &mut EntityBase, before: UnsyncedBaseSnapshot) {
     base.fall_distance = before.fall_distance;
     base.fire_ticks = before.fire_ticks;
     base.portal_cooldown = before.portal_cooldown;
+    base.boarding_cooldown = before.boarding_cooldown;
     base.tick_count = before.tick_count;
     base.flags = before.flags;
 }
@@ -3403,6 +3432,11 @@ impl<O: Occupant> LiveActorMut<'_, O> {
     pub fn set_portal_cooldown(&mut self, portal_cooldown: i32) {
         self.capture_base();
         self.base.portal_cooldown = portal_cooldown;
+    }
+
+    pub fn set_boarding_cooldown(&mut self, boarding_cooldown: u8) {
+        self.capture_base();
+        self.base.boarding_cooldown = boarding_cooldown;
     }
 
     pub fn tick_count_mut(&mut self) -> &mut u32 {
@@ -4012,6 +4046,7 @@ pub struct EntityStore<O: OccupantKey> {
     journal: LevelJournal<O>,
     barrier: StoreBarrier,
     pending_removals: Vec<PendingRemoval>,
+    remembered_positions: Mutex<FxHashMap<EntityKey, Arc<Mutex<Vec3>>>>, // LOOKUP
     tracker: TrackOrder<PlayerBody>,
     dragon_parts: Vec<DragonPartBox>,
     changes: StoreChangeLog,
@@ -4102,10 +4137,28 @@ impl<O: OccupantKey> EntityStore<O> {
             journal: LevelJournal::new(lifetime),
             barrier: StoreBarrier::new(),
             pending_removals: Vec::new(),
+            remembered_positions: Default::default(),
             tracker: TrackOrder::new(),
             dragon_parts: Vec::new(),
             changes: StoreChangeLog::new(lifetime.instance),
         }
+    }
+
+    /// Retain a position reference for a live row. Only observed rows allocate a handle.
+    pub fn remember_position(&self, key: EntityKey) -> Option<RememberedPosition> {
+        let base = self.base(key).filter(|base| !base.is_removed())?;
+        let final_position = self
+            .remembered_positions
+            .lock()
+            .unwrap()
+            .entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(base.position())))
+            .clone();
+        Some(RememberedPosition {
+            id: base.id,
+            key,
+            final_position,
+        })
     }
 
     /// This level's committed change feed: at-rest writes and root commits only, never an open or aborted frame.
@@ -4367,6 +4420,11 @@ impl<O: OccupantKey> EntityStore<O> {
     }
 
     fn remove_columns_unseated(&mut self, key: EntityKey) {
+        if let Some(position) = self.remembered_positions.get_mut().unwrap().remove(&key)
+            && let Some(base) = self.bases.get(key)
+        {
+            *position.lock().unwrap() = base.position();
+        }
         self.bases.remove(key, &self.barrier);
         self.lookup_order.remove(key);
         self.runtime.remove(key);

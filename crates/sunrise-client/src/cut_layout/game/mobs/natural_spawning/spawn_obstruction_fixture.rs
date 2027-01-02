@@ -356,6 +356,7 @@ fn spawn_entity_obstruction() {
                                     pos: BlockPos::new(8, 64, z as i32),
                                     state,
                                     hurt_per_distance: None,
+                                    entity: None,
                                 },
                             );
                             game.server_process_level_events(lp).unwrap();

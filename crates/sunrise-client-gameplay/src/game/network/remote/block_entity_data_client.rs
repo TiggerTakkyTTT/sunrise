@@ -48,11 +48,30 @@ impl crate::game::ClientGame<'_> {
         let Tag::Compound(fields) = tag else {
             return;
         };
-        let live = self.load_live_entity_data(lp, pos, name, source, fields);
+        // `LevelChunk.replaceWithPacketData`: a column's data goes into the block entity made with
+        // it, whatever a prediction there still holds from before.
+        if source == BlockEntityDataSource::Chunk {
+            self.load_live_entity_data(lp, pos, name, source, fields);
+            return;
+        }
+        let live = self.shows_server_entity(lp, pos)
+            && self.load_live_entity_data(lp, pos, name, source, fields);
         let kept = self.load_retained_entity_data(pos, name, source, fields);
         if !live && !kept {
             self.keep_entity_data_for_ack(pos, kind, source, tag);
         }
+    }
+    /// Whether the block entity on screen at `pos` is the server's, or its block's own.
+    fn shows_server_entity(&self, lp: &crate::game::ClientTurn, pos: [i32; 3]) -> bool {
+        let Some(p) = (self.client.remote.as_ref()).and_then(|r| r.predictions.get(&pos)) else {
+            return true;
+        };
+        let world = &lp.common.lv.world;
+        let live = world.block_entities.generation(&(pos[0], pos[1], pos[2]));
+        let behaviours = self.common.res.behaviours();
+        live == p.entity
+            || (live.is_some() && live == p.column_entity)
+            || behaviours.block(world.block(pos[0], pos[1], pos[2])) == behaviours.block(p.state)
     }
     /// Loads `fields` into the block entity at `pos` and says whether one of the packet's type is there.
     fn load_live_entity_data(
@@ -144,18 +163,18 @@ impl crate::game::ClientGame<'_> {
         source: BlockEntityDataSource,
         fields: &sunrise_core::nbt::Compound,
     ) -> bool {
-        let Some(kept) = self
+        let Some((kept, state)) = self
             .client
             .remote
             .as_mut()
             .and_then(|r| r.predictions.get_mut(&pos))
-            .and_then(|p| p.removed_entity.as_mut())
-            .filter(|kept| kept.entity.id() == name)
+            .and_then(|p| Some((p.removed_entity.as_mut()?, p.state)))
+            .filter(|(kept, _)| kept.entity.id() == name)
         else {
             return false;
         };
         if let BlockEntity::Mod(m) = &mut kept.entity {
-            let block = &self.common.res.facts().get(kept.state).name;
+            let block = &self.common.res.facts().get(state).name;
             if sunrise_game_data::block_entity_types::valid(block, name) == Some(true) {
                 m.merge_update_tag(fields);
             }
@@ -248,20 +267,45 @@ impl crate::game::ClientGame<'_> {
     ) {
         let name = self.common.res.facts().get(state).name.clone();
         // LevelChunk.setBlockState: another block's block entity goes, even
-        // one of the same type (a mod's blocks may share one).
+        // one of the same type (a mod's blocks may share one), unless
+        // `shouldChangedStateKeepBlockEntity` keeps it and it is valid for the new block.
         let other_block = previous.is_some_and(|p| self.common.res.facts().get(p).name != name);
         self.ensure_stateful_entity_table(lp);
+        if other_block
+            && previous.is_some_and(|p| {
+                let behaviours = self.common.res.behaviours();
+                (lp.common.lv.world).keeps_block_entity_at(behaviours, pos, p, state)
+            })
+        {
+            return;
+        }
+        if other_block
+            && previous.is_some_and(|p| (self.common.res.behaviours()).keeps_block_entity(p, state))
+        {
+            let entities = &lp.common.lv.world.block_entities;
+            if let Some(line) = sunrise_gameplay_common::game::spill_common::mismatched_entity(
+                entities,
+                self.pack.assets.registry,
+                self.common.res.facts(),
+                pos,
+                entities.type_at(&pos),
+                state,
+            ) {
+                log::warn!("{line}");
+            }
+        }
         // State-aware factories decide creation only. A valid same-block
         // instance survives even when the new state would create none.
         if !other_block
             && lp.common.lv.world.block_entities.stateful_entity(state.0)
             && matches!(
                 lp.common.lv.world.block_entities.get(&pos),
-                Some(BlockEntity::Mod(_))
+                Some(e @ BlockEntity::Mod(_)) if e.fits(&name)
             )
         {
             return;
         }
+        let generation = lp.common.lv.world.block_entities.generation(&pos);
         // A mod block's is the mod's own, as on the server.
         let removed = match self.new_block_entity_for_state(lp, state) {
             Some(mut entity) => {
@@ -270,15 +314,10 @@ impl crate::game::ClientGame<'_> {
                 if let BlockEntity::PotentSulfur(sulfur) = &mut entity {
                     sulfur.eruption_tick = self.level_data.game_time;
                 }
-                let same = lp
-                    .common
-                    .lv
-                    .world
-                    .block_entities
-                    .get(&pos)
-                    .is_some_and(|e| {
-                        e.id() == entity.id() && !(other_block && matches!(e, BlockEntity::Mod(_)))
-                    });
+                let same = !other_block
+                    && (lp.common.lv.world.block_entities)
+                        .get(&pos)
+                        .is_some_and(|e| e.id() == entity.id() || e.fits(&name));
                 if same {
                     return;
                 }
@@ -290,8 +329,8 @@ impl crate::game::ClientGame<'_> {
             }
             None => lp.common.lv.world.block_entities.remove(&pos),
         };
-        if let Some(previous) = previous {
-            self.retire_client_block_entity([pos.0, pos.1, pos.2], previous, removed);
+        if previous.is_some() {
+            self.retire_client_block_entity([pos.0, pos.1, pos.2], generation.zip(removed));
         }
     }
 }

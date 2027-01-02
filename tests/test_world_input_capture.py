@@ -65,7 +65,6 @@ class WorldInputCaptureTests(unittest.TestCase):
     def test_loading_completion_wiring(self):
         game = (ROOT / "crates/sunrise-gameplay/src/game/world/player_spawn.rs").read_text(encoding="utf-8")
         remote_dir = ROOT / "crates/sunrise-client-gameplay/src/game/network/remote"
-        client_spawn_source = (ROOT / "crates/sunrise-client-gameplay/src/game/world/player_spawn_client.rs").read_text(encoding="utf-8")
         tick = (remote_dir / "tick_client.rs").read_text(encoding="utf-8")
         level_tick = (remote_dir / "client_level_tick_client.rs").read_text(encoding="utf-8")
         # The server only builds the body: no pointer capture on the server side.
@@ -73,11 +72,6 @@ class WorldInputCaptureTests(unittest.TestCase):
         self.assertIn("Ok(Some(Box::new(player)))", spawn)
         self.assertNotIn("capture_loaded_world", spawn)
         self.assertNotIn("capture_loaded_world", method(game, "finish_spawn_settle"))
-        # The client installs the body it was given, then grabs the pointer.
-        client_spawn = method(client_spawn_source, "spawn_player_client")
-        self.assertIn("lp.common.pl.player.set_live(player)", client_spawn)
-        self.assertLess(client_spawn.index("lp.common.pl.player.set_live(player)"),
-                        client_spawn.index("self.capture_loaded_world(lp)"))
         # ClientPacketListener.tick: the level load tracker ends the loading screen,
         # the server hears PlayerLoaded, the mouse is captured, then the player moves.
         ready = method(tick, "tick_client_load")

@@ -86,6 +86,7 @@ Content {
             },
             shapes: None,
             collision_shapes: None,
+            support_shapes: None,
             outline_context_shapes: {},
             collision_context_shapes: {},
             interaction_shapes: None,
@@ -119,6 +120,7 @@ Content {
             components: {},
             suspicious_stew_effects: None,
             connects_to: None,
+            keep_block_entity_from: None,
             thickness: None,
             wood_type: None,
             wall_block: None,
@@ -195,6 +197,40 @@ Content {
                     },
                 ),
             ),
+            support_shapes: Some(
+                BlockShapes(
+                    StateValues {
+                        property: "",
+                        properties: [
+                            "raised",
+                        ],
+                        values: {
+                            "true": [
+                                [
+                                    0.0,
+                                    0.75,
+                                    0.0,
+                                    1.0,
+                                    1.0,
+                                    1.0,
+                                ],
+                            ],
+                        },
+                        default: Some(
+                            [
+                                [
+                                    0.4375,
+                                    0.0,
+                                    0.4375,
+                                    0.5625,
+                                    0.0625,
+                                    0.5625,
+                                ],
+                            ],
+                        ),
+                    },
+                ),
+            ),
             outline_context_shapes: {},
             collision_context_shapes: {},
             interaction_shapes: Some(
@@ -247,6 +283,7 @@ Content {
             components: {},
             suspicious_stew_effects: None,
             connects_to: None,
+            keep_block_entity_from: None,
             thickness: None,
             wood_type: None,
             wall_block: None,

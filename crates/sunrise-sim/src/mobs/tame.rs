@@ -183,13 +183,11 @@ fn baby_turtle_on_land(s: &super::Seen) -> bool {
 fn wolf_prey(s: &super::Seen) -> bool {
     matches!(s.species, Species::Sheep | Species::Rabbit | Species::Fox)
 }
-/// `NeutralMob.isAngryAt(player)`: the player the anger names, or, with the
-/// `universal_anger` rule on and no anger target left, any player. Creative and
+/// Whether a goal may pick the player for the mob's anger. Creative and
 /// spectator players are dropped first (`isValidPlayerTarget`), by the goal's
 /// `can_target_player`.
 pub(super) fn angry_at_player(m: &Mob, w: &MobWorld) -> bool {
-    m.extra.angry_at == Some(Who::Player)
-        || (w.universal_anger && m.extra.anger > 0 && m.extra.angry_at.is_none())
+    super::neutral_anger::angry_at_player(m, true, w.universal_anger, angry(m))
 }
 /// `Wolf.isAngry`.
 pub fn angry(m: &Mob) -> bool {
@@ -219,16 +217,12 @@ fn owner_player<'a>(m: &Mob, w: &'a MobWorld) -> Option<(&'a PlayerView, Option<
     if !m.extra.tame {
         return None;
     }
-    let owner = m.extra.owner?;
-    if let Some(p) = w.selected_player().filter(|p| p.uuid == owner) {
-        return Some((p, w.selected_player_identity().map(|(_, id)| id)));
-    }
-    let p = w.player_selection?.by_uuid(owner)?;
-    Some((&p.view, Some(p.entity_id)))
+    w.player_view_by_uuid(m.extra.owner?)
 }
-/// The owner's position, eye height and spectator flag when tame.
+/// The owner's location and game mode stay available until the player leaves the level.
 fn owner(m: &Mob, w: &MobWorld) -> Option<(Vec3, f64, bool)> {
-    let p = owner_view(m, w)?;
+    let uuid = m.extra.owner.filter(|_| m.extra.tame)?;
+    let p = w.player_location_by_uuid(uuid)?;
     Some((p.position, p.eye[1], p.spectator))
 }
 /// Whether the player the mob sees is the one saved as its owner (with
@@ -250,7 +244,7 @@ fn unable_to_move_to_owner(m: &Mob, w: &MobWorld) -> bool {
         || m.extra.passenger
         || m.extra.leash.is_some()
         || m.extra.leash_pending.is_some()
-        || owner_view(m, w).is_some_and(|p| p.spectator)
+        || owner(m, w).is_some_and(|(_, _, spectator)| spectator)
 }
 /// `TamableAnimal.tryToTeleportToOwner`: ten tries around the owner.
 fn teleport_to_owner(m: &mut Mob, base: &mut EntityBase, w: &MobWorld) {
@@ -538,6 +532,19 @@ impl Goal for FollowOwner {
         }
     }
 }
+fn owner_combat(m: &Mob, w: &MobWorld) -> Option<super::OwnerCombat> {
+    let uuid = m.extra.owner.filter(|_| m.extra.tame)?;
+    if let Some(lookup) = w.who_lookup {
+        return lookup.owner_combat(uuid);
+    }
+    let (owner, owner_id) = owner_player(m, w)?;
+    Some(super::OwnerCombat {
+        owner_id,
+        attacker: owner.hurt_by,
+        victim: owner.last_hurt,
+    })
+}
+
 /// `OwnerHurtByTargetGoal`: attack what hurt the owner. Its `timestamp` is
 /// [`crate::mobs::ai::Ai::owner_hurt_by_timestamp`].
 #[derive(Clone, Debug)]
@@ -548,24 +555,31 @@ impl Goal for OwnerHurtBy {
     fn flags(&self) -> u8 {
         TARGET
     }
+    /// `OwnerHurtByTargetGoal.canUse`.
     #[inline]
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if !m.extra.tame || m.extra.sitting {
             return false;
         }
-        let Some((_, owner_id)) = owner_player(m, cx.w) else {
+        let Some(owner) = owner_combat(m, cx.w) else {
             return false;
         };
-        let Some((who, at)) = owner_view(m, cx.w).and_then(|p| p.hurt_by) else {
+        let Some((who, at)) = owner.attacker else {
             return false;
         };
         if at == m.ai.owner_hurt_by_timestamp {
             return false;
         }
         match (who, cx.w.player_selection) {
-            (Who::Mob(id), Some(players)) if players.get(id).is_some() => {
-                wants_to_attack_player(m, cx.base, cx.synced.read(), cx.w, players, owner_id, id)
-            }
+            (Who::Mob(id), Some(players)) if players.get(id).is_some() => wants_to_attack_player(
+                m,
+                cx.base,
+                cx.synced.read(),
+                cx.w,
+                players,
+                owner.owner_id,
+                id,
+            ),
             _ => wants_to_attack(m, cx.base, cx.w, who),
         }
     }
@@ -573,9 +587,10 @@ impl Goal for OwnerHurtBy {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         m.target_info(cx.w).is_some_and(|t| t.alive)
     }
+    /// `OwnerHurtByTargetGoal.start`.
     #[inline]
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let Some((who, at)) = owner_view(m, cx.w).and_then(|p| p.hurt_by) else {
+        let Some((who, at)) = owner_combat(m, cx.w).and_then(|owner| owner.attacker) else {
             return;
         };
         // A player attacker becomes the tick's selected player, as for `OwnerHurt`.
@@ -607,15 +622,16 @@ impl Goal for OwnerHurt {
     fn flags(&self) -> u8 {
         TARGET
     }
+    /// `OwnerHurtTargetGoal.canUse`.
     #[inline]
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if !m.extra.tame || m.extra.sitting {
             return false;
         }
-        let Some((owner, owner_id)) = owner_player(m, cx.w) else {
+        let Some(owner) = owner_combat(m, cx.w) else {
             return false;
         };
-        let Some((id, at)) = owner.last_hurt else {
+        let Some((id, at)) = owner.victim else {
             return false;
         };
         if at == m.ai.owner_hurt_timestamp {
@@ -623,9 +639,15 @@ impl Goal for OwnerHurt {
         }
         self.victim = Some(id);
         match cx.w.player_selection.filter(|s| s.get(id).is_some()) {
-            Some(players) => {
-                wants_to_attack_player(m, cx.base, cx.synced.read(), cx.w, players, owner_id, id)
-            }
+            Some(players) => wants_to_attack_player(
+                m,
+                cx.base,
+                cx.synced.read(),
+                cx.w,
+                players,
+                owner.owner_id,
+                id,
+            ),
             None => wants_to_attack(m, cx.base, cx.w, Who::Mob(id)),
         }
     }
@@ -633,6 +655,7 @@ impl Goal for OwnerHurt {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         m.target_info(cx.w).is_some_and(|t| t.alive)
     }
+    /// `OwnerHurtTargetGoal.start`.
     #[inline]
     fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
         let Some(id) = self.victim else {
@@ -648,7 +671,7 @@ impl Goal for OwnerHurt {
             _ => Who::Mob(id),
         };
         m.set_ai_target(cx.base, cx.synced.read(), cx.w, Some(target));
-        if let Some((_, at)) = owner_view(m, cx.w).and_then(|p| p.last_hurt) {
+        if let Some((_, at)) = owner_combat(m, cx.w).and_then(|p| p.victim) {
             m.ai.owner_hurt_timestamp = at;
         }
     }
@@ -684,33 +707,38 @@ fn wants_to_attack(m: &Mob, base: &EntityBase, w: &MobWorld, who: Who) -> bool {
 /// Whether a pet's owner goals need a player other than the one its tick sees, so the
 /// mob tick builds the level's player views for it (`TamableAnimal.getOwner`,
 /// `OwnerHurtTargetGoal` and `OwnerHurtByTargetGoal` resolve players by identity): its
-/// owner is one of `others`, or it is a wolf whose owner, the player it sees, hurt or
-/// was hurt by a player (`is_player`) since the goal last started.
+/// owner is one of `others`, or a wolf's owner hurt or was hurt by a player since the
+/// goal last started. An owner outside the active views can still have combat memories.
 pub fn reads_another_player<'v>(
     m: &Mob,
     seen: Option<&PlayerView>,
     mut others: impl Iterator<Item = &'v PlayerView>,
+    resident_combat: impl FnOnce([i32; 4]) -> Option<super::OwnerCombat>,
     is_player: impl Fn(u32) -> bool,
 ) -> bool {
     // The pets the mob tick binds to their owner: the ones with owner goals.
-    if !matches!(m.species(), Species::Wolf | Species::Cat | Species::Parrot) {
+    if !matches!(
+        m.species(),
+        Species::Wolf | Species::Cat | Species::Parrot | Species::Allay
+    ) {
         return false;
     }
     let Some(owner) = m.extra.owner.filter(|_| m.extra.tame) else {
         return false;
     };
+    let needs_player = |victim: Option<(u32, i32)>, attacker: Option<(Who, i64)>| {
+        victim.is_some_and(|(id, at)| at != m.ai.owner_hurt_timestamp && is_player(id))
+            || attacker.is_some_and(|(who, at)| {
+                at != m.ai.owner_hurt_by_timestamp && matches!(who, Who::Mob(id) if is_player(id))
+            })
+    };
     match seen.filter(|p| p.uuid == owner) {
-        Some(p) => {
-            m.species() == Species::Wolf
-                && (p
-                    .last_hurt
-                    .is_some_and(|(id, at)| at != m.ai.owner_hurt_timestamp && is_player(id))
-                    || p.hurt_by.is_some_and(|(who, at)| {
-                        at != m.ai.owner_hurt_by_timestamp
-                            && matches!(who, Who::Mob(id) if is_player(id))
-                    }))
+        Some(p) => m.species() == Species::Wolf && needs_player(p.last_hurt, p.hurt_by),
+        None => {
+            others.any(|p| p.uuid == owner)
+                || (m.species() == Species::Wolf
+                    && resident_combat(owner).is_some_and(|p| needs_player(p.victim, p.attacker)))
         }
-        None => others.any(|p| p.uuid == owner),
     }
 }
 /// `OwnerHurtTargetGoal.canUse` for a player the owner hurt: `TargetGoal.canAttack`
@@ -2685,12 +2713,34 @@ mod tests {
         use crate::health::TestLevel;
         use crate::mobs::goals::Cx;
         use crate::mobs::world::{test_player, with_test_world};
+        struct ResidentOwner {
+            uuid: [i32; 4],
+            combat: crate::mobs::OwnerCombat,
+        }
+        impl crate::mobs::WhoLookup for ResidentOwner {
+            fn who_by_uuid(&self, _: [i32; 4]) -> Option<Who> {
+                None
+            }
+
+            fn owner_combat(&self, uuid: [i32; 4]) -> Option<crate::mobs::OwnerCombat> {
+                (self.uuid == uuid).then_some(self.combat)
+            }
+
+            fn mob_uuid(&self, _: u32) -> Option<[i32; 4]> {
+                None
+            }
+        }
+
         let mut outcomes = Vec::new();
         if !with_test_world(&[], |w, _| {
-            for alive in [true, false] {
-                let mut world = w.clone();
+            for (alive, owner_alive, retaliates, assists) in [
+                (true, true, true, false),
+                (false, true, true, false),
+                (true, false, true, false),
+                (true, false, false, false),
+                (true, false, false, true),
+            ] {
                 let p = test_player(Vec3::new(1.5, 64.0, 0.5));
-                world.player = Some(p.clone());
                 let mut wolf_kind = (*kind()).clone();
                 wolf_kind.species = Species::Wolf;
                 let mut wolf = crate::mobs::TestMob::new(
@@ -2726,17 +2776,28 @@ mod tests {
                     side: crate::motion::dry_side(),
                     variant_tables: None,
                     others: &seen,
-                    ..world
+                    ..w.clone()
                 };
                 let mut p = p;
                 p.hurt_by = Some((Who::Mob(2), 5));
+                let resident = ResidentOwner {
+                    uuid: p.uuid,
+                    combat: crate::mobs::OwnerCombat {
+                        owner_id: None,
+                        attacker: retaliates.then_some((Who::Mob(2), 5)),
+                        victim: assists.then_some((2, 5)),
+                    },
+                };
                 let world = crate::mobs::MobWorld {
-                    side: crate::motion::dry_side(),
-                    variant_tables: None,
-                    player: Some(p),
+                    player: owner_alive.then_some(p),
+                    who_lookup: (!owner_alive).then_some(&resident),
                     ..world
                 };
-                wolf.ai.targets.add(1, OwnerHurtBy);
+                if assists {
+                    wolf.ai.targets.add(1, OwnerHurt { victim: None });
+                } else {
+                    wolf.ai.targets.add(1, OwnerHurtBy);
+                }
                 let mut lr = TestLevel::new(0);
                 let mut events = Vec::new();
                 let mut cx = Cx {
@@ -2748,7 +2809,7 @@ mod tests {
                 };
                 let mut goals = std::mem::take(&mut wolf.ai.targets);
                 goals.tick(wolf, &mut cx);
-                outcomes.push(goals.is_running("OwnerHurtBy"));
+                outcomes.push(wolf.ai.target);
                 wolf.ai.targets = goals;
             }
         }) {
@@ -2756,8 +2817,14 @@ mod tests {
         }
         assert_eq!(
             outcomes,
-            vec![true, false],
-            "an alive attacker is avenged; a dead one is not"
+            vec![
+                Some(Who::Mob(2)),
+                None,
+                Some(Who::Mob(2)),
+                None,
+                Some(Who::Mob(2))
+            ],
+            "a resident owner's eligible attacker or victim is the target"
         );
     }
     /// The mob tick builds the level's player views for a wolf only when its owner hurt or
@@ -2779,7 +2846,13 @@ mod tests {
         bystander.uuid = [0, 0, 0, 12];
         let is_player = |id| id == VICTIM;
         let reads = |wolf: &Mob, seen: &PlayerView, others: &[&PlayerView]| {
-            reads_another_player(wolf, Some(seen), others.iter().copied(), is_player)
+            reads_another_player(
+                wolf,
+                Some(seen),
+                others.iter().copied(),
+                |_| None,
+                is_player,
+            )
         };
         assert!(!reads(&wolf, &owner, &[]), "no hit");
         owner.last_hurt = Some((DEAD_MOB, 7));
@@ -2797,6 +2870,21 @@ mod tests {
         assert!(!reads(&wolf, &owner, &[]), "a hit the goal consumed");
         assert!(reads(&wolf, &bystander, &[&owner]), "the owner elsewhere");
         assert!(!reads(&wolf, &bystander, &[]), "the owner absent");
+        let owner_combat = |uuid| {
+            assert_eq!(uuid, owner.uuid);
+            Some(crate::mobs::OwnerCombat {
+                owner_id: Some(10),
+                attacker: None,
+                victim: Some((VICTIM, 8)),
+            })
+        };
+        assert!(reads_another_player(
+            &wolf,
+            Some(&bystander),
+            std::iter::empty(),
+            owner_combat,
+            is_player,
+        ));
     }
     /// `OwnerHurtTargetGoal` targets the owner's `getLastHurtMob` when that is another
     /// player, as `Wolf.wantsToAttack` allows it through `ServerPlayer.canHarmPlayer`:

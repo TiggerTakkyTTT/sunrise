@@ -95,6 +95,34 @@ pub(crate) fn parse_passenger_attachments(value: &serde_json::Value) -> Vec<[f32
 pub fn type_attachment(v: &Mob, base: &EntityBase) -> [f64; 3] {
     scaled_attachment_at(v, base, 0)
 }
+/// `EntityAttachments.getAverage(EntityAttachment.PASSENGER)`: average of all
+/// passenger attachment points, in the mob's scale.
+pub fn average_passenger_attachment(v: &Mob, base: &EntityBase) -> [f64; 3] {
+    if !v.kind.passenger_attachments.is_empty() {
+        let s = scale(v);
+        let n = f64::from(1.0_f32 / v.kind.passenger_attachments.len() as f32);
+        let mut sum = [0.0; 3];
+        for [x, y, z] in &v.kind.passenger_attachments {
+            sum[0] += f64::from(*x) * s;
+            sum[1] += f64::from(*y) * s;
+            sum[2] += f64::from(*z) * s;
+        }
+        return [sum[0] * n, sum[1] * n, sum[2] * n];
+    }
+    if v.species() == Species::HappyGhast {
+        let baby = v.is_baby();
+        let s = scale(v);
+        let mut sum = [0.0; 3];
+        for i in 0..4 {
+            let [x, y, z] = happy_ghast_seat(i, baby);
+            sum[0] += x * s;
+            sum[1] += y * s;
+            sum[2] += z * s;
+        }
+        return [sum[0] / 4.0, sum[1] / 4.0, sum[2] / 4.0];
+    }
+    type_attachment(v, base)
+}
 /// An `EntityType` attachment point from `passengerAttachments(float... offsetYs)`:
 /// the builder takes floats, so the double the position math sees is the
 /// float's widening (`0.86875F` is `0.8687499761581421`).

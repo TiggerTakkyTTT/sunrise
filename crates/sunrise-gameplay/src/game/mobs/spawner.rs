@@ -11,7 +11,7 @@ use sunrise_core::nbt::Tag;
 use sunrise_core::{
     fast_hash::FxHashMap,
     geometry::Vec3,
-    random::{LevelRandom, RandomSource},
+    random::{EntityRandom, LevelRandom, RandomSource},
 };
 use sunrise_game_data::Result;
 use sunrise_gameplay_common::game::commands_common::Target;
@@ -75,7 +75,7 @@ fn fresh_new_mob(
     yaw: f32,
     variants: &sunrise_sim::mobs::variants::VariantTables,
 ) -> NewMob {
-    let uuid = sunrise_sim::save::random_uuid();
+    let (random, uuid) = sunrise_sim::mobs::living_random();
     let mut base = EntityBase::new(
         l.provisional_id(),
         kind.type_key,
@@ -84,11 +84,11 @@ fn fresh_new_mob(
         DEFAULT_MAX_AIR,
     );
     base.yaw = yaw;
-    let mob = Mob::new(kind.clone(), yaw);
+    let mob = Mob::with_random(kind.clone(), yaw, random);
     let synced = MobSyncedWork::for_mob(&mob, Some(variants));
     NewMob {
         base,
-        cold: ColdBase::new(),
+        cold: ColdBase::with_random(EntityRandom::own(mob.random.clone())),
         mob,
         synced,
         rides: Vec::new(),

@@ -48,7 +48,7 @@ fn issue_6828_menus_follow_the_live_block_range() {
         let chest = (8, 64, 0);
         lp.common.lv.world.block_entities.insert(
             chest,
-            sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+            sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
         );
         let table = (0, 64, 8);
         let table_state = game

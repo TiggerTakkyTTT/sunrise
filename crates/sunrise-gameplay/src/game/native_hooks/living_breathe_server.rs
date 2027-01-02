@@ -70,6 +70,28 @@ impl crate::game::ServerGame<'_> {
                 .is_some_and(|player| player.air == step.air && player.entity_id as u32 == id)
         })
     }
+    /// The dragon's breathing, as `ask_player_breath` does for a player.
+    pub(in crate::game) fn ask_dragon_breath(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        id: u32,
+        step: sunrise_sim::breathing::AirStep,
+    ) -> Option<sunrise_sim::breathing::Breath> {
+        let living = self
+            .entity(lp, id)
+            .and_then(|entity| self.living(lp, entity))?;
+        self.ask_breath(lp, living, step.vanilla, move |_, lp| {
+            lp.common.lv.bodies.dragons.iter().any(|(key, d)| {
+                d.alive()
+                    && lp
+                        .common
+                        .lv
+                        .store
+                        .base(key)
+                        .is_some_and(|base| base.id.get() == id && base.synced().air == step.air)
+            })
+        })
+    }
     /// A stand's breathing, as `ask_player_breath` does for a player.
     pub(in crate::game) fn ask_stand_breath(
         &mut self,

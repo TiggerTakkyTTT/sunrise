@@ -761,8 +761,6 @@ pub struct GeneralRow {
     pub payload_version: u16,
     /// The record's payload bytes, held as loaded and written back unchanged.
     pub payload_bytes: Vec<u8>,
-    /// `Entity.boardingCooldown`, set on dismount and counted down by ticks.
-    pub boarding_cooldown: i32,
     /// The entity-owned attachment registration lifetime (#796: the sole
     /// Part-data store; there is no parallel entity data map).
     pub attachment_lifetime: sunrise_mod_runtime::attachments::AttachmentLifetime,
@@ -833,7 +831,6 @@ impl GeneralRow {
         self.tick_count = self.tick_count.wrapping_add(1);
         self.previous = at;
         self.previous_rotation = self.rotation;
-        self.boarding_cooldown = (self.boarding_cooldown - 1).max(0);
         if mounted {
             *velocity = Vec3::ZERO;
         }

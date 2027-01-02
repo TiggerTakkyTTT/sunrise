@@ -63,7 +63,6 @@ pub(crate) mod tests {
                     .expect("guest 12 takes a turn");
                 admit_mob(game, lp, rider, Mob::new(pig, 0.0), Vec3::ZERO);
                 assert!(game.try_mount_mob(lp, rider, vehicle));
-                game.seat_mob(lp, rider);
                 game.start_riding(lp, vehicle);
                 let own = lp.common.pl.player.as_ref().unwrap().entity_id as u32;
                 let aboard: Vec<u32> = game
@@ -119,9 +118,7 @@ pub(crate) mod tests {
                     .expect("guest 12 takes a turn");
                 admit_mob(game, lp, rider, Mob::new(pig, 0.0), Vec3::ZERO);
                 assert!(game.try_mount_mob(lp, rider, vehicle));
-                game.seat_mob(lp, rider);
                 game.start_riding(lp, vehicle);
-                game.position_rider(lp);
                 let at = lp.common.pl.player.as_ref().unwrap().position;
                 assert_eq!(
                     (at.x, at.z),

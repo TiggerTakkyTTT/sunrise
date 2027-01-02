@@ -1,0 +1,3 @@
+ids = ["type:PackRegistration.id", "type:PackFinderError"]
+why = "PackRegistration::id gives a bundled pack its own repository id (`PackLocationInfo.id`), which `/datapack` and saved selections use; None keeps `mod/<location>`. PackFinderError::InvalidId refuses an empty id, a control character and the `file/` and `server/` prefixes; an id another registration or one of the game's own packs has is Duplicate."
+migrate = "Rebuild against this SDK. PackRegistration::new leaves id None, so existing packs keep their ids and saved selections."

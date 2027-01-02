@@ -21,9 +21,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let providers = Providers::load(root);
     let brewing = Brewing {
         recipes: vec![],
+        mods: None,
         reagents: Default::default(),
         inputs: Default::default(),
     };
+    let loop_context = sunrise_world::native_load_context::LoadContext::new(
+        sunrise_world::native_load_context::DataLoadOrigin::ServerDataLoad,
+        sunrise_world::native_load_context::LoadInputs::new(Default::default(), Default::default())
+            .into(),
+        [],
+    )
+    .captured_loop_context(sunrise_world::native_load_context::LoopSide::Server);
     let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3])?);
     for line in std::io::BufReader::new(std::fs::File::open(&args[2])?).lines() {
         let input: serde_json::Value = serde_json::from_str(&line?)?;
@@ -38,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut stand = BrewingStand::new();
         stand.items[4] = Some(stack);
         for _ in 0..2 {
-            stand.tick(&brewing, &items, &providers, &|s| {
+            stand.tick(&loop_context, &brewing, &items, &providers, &|s| {
                 items
                     .get(&s.item)?
                     .crafting_remainder

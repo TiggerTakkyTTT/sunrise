@@ -2653,7 +2653,7 @@ impl crate::game::ServerGame<'_> {
                     .zip(mob_synced_ref(&lv.store, key))
                     .and_then(|(m, synced)| {
                         mob_set_slot(m, slot, one);
-                        // setGuaranteedDrop / setPersistenceRequired.
+                        m.set_guaranteed_drop(slot as usize);
                         m.persistent = true;
                         if synced.silent() {
                             None
@@ -3255,6 +3255,7 @@ impl crate::game::ServerGame<'_> {
                 count: 1,
                 ..stack.clone()
             }));
+            m.set_guaranteed_drop(sunrise_items::equipment::BODY);
             m.persistent = true;
             // setItemSlot: a body item without `equippable` posts UNEQUIP.
             let ctx = self.who_context(lp, Some(sunrise_sim::mobs::Who::Mob(id)), None);

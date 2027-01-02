@@ -25,6 +25,10 @@ pub trait SideLevel {
     fn enabled_features(&self) -> &std::sync::Arc<[String]>;
     /// The merged tag tables: the server's, a client's from the join, none before they exist.
     fn tag_items(&self) -> Option<&crate::items::Items>;
+    /// Dropped entities available to a brain's item sensor and item trackers.
+    fn dropped_items(&self) -> Option<crate::mobs::item_sensor::DroppedItems<'_>> {
+        None
+    }
     /// Borrow the equipment of the player whose movement this side is driving.
     fn player_equipment(&self) -> crate::health::PlayerEquipment<'_> {
         [None; 8]

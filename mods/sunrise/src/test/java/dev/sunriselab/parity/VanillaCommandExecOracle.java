@@ -631,6 +631,7 @@ public final class VanillaCommandExecOracle {
             try { writeFishingFallbackReference(); } catch (Exception e) { throw new IOException(e); }
             StringBuilder out = new StringBuilder();
             Gson gson = new Gson();
+            java.util.HashSet<Long> usedUniquifiers = new java.util.HashSet<>();
             int scriptLine = 0;
             for (String line : Files.readAllLines(script, StandardCharsets.UTF_8)) {
                 scriptLine++;
@@ -1145,6 +1146,12 @@ public final class VanillaCommandExecOracle {
                         record.add("state", state); record.add("messages", new JsonArray()); record.add("results", new JsonArray());
                         out.append(gson.toJson(record)).append('\n');
                     }
+                    case "move_in_world" -> {
+                        Path world = this.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT);
+                        Path target = world.resolve(op.get("to").getAsString());
+                        Files.createDirectories(target.getParent());
+                        Files.move(world.resolve(op.get("from").getAsString()), target);
+                    }
                     case "map_files" -> {
                         this.getDataStorage().saveAndJoin();
                         Path directory = this.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("data/minecraft/maps");
@@ -1337,9 +1344,16 @@ public final class VanillaCommandExecOracle {
                     }
                     case "sync_randoms" -> {
                         // docs/parity-workflow.md "Randoms that repeat": needs tools/seed_agent.py's -javaagent.
+                        long uniquifier = op.get("uniquifier").getAsLong();
+                        if (uniquifier == 0L) {
+                            throw new IllegalArgumentException("sync_randoms: uniquifier must be non-zero");
+                        }
+                        if (!usedUniquifiers.add(uniquifier)) {
+                            throw new IllegalArgumentException("sync_randoms: duplicate uniquifier " + uniquifier);
+                        }
                         try {
                             Class.forName("dev.sunriselab.parity.SeedAgent").getMethod("setUniquifier", long.class)
-                                .invoke(null, op.get("uniquifier").getAsLong());
+                                .invoke(null, uniquifier);
                             var counter = ServerLevel.class.getDeclaredField("ENTITY_COUNTER");
                             counter.setAccessible(true);
                             ((java.util.concurrent.atomic.AtomicInteger) counter.get(null)).set(op.get("entity_id").getAsInt());

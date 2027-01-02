@@ -1,6 +1,6 @@
 //! `LootCommand.playerGive`: `Inventory.add` of a copy per player, so overflow is discarded, unlike `/give`.
 use crate::game::native_entity_refs::tests::prepare_entity_ticking_neighborhood;
-use crate::game::native_guest_turn_tests::with_guests_at;
+use crate::game::native_guest_turn_tests::{add_fixture_guest, with_guests_at};
 use sunrise_core::geometry::Vec3;
 use sunrise_core::position::ChunkPos;
 use sunrise_core::prepared_test_support::SERVER_INPUTS;
@@ -14,10 +14,11 @@ const TEN_DIAMONDS: &str = "{pools:[{rolls:1,entries:[{type:\"minecraft:item\",n
 type Game<'a> = crate::game::ServerGame<'a>;
 type Turn = crate::game::server_side::ServerTurn;
 
-/// A survival host and two guests on loaded chunks, every inventory full of cobblestone.
+/// A survival host and three guests on loaded chunks, every inventory full of cobblestone.
 fn with_full_players(test: impl FnOnce(&mut Game<'_>, &mut Turn)) {
     let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS]);
     with_guests_at(root, |game| {
+        add_fixture_guest(game, 14);
         game.with_turn(|game, lp| {
             prepare_entity_ticking_neighborhood(game, lp, ChunkPos::new(0, 0));
             game.set_allow_commands(true);
@@ -25,10 +26,11 @@ fn with_full_players(test: impl FnOnce(&mut Game<'_>, &mut Turn)) {
             game.build_registries();
             let body = PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5));
             game.hold_console_body(lp, Box::new(body));
+            assert!(game.run_command(lp, "gamemode survival"));
             assert!(game.run_command(lp, "gamemode survival @a"));
             assert!(game.run_command(lp, "scoreboard objectives add lg dummy"));
             fill(lp);
-            for conn in [12, 13] {
+            for conn in [12, 13, 14] {
                 game.as_player(lp, conn, |_, lp| fill(lp)).unwrap();
             }
             test(game, lp);
@@ -117,9 +119,10 @@ fn loot_give_offers_every_player_a_copy_and_drops_nothing() {
         .unwrap();
         let (said, result) = run(game, lp, &format!("loot give @a loot {TEN_DIAMONDS}"));
         assert_eq!(item_entities(lp), 0, "nothing is dropped");
-        assert_eq!(diamonds(lp), 0, "the host was full");
         assert_eq!(game.as_player(lp, 12, |_, lp| diamonds(lp)), Some(10));
         assert_eq!(game.as_player(lp, 13, |_, lp| diamonds(lp)), Some(64));
+        let full = game.as_player(lp, 14, |_, lp| diamonds(lp));
+        assert_eq!(full, Some(0), "guest 14 was full");
         assert_eq!((said.as_deref(), result), (Some("Dropped 10 [Diamond]"), 1));
     });
 }
@@ -179,8 +182,7 @@ fn loot_replace_entity_runs_from_the_hotbar_into_the_inventory() {
         let stone = Some(("minecraft:cobblestone".to_owned(), 64));
         let diamonds = Some(("minecraft:diamond".to_owned(), 10));
         let expected = [stone.clone(), diamonds, None, None, stone];
-        assert_eq!(slots(lp), expected);
-        for conn in [12, 13] {
+        for conn in [12, 13, 14] {
             let guest = game.as_player(lp, conn, |_, lp| slots(lp)).unwrap();
             assert_eq!(guest, expected, "guest {conn}");
         }

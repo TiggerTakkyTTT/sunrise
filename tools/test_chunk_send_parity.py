@@ -190,10 +190,10 @@ def wait_until(path, client, done, what, limit=60.0):
     raise AssertionError(f'{path.name}: no {what} after {limit} s')
 
 
-def write_dir(directory, port, world=None):
+def write_dir(directory, port, world=None, properties=PROPERTIES):
     shutil.rmtree(directory, ignore_errors=True)
     directory.mkdir(parents=True)
-    props = dict(PROPERTIES, **{'server-port': str(port)})
+    props = dict(properties, **{'server-port': str(port)})
     (directory / 'server.properties').write_text(''.join(f'{k}={v}\n' for k, v in props.items()), encoding='iso-8859-1')
     (directory / 'eula.txt').write_text('eula=true\n')
     if world is not None:

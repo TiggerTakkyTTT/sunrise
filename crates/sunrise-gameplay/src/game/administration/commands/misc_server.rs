@@ -202,12 +202,28 @@ impl crate::game::ServerGame<'_> {
             click: Some(text::ClickEvent::SuggestCommand("/teammsg ".into())),
             ..text::Style::default()
         };
-        let team_name = sunrise_sim::lan::data::component_nbt(
-            &team
-                .formatted_display_name()
-                .with_style(&suggest)
-                .component(),
-        );
+        let team_name = team.formatted_display_name().with_style(&suggest);
+        // The line the command harness's player reads, taken once the chat types are found.
+        let harness_line = self
+            .server
+            .cmds
+            .0
+            .capture_public_chat
+            .then(|| {
+                let owner = self.server.serving.as_ref()?.owner;
+                let hub = &self.server.lan.as_ref()?.hub;
+                let conn = hub.online_players().find(|g| g.uuid == owner)?.conn;
+                let key = if Some(conn) == sender {
+                    "chat.type.team.sent"
+                } else {
+                    "chat.type.team.text"
+                };
+                receivers.contains(&conn).then(|| {
+                    Text::translate(key, &[team_name.clone(), name.clone(), message.clone()])
+                })
+            })
+            .flatten();
+        let team_name = sunrise_sim::lan::data::component_nbt(&team_name.component());
         let content = sunrise_sim::lan::data::component_nbt(&message.component());
         let name = sunrise_sim::lan::data::component_nbt(&name.component());
         if let Some(host) = &self.server.lan {
@@ -237,6 +253,11 @@ impl crate::game::ServerGame<'_> {
                     host.hub.send_disguised(index, content.clone(), bound);
                 }
             }
+        }
+        if let Some(line) = harness_line
+            && let Some(capture) = self.server.chat_capture.as_mut()
+        {
+            capture.push(line);
         }
         Ok(receivers.len() as i32)
     }

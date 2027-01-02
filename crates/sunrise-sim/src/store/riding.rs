@@ -140,6 +140,7 @@ impl<O> Default for Links<O> {
 #[derive(Clone, Debug)]
 pub struct RidingGraph<O: RideAddress> {
     up: Vec<Option<UpSlot<O>>>,
+    entity_edges: usize,
     down: Vec<DownSlot<O>>,
     other: FxHashMap<O, Links<O>>,
     state: FxHashMap<O, RideState>,
@@ -154,6 +155,7 @@ impl<O: RideAddress> Default for RidingGraph<O> {
     fn default() -> Self {
         Self {
             up: Vec::new(),
+            entity_edges: 0,
             down: Vec::new(),
             other: FxHashMap::default(),
             state: FxHashMap::default(),
@@ -206,11 +208,17 @@ impl<O: RideAddress> RidingGraph<O> {
                     if slot >= self.up.len() {
                         self.up.resize(slot + 1, None);
                     }
-                    self.up[slot] = Some(UpSlot { owner: o, vehicle });
+                    if self.up[slot]
+                        .replace(UpSlot { owner: o, vehicle })
+                        .is_none()
+                    {
+                        self.entity_edges += 1;
+                    }
                 } else if let Some(entry) = self.up.get_mut(slot)
                     && entry.is_some_and(|u| u.owner == o)
                 {
                     *entry = None;
+                    self.entity_edges -= 1;
                 }
             }
             None => {
@@ -281,6 +289,19 @@ impl<O: RideAddress> RidingGraph<O> {
 
     pub fn has_passengers(&self, vehicle: O) -> bool {
         !self.down_of(vehicle).is_empty()
+    }
+
+    /// Whether any entity-slotted occupant currently rides a vehicle.
+    pub fn has_entity_riders(&self) -> bool {
+        self.entity_edges > 0
+    }
+
+    /// Every entity-slotted `(rider, vehicle)` edge in slot order.
+    pub fn iter_entity_riders(&self) -> impl Iterator<Item = (O, O)> + '_ {
+        self.up
+            .iter()
+            .flatten()
+            .map(|entry| (entry.owner, entry.vehicle))
     }
 
     /// The rider's index among its vehicle's passengers.

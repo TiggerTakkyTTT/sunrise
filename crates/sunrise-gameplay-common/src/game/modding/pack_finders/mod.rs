@@ -37,6 +37,35 @@ impl Registry {
         }
     }
 }
+/// The repository id `entry` asks for, `mod/<location>` by default.
+fn repository_id(entry: &PackRegistration) -> Result<String, PackFinderError> {
+    let Some(id) = &entry.id else {
+        return Ok(format!("mod/{}", entry.location));
+    };
+    // The player's (`file/`) and downloaded (`server/`) packs are selected and saved differently.
+    if id.is_empty()
+        || id.contains(char::is_control)
+        || id.starts_with("file/")
+        || id.starts_with("server/")
+    {
+        return Err(PackFinderError::InvalidId);
+    }
+    let own: &[&str] = match entry.pack_type {
+        PackType::ClientResources => &["vanilla", "programmer_art", "high_contrast"],
+        PackType::ServerData => &[
+            "vanilla",
+            "minecart_improvements",
+            "redstone_experiments",
+            "trade_rebalance",
+            sunrise_world::worldgen::overrides::CONTRIBUTED_PACK,
+        ],
+        _ => &[],
+    };
+    if own.contains(&id.as_str()) {
+        return Err(PackFinderError::Duplicate);
+    }
+    Ok(id.clone())
+}
 impl PackFinders for Registry {
     fn pack_type(&self) -> PackType {
         self.kind
@@ -50,7 +79,7 @@ impl PackFinders for Registry {
             if !stays_inside(location.path()) {
                 return Err(PackFinderError::InvalidPath);
             }
-            let id = format!("mod/{location}");
+            let id = repository_id(&entry)?;
             if self.packs.iter().any(|pack| pack.meta.id == id) {
                 return Err(PackFinderError::Duplicate);
             }

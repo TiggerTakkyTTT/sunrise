@@ -144,7 +144,7 @@ fn join_guest(game: &mut sunrise_gameplay::game::ServerGame<'_>, conn: u32) -> m
 }
 
 /// Guests 12 (the sender) and 13 on a LAN host, with what each is sent.
-fn two_guests(
+pub(crate) fn two_guests(
     game: &mut sunrise_gameplay::game::ServerGame<'_>,
     lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
 ) -> (mpsc::Receiver<Out>, mpsc::Receiver<Out>) {
@@ -176,7 +176,7 @@ fn two_guests(
     (join_guest(game, 12), join_guest(game, 13))
 }
 
-fn packets(rx: &mpsc::Receiver<Out>) -> impl Iterator<Item = play::Clientbound> + '_ {
+pub(crate) fn packets(rx: &mpsc::Receiver<Out>) -> impl Iterator<Item = play::Clientbound> + '_ {
     rx.try_iter()
         .flat_map(|out| match out {
             Out::Packet(body) => vec![body],

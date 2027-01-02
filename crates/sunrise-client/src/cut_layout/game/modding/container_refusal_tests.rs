@@ -380,7 +380,7 @@ fn hopper_composts(refuse: bool) {
             .lv
             .world
             .block_entities
-            .insert(hopper, BlockEntity::Chest(slots));
+            .insert(hopper, BlockEntity::Chest(slots.into()));
         let before = lp
             .common
             .lv
@@ -435,7 +435,7 @@ fn dropper_moves(refuse: bool) {
             .lv
             .world
             .block_entities
-            .insert((1, 64, 8), BlockEntity::Chest(vec![None; 27]));
+            .insert((1, 64, 8), BlockEntity::Chest(vec![None; 27].into()));
         if let Some(BlockEntity::Chest(items)) =
             lp.common.lv.world.block_entities.get_mut(&(2, 64, 8))
         {
@@ -487,7 +487,7 @@ fn a_dropper_does_not_ask_about_a_move_into_a_full_container() {
             .lv
             .world
             .block_entities
-            .insert((1, 64, 8), BlockEntity::Chest(full));
+            .insert((1, 64, 8), BlockEntity::Chest(full.into()));
         set_slot(lp, (2, 64, 8), ItemStack::new("minecraft:stick", 2));
 
         game.dispense_from(lp, BlockPos::new(2, 64, 8), dropper)
@@ -808,7 +808,7 @@ mod listener_changes {
                         .lv
                         .world
                         .block_entities
-                        .insert(hopper, BlockEntity::Chest(slots));
+                        .insert(hopper, BlockEntity::Chest(slots.into()));
                     gate.arm();
                     game.hopper_try_move_items(lp, hopper);
                     assert!(gate.fired());
@@ -847,7 +847,7 @@ mod listener_changes {
                         .lv
                         .world
                         .block_entities
-                        .insert(hopper, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
+                        .insert(hopper, BlockEntity::Chest(vec![None; HOPPER_SLOTS].into()));
                     set_slot(lp, hopper, ItemStack::new(PIE, 1));
                     gate.arm_to_cancel();
                     game.hopper_try_move_items(lp, hopper);

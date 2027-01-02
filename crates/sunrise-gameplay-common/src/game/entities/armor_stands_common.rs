@@ -1,17 +1,7 @@
-use sunrise_core::geometry::Aabb;
 use sunrise_items::items::ItemStack;
 
 pub const TYPE_ID: &str = "minecraft:armor_stand";
 
-pub fn overlaps(a: Aabb, b: Aabb) -> bool {
-    let (a0, a1, b0, b1) = (
-        a.min_position(),
-        a.max_position(),
-        b.min_position(),
-        b.max_position(),
-    );
-    a0.x < b1.x && b0.x < a1.x && a0.y < b1.y && b0.y < a1.y && a0.z < b1.z && b0.z < a1.z
-}
 /// What `Equippable.swapWithEquipmentSlot` leaves once it has passed its
 /// checks: the piece worn in the slot, the hand, and the old piece bound for
 /// the inventory.

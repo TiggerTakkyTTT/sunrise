@@ -98,7 +98,7 @@ SpearRetreat.tick	port	crates/sunrise-sim/src/mobs/spear_use.rs::retreat_tick	lo
 SpearRetreat.stop	port	crates/sunrise-sim/src/mobs/spear_use.rs::retreat_stop	walk ends, spear down, status cleared so the approach starts over
 StartAttacking.create	inline	crates/sunrise-sim/src/mobs/monster_brain.rs::B::try_start	StartAttacking arm (nearest attackable, last attacker, active creaking's player); piglins and hoglins choose targets with NearestTarget goals
 StartCelebratingIfTargetDead.create	port	crates/sunrise-sim/src/mobs/piglin.rs::celebrate	gap: minor: the forgive_dead_players game rule is not read (a dead player target is always dropped, which is the default)
-StayCloseToTarget.create	port	crates/sunrise-sim/src/mobs/allay.rs::StayClose::can_use	gap: minor: starts when the deposit is more than 4 blocks away instead of 16, so an allay hovers closer to its player than vanilla
+StayCloseToTarget.create	port	crates/sunrise-sim/src/mobs/animal_brain/allay_schedule.rs::AllayBehavior::try_start
 StopAttackingIfTargetInvalid.create	inline	crates/sunrise-sim/src/mobs/monster_brain.rs::B::try_start	StopAttacking arm (creaking, breeze); the warden has its own arm without the tired check; piglins and hoglins drop targets in their target goals
 StopAttackingIfTargetInvalid.isTiredOfTryingToReachTarget	inline	crates/sunrise-sim/src/mobs/monster_brain.rs::B::try_start	cant_reach_walk_target_since older than 200 ticks
 StrollAroundPoi.create	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::B::try_start	StrollAroundPoi arm: stays within max_dist of the POI, strolls (8, 6) every 180 ticks

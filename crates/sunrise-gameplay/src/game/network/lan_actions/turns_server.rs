@@ -4,7 +4,7 @@ use crate::game::server_side::acting_state::ServerPendingGuestUi;
 use crate::game::server_side::levels::{LevelToken, NotEntered};
 use crate::game::server_side::players::{ExitTicket, Home, PlayerKey};
 use crate::game::server_side::players::{
-    Member, ServerPlayersRef, turn_all, turn_body_parts, turn_body_view, turn_mode_view,
+    Member, turn_all, turn_body_parts, turn_body_view, turn_mode_view,
 };
 #[cfg(test)]
 use crate::game::server_side::server_lifecycle::interrupted_turn_tests::{
@@ -116,7 +116,6 @@ struct OuterFrame {
     key: Option<PlayerKey>,
     level: LevelKey,
     installed: Option<InstalledActor>,
-    posed_rider: Option<u32>,
     previous_position: sunrise_core::geometry::Vec3,
 }
 
@@ -176,7 +175,6 @@ impl<'s, 'g> ActorScope<'s, 'g> {
             key: game.server.players.actor(),
             level: LevelKey::of(&lp.common.lv),
             installed: game.server.players.installed(),
-            posed_rider: game.common.posed_rider,
             previous_position: game.common.previous_position,
         };
         let level = if entry.level == outer.level {
@@ -199,7 +197,6 @@ impl<'s, 'g> ActorScope<'s, 'g> {
                 return Err(ActorRefusal::Turn(TurnRefused::Gone));
             }
         };
-        game.common.posed_rider = lp.pl.posed_rider;
         let prev = lp.pl.presence.previous_position;
         game.common.previous_position =
             sunrise_core::geometry::Vec3::new(prev[0], prev[1], prev[2]);
@@ -243,7 +240,6 @@ impl<'s, 'g> ActorScope<'s, 'g> {
         if !whole {
             return Err(ActorRefusal::Turn(TurnRefused::Gone));
         }
-        let posed_rider = game.common.posed_rider;
         let previous_position = game.common.previous_position;
         Ok(Self {
             game,
@@ -257,7 +253,6 @@ impl<'s, 'g> ActorScope<'s, 'g> {
                 key: Some(entry.key),
                 level: here,
                 installed,
-                posed_rider,
                 previous_position,
             },
             staging: Staging::default(),
@@ -319,7 +314,6 @@ impl<'s, 'g> ActorScope<'s, 'g> {
         }
         let mut outer_back = false;
         if let Some(ticket) = self.ticket.take() {
-            self.lp.pl.posed_rider = self.game.common.posed_rider;
             let prev = self.game.common.previous_position;
             self.lp.pl.presence.previous_position = [prev.x, prev.y, prev.z];
             match self.game.server.players.exit(ticket, self.lp) {
@@ -330,7 +324,6 @@ impl<'s, 'g> ActorScope<'s, 'g> {
                     drop(stranded);
                 }
             }
-            self.game.common.posed_rider = self.outer.posed_rider;
             self.game.common.previous_position = self.outer.previous_position;
         }
         if let Some(token) = self.level.take() {
@@ -816,10 +809,7 @@ impl crate::game::ServerGame<'_> {
                         lp.pl.potion_enchant_modifiers = Default::default();
                         lp.pl.sculk_steps = Default::default();
                         lp.pl.sculk_last_health = Default::default();
-                        lp.pl.sculk_mount = Default::default();
                         lp.pl.score_recorded = Default::default();
-                        lp.pl.posed_rider = None;
-                        sg.common.posed_rider = None;
                     }
                     // A new body starts with no record of the last combat tracker.
                     if fresh {
@@ -1715,7 +1705,7 @@ impl crate::game::ServerGame<'_> {
         &mut self,
         lp: &ServerTurn,
         conn: u32,
-        source: sunrise_world::damage_source::DamageTypeId,
+        source: sunrise_sim::health::DamageEventSource<sunrise_world::damage_source::DamageTypeId>,
     ) {
         let Some(host) = self.server.lan.as_mut() else {
             return;
@@ -1723,19 +1713,14 @@ impl crate::game::ServerGame<'_> {
         let Some(g) = host.hub.guest(conn) else {
             return;
         };
-        let players = ServerPlayersRef::new(&self.server.players, &lp.common.pl, &lp.pl);
-        let Some(read) = GuestRead::of(g, &players) else {
-            return;
-        };
-        let (id, at) = (read.entity_id, read.position());
         let kind = self
             .common
             .health_resources
             .damage
-            .definition(source)
+            .definition(source.kind)
             .map_or("minecraft:generic", |d| d.name.as_str());
         host.hub
-            .damage_event(lp.lv.hub_level(), id, kind, None, None, at, &players);
+            .damage_event(lp.lv.hub_level(), g.entity_id, source.with_kind(kind));
     }
 
     /// `LivingEntity.playHurtSound` for a guest: the server's `Entity.playSound`

@@ -47,7 +47,7 @@ pub fn apply_menu_button_cursor(
     cursor: &Option<mod_api::ItemStack>,
     carried: &mut Option<ItemStack>,
 ) {
-    if cursor == original {
+    if mod_api::__private::stack_untouched(cursor.as_ref(), original.as_ref()) {
         return;
     }
     match cursor.try_into_engine(items) {

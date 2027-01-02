@@ -894,7 +894,7 @@ pub(crate) mod styled_name_model_tests {
                     items[0] = Some(sunrise_items::items::ItemStack::new("minecraft:stone", 5));
                     lp.common.lv.world.block_entities.insert(
                         (3, 64, 0),
-                        sunrise_level::containers::BlockEntity::Chest(items),
+                        sunrise_level::containers::BlockEntity::Chest(items.into()),
                     );
                     lp.common
                         .lv

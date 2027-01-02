@@ -1315,6 +1315,7 @@ fn admit_natural(
         primary,
         made,
         veto_admission: false,
+        group: None,
     };
     let first = game.server.next_entity + 1;
     let primary = game.admit_natural_bodies(lp, spawn, &[], &mut Default::default());

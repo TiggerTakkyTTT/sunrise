@@ -141,6 +141,10 @@ pub(crate) mod teleport_level_tests;
 pub(crate) mod teleport_player_rider_tests;
 
 #[cfg(test)]
+#[path = "ride_rider_tests.rs"]
+pub(crate) mod ride_rider_tests;
+
+#[cfg(test)]
 pub(crate) mod selector_bounds_tests {
     use crate::game::server_side::commands::*;
     use sunrise_core::geometry::Vec3;

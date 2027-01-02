@@ -315,6 +315,18 @@ impl crate::game::ServerGame<'_> {
         self.in_target_level(lp, t, |g, lp| g.target_name(lp, t))
             .unwrap_or_else(|| self.target_name(lp, t))
     }
+    /// `target_type` of an entity in any level.
+    pub(in crate::game) fn target_type_in_own_level(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        t: Target,
+    ) -> String {
+        if t.is_player() {
+            return self.target_type(lp, t);
+        }
+        self.in_target_level(lp, t, |g, lp| g.target_type(lp, t))
+            .unwrap_or_else(|| self.target_type(lp, t))
+    }
     /// Where an entity stands and looks, in any level.
     pub(in crate::game) fn target_pose(
         &mut self,
@@ -547,6 +559,14 @@ impl crate::game::ServerGame<'_> {
         } else {
             requested.map(|[yaw, pitch]| [yaw, pitch.clamp(-90.0, 90.0)])
         };
+        // `Entity.teleport` stops the ride first; mobs and general rows do in their own arms.
+        if t.family().is_some()
+            && !matches!(t, Target::Mob(_) | Target::General(_))
+            && let Some(id) = t.entity_id()
+            && let Some(actor) = self.mint_wire_actor(lp, id)
+        {
+            let _ = self.stop_riding_actor(lp, actor, true);
+        }
         match t {
             Target::General(id) => {
                 if let Some(entity) = self.entity(lp, id) {
@@ -618,7 +638,6 @@ impl crate::game::ServerGame<'_> {
                 {
                     let fall_flying = sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key)
                         .is_some_and(|s| s.fall_flying());
-                    m.ai.nav.stop();
                     base.velocity = teleport_velocity(base.velocity, relative, fall_flying);
                     if !fall_flying {
                         base.flags.set(BaseFlags::ON_GROUND, true);
@@ -678,9 +697,6 @@ impl crate::game::ServerGame<'_> {
                 }
             }
             Target::Stand(id) => {
-                if let Some(actor) = self.mint_wire_actor(lp, id) {
-                    let _ = self.stop_riding_actor(lp, actor, true);
-                }
                 if let Some(key) = entity_key_of(&lp.common.lv.store, id)
                     && let Some(base) = lp.common.lv.store.base(key).copied()
                     && let Some(a) = lp.common.lv.bodies.armor_stands.get_mut(key)
@@ -1365,13 +1381,13 @@ impl crate::game::ServerGame<'_> {
             self.common.res.facts().get(state).name.clone(),
         );
         // The command clears the old block entity without its side effects
-        // (UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS); the new block gets a fresh one.
+        // (UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS); the new block gets a fresh one,
+        // unless `shouldChangedStateKeepBlockEntity` keeps the old one. A kept one not valid
+        // for the new block goes in the write itself, after `onPlace`.
         let key = (pos[0], pos[1], pos[2]);
-        if old != new
-            && let Some(sunrise_level::containers::BlockEntity::Jukebox(_)) =
-                lp.common.lv.world.block_entities.remove(&key)
-        {
-            self.jukebox_removed(lp, pos);
+        let keeps = (self.common.res.behaviours()).keeps_block_entity(previous, state);
+        if old != new && !keeps {
+            self.drop_block_entity(lp, pos);
         }
         if strict {
             self.with_level(lp, |b, level, ticks| {
@@ -1402,8 +1418,11 @@ impl crate::game::ServerGame<'_> {
         // LevelChunk.setBlockState creates it when the block, not the state, is still
         // there after onPlace: a powered hopper turns itself `enabled=false`.
         let landed = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
-        let needs_entity =
-            !lp.common.lv.world.block_entities.stateful_entity(landed.0) && old != new;
+        let needs_entity = !lp.common.lv.world.block_entities.stateful_entity(landed.0)
+            && old != new
+            // The write itself gave a block that keeps the old one's block entity its own.
+            && !(self.common.res.behaviours().keeps_block_entity(previous, landed)
+                && lp.common.lv.world.block_entities.fits_at(&key, &new));
         if needs_entity
             && self.common.res.facts().get(landed).name == new
             && !self.sculk_place_entity(lp, landed)
@@ -1412,6 +1431,22 @@ impl crate::game::ServerGame<'_> {
             lp.common.lv.world.block_entities.insert(key, entity);
         }
         Ok(true)
+    }
+    /// `UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS`: the block entity at `pos` goes and drops nothing.
+    fn drop_block_entity(&mut self, lp: &mut crate::game::server_side::ServerTurn, pos: [i32; 3]) {
+        let key = (pos[0], pos[1], pos[2]);
+        let entities = &mut lp.common.lv.world.block_entities;
+        if entities.generation(&key).is_some()
+            && let Some(sunrise_level::containers::BlockEntity::Jukebox(_)) = entities.remove(&key)
+        {
+            self.jukebox_removed(lp, pos);
+        }
+        lp.common.lv.world.block_names.remove(&key);
+        lp.common
+            .lv
+            .world
+            .forget_block_entity_source_unmodified(key);
+        lp.lv.hoppers.remove(&key);
     }
     /// `ServerLevel.updateNeighboursOnBlockSet` (`Behaviours::update_neighbours_on_block_set`) for the
     /// block now at `pos`, which replaced `old`.

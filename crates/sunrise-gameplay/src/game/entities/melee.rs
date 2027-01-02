@@ -4,6 +4,10 @@ use super::*;
 use crate::game::server_side::creatures_server::borrowed_tick::lend_mob_synced;
 use sunrise_sim::store::key::EntityKey;
 
+#[cfg(test)]
+#[path = "melee_mod_mob_tests.rs"]
+mod mod_mob_tests;
+
 /// Whether `key` still names a mob the level holds, not yet removed.
 pub(in crate::game) fn live_mob(lp: &crate::game::server_side::ServerTurn, key: EntityKey) -> bool {
     let lv = &lp.common.lv;
@@ -254,7 +258,6 @@ impl crate::game::ServerGame<'_> {
         else {
             return;
         };
-        let target_kind = format!("minecraft:{}", target_kind.trim_start_matches("minecraft:"));
         let ((amount, scale, crit, magic), admitted) =
             self.melee_damage_with_admission(lp, &target_kind, true, Some(id));
         // Player.onAttack: the hit starts the attack strength again, hurt or not.

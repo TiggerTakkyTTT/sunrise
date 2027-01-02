@@ -68,7 +68,6 @@ fn a_harming_splash_potion_credits_its_thrower_and_its_sword() {
                 0,
                 &owner,
                 true,
-                Vec3::ZERO,
             );
         });
     });

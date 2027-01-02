@@ -119,7 +119,7 @@ fn predicted_take_carries_servers_result_and_chest_first_slot_stays_chest_item()
             .lv
             .world
             .block_entities
-            .insert((0, 64, 0), BlockEntity::Chest(slots));
+            .insert((0, 64, 0), BlockEntity::Chest(slots.into()));
         lp.common.pl.container = Some((0, 64, 0));
         let mut first = None;
         game.menu_session(lp, |menu, _, _| {

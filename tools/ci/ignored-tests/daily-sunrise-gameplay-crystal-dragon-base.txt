@@ -1,0 +1,5 @@
+sunrise-gameplay game::server_side::dragon::tests::a_crystal_lights_the_fire_of_the_place_it_came_out_at lib daily resources
+sunrise-gameplay game::server_side::dragon::tests::a_crystal_that_left_the_level_heals_its_dragon_no_more lib daily resources
+sunrise-gameplay game::server_side::dragon::tests::a_crystals_fire_goes_out_in_its_tick lib daily resources
+sunrise-gameplay game::server_side::dragon::tests::a_dragon_gets_its_air_back lib daily resources
+sunrise-gameplay game::server_side::dragon::tests::a_dragons_fire_goes_out_in_its_tick lib daily resources

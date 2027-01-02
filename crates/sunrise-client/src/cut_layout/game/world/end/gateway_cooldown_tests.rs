@@ -2,7 +2,7 @@
 use mod_api::EntityId;
 use sunrise_core::{geometry::Vec3, position::BlockPos};
 use sunrise_sim::{
-    end_gateway::Traveller,
+    nether_portal::{PortalBlock, PortalState},
     projectiles::{Projectile, ProjectileKind},
     store::{
         base::{DEFAULT_MAX_AIR, EntityBase},
@@ -89,31 +89,31 @@ pub(crate) fn run_gateway_counters_match_actual_vanilla_methods() {
         });
     });
     assert_eq!(serde_json::json!(delays), reference["delays"]);
-    let mut travellers: [Traveller; 4] = std::array::from_fn(|_| Traveller::default());
+    let mut travellers = [PortalState::default(); 4];
     let entry = BlockPos::new(0, 100, 0);
     for (traveller, delay) in travellers.iter_mut().zip(delays) {
-        traveller.enter_with_delay(entry, delay);
-        assert_eq!(traveller.travel_with_delay(true, delay), Some(entry));
-        assert_eq!(traveller.cooldown(), delay);
-        traveller.set_cooldown(5);
+        traveller.set_inside(PortalBlock::Gateway, entry, delay);
+        assert_eq!(traveller.handle(true, 0, delay), Some(entry));
+        assert_eq!(traveller.cooldown, delay);
+        traveller.cooldown = 5;
     }
     let mut rows = Vec::new();
     for (step, ticks) in [1, 3, 1, 1, 8].into_iter().enumerate() {
         for _ in 0..ticks {
             for (i, (traveller, delay)) in travellers.iter_mut().zip(delays).enumerate() {
                 if step < 2 && i == 2 {
-                    traveller.enter_with_delay(entry, delay);
+                    traveller.set_inside(PortalBlock::Gateway, entry, delay);
                 }
-                traveller.travel_with_delay(true, delay);
+                traveller.handle(true, 0, delay);
                 if step < 2 && i != 2 {
-                    traveller.enter_with_delay(entry, delay);
+                    traveller.set_inside(PortalBlock::Gateway, entry, delay);
                 }
             }
         }
         rows.push(
             travellers
                 .iter()
-                .map(Traveller::cooldown)
+                .map(|traveller| traveller.cooldown)
                 .collect::<Vec<_>>(),
         );
     }
@@ -220,26 +220,28 @@ fn game_gateway_phases() -> [[i32; 2]; 4] {
             }));
         assert!(game.entity_ticking_area(lp)(4, 4));
         for &id in &ids {
-            let mut state = Traveller::default();
-            state.set_cooldown(5);
-            game.end.gateways.insert(id, state);
+            lp.lv.portal_states.entities.insert(
+                id,
+                PortalState {
+                    cooldown: 5,
+                    process: None,
+                },
+            );
         }
-        let counters = |game: &sunrise_gameplay::game::ServerGame<'_>| {
-            [
-                game.end.gateways[&ids[0]].cooldown(),
-                game.end.gateways[&ids[1]].cooldown(),
-            ]
+        let counters = |lp: &sunrise_gameplay::game::server_side::ServerTurn| {
+            let states = &lp.lv.portal_states.entities;
+            [states[&ids[0]].cooldown, states[&ids[1]].cooldown]
         };
         let mut rows = [[0; 2]; 4];
         for tick in 0..2 {
-            game.handle_end_gateway_portals(lp);
-            rows[tick * 2] = counters(game);
+            game.handle_vehicle_portals(lp);
+            rows[tick * 2] = counters(lp);
             assert_eq!(rows[tick * 2], [4 - tick as i32, 5 - tick as i32]);
-            game.handle_end_gateway_portals_phase(lp, true);
-            rows[tick * 2 + 1] = counters(game);
+            game.handle_portals(lp, false, true);
+            rows[tick * 2 + 1] = counters(lp);
             assert_eq!(rows[tick * 2 + 1], [4 - tick as i32, 4 - tick as i32]);
         }
-        assert!(game.end.arrivals.is_empty());
+        assert!(lp.lv.portal_states.gateway_arrivals.is_empty());
         assert_eq!(lp.common.lv.bodies.projectiles.iter().len(), 1);
         rows
     })

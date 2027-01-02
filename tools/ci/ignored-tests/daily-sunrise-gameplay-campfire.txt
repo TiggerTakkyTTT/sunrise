@@ -1,0 +1,1 @@
+sunrise-gameplay game::server_side::campfire::tests::campfire_progress_and_completion_wake_a_comparator lib daily resources

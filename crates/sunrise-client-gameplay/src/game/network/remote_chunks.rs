@@ -221,6 +221,7 @@ impl ClientGame<'_> {
             lp.common.lv.world.block_entities.unload_column((x, z));
         });
         self.load_block_entities(lp, (x, z), &p.chunk.block_entities);
+        self.adopt_column_entities(lp, (x, z));
         // After the column's block entities load: an attachment keeps its block entity if the
         // packet sent it again, and one left from a forgotten column goes.
         if let Some(r) = self.client.remote.as_mut() {

@@ -1,0 +1,7 @@
+# `/ride` with non-living riders: a game fixture from prepared resources.
+sunrise-client cut_layout::game::server_side::commands::ride_rider_tests::a_forced_mount_seats_a_third_rider_on_an_oak_boat lib daily resources
+sunrise-client cut_layout::game::server_side::commands::ride_rider_tests::a_non_living_rider_mounts_carts_and_pigs_and_gets_off lib daily resources
+sunrise-client cut_layout::game::server_side::commands::ride_rider_tests::a_non_living_rider_still_meets_rides_refusals lib daily resources
+sunrise-client cut_layout::game::server_side::commands::ride_rider_tests::a_rider_takes_its_seat_on_its_first_ride_tick_and_a_player_at_once lib daily resources
+sunrise-client cut_layout::game::server_side::commands::ride_rider_tests::non_living_riders_get_off_on_a_teleport_and_when_their_vehicle_is_killed lib daily resources
+sunrise-client cut_layout::game::server_side::commands::ride_rider_tests::non_living_riders_unload_with_their_vehicle_and_load_back_riding_it lib daily resources

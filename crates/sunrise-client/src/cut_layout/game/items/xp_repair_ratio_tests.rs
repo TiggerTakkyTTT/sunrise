@@ -162,29 +162,31 @@ fn bad_ratios_never_break_the_repair() {
 fn orb_pickup_repairs_through_the_part() {
     with_parts(|game, pickaxe, _| {
         game.with_turn(|game, lp| {
-            lp.common
-                .pl
-                .player
-                .set_live(sunrise_sim::motion::PlayerMotion::new(
-                    game.motion,
-                    sunrise_core::geometry::Vec3::ZERO,
-                ));
-            sunrise_gameplay::game::native_entity_refs::tests::bind_local_player(game, lp, 20, 123);
-            let player = game.player(lp, 123).unwrap();
+            sunrise_gameplay::game::native_guest_turn_tests::open_fixture_hub(game, lp);
+            sunrise_gameplay::game::native_guest_turn_tests::add_fixture_guest(game, 12);
+            let hub = &mut game.server.lan.as_mut().unwrap().hub;
+            hub.update_guest(12, |g| g.loaded = true).unwrap();
+            let player = game.player(lp, 12).unwrap();
             for (damage, answer, after, experience) in [
                 (100, None, 90, 0),
                 (100, Some(4.0), 80, 0),
                 (100, Some(0.0), 100, 5),
                 (3, Some(2.0), 0, 4),
             ] {
-                hold_pickaxe(game, lp, damage);
                 pickaxe.answer(answer);
-                lp.common.pl.experience = Default::default();
+                game.as_player(lp, 12, |game, lp| {
+                    hold_pickaxe(game, lp, damage);
+                    lp.common.pl.experience = Default::default();
+                })
+                .unwrap();
                 assert!(game.player_set_exp_cooldown(lp, player, 0));
-                game.add_orb(lp, [0.0; 3], 5);
-                game.tick_experience(lp);
-                assert_eq!(pickaxe_damage(game, lp), after);
-                assert_eq!(lp.common.pl.experience.total, experience);
+                game.add_orb(lp, [3.0, 64.0, 5.0], 5);
+                game.guest_orbs(lp, 0);
+                game.as_player(lp, 12, |game, lp| {
+                    assert_eq!(pickaxe_damage(game, lp), after);
+                    assert_eq!(lp.common.pl.experience.total, experience);
+                })
+                .unwrap();
             }
             assert_eq!(pickaxe.take_asked()[0], (5, 2.0));
         });

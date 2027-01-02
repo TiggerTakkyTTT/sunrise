@@ -225,7 +225,7 @@ fn a_falling_blocks_transient_block_reaches_its_trackers_before_its_removal() {
             let key = key_of(lp, id);
             let block = lp.common.lv.bodies.falling.get(key).cloned().unwrap();
             assert!(
-                game.finish_falling_block(lp, key, block, [1, 70, 1])
+                game.finish_falling_block(lp, key, block, [1, 70, 1], false)
                     .is_none(),
                 "the block lands and places"
             );

@@ -6,8 +6,9 @@ use super::{
     worlds::{Binding, ViewedWorld, stored_state},
 };
 use crate::game::remote_chunks::section_blocks;
+use sunrise_gameplay_common::game::spill_common::block_entity_block;
 use sunrise_items::blocks::BlockFacts;
-use sunrise_level::world::World;
+use sunrise_level::{containers::BlockEntity, world::World};
 use sunrise_protocol::{
     Error,
     connection_groups::Section,
@@ -23,6 +24,7 @@ use sunrise_protocol::{buf::Reader, item::Names};
 use sunrise_sim::viewed_levels_net::MAX_LEVELS;
 use sunrise_world::{
     dimension_type::{CardinalLight, DimensionFacts},
+    level::Behaviours,
     registry::BlockStateId,
 };
 use {
@@ -143,29 +145,55 @@ impl From<ViewedLevelsError> for RouteError {
     }
 }
 
-/// Whether a block of `state` has a block entity (`EntityBlock`), as `block_entity_for_block`
-/// decides it for the player's world: a declared type's block, a sign, or a vanilla block entity's
-/// block. A mod's state-aware block is asked at the travel, where its block entity is made.
-fn block_entity_block(facts: &BlockFacts, state: BlockStateId) -> bool {
-    let block = facts.get(state);
-    sunrise_game_data::block_entity_types::type_for(&block.name).is_some()
-        || block.sign_form().is_some()
-        || sunrise_level::containers::BlockEntity::for_block(&block.name).is_some()
+/// Whether the block entity `viewed` holds at `pos` stays when its block goes from `old` to
+/// `new` (`LevelChunk.setBlockState`): the new block keeps it
+/// (`shouldChangedStateKeepBlockEntity`) and it is valid for that block. False when none is
+/// there for a block that has one. `kind_name` names a packet's block entity type.
+fn keeps_block_entity<'a>(
+    facts: &BlockFacts,
+    behaviours: &Behaviours,
+    viewed: &ViewedWorld,
+    [x, y, z]: [i32; 3],
+    (old, new): (BlockStateId, BlockStateId),
+    kind_name: impl Fn(i32) -> Option<&'a str>,
+) -> bool {
+    if !behaviours.keeps_block_entity(old, new) {
+        return false;
+    }
+    if behaviours.block(old) == behaviours.block(new) || !block_entity_block(facts, new) {
+        return true;
+    }
+    let name = &facts.get(new).name;
+    let pos = (x, y, z);
+    if viewed.world.block_entities.contains_key(&pos) {
+        return viewed.world.block_entities.fits_at(&pos, name);
+    }
+    // One placed since, with no data sent, is made for the block the travel finds.
+    viewed
+        .block_entity_kind([x, y, z])
+        .is_some_and(|kind| kind_name(kind).is_none_or(|id| BlockEntity::type_fits(id, name)))
 }
 
-/// Where a block update puts another block than `world` holds, and its state: the block entity
-/// there goes and the new block's comes (`LevelChunk.setBlockState`); a block's own state change
-/// keeps it.
-fn other_blocks(facts: &BlockFacts, world: &World, packet: &C) -> Vec<([i32; 3], BlockStateId)> {
+/// Where a block update leaves another block entity than `viewed` holds, and the new state: the
+/// one there goes and the new block's comes ([`keeps_block_entity`]).
+fn other_blocks<'a>(
+    facts: &BlockFacts,
+    behaviours: &Behaviours,
+    viewed: &ViewedWorld,
+    packet: &C,
+    kind_name: impl Fn(i32) -> Option<&'a str>,
+) -> Vec<([i32; 3], BlockStateId)> {
     let changes: Vec<([i32; 3], i32)> = match packet {
         C::BlockUpdate(p) => vec![(p.pos, p.state)],
         C::SectionBlocksUpdate(p) => section_blocks(p).collect(),
         _ => return Vec::new(),
     };
-    let name = |state| &facts.get(state).name;
     (changes.into_iter())
         .map(|(pos, state)| (pos, stored_state(state)))
-        .filter(|&([x, y, z], state)| name(world.block(x, y, z)) != name(state))
+        .filter(|&(pos @ [x, y, z], state)| {
+            let change = (viewed.world.block(x, y, z), state);
+            !keeps_block_entity(facts, behaviours, viewed, pos, change, &kind_name)
+        })
         .collect()
 }
 
@@ -377,17 +405,17 @@ impl crate::game::ClientGame<'_> {
         sections: &[Section],
     ) -> Result<(), RouteError> {
         let facts = self.common.res.facts();
+        let behaviours = self.common.res.behaviours();
         let group_limit = if sections.is_empty() {
             0
         } else {
             self.connection_group_limit(lp)
         };
-        let Some(world) = self
-            .client
-            .remote
-            .as_mut()
-            .and_then(|r| r.viewed.get_mut(level))
-        else {
+        let Some(r) = self.client.remote.as_mut() else {
+            return Ok(());
+        };
+        let kinds = r.builtin.get("minecraft:block_entity_type");
+        let Some(world) = r.viewed.get_mut(level) else {
             return Ok(());
         };
         let (groups, snapshot) =
@@ -410,7 +438,8 @@ impl crate::game::ClientGame<'_> {
             world.block_entity_data(p, entity_block);
             return Ok(());
         }
-        for (pos, state) in other_blocks(facts, &world.world, &packet) {
+        let kind_name = |kind| kinds?.name(kind);
+        for (pos, state) in other_blocks(facts, behaviours, world, &packet, kind_name) {
             world.forget_block_entity(pos);
             if block_entity_block(facts, state) {
                 world.placed_block_entity(pos);

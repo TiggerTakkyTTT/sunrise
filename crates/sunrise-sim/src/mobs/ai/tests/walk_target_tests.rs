@@ -53,6 +53,13 @@ fn a_stroll_scores_its_ground_the_way_the_jar_does() {
             );
             // A monster: the negated light, on grass like anywhere else.
             assert_eq!(value("minecraft:zombie", -2), -light, "zombie");
+            // Animals that spawn as monsters score their ground as animals.
+            for kind in ["minecraft:zombie_horse", "minecraft:camel_husk"] {
+                assert_eq!(value(kind, -2), 10.0, "{kind} on grass");
+                assert_eq!(value(kind, 0), light, "{kind} on stone");
+            }
+            // An allay is no animal: grass is nothing to it.
+            assert_eq!(value("minecraft:allay", -2), 0.0, "allay on grass");
             // The three that score every position the same.
             for flat in [
                 "minecraft:enderman",

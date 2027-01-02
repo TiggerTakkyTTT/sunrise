@@ -489,14 +489,15 @@ impl crate::game::ServerGame<'_> {
     ) {
         self.fire_entity_toggle_glide(lp, player, name, gliding);
     }
-    /// An experience bottle broke and its experience was awarded.
+    /// A thrown experience bottle broke and its experience is about to be awarded.
     pub(crate) fn native_exp_bottle(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         pos: [f64; 3],
-        experience: u32,
+        stack: &ItemStack,
+        experience: &mut i32,
     ) {
-        self.fire_exp_bottle(lp, pos, experience);
+        self.fire_exp_bottle(lp, pos, stack, experience);
     }
     /// Whether the experience orb `into` takes the orb `from` in (vanilla's
     /// `ExperienceOrb.canMerge`): the same value, and ids a multiple of 40 apart. Asked

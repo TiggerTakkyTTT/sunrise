@@ -12,14 +12,6 @@ impl crate::game::ServerGame<'_> {
         running: bool,
     ) -> Result<()> {
         self.refresh_codec_cache(lp);
-        let console_acting = self
-            .server
-            .players
-            .actor()
-            .is_none_or(|key| key == crate::game::server_side::players::PlayerKey::CONSOLE);
-        if console_acting {
-            self.sync_acting_player_store_body(lp);
-        }
         for phase in LEVEL_SCHEDULE {
             let steps = match phase {
                 Phase::Always(steps) => steps,
@@ -55,6 +47,7 @@ impl crate::game::ServerGame<'_> {
                                 || self.tick_using_server(lp),
                             )
                         });
+                        self.turtle_helmet_tick(lp);
                     }
                     Step::PostprocessChunks => {
                         sunrise_level::spans::time("postprocess_chunks", || {
@@ -125,10 +118,6 @@ impl crate::game::ServerGame<'_> {
                     Step::Lecterns => {
                         sunrise_level::spans::time("tick_lecterns", || self.tick_lecterns(lp));
                     }
-                    Step::MapsAndCompasses => {
-                        sunrise_level::spans::time("tick_maps", || self.tick_maps(lp));
-                        self.tick_lodestone_compasses(lp);
-                    }
                     Step::Entities => {
                         self.begin_level_entity_walk(lp);
                         sunrise_level::spans::time("tick_entities", || {
@@ -147,17 +136,12 @@ impl crate::game::ServerGame<'_> {
                     }
                     Step::ResolveEntityPortals => {
                         sunrise_level::spans::time("entity_portals", || {
-                            self.find_entity_portals(lp);
+                            super::nether_portal::forget_departed(lp);
                             self.resolve_arrivals(lp);
                         });
                         self.drain_transfers_at_level_tick(lp);
                     }
                     Step::HubLevelPass => {
-                        if self.server.players.actor().is_none_or(|key| {
-                            key == crate::game::server_side::players::PlayerKey::CONSOLE
-                        }) {
-                            self.sync_acting_player_store_body(lp);
-                        }
                         sunrise_level::spans::time("tick_lan", || self.tick_level_hub(lp));
                     }
                     Step::Sleep => {
@@ -167,10 +151,7 @@ impl crate::game::ServerGame<'_> {
                     }
                     Step::End => {
                         sunrise_level::spans::time("tick_end", || self.tick_end(lp))?;
-                        sunrise_level::spans::time("end_gateways", || {
-                            self.find_end_gateway_portals(lp);
-                            self.resolve_end_gateway_arrivals(lp)
-                        })?;
+                        span("end_gateways", || self.resolve_end_gateway_arrivals(lp));
                         span("end_gateways", || self.keep_gateway_destinations(lp));
                     }
                     Step::MovingPistons => {
@@ -214,12 +195,10 @@ impl crate::game::ServerGame<'_> {
                             )
                         })?;
                     }
-                    Step::LoadEntitiesAndVehicle => {
+                    Step::LoadEntities => {
                         sunrise_level::spans::time("spawn_loaded_entities", || {
                             self.spawn_loaded_entities(lp)
                         });
-                        // The ride the player's file names, once the vehicle is in the world.
-                        self.restore_root_vehicle(lp);
                     }
                     Step::ClearPendingEntities => {
                         // Entity loading follows every block entity ticker, even on a frozen level.
@@ -344,13 +323,8 @@ impl crate::game::ServerGame<'_> {
                 MobResidual::EquipmentAttributes => {
                     self.refresh_stand_and_dragon_equipment_attributes(lp);
                 }
-                MobResidual::Riders => self.position_rider(lp),
-                MobResidual::StatCounters => self.tick_player_stat_counters(lp),
                 MobResidual::Scoreboard => self.tick_scoreboard(lp),
                 MobResidual::Bossbars => self.load_bossbars(),
-                MobResidual::Border => self.common.player_border(&mut lp.common),
-                MobResidual::BorderDamage => self.border_damage(lp),
-                MobResidual::Advancements => self.tick_advancements(lp),
             }
         }
     }

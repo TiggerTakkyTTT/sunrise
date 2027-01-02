@@ -28,7 +28,7 @@ WallClimberNavigation.tick	inline	crates/sunrise-sim/src/mobs/nav.rs::Mob::nav_t
 WaterBoundPathNavigation.createPathFinder	inline	crates/sunrise-sim/src/mobs/nav.rs::Navigation::evaluator	Evaluator::Swim with breach for the dolphin; can_pass_doors stays true (minor)
 WaterBoundPathNavigation.canUpdatePath	port	crates/sunrise-sim/src/mobs/nav.rs::Mob::can_update_path	breach (dolphin) or in liquid
 WaterBoundPathNavigation.getTempMobPos	port	crates/sunrise-sim/src/mobs/nav.rs::Mob::temp_mob_pos	x, half the height up, z
-AdultSensor.doTick	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::tick_sensors	goal stand-in for the armadillo brain, `armadillo.rs::BabyFollowAdult` (no tick parity: the probe has no armadillo brain): the baby follows the nearest visible adult 5 to 17 blocks away
+AdultSensor.doTick	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::tick_sensors	nearest visible adult of the same species from the living-entity sensor
 AdultSensor.setNearestVisibleAdult	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::tick_sensors	closest visible adult of the same species into nearest_visible_adult
 AdultSensorAnyType.setNearestVisibleAdult	port	crates/sunrise-sim/src/mobs/animal_brain.rs::sense_adult	closest visible adult of a #followable_friendly_mobs species (happy ghast)
 AxolotlAttackablesSensor.isMatchingEntity	port	crates/sunrise-sim/src/mobs/animal_brain.rs::sense_axolotl_attackables	within 8 blocks, in water, always-hostile or hunt target tag, alive and not playing dead
@@ -40,11 +40,11 @@ GolemSensor.checkForNearbyGolem	port	crates/sunrise-sim/src/mobs/villager_brain.
 HoglinSpecificSensor.doTick	inline	crates/sunrise-sim/src/mobs/piglin.rs::hoglin_sense	brain_start runs it every 20 ticks with the repellent scan: it counts the adult piglins and hoglins in sight and keeps the nearest adult piglin and the adult hoglins; the idle activity keeps an adult hoglin 8 blocks from that piglin (AwayFrom::AdultPiglin) and piglins_outnumber_hoglins starts and ends its retreat
 HurtBySensor.doTick	port	crates/sunrise-sim/src/mobs/villager_brain.rs::sense_hurt	last damage source forgotten after 40 ticks, attacker kept while alive
 IsInWaterSensor.doTick	inline	crates/sunrise-sim/src/mobs/frog.rs::Croak::can_use	no IS_IN_WATER memory; frog goals read fluids.in_water directly
-MobSensor.doTick	inline	crates/sunrise-sim/src/mobs/armadillo.rs::server_ai_step	armadillo scare sensor every fifth tick: cannot stay rolled up clears the danger, else scan
+MobSensor.doTick	inline	crates/sunrise-sim/src/mobs/armadillo.rs::sense_danger	armadillo scare sensor every fifth tick: cannot stay rolled up clears the danger, else scan
 MobSensor.checkForMobsNearby	port	crates/sunrise-sim/src/mobs/armadillo.rs::scared_by_someone	undead, last attacker or a sprinting or riding player within 7 by 2 blocks
-MobSensor.mobDetected	inline	crates/sunrise-sim/src/mobs/armadillo.rs::server_ai_step	danger = 80 ticks
+MobSensor.mobDetected	inline	crates/sunrise-sim/src/mobs/armadillo.rs::sense_danger	danger = 80 ticks
 NearestBedSensor.doTick	port	crates/sunrise-sim/src/mobs/villager_brain.rs::sense_bed	babies only, at most four new beds per scan, 40 tick cache, path must reach the bed
-NearestItemSensor.doTick	port	crates/sunrise-gameplay/src/game/mobs/piglins.rs::Game::piglin_pickups	gap: player: villagers never walk to dropped food or seeds (only what lands within a block is picked up) and piglins and allays scan their own items without the line-of-sight test
+NearestItemSensor.doTick	port	crates/sunrise-sim/src/mobs/item_sensor.rs::DroppedItems::nearest_wanted	stable nearest-first selection, pickup preference, strict range, and sight; villager and piglin searches still run after the mob turn
 NearestLivingEntitySensor.doTick	port	crates/sunrise-sim/src/mobs/brain.rs::living_near	alive entities within the follow range box, nearest first, stored with a fresh visible list
 NearestVisibleLivingEntitySensor.getNearestEntity	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::sense_axolotl_attackables	find_closest over the visible list with the sensor's own test
 PiglinBruteSpecificSensor.doTick	inline	crates/sunrise-sim/src/mobs/piglin.rs::register_brute	gap: minor: nemesis is a NearestTarget on wither skeletons only, the wither boss is not one; alerting nearby adult piglins is HurtByTarget alert

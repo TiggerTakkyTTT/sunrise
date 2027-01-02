@@ -68,7 +68,7 @@ fn selectors_reject_criteria_absent_from_the_selected_definition() {
         let select = |g: &mut sunrise_gameplay::game::ServerGame<'_>,
                       lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
                       condition: &str| {
-            let text = format!("@a[advancements={{{condition}}}]");
+            let text = format!("@s[advancements={{{condition}}}]");
             let selector = sunrise_command::selector::parse(
                 &mut sunrise_command::Reader::new(&text),
                 &sunrise_command::args::Registries::default(),

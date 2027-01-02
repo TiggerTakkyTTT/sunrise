@@ -111,7 +111,7 @@ fn a_hopper_below_pulls_only_what_the_part_lets_through() {
                     .lv
                     .world
                     .block_entities
-                    .insert(BELOW, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
+                    .insert(BELOW, BlockEntity::Chest(vec![None; HOPPER_SLOTS].into()));
 
                 let held = |lp: &crate::game::server_side::ServerTurn| {
                     let Some(BlockEntity::Mod(entity)) =

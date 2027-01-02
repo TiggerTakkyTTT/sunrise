@@ -145,9 +145,6 @@ fn scene(
     } else {
         ""
     };
-    game.sculk_prepare(lp);
-    assert!(game.run_command(lp, &format!("setblock {SENSOR} sculk_sensor")));
-    game.sculk_sync_index(lp);
     assert!(game.run_command(
         lp,
         &format!("summon camel 8.5 100 8.5 {{NoAI:1b,Silent:1b,UUID:[I;51774,0,0,1]{gear}}}")
@@ -169,6 +166,10 @@ fn scene(
         lp,
         &format!("execute as {GUEST} on vehicle if entity @s[type=camel]")
     ));
+    // After the mount, which a sensor in range hears.
+    game.sculk_prepare(lp);
+    assert!(game.run_command(lp, &format!("setblock {SENSOR} sculk_sensor")));
+    game.sculk_sync_index(lp);
     assert!(
         !game.run_command(
             lp,

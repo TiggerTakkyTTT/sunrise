@@ -12,6 +12,7 @@ use sunrise_core::{
 use sunrise_gameplay_common::game::{
     Dim, FallingBlock, boats_common::Boat, fireworks, general, minecarts, tnt_common::PrimedTnt,
 };
+use sunrise_items::item_data::encoder_cache::encoding_live;
 use sunrise_sim::{
     store::{classes_generated::kind_spec, column::SlotColumn, family::Family, key::EntityKey},
     thrown_trident::ThrownTrident,
@@ -303,12 +304,7 @@ impl crate::game::ServerGame<'_> {
             let name = self
                 .common
                 .data_block_name(&lp.common, [pos.0, pos.1, pos.2]);
-            let tag = sunrise_sim::save::block_entity_encode::encode(
-                pos,
-                e,
-                &name,
-                self.common.res.items(),
-            );
+            let tag = block_entity_tag(pos, e, &name, self.common.res.items());
             let mut one = hasher();
             pos.hash(&mut one);
             slot.hash(&mut one);
@@ -378,6 +374,16 @@ impl crate::game::ServerGame<'_> {
         sunrise_core::random::RandomSource::set_seed(lp.common.lv.world.random.get_mut(), s);
         Ok(())
     }
+}
+
+/// A block entity's saved form with its stacks as they are now, not as the encoder cache has them.
+fn block_entity_tag(
+    pos: (i32, i32, i32),
+    entity: &sunrise_level::containers::BlockEntity,
+    name: &str,
+    items: &sunrise_items::items::Items,
+) -> sunrise_core::nbt::Tag {
+    encoding_live(|| sunrise_sim::save::block_entity_encode::encode(pos, entity, name, items))
 }
 
 /// Every queued tick of `ticks`, in a fixed order.

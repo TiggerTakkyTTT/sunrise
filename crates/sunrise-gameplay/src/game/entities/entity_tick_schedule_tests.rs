@@ -519,7 +519,6 @@ fn level_batches_keep_their_ordered_cuts_and_resume_interleaved_mobs() {
             "tick_chunk_map",
             "tick_block_events",
             "tick_lecterns",
-            "tick_maps",
             "marker_before_fishing",
             "marker_before_tridents",
             "marker_before_rockets",
@@ -3076,7 +3075,7 @@ fn parked_guest_fallback_edits_match_full_turns() {
                     let pos = (2, 99, 70);
                     lp.common.lv.world.block_entities.insert(
                         pos,
-                        sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                        sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                     );
                     lp.pl.ender_open =
                         crate::game::server_side::lan_actions_server::ender_open::PendingEnderOpen::capture(

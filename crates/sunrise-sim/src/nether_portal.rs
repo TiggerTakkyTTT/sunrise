@@ -1,5 +1,5 @@
 //! `PortalProcessor` and an entity's portal cooldown
-//! (`Entity.setAsInsidePortal` / `handlePortal`) for nether portals.
+//! (`Entity.setAsInsidePortal` / `handlePortal`).
 use crate::fast_hash::FxHashMap;
 use sunrise_core::position::BlockPos;
 
@@ -10,9 +10,19 @@ pub const ENTITY_DELAY: i32 = 300;
 /// `Player.getDimensionChangingDelay`.
 pub const PLAYER_DELAY: i32 = 10;
 
-/// `PortalProcessor` for a nether portal.
+/// The kind of portal block a [`Process`] belongs to (`PortalProcessor.isSamePortal`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PortalBlock {
+    /// A Nether or End portal, which leads to another level.
+    Dimension,
+    /// An End gateway, which leads elsewhere in its own level.
+    Gateway,
+}
+
+/// `PortalProcessor`.
 #[derive(Clone, Copy, Debug)]
 pub struct Process {
+    pub portal: PortalBlock,
     pub entry: BlockPos,
     pub time: i32,
     pub inside: bool,
@@ -62,25 +72,27 @@ pub fn put_portal_cooldown(tag: &mut sunrise_core::nbt::Tag, cooldown: i32) {
     }
 }
 impl PortalState {
-    /// `Entity.setAsInsidePortal` for a nether portal block at `pos`.
-    pub fn set_inside(&mut self, pos: BlockPos, delay: i32) {
+    /// `Entity.setAsInsidePortal` for a `portal` block at `pos`.
+    pub fn set_inside(&mut self, portal: PortalBlock, pos: BlockPos, delay: i32) {
         if self.cooldown > 0 {
             self.cooldown = delay;
             return;
         }
         match &mut self.process {
-            None => {
+            Some(p) if p.portal == portal => {
+                if !p.inside {
+                    p.entry = pos;
+                    p.inside = true;
+                }
+            }
+            _ => {
                 self.process = Some(Process {
+                    portal,
                     entry: pos,
                     time: 0,
                     inside: true,
                 })
             }
-            Some(p) if !p.inside => {
-                p.entry = pos;
-                p.inside = true;
-            }
-            Some(_) => {}
         }
     }
     /// `Entity.handlePortal`: the entry block when the entity goes through
@@ -101,7 +113,7 @@ impl PortalState {
         }
         None
     }
-    /// A tick of a living entity standing in the portal at `inside`, if any:
+    /// A tick of a player standing in the Nether portal at `inside`, if any:
     /// `Entity.handlePortal` in `baseTick`, then `setAsInsidePortal` from
     /// `LivingEntity.aiStep`'s block effects. A portal found this tick is
     /// processed from the next one, and an entity still on its cooldown
@@ -115,7 +127,7 @@ impl PortalState {
     ) -> Option<BlockPos> {
         let entry = self.handle(allowed, transition_time, delay);
         if let Some(pos) = inside {
-            self.set_inside(pos, delay);
+            self.set_inside(PortalBlock::Dimension, pos, delay);
         }
         entry
     }
@@ -212,6 +224,45 @@ mod tests {
         let mut waiting = PortalState::default();
         let trip = (0..100).find(|_| waiting.tick_inside(Some(portal), true, 80, 10).is_some());
         assert_eq!(trip, Some(81));
+    }
+
+    #[test]
+    fn a_gateway_starts_a_process_of_its_own_and_goes_through_on_the_next_tick() {
+        let (nether, gateway) = (BlockPos::new(0, 64, 0), BlockPos::new(4, 200, 0));
+        let mut state = PortalState::default();
+        state.set_inside(PortalBlock::Dimension, nether, ENTITY_DELAY);
+        // `setAsInsidePortal`: another portal replaces the process, the same one keeps its entry.
+        state.set_inside(PortalBlock::Gateway, gateway, ENTITY_DELAY);
+        state.set_inside(PortalBlock::Gateway, nether, ENTITY_DELAY);
+        let process = state.process.unwrap();
+        assert_eq!(
+            (process.portal, process.entry),
+            (PortalBlock::Gateway, gateway)
+        );
+        assert_eq!(state.handle(true, 0, ENTITY_DELAY), Some(gateway));
+        assert_eq!(state.cooldown, ENTITY_DELAY);
+        // One that may not use portals stays where it is.
+        let mut refused = PortalState::default();
+        refused.set_inside(PortalBlock::Gateway, gateway, ENTITY_DELAY);
+        assert_eq!(refused.handle(false, 0, ENTITY_DELAY), None);
+        assert_eq!(refused.cooldown, 0);
+    }
+
+    #[test]
+    fn a_portal_cooldown_restarts_on_contact_and_runs_out_away_from_it() {
+        let gateway = BlockPos::new(702, 100, 0);
+        for delay in [2, 10, 300] {
+            let mut state = PortalState::default();
+            state.set_inside(PortalBlock::Gateway, gateway, delay);
+            assert_eq!(state.handle(true, 0, delay), Some(gateway));
+            state.set_inside(PortalBlock::Gateway, gateway, delay);
+            for left in (0..delay).rev() {
+                assert_eq!(state.handle(true, 0, delay), None);
+                assert_eq!(state.cooldown, left);
+            }
+            state.set_inside(PortalBlock::Gateway, gateway, delay);
+            assert_eq!(state.handle(true, 0, delay), Some(gateway));
+        }
     }
 
     #[test]

@@ -1,24 +1,32 @@
 //! `AbstractMinecart`'s rider seat and the side it sets a rider down on:
 //! `getPassengerAttachmentPoint` and `getDismountLocationForPassenger`.
-use sunrise_sim::mobs::Species;
+use crate::game::minecarts::HEIGHT;
+use sunrise_sim::{minecart_types::MinecartType, mobs::Species};
 
-/// AbstractMinecart passenger attachment Y (EntityAttachments).
+/// The `passengerAttachments(0.1875F)` each of vanilla's minecart types is built with.
 pub const PASSENGER_Y: f64 = 0.1875;
 
-/// `AbstractMinecart.getPassengerAttachmentPoint`: a villager and a wandering
-/// trader get `LOWERED_PASSENGER_ATTACHMENT`, the cart's own y.
-pub fn cart_attachment(s: Species) -> f64 {
-    match s {
-        Species::Villager | Species::WanderingTrader => 0.0,
-        _ => PASSENGER_Y,
+/// `AbstractMinecart.getPassengerAttachmentPoint`, before the cart's yaw turns it: a
+/// villager and a wandering trader get `LOWERED_PASSENGER_ATTACHMENT`, the cart's own
+/// place. Any other `rider` (`None` when it is no mob) gets the point its cart's type has for
+/// passenger `seat`, the last for one past them: vanilla's 0.1875, or the points mod type
+/// `custom` declares. `EntityAttachment.PASSENGER` falls back to the top of the box.
+pub fn cart_attachment(
+    custom: Option<&MinecartType>,
+    rider: Option<Species>,
+    seat: usize,
+) -> [f64; 3] {
+    if let Some(Species::Villager | Species::WanderingTrader) = rider {
+        return [0.0; 3];
     }
-}
-
-/// `Entity.positionRider`'s offset on an `AbstractMinecart`: the cart's
-/// passenger attachment less the rider's own `vehicle_attachment` (the cart's
-/// box is 0.98 wide).
-pub fn cart_seat_offset(s: Species, vehicle_attachment: f64) -> f64 {
-    cart_attachment(s) - vehicle_attachment
+    let Some(custom) = custom else {
+        return [0.0, PASSENGER_Y, 0.0];
+    };
+    let points = &custom.passenger_attachments;
+    points
+        .get(seat)
+        .or(points.last())
+        .map_or([0.0, HEIGHT, 0.0], |point| point.map(f64::from))
 }
 
 /// `AbstractMinecart.getMotionDirection` as a `from2DDataValue` value (south,

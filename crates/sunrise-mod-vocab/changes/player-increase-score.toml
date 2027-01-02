@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::increase_score"]
+why = "A server mod can add to a player's score without giving experience (`Player.increaseScore`): `player.increase_score(host, points)` adds a signed amount, wrapping as Java's `int` does, and the death screen shows it. Experience and scoreboard objectives are kept."
+migrate = "Nothing to change."

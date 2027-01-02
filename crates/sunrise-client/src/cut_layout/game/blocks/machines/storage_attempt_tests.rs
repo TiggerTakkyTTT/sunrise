@@ -379,7 +379,7 @@ fn fixture(
                     .lv
                     .world
                     .block_entities
-                    .insert(HOPPER, BlockEntity::Chest(vec![None; 5]));
+                    .insert(HOPPER, BlockEntity::Chest(vec![None; 5].into()));
                 let barrel = game
                     .pack
                     .assets
@@ -480,7 +480,7 @@ fn item_capability_presence_does_not_open_loot_or_load_chunks() {
                 .lv
                 .world
                 .block_entities
-                .insert((1, 64, 0), BlockEntity::Chest(vec![None; 27]));
+                .insert((1, 64, 0), BlockEntity::Chest(vec![None; 27].into()));
             place(game, lp, (1, 65, 0), "minecraft:stone");
             place(game, lp, (3, 64, 0), "minecraft:campfire");
             lp.common
@@ -1334,7 +1334,7 @@ fn hopper(
         .lv
         .world
         .block_entities
-        .insert(HOPPER, BlockEntity::Chest(items));
+        .insert(HOPPER, BlockEntity::Chest(items.into()));
 }
 fn blocked_hopper(
     game: &mut sunrise_gameplay::game::ServerGame<'_>,
@@ -1889,10 +1889,9 @@ fn vanilla_container_provider_and_entity_never_ask_their_storage() {
                         "minecraft:chest" => {
                             lp.common.lv.world.block_entities.insert(
                                 ABOVE,
-                                BlockEntity::Chest(vec![
-                                    Some(ItemStack::new("minecraft:stone", 1));
-                                    27
-                                ]),
+                                BlockEntity::Chest(
+                                    vec![Some(ItemStack::new("minecraft:stone", 1)); 27].into(),
+                                ),
                             );
                         }
                         "minecraft:composter" => {
@@ -2371,7 +2370,7 @@ fn dropper_removes_accepted_source_before_a_real_root_commit_callback() {
                         .lv
                         .world
                         .block_entities
-                        .insert(key, BlockEntity::Chest(vec![None; 27]));
+                        .insert(key, BlockEntity::Chest(vec![None; 27].into()));
                 }
                 {
                     let mut rules = probe.rules.lock().unwrap();
@@ -2428,7 +2427,7 @@ fn dropper_reserves_source_across_writable_insertion_notices() {
                             if replacement {
                                 slots[0] = Some(ItemStack::new("minecraft:stick", 1));
                             }
-                            slots
+                            slots.into()
                         }),
                     );
                     {
@@ -2478,7 +2477,7 @@ fn refused_dropper_replacement_rolls_back_without_losing_either_item() {
                     .lv
                     .world
                     .block_entities
-                    .insert((11, 63, 8), BlockEntity::Chest(slots));
+                    .insert((11, 63, 8), BlockEntity::Chest(slots.into()));
                 {
                     let mut rules = probe.rules.lock().unwrap();
                     rules.notify = true;

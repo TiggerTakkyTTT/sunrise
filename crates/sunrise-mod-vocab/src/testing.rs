@@ -1407,6 +1407,18 @@ impl crate::prelude::ItemsBackendMut for FakeHost {
         }
         amount - left
     }
+    fn entity_can_place_item(
+        &mut self,
+        _: u32,
+        _: usize,
+        _: ItemStackView<'_>,
+        _: Option<crate::Direction>,
+    ) -> bool {
+        true
+    }
+    fn entity_can_take_item(&mut self, _: u32, _: usize, _: crate::Direction) -> bool {
+        true
+    }
     fn game_stack(
         &mut self,
         place: &ItemPlace,

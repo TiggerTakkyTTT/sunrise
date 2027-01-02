@@ -5,6 +5,21 @@ use super::{Mob, MobWorld, Who, goals::Cx};
 use crate::store::base::EntityBase;
 use sunrise_core::{geometry::Vec3, random::RandomSource};
 
+/// `Brain`'s constructor, which a mob's own runs for its first brain and a load for a saved one:
+/// `lists` builds the behaviours, taking a seed for each `ShufflingList` in the order they are
+/// made, then each of the `sensors` waits `nextInt(scanRate)` from
+/// the mob's random.
+pub fn born<S, L>(
+    random: &mut impl RandomSource,
+    sensors: impl Iterator<Item = (S, i32)>,
+    seeds: &mut dyn FnMut() -> i64,
+    lists: impl FnOnce(&mut dyn FnMut() -> i64) -> L,
+) -> (L, Vec<(S, i64)>) {
+    let lists = lists(seeds);
+    let delayed = |(sensor, rate)| (sensor, i64::from(random.next_int_bound(rate).unwrap_or(0)));
+    (lists, sensors.map(delayed).collect())
+}
+
 /// A memory with an expiry (`Brain.setMemoryWithExpiry`): present for the
 /// tick it was set and `ttl` more ticks. `Ttl::default()` is absent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,9 +41,40 @@ impl Ttl {
     }
     /// `Brain.forgetOutdatedMemories`, once at the start of each tick.
     pub fn tick(&mut self) {
-        if self.0 > 0 {
+        if self.0 > 0 && self.0 != Self::NEVER {
             self.0 -= 1;
         }
+    }
+    /// The count of a memory without a time to live, which never expires.
+    const NEVER: i32 = i32::MAX;
+    /// A flag memory as `Brain.Packed` saves it, while it is present.
+    pub fn save_flag(self) -> Option<Tag> {
+        let ttl = self.left()?;
+        let mut memory = vec![("value", Tag::Byte(1))];
+        if self.0 != Self::NEVER {
+            memory.push(("ttl", Tag::Long(i64::from(ttl))));
+        }
+        Some(Tag::compound(memory))
+    }
+    /// A flag memory read back from its saved entry: absent when its value is no number. A time
+    /// past the counter's range counts as none.
+    pub fn read_flag(memory: Option<&Tag>) -> Self {
+        let Some(memory) = memory else {
+            return Self::default();
+        };
+        if memory
+            .get("value")
+            .and_then(crate::nbt_path::int_value)
+            .is_none()
+        {
+            return Self::default();
+        }
+        let count = match memory.get("ttl") {
+            None => i64::MAX,
+            Some(Tag::Long(ttl)) => *ttl,
+            Some(ttl) => crate::nbt_path::int_value(ttl).map_or(i64::MAX, i64::from),
+        };
+        Self(count.max(0).saturating_add(1).min(i64::from(Self::NEVER)) as i32)
     }
 }
 /// `Behavior`'s bookkeeping in the brains ported behaviour for behaviour
@@ -258,5 +304,65 @@ mod tests {
             t.tick();
         }
         assert_eq!(ticks, 3);
+    }
+
+    #[test]
+    fn a_saved_flag_memory_comes_back_with_its_time_left() {
+        let saved = |ttl: Option<Tag>| {
+            let ttl = ttl.map(|ttl| ("ttl", ttl));
+            Tag::compound([("value", Tag::Byte(1))].into_iter().chain(ttl))
+        };
+        assert_eq!(Ttl::default().save_flag(), None);
+        assert_eq!(Ttl::read_flag(None), Ttl::default());
+        assert_eq!(
+            Ttl::read_flag(Some(&Tag::compound([("ttl", Tag::Long(5))]))),
+            Ttl::default()
+        );
+        for ttl in [0, 40] {
+            let memory = saved(Some(Tag::Long(ttl)));
+            let read = Ttl::read_flag(Some(&memory));
+            assert_eq!(read.left(), Some(ttl as i32));
+            assert_eq!(read.save_flag(), Some(memory));
+        }
+        // Another integer tag reads as well, and a time below 0 is on its last tick.
+        assert_eq!(
+            Ttl::read_flag(Some(&saved(Some(Tag::Int(7))))).left(),
+            Some(7)
+        );
+        let mut last = Ttl::read_flag(Some(&saved(Some(Tag::Long(-5)))));
+        assert!(last.present());
+        last.tick();
+        assert!(!last.present());
+        // Without a time to live it stays for good, and saves none.
+        let mut kept = Ttl::read_flag(Some(&saved(None)));
+        kept.tick();
+        assert!(kept.present());
+        assert_eq!(kept.save_flag(), Some(saved(None)));
+    }
+}
+
+#[cfg(test)]
+mod born_tests {
+    use super::*;
+    use sunrise_core::random::LegacyRandom;
+
+    /// Each list gets the next seed, and each sensor a wait below its own scan rate, in order.
+    #[test]
+    fn a_brain_draws_a_seed_for_each_list_and_a_wait_for_each_sensor() {
+        let rates = [("a", 20), ("b", 5), ("c", 40)];
+        let mut next = 0;
+        let mut seeds = || {
+            next += 1;
+            next
+        };
+        let mut random = LegacyRandom::new(7);
+        let (lists, sensors) = born(&mut random, rates.into_iter(), &mut seeds, |seeds| {
+            [seeds(), seeds()]
+        });
+        assert_eq!(lists, [1, 2]);
+        let mut want = LegacyRandom::new(7);
+        let waits = rates.map(|(s, rate)| (s, i64::from(want.next_int_bound(rate).unwrap())));
+        assert_eq!(sensors, waits);
+        assert_eq!(random.next_float(), want.next_float());
     }
 }

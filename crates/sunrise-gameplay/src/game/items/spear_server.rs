@@ -265,16 +265,12 @@ impl crate::game::ServerGame<'_> {
         dismounts: bool,
     ) -> bool {
         let lv = &lp.common.lv;
-        let Some((kind, id)) =
-            lv.bodies
-                .mobs
-                .get(key)
-                .zip(lv.store.base(key))
-                .map(|(mob, base)| {
-                    let kind =
-                        format!("minecraft:{}", mob.kind.id.trim_start_matches("minecraft:"));
-                    (kind, base.id.get())
-                })
+        let Some((kind, id)) = lv
+            .bodies
+            .mobs
+            .get(key)
+            .zip(lv.store.base(key))
+            .map(|(mob, base)| (mob.kind.id.clone(), base.id.get()))
         else {
             return false;
         };

@@ -10,7 +10,7 @@ use super::trading::{MerchantLoot, mob_key, mob_ref};
 use crate::game::loot_facts::RollCapture;
 use crate::game::loot_rolls::Subject;
 use sunrise_gameplay_common::game::{
-    commands_common::entity_uuid_of,
+    commands_common::{CommandsCommonGameExt2 as _, entity_uuid_of},
     lan_actions::guest_within_entity_range,
     lan_menu_data::GuestMerchant,
     stations_common::{Kind as StationKind, Station},
@@ -161,8 +161,8 @@ impl crate::game::ServerGame<'_> {
             game.player_menu_opening(lp, conn);
         })
     }
-    /// `Entity.getDisplayName` of the merchant, the screen's title: its name
-    /// (custom, else the profession's) with the show_entity hover event and
+    /// `Entity.getDisplayName` of the merchant, the screen's title: its type's own, else
+    /// its name (custom, else the profession's) with the show_entity hover event and
     /// its UUID as insertion.
     fn merchant_display_name(
         &mut self,
@@ -170,6 +170,12 @@ impl crate::game::ServerGame<'_> {
         state: &MerchantState,
     ) -> sunrise_core::nbt::Tag {
         use sunrise_core::nbt::Tag;
+        if let Some(name) = state
+            .mob
+            .and_then(|id| self.fixed_display_name(lp, super::commands::Target::Mob(id)))
+        {
+            return sunrise_game_data::scoreboard::json_to_tag(&name.component());
+        }
         let s = &state.session;
         let (kind, key) = if s.villager {
             let p = s.profession.trim_start_matches("minecraft:");

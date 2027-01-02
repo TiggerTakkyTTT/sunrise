@@ -334,7 +334,6 @@ impl ThrownTrident {
         self.in_ground = false;
         *vel = crate::projectiles::start_falling_velocity(*vel, random);
         self.life = 0;
-        self.in_ground_time = 0;
         self.sync_delta.insert(SyncBits::NEEDS);
     }
     /// `AbstractArrow.tick`'s opening: the shake counts down, and a trident stuck for over 4 ticks has dealt its damage.

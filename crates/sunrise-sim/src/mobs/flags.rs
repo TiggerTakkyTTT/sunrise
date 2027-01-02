@@ -22,5 +22,4 @@ pub struct Flags {
     pub needs_water: bool,
     /// Hurt by water (endermen, blazes, striders out of lava, snow golems).
     pub water_sensitive: bool,
-    pub animal: bool,
 }

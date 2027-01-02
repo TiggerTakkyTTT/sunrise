@@ -79,8 +79,8 @@ pub type SpawnReason = sunrise_sim::mobs::spawn_rules::Reason;
 pub enum SpawnSite {
     /// Vanilla calls `finalizeSpawn` with this reason: `finalize_spawn` is told.
     Finalizing(SpawnReason),
-    /// Vanilla creates the mob without `finalizeSpawn` (a breeding, a block's or
-    /// an item's mob): the game finalizes it as before, and no mod is told.
+    /// Vanilla creates the mob without `finalizeSpawn` (a breeding, an
+    /// item's mob): the game finalizes it as before, and no mod is told.
     Plain,
     Raw,
 }

@@ -32,7 +32,7 @@ use sunrise_sim::mobs::spawn_cap::{CapIndex, CapRecord};
 use sunrise_sim::mobs::{
     Mob, MobSyncedWork, MobType, MobWorld, Species,
     data::{self, MobData},
-    finalize::PendingRide,
+    finalize::{Group, PendingRide},
     mob_synced_ref,
     seen_grid::SeenGrid,
     spawn_rules::{Reason, SpawnLevel},
@@ -163,15 +163,20 @@ pub(in crate::game) fn relink_ride(
     links: &FxHashMap<EntityId, EntityId>, // LOOKUP
     ride: PendingRide,
 ) -> PendingRide {
-    let real = |id: u32| {
-        EntityId::new(id)
-            .and_then(|id| links.get(&id))
-            .map_or(id, |id| id.get())
-    };
     PendingRide {
-        rider: real(ride.rider),
-        vehicle: real(ride.vehicle),
+        rider: real_id(links, ride.rider),
+        vehicle: real_id(links, ride.vehicle),
     }
+}
+
+/// The real id `links` gives a provisional one; any other id is real already.
+fn real_id(
+    links: &FxHashMap<EntityId, EntityId>, // LOOKUP
+    id: u32,
+) -> u32 {
+    EntityId::new(id)
+        .and_then(|id| links.get(&id))
+        .map_or(id, |id| id.get())
 }
 
 impl NewMob {
@@ -201,18 +206,13 @@ impl NewMob {
 
     /// The mob a spawner's fresh spawn creates before its checks, drawing exactly what `spawner::fresh_new_mob` draws, in its order.
     fn spawner_fresh(id: EntityId, kind: &Arc<MobType>, position: Vec3, yaw: f32) -> Self {
-        let mut base = EntityBase::new(
-            id,
-            kind.type_key,
-            sunrise_sim::save::random_uuid(),
-            position,
-            DEFAULT_MAX_AIR,
-        );
+        let (random, uuid) = sunrise_sim::mobs::living_random();
+        let mut base = EntityBase::new(id, kind.type_key, uuid, position, DEFAULT_MAX_AIR);
         base.yaw = yaw;
-        let mob = Mob::new(Arc::clone(kind), yaw);
+        let mob = Mob::with_random(Arc::clone(kind), yaw, random);
         Self {
             base,
-            cold: ColdBase::new(),
+            cold: ColdBase::with_random(EntityRandom::own(mob.random.clone())),
             synced: MobSyncedWork::for_mob(&mob, None),
             mob,
             rides: Vec::new(),
@@ -737,6 +737,8 @@ pub(in crate::game) struct NaturalSpawn {
     pub(in crate::game) primary: NewMob,
     pub(in crate::game) made: Vec<MadeBody>,
     pub(in crate::game) veto_admission: bool,
+    /// The group data finalizeSpawn returned, a school this mob leads under its provisional id.
+    pub(in crate::game) group: Option<Group>,
 }
 pub const SCANNED_QUERIES: u32 = 8;
 struct PendingMob {
@@ -1052,18 +1054,18 @@ impl<'g> GameLevel<'g, '_> {
     }
     /// Finalize the actual natural candidate and keep every admitted body's
     /// constructor identity with it until the level accepts that body.
+    /// `group` is what the pack's members before it left.
     fn finalize_spawned<R: RandomSource>(
         &self,
         lp: &crate::game::server_side::ServerTurn,
         r: &SpawnRequest,
+        mut group: Option<Group>,
         random: &mut R,
     ) -> Option<NaturalSpawn> {
         let mut mob = match self.checked.take().map(|checked| checked.body) {
             Some(CheckedBody::Identified(mob)) => mob,
             _ => self.identified_candidate(r.entity, r.position, r.yaw)?,
         };
-        // Live packs do not yet thread group data through their members.
-        let mut group = None;
         let (outcome, difficulty) = self.game.finalize_spawn_event(
             lp,
             &mut mob.base,
@@ -1075,7 +1077,9 @@ impl<'g> GameLevel<'g, '_> {
             &mut group,
         );
         let mut made = Vec::new();
-        if !outcome.skip_initialization {
+        if outcome.skip_initialization {
+            group = None;
+        } else {
             let mut level = PassLevel::new(self.lp, self);
             level.identified = true;
             let mut cx = sunrise_sim::mobs::finalize::Ctx {
@@ -1086,7 +1090,7 @@ impl<'g> GameLevel<'g, '_> {
                 rides: Vec::new(),
                 jockey_rider: None,
             };
-            sunrise_sim::mobs::finalize::finalize(
+            group = sunrise_sim::mobs::finalize::finalize(
                 &mut cx,
                 &mut mob.base,
                 &mut mob.cold,
@@ -1102,6 +1106,7 @@ impl<'g> GameLevel<'g, '_> {
             primary: mob,
             made,
             veto_admission: outcome.veto_admission,
+            group,
         })
     }
 }
@@ -1995,7 +2000,7 @@ impl<'a> crate::game::ServerGame<'a> {
                 ActorRef::Entity(rider),
                 ActorRef::Entity(vehicle),
                 true,
-                RideCause::Trap,
+                RideCause::Spawn,
             );
         }
     }
@@ -2537,9 +2542,12 @@ impl<'a> crate::game::ServerGame<'a> {
                         if let Some(candidate) =
                             search.next_candidate(&level, random, state, &mut trace)
                         {
-                            if let Some(spawn) =
-                                level.finalize_spawned(lp, &search.request(candidate), random)
-                            {
+                            if let Some(spawn) = level.finalize_spawned(
+                                lp,
+                                &search.request(candidate),
+                                search.group.clone(),
+                                random,
+                            ) {
                                 provisional = level.provisional.get();
                                 break Some((candidate, spawn));
                             }
@@ -2701,6 +2709,7 @@ impl<'a> crate::game::ServerGame<'a> {
             primary: mut mob,
             mut made,
             veto_admission,
+            ..
         } = spawn;
         mob.mob.persistent = false;
         ids.clear();
@@ -2801,7 +2810,7 @@ impl<'a> crate::game::ServerGame<'a> {
         lp: &mut crate::game::server_side::ServerTurn,
         cluster: &mut SpawnCluster,
         candidate: spawn_selection::SpawnCandidate,
-        spawn: NaturalSpawn,
+        mut spawn: NaturalSpawn,
         rides: &[(EntityId, EntityId)],
         ids: &mut FxHashMap<EntityId, EntityId>, // LOOKUP
         state: &mut SpawnState,
@@ -2809,7 +2818,15 @@ impl<'a> crate::game::ServerGame<'a> {
     ) {
         let saved = self.server.natural_admission.take();
         let admitted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // `AbstractSchoolingFish.finalizeSpawn`'s `startFollowing`, whose leader the pass could not change.
+            if let Some(leader) = spawn.primary.mob.extra.leader
+                && let Some(leader) = self.mob_object_mut(lp, leader)
+            {
+                leader.extra.followers += 1;
+            }
+            let group = spawn.group.take();
             let primary_id = self.admit_natural_bodies(lp, spawn, rides, ids);
+            cluster.group = group.map(|group| group.relink(|leader| real_id(ids, leader)));
             let outcome = self
                 .server
                 .natural_admission
@@ -2834,6 +2851,7 @@ impl<'a> crate::game::ServerGame<'a> {
                 let at = base.position();
                 let kind = mob.kind.id.clone();
                 let vanilla = spawn_selection::max_cluster_size(mob.species());
+                let school = !mob.extra.lone;
                 cluster.after_spawn(
                     |entity, block| self.spawn_cost_at(lp, Some(costed), entity, block),
                     state,
@@ -2847,7 +2865,7 @@ impl<'a> crate::game::ServerGame<'a> {
                     mod_api::Incarnation::ENTITY,
                 ));
                 let limit = self.spawn_cluster_size(lp, mob_ref, &kind, vanilla);
-                cluster.check_limit(candidate, limit, true);
+                cluster.check_limit(candidate, limit, school);
             } else {
                 log::error!(
                     "natural spawn admission lost candidate {}",
@@ -4025,7 +4043,7 @@ mod tests {
                             let mut pending = Vec::new();
                             let mut spawn =
                                 |l: &GameLevel, r: &SpawnRequest, rng: &mut LevelRandom| {
-                                    let mob = l.finalize_spawned(&*lp, r, rng)?.primary;
+                                    let mob = l.finalize_spawned(&*lp, r, None, rng)?.primary;
                                     l.record_pending(&mob);
                                     pending.push(mob);
                                     Some(spawn_selection::Spawned { school: true })
@@ -4586,6 +4604,77 @@ mod tests {
         });
     }
 
+    /// Lends the position check, so the spawner's mob is made for the check.
+    struct HearsPositionCheck;
+
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for HearsPositionCheck {
+        fn mob_spawn_position_check(
+            &self,
+            _: &dyn mod_api::Host,
+            _: &mut mod_api::MobSpawnPositionCheckEvent<'_>,
+        ) {
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_spawners_mob_draws_its_uuid_from_its_own_random() {
+        use crate::game::native_entity_refs::tests::with_game_at;
+        use sunrise_level::chunk::block_entity::{CustomSpawnRules, Next};
+        use sunrise_level::random_source::{record_seeds, replay_seeds, unique_seed};
+        use sunrise_sim::mobs::spawner::{SpawnData, SpawnDataExt, Spawner};
+        with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
+            game.with_turn(|game, lp| {
+                spawn_check_world(game, lp, Vec3::new(0.5, 70.0, 0.5));
+                for (listened, z) in [(false, 2), (true, 12)] {
+                    let before = mob_keys(lp);
+                    lp.common.lv.world.random.get_mut().set_seed(7);
+                    let mut entity = Compound::default();
+                    entity.insert("id".into(), Tag::String("minecraft:cow".into()));
+                    let rules = CustomSpawnRules {
+                        block: (0, 15),
+                        sky: (0, 15),
+                    };
+                    let mut spawner = Spawner {
+                        spawn_delay: 0,
+                        spawn_count: 1,
+                        next: Some(Next::Own(SpawnData::new(entity, Some(rules), None))),
+                        ..Default::default()
+                    };
+                    let mut mods = Vec::new();
+                    if listened {
+                        mods.push(mod_api::ModEntry::new(
+                            "hears",
+                            Box::new(HearsPositionCheck),
+                        ));
+                    }
+                    let (seed, tape) = record_seeds(unique_seed);
+                    mod_platform::testing::with_mods(mods.into(), || {
+                        replay_seeds(tape.clone(), || {
+                            game.server_tick_spawner_of(lp, (2, 70, z), &mut spawner, None)
+                                .unwrap();
+                        });
+                    });
+                    assert!(
+                        tape.complete(),
+                        "one mob takes one seed, listened: {listened}"
+                    );
+                    let key = mob_keys(lp)
+                        .into_iter()
+                        .find(|key| !before.contains(key))
+                        .expect("the cow joined");
+                    let mut random = LegacyRandom::new(seed);
+                    assert_eq!(
+                        lp.common.lv.store.base(key).unwrap().uuid,
+                        sunrise_sim::save::insecure_uuid(&mut random),
+                        "listened: {listened}"
+                    );
+                }
+            });
+        });
+    }
+
     /// On spawners, `spawn_cancelled` vetoes admission after vanilla finalization
     /// (when unconfigured and not cancelled with `Flow::Cancel`), trial persistence,
     /// and any configured equipment table roll (NeoForge's
@@ -5065,8 +5154,8 @@ mod tests {
         });
     }
 
-    /// A site vanilla makes without `finalizeSpawn` (an infested block's silverfish) is not
-    /// told; one it finalizes is.
+    /// A `Plain` site, which vanilla makes without `finalizeSpawn`, is not told; one it
+    /// finalizes is.
     #[test]
     #[ignore = "daily"]
     fn finalize_spawn_is_told_only_where_vanilla_finalizes() {
@@ -5437,6 +5526,7 @@ mod tests {
                                     .finalize_spawned(
                                         &*lp,
                                         &cluster.request(candidate),
+                                        None,
                                         &mut random,
                                     )
                                     .unwrap();
@@ -5554,6 +5644,7 @@ mod tests {
                                     .finalize_spawned(
                                         &*lp,
                                         &cluster.request(candidate),
+                                        None,
                                         &mut random,
                                     )
                                     .unwrap();
@@ -5688,7 +5779,7 @@ mod tests {
                             .next_candidate(level, &mut random, &mut state, &mut |_| {})
                             .unwrap();
                         let mob = level
-                            .finalize_spawned(&*lp, &cluster.request(candidate), &mut random)
+                            .finalize_spawned(&*lp, &cluster.request(candidate), None, &mut random)
                             .unwrap();
                         (cluster, state, candidate, mob)
                     })
@@ -5919,6 +6010,323 @@ mod tests {
                 })
             });
         }
+    }
+
+    /// Fills one category with one entity, passes both spawn checks, and keeps the group data
+    /// each member's finalization was given; `first` is what a listener hands a pack's first.
+    struct PackOf {
+        category: &'static str,
+        entity: &'static str,
+        count: u32,
+        first: Option<mod_api::SpawnGroup>,
+        given: Arc<std::sync::Mutex<Vec<Option<mod_api::SpawnGroup>>>>,
+    }
+
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for PackOf {
+        fn potential_spawns(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut mod_api::PotentialSpawnsEvent<'_>,
+        ) -> mod_api::Flow {
+            if event.category == self.category {
+                *event.entries = vec![SpawnEntry {
+                    entity: self.entity.into(),
+                    weight: 1,
+                    min: self.count,
+                    max: self.count,
+                    constant: true,
+                }];
+            }
+            mod_api::Flow::Continue
+        }
+        fn mob_spawn_placement_check(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut mod_api::MobSpawnPlacementCheckEvent<'_>,
+        ) {
+            *event.result = SpawnCheck::Succeed;
+        }
+        fn mob_spawn_position_check(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut mod_api::MobSpawnPositionCheckEvent<'_>,
+        ) {
+            *event.result = SpawnCheck::Succeed;
+        }
+        fn finalize_spawn(
+            &self,
+            _: &dyn mod_api::Host,
+            event: &mut mod_api::FinalizeSpawnEvent<'_>,
+        ) -> mod_api::Flow {
+            if event.kind == self.entity {
+                self.given.lock().unwrap().push(event.group.clone());
+                if event.group.is_none() {
+                    event.group.clone_from(&self.first);
+                }
+            }
+            mod_api::Flow::Continue
+        }
+    }
+
+    /// One mob a pass spawned: its id, the group data it was given, and its body.
+    struct PackMember {
+        id: u32,
+        given: Option<mod_api::SpawnGroup>,
+        mob: Mob,
+    }
+
+    /// The mobs of `entity` one live pass over chunk (2, 2) spawned from `seed`, in order.
+    fn natural_pack(
+        game: &mut crate::game::ServerGame<'_>,
+        lp: &mut crate::game::server_side::ServerTurn,
+        category: Category,
+        entity: &'static str,
+        count: u32,
+        first: Option<mod_api::SpawnGroup>,
+        seed: i64,
+    ) -> Vec<PackMember> {
+        let given = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mods = vec![mod_api::ModEntry::new(
+            "pack-of",
+            Box::new(PackOf {
+                category: category.name(),
+                entity,
+                count,
+                first,
+                given: given.clone(),
+            }),
+        )];
+        let before = game.server.next_entity;
+        mod_platform::testing::with_mods(mods.into(), || {
+            let mut state = game.at_ref(lp).with_natural_level(|level| {
+                let players = vec![SpawnPlayer {
+                    position: PACK_PLAYER,
+                    spectator: false,
+                }];
+                SpawnState::new(level, 289, players, &[], |_, _| true)
+            });
+            let mut scratch = NaturalPassScratch::default();
+            scratch.players.refresh(lp, game);
+            *lp.common.lv.world.random.get_mut() = LevelRandom::for_level(LegacyRandom::new(seed));
+            let id = LevelId::loaded(lp, game, lp.common.lv.dim()).expect("the level is loaded");
+            let mut scope = LevelLoanScope::<RandomLoan>::open(&mut *game, &mut *lp, id)
+                .expect("the level random lends");
+            let ran = crate::game::ServerGame::run_natural_spawn_pass(
+                &mut scope,
+                &[category],
+                std::iter::once((2, 2)),
+                &mut state,
+                &mut scratch,
+            );
+            let settled = scope.finish();
+            ran.and(settled).expect("the pass settles the level random");
+        });
+        let lv = &lp.common.lv;
+        let mut spawned: Vec<_> = lv
+            .bodies
+            .mobs
+            .iter()
+            .filter(|(_, mob)| mob.kind.id == entity)
+            .filter_map(|(key, mob)| Some((lv.store.base(key)?.id.get(), mob.clone())))
+            .filter(|(id, _)| *id > before)
+            .collect();
+        spawned.sort_by_key(|(id, _)| *id);
+        let given = std::mem::take(&mut *given.lock().unwrap());
+        assert_eq!(
+            given.len(),
+            spawned.len(),
+            "every finalized {entity} joined"
+        );
+        given
+            .into_iter()
+            .zip(spawned)
+            .map(|(given, (id, mob))| PackMember { id, given, mob })
+            .collect()
+    }
+
+    const PACK_PLAYER: [f64; 3] = [40.5, 64.0, 4.5];
+
+    /// Runs `test` over a flat stone floor at y 63 around chunk (2, 2), under a layer of water when `water`.
+    fn with_pack_level(
+        water: bool,
+        test: impl FnOnce(&mut crate::game::ServerGame<'_>, &mut crate::game::server_side::ServerTurn),
+    ) {
+        use crate::game::native_entity_refs::tests::{bind_local_player, with_game_at};
+        with_game_at(crate::prepared_test_root::prepared_root(&[]), |game| {
+            game.with_turn(|game, lp| {
+                let [x, y, z] = PACK_PLAYER;
+                spawn_check_world(game, lp, Vec3::new(x, y, z));
+                bind_local_player(game, lp, RESUMPTION_PLAYER, 10);
+                let registry = &game.pack.assets.registry;
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let water = water.then(|| registry.default_state("minecraft:water").unwrap());
+                for x in 16..72 {
+                    for z in 16..72 {
+                        lp.common.lv.world.set(x, 63, z, stone).unwrap();
+                        if let Some(water) = water {
+                            lp.common.lv.world.set(x, 64, z, water).unwrap();
+                        }
+                    }
+                }
+                test(game, lp);
+            });
+        });
+    }
+
+    /// Splits a pass's mobs into packs: only a pack's first member is given no group data.
+    fn packs(members: &[PackMember]) -> Vec<&[PackMember]> {
+        members.chunk_by(|_, next| next.given.is_some()).collect()
+    }
+
+    /// The ageable part of a pack's group data.
+    fn ageable(group: &mod_api::SpawnGroup) -> Option<&mod_api::AgeableGroup> {
+        use mod_api::SpawnGroup as G;
+        match group {
+            G::Ageable(ageable)
+            | G::Horse { ageable, .. }
+            | G::Llama { ageable, .. }
+            | G::Fox { ageable, .. }
+            | G::Rabbit { ageable, .. }
+            | G::Axolotl { ageable, .. }
+            | G::Wolf { ageable, .. } => Some(ageable),
+            _ => None,
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_animals_of_a_natural_pack_share_their_babies_and_variant() {
+        with_pack_level(false, |game, lp| {
+            let animals = [
+                ("minecraft:cow", 4, 13623),
+                ("minecraft:rabbit", 4, 308),
+                ("minecraft:horse", 2, 50),
+                ("minecraft:llama", 2, 50),
+                ("minecraft:fox", 4, 50),
+                ("minecraft:wolf", 4, 50),
+            ];
+            for (entity, count, seed) in animals {
+                let mobs = natural_pack(game, lp, Category::Creature, entity, count, None, seed);
+                let packs = packs(&mobs);
+                for pack in &packs {
+                    assert_eq!(pack.len(), count as usize, "{entity}'s pack");
+                    for (before, member) in pack.iter().enumerate().skip(1) {
+                        let group = member.given.as_ref().and_then(ageable).unwrap();
+                        assert_eq!(group.size, before as i32, "{entity} counts its pack");
+                        assert_eq!(
+                            member.mob.extra.variant, pack[0].mob.extra.variant,
+                            "{entity}'s variant"
+                        );
+                    }
+                }
+                let babies: Vec<_> = packs[0].iter().map(|m| m.mob.is_baby()).collect();
+                match entity {
+                    "minecraft:cow" => assert_eq!(babies, [false, false, false, true]),
+                    "minecraft:rabbit" => assert_eq!(babies, [false, true, true, true]),
+                    "minecraft:fox" => assert_eq!(babies, [false, false, true, true]),
+                    _ => {}
+                }
+                if matches!(entity, "minecraft:horse" | "minecraft:llama") {
+                    assert_eq!(packs.len(), 3);
+                    assert!(
+                        packs.iter().any(|pack| {
+                            pack[0].mob.extra.variant != packs[0][0].mob.extra.variant
+                        }),
+                        "each pack of {entity} draws its own variant"
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_monsters_of_a_natural_pack_share_their_group_data() {
+        with_pack_level(false, |game, lp| {
+            for entity in ["minecraft:zombie", "minecraft:husk"] {
+                for (seed, baby) in [(6468, true), (50, false)] {
+                    let mobs = natural_pack(game, lp, Category::Monster, entity, 4, None, seed);
+                    assert_eq!(mobs.len(), 4, "{entity}'s pack");
+                    assert!(mobs[0].given.is_none());
+                    for member in &mobs {
+                        assert_eq!(member.mob.is_baby(), baby, "{entity} from seed {seed}");
+                    }
+                    for member in &mobs[1..] {
+                        let Some(mod_api::SpawnGroup::Zombie { baby: shared, .. }) = member.given
+                        else {
+                            panic!("{entity} was given {:?}", member.given);
+                        };
+                        assert_eq!(shared, baby, "{entity} from seed {seed}");
+                    }
+                }
+            }
+            let speed = mod_api::SpawnGroup::Spider {
+                effect: Some(
+                    sunrise_core::identifier::Identifier::parse("minecraft:speed").unwrap(),
+                ),
+            };
+            let spider = "minecraft:spider";
+            let first = Some(speed.clone());
+            let mobs = natural_pack(game, lp, Category::Monster, spider, 4, first, 50);
+            assert_eq!(mobs.len(), 4);
+            for (index, member) in mobs.iter().enumerate() {
+                assert_eq!(member.given, (index > 0).then(|| speed.clone()));
+                let effects: Vec<_> = member.mob.extra.effects.iter().map(|e| e.id).collect();
+                assert_eq!(effects, ["minecraft:speed"], "spider {index}");
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_fish_of_a_natural_pack_school_behind_its_first() {
+        let look = |mob: &Mob| [mob.extra.variant, mob.extra.variant2, mob.extra.variant3];
+        with_pack_level(true, |game, lp| {
+            let axolotl = "minecraft:axolotl";
+            let mobs = natural_pack(game, lp, Category::Axolotls, axolotl, 4, None, 375);
+            let babies: Vec<_> = mobs.iter().map(|m| m.mob.is_baby()).collect();
+            assert_eq!(babies, [false, false, true, true]);
+            let mut shared = mobs[1..].iter().map(|m| match &m.given {
+                Some(mod_api::SpawnGroup::Axolotl { variants, .. }) => variants,
+                other => panic!("an axolotl was given {other:?}"),
+            });
+            let variants = shared.next().unwrap();
+            assert!(shared.all(|other| other == variants));
+
+            for (entity, count) in [("minecraft:cod", 8), ("minecraft:tropical_fish", 4)] {
+                let category = Category::WaterAmbient;
+                let mobs = natural_pack(game, lp, category, entity, count, None, 276);
+                assert_eq!(mobs.len(), 8, "{entity}");
+                for school in packs(&mobs) {
+                    assert_eq!(school.len(), count as usize, "{entity}'s school");
+                    let (leader, followers) = school.split_first().unwrap();
+                    assert_eq!(leader.mob.extra.leader, None);
+                    assert_eq!(leader.mob.extra.followers, followers.len() as i32);
+                    for fish in followers {
+                        assert_eq!(fish.mob.extra.leader, Some(leader.id), "{entity}");
+                        assert_eq!(look(&fish.mob), look(&leader.mob), "{entity}");
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_lone_tropical_fish_ends_its_natural_pack() {
+        with_pack_level(true, |game, lp| {
+            for (seed, sizes) in [(375, [4, 1, 3]), (13311, [1, 4, 3])] {
+                let fish = "minecraft:tropical_fish";
+                let mobs = natural_pack(game, lp, Category::WaterAmbient, fish, 4, None, seed);
+                let packs = packs(&mobs);
+                assert_eq!(packs.iter().map(|p| p.len()).collect::<Vec<_>>(), sizes);
+                for pack in packs {
+                    let lone: Vec<_> = pack.iter().map(|m| m.mob.extra.lone).collect();
+                    assert_eq!(lone, vec![pack.len() == 1; pack.len()]);
+                }
+            }
+        });
     }
 
     #[test]

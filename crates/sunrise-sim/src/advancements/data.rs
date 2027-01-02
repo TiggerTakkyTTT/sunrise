@@ -3,6 +3,7 @@ use super::*;
 use crate::fast_hash::FxHashSet;
 #[cfg(test)]
 use sunrise_core::identifier::Identifier;
+use sunrise_world::datafix::aliases::renamed_text;
 use sunrise_world::loot::bind::{GenerationSources, InlineKind, LootGeneration};
 #[cfg(test)]
 use sunrise_world::loot::kinds::RegistryKind;
@@ -247,8 +248,8 @@ pub(super) fn parse_with(
         // An `ItemStackTemplate`: the packet carries its patch as the file has it.
         icon: crate::crafting::recipe_result(&d["icon"], &Default::default())
             .unwrap_or_else(|| crate::items::ItemStack::new("minecraft:air", 1)),
-        title: d["title"].clone(),
-        description: d["description"].clone(),
+        title: renamed_text(d["title"].clone()),
+        description: renamed_text(d["description"].clone()),
         frame: frame(&d["frame"]),
         background: d["background"].as_str().map(str::to_owned),
         show_toast: d["show_toast"].as_bool().unwrap_or(true), // fallback: DisplayInfo.CODEC

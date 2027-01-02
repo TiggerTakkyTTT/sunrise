@@ -208,7 +208,7 @@ impl ServerGame<'_> {
                     .lv
                     .world
                     .block_entities
-                    .insert((x, y, z), BlockEntity::Chest(Vec::new()));
+                    .insert((x, y, z), BlockEntity::Chest(Vec::new().into()));
                 self.load_block_entity_nbt(
                     lp,
                     [x, y, z],

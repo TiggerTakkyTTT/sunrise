@@ -72,7 +72,7 @@ impl ServerGame<'_> {
 
     /// Whether the id counter is within [`ENTITY_ID_HEADROOM`] of the end, named once in the log.
     pub(in crate::game) fn entity_ids_exhausted(&mut self) -> bool {
-        let exhausted = self.server.next_entity >= u32::MAX - ENTITY_ID_HEADROOM;
+        let exhausted = entity_ids_spent(self.server.next_entity);
         if exhausted && !self.common.native_lifecycle.ids_exhausted_told {
             self.common.native_lifecycle.ids_exhausted_told = true;
             log::error!(
@@ -87,6 +87,11 @@ impl ServerGame<'_> {
 
 /// The ids kept back below `u32::MAX`: more than one tick hands out (a dragon takes nine).
 pub(in crate::game) const ENTITY_ID_HEADROOM: u32 = 1 << 24;
+
+/// Whether the counter at `next` is within [`ENTITY_ID_HEADROOM`] of the end.
+pub(in crate::game) fn entity_ids_spent(next: u32) -> bool {
+    next >= u32::MAX - ENTITY_ID_HEADROOM
+}
 
 impl ServerGame<'_> {
     /// The entities players started and stopped tracking, told to the mods in each player's order.

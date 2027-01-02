@@ -581,16 +581,8 @@ impl ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         stack: ItemStack,
     ) {
-        if let Some(rest) = self.add_stack_to_inventory(lp, stack)
-            && let Some(eye) = self.common.eye_position(&lp.common)
-        {
-            self.spawn_item(
-                lp,
-                rest,
-                [eye[0], eye[1] - 0.3, eye[2]],
-                [0.0, 0.1, 0.0],
-                40,
-            );
+        if let Some(rest) = self.add_stack_to_inventory(lp, stack) {
+            self.drop_from_player(lp, rest);
         }
     }
     /// `MapItemSavedData.hasMapInvisibilityItemEquipped`: a piece of

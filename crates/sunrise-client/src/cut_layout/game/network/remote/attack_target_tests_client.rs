@@ -38,8 +38,8 @@ fn the_attacking_client_asks_critical_hit_once_per_attack_on_a_living_target() {
     );
 }
 
-/// A charged hit while falling is vanilla's critical on a zombie and an
-/// armor stand, standing it is not; a boat is no living entity, so it goes
+/// A charged hit while falling is vanilla's critical on a zombie, a mod's own
+/// mob and an armor stand, standing it is not; a boat is no living entity, so it goes
 /// unheard. What the listener writes leaves the one Attack packet as it is.
 fn client_critical_hit_isolated() {
     let mods = vec![mod_api::ModEntry::new("crits", Box::new(Crits))].into();
@@ -49,6 +49,11 @@ fn client_critical_hit_isolated() {
                 let mut reader = logged_in(game, lp);
                 let at = Vec3::new(0.5, 65.0, 2.5);
                 add_entity(game, lp, 201, "minecraft:zombie", [at.x, at.y, at.z]);
+                // A mod's own mob: a zombie under the mod's id.
+                add_entity(game, lp, 204, "minecraft:zombie", [at.x, at.y, at.z]);
+                let own = game.client.replicas.key_by_wire_i32(204).unwrap();
+                let own = lp.common.lv.bodies.mobs.get_mut(own).unwrap();
+                Arc::make_mut(&mut own.kind).id = "mymod:golem".into();
                 let stand = ArmorStand::new(at, 0.0);
                 let bounds = stand.bounds_at(at);
                 let key =
@@ -67,6 +72,7 @@ fn client_critical_hit_isolated() {
                 for (id, falling, heard) in [
                     (201, true, Some(("minecraft:zombie", true))),
                     (201, false, Some(("minecraft:zombie", false))),
+                    (204, true, Some(("mymod:golem", true))),
                     (202, true, Some(("minecraft:armor_stand", true))),
                     (203, true, None),
                 ] {

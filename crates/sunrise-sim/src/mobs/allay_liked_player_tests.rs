@@ -315,3 +315,59 @@ fn never_expiring_readded_and_replaced_liked_players() {
     );
     assert!(ran, "the prepared resources were not found");
 }
+
+/// Java keeps the note-block cooldown at zero until the next brain tick.
+#[test]
+#[ignore = "daily"]
+fn note_block_cooldown_at_zero_survives_a_save_until_the_next_tick() {
+    const MEMORY: &str = "minecraft:liked_noteblock_cooldown_ticks";
+    crate::mobs::world::with_prepared_test_world(&[], |world, types| {
+        let mut tag = saved_tag(Some(None), false);
+        let Some(Tag::Compound(memories)) = tag
+            .get_mut("Brain")
+            .and_then(|brain| brain.get_mut("memories"))
+        else {
+            panic!("the allay should have brain memories");
+        };
+        memories.insert(MEMORY.into(), Tag::compound([("value", Tag::Int(1))]));
+        let save = |m: &crate::mobs::TestMob| {
+            crate::entity_nbt::mob_to_nbt(
+                &m.mob,
+                &m.base,
+                m.synced.read(),
+                None,
+                None,
+                |_| None,
+                &Default::default(),
+            )
+        };
+        let tick = |m: &mut crate::mobs::TestMob| {
+            let old_pos = m.server_old().pos;
+            crate::mobs::ai::tick(
+                &mut m.turn(),
+                old_pos,
+                world,
+                &mut crate::health::TestLevel::new(1).level(),
+                &mut Vec::new(),
+            );
+        };
+        let saved_ticks = |tag: &Tag| {
+            tag.get("Brain")?
+                .get("memories")?
+                .get(MEMORY)?
+                .get("value")
+                .and_then(sunrise_core::nbt::numeric_int)
+        };
+
+        let mut m = load(types, &tag);
+        assert_eq!(saved_ticks(&save(&m)), Some(1));
+        tick(&mut m);
+        let saved = save(&m);
+        assert_eq!(saved_ticks(&saved), Some(0));
+
+        let mut reopened = load(types, &saved);
+        assert_eq!(saved_ticks(&save(&reopened)), Some(0));
+        tick(&mut reopened);
+        assert_eq!(saved_ticks(&save(&reopened)), None);
+    });
+}

@@ -622,7 +622,7 @@ fn persistent_forwards_the_block_entities_decoration_made_in_a_final_chunk() {
             entries
                 .iter()
                 .flat_map(|(_, writes)| writes.iter())
-                .map(|([x, y, z], _)| ((*x, *y, *z), BlockEntity::Chest(Vec::new())))
+                .map(|([x, y, z], _)| ((*x, *y, *z), BlockEntity::Chest(Vec::new().into())))
                 .collect()
         }
     }

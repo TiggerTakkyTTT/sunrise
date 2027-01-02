@@ -1095,7 +1095,7 @@ impl crate::game::ServerGame<'_> {
             if let Some(kind) = sp.rider
                 && let Some(rider) = self.spawn_raider(lp, kind, pos, raid_id, wave, false, odds)
             {
-                self.mount_mob(lp, rider, id);
+                self.mount_with_cause(lp, rider, id, super::ride_transitions::RideCause::Spawn);
             }
         }
         self.native_raid_spawn_wave(lp, raid_id, pos, wave, spawns.len());
@@ -1685,16 +1685,18 @@ impl crate::game::ServerGame<'_> {
     pub(in crate::game::server_side) fn throw_gift(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
+        mob: u32,
         table: &str,
-        from: [f64; 3],
         to: [f64; 3],
     ) {
+        let Some(key) = self.mob_key_by_id(lp, mob) else {
+            return;
+        };
         let drops = self
             .roll_table_at(lp, table, None, None, None, 0.0)
             .unwrap_or_default();
-        let d = Vec3::new(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
         for stack in drops {
-            self.spawn_item(lp, stack, from, [d.x * 0.3, d.y * 0.3, d.z * 0.3], 10);
+            self.throw_mob_item(lp, key, stack, to, (0.3, 0.3, 0.3), 0.3);
         }
     }
 }

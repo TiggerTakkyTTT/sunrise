@@ -641,11 +641,16 @@ impl crate::game::ClientGame<'_> {
                 storage.move_id(id, pos);
             }
         }
-        for (key, _) in lp.common.lv.bodies.armor_stands.iter() {
-            if riding.vehicle_of(ClientOccupant(key)).is_some()
-                && let Some((id, pos)) = self.pick_at(key)
-            {
-                storage.move_id(id, pos);
+        if riding.has_entity_riders() {
+            let view = self.client.replica_store.view();
+            for (rider, _) in riding.iter_entity_riders() {
+                let key = rider.key();
+                if view.base(key).is_some()
+                    && !lp.common.lv.bodies.mobs.contains(key)
+                    && let Some((id, pos)) = self.pick_at(key)
+                {
+                    storage.move_id(id, pos);
+                }
             }
         }
         for (&id, i) in &self.client.interactions {

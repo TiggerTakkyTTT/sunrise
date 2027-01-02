@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 use sunrise_core::{
     geometry::{
         Vec3,
@@ -23,7 +23,7 @@ pub enum GatewayJob {
     Known { exit: [i32; 3], exact: bool },
 }
 
-/// An entity travelling through an End gateway, live in the End while the job finds where it lands (`TheEndGatewayBlockEntity.getPortalPosition`).
+/// An entity travelling through an End gateway, live where it is until the job finds where it lands (`TheEndGatewayBlockEntity.getPortalPosition`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GatewayArrival {
     /// The traveller's entity id.
@@ -43,14 +43,19 @@ impl GatewayJob {
         }
     }
 
-    /// TheEndGatewayBlockEntity.getPortalPosition, using the gateway block entity.
-    pub fn for_gateway(gateway: [i32; 3], entity: Option<&BlockEntity>) -> Self {
+    /// TheEndGatewayBlockEntity.getPortalPosition, using the gateway block entity; None for a gateway outside the End with no exit, which leads nowhere.
+    pub fn for_gateway(
+        gateway: [i32; 3],
+        entity: Option<&BlockEntity>,
+        in_end: bool,
+    ) -> Option<Self> {
         let configured = match entity {
             Some(BlockEntity::EndGateway(g)) => g.exit_portal.map(|exit| (exit, g.exact_teleport)),
             _ => None,
         };
-        match configured {
+        Some(match configured {
             Some((exit, exact)) => Self::Known { exit, exact },
+            None if !in_end => return None,
             // Worldgen return gateways (end_gateway_return) lead exactly to the End spawn.
             None if sunrise_core::geometry::length(
                 f64::from(gateway[0]),
@@ -66,7 +71,7 @@ impl GatewayJob {
                 gateway,
                 exact: exact_teleport(entity),
             },
-        }
+        })
     }
 }
 
@@ -101,15 +106,6 @@ impl EndLevelState {
 pub struct EndState {
     /// Ticks until the player can use a gateway again (TheEndGatewayBlockEntity cooldown).
     pub gateway_cooldown: u32,
-    pub gateways: HashMap<u32, sunrise_sim::end_gateway::Traveller>,
-    /// The entities that went through a gateway, waiting for its exit.
-    pub arrivals: Vec<GatewayArrival>,
-    /// The chunks kept loaded for those arrivals.
-    pub areas: Vec<(i32, i32)>,
-    /// `Entity.placePortalTicket` of the pearls that came out of a gateway:
-    /// the chunk each landed in, kept loaded for the ticks left of its
-    /// `TicketType.PORTAL`, so that it can come down and take its owner there.
-    pub tickets: Vec<((i32, i32), u32)>,
     pub flash: EndFlash,
 }
 

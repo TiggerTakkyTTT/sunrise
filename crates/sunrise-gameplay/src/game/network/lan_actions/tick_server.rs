@@ -280,11 +280,12 @@ impl crate::game::ServerGame<'_> {
             state.death.dead || (state.body.health() <= 0.0 && state.death.death_canceled)
         };
         if dead {
-            // LivingEntity.baseTick's tickDeath is part of the body vanilla skips.
+            // LivingEntity.baseTick runs tickDeath and tickEffects, then
+            // LivingEntity.tick runs updatingUsingItem, even while dead.
             if body {
-                self.guest_tick_death(lp, gi);
-            }
-            if body {
+                self.guest_tick_death(lp, gi, conn);
+                self.as_player(lp, conn, |game, lp| game.tick_mob_effects(lp));
+                self.guest_use_tick(lp, conn, body);
                 self.guest_player_tick(
                     lp,
                     gi,
@@ -329,32 +330,11 @@ impl crate::game::ServerGame<'_> {
         };
         // ServerGamePacketListenerImpl.tick's dropSpamThrottler.
         play.server.creative_drops = play.server.creative_drops.saturating_sub(1);
-        let using = play.common.using.is_some();
-        let delayed = play.common.use_delay > 0 || play.server.attack_ticks < 100;
-        if using || delayed {
-            let players = if using {
-                self.stab_players_for(lp, conn)
-            } else {
-                Vec::new()
-            };
-            let _ = self.as_player_at(lp, gi, conn, |g, lp| {
-                let outer = std::mem::replace(&mut g.server.stab_players, players);
-                // Player.tick's attackStrengthTicker, part of the body.
-                if body {
-                    lp.pl.attack_ticks = lp.pl.attack_ticks.wrapping_add(1);
-                }
-                g.tick_using_server(lp);
-                g.server.stab_players = outer;
-                if lp.common.pl.use_delay > 0 {
-                    lp.common.pl.use_delay -= 1;
-                }
-            });
-            self.land_player_stabs(lp);
-        }
+        self.guest_server_tick(lp, conn, body);
         if body {
             // Player.tick's ItemCooldowns.tick, once a tick for each player
             // (the shield an axe disabled, a thrown pearl), after
-            // LivingEntity.tick's use: an entry a finished use starts has 20
+            // LivingEntity.tick: an entry a finished use starts has 20
             // ticks left when the next tick's packets are handled, as the
             // guest's own client counts.
             let Some(host) = self.server.lan.as_mut() else {
@@ -376,7 +356,7 @@ impl crate::game::ServerGame<'_> {
                 );
             }
             // Player.tick: a different main-hand item resets the attack
-            // strength (its modifiers come with detectEquipmentUpdates below).
+            // strength (its modifiers came with detectEquipmentUpdates above).
             let held = sunrise_gameplay_common::game::held_items::held_attack_item(
                 &play.common.inventory,
                 play.common.selected,
@@ -386,13 +366,6 @@ impl crate::game::ServerGame<'_> {
                 play.server.attack_item = held.cloned();
             }
         }
-        // LivingEntity.tick's detectEquipmentUpdates, part of the body: after the
-        // item use above and before aiStep's travel and updatePlayerPose, so a new
-        // scale modifier rebuilds the box this tick.
-        if body {
-            self.detect_guest_equipment_updates(lp, gi, conn);
-        }
-        self.guest_server_tick(lp, conn, body);
         let Some(host) = self.server.lan.as_mut() else {
             return;
         };
@@ -464,6 +437,54 @@ impl crate::game::ServerGame<'_> {
                     )
                 },
             );
+        }
+    }
+
+    /// `LivingEntity.updatingUsingItem` for a guest, then its
+    /// `detectEquipmentUpdates`, both before `aiStep`.
+    pub(in crate::game::server_side) fn guest_use_tick(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        conn: u32,
+        body: bool,
+    ) {
+        let Some((host, gi)) = self.server.lan.as_ref().and_then(|host| {
+            let gi = host.hub.guests.connection_index(conn)?;
+            host.hub
+                .here(lp.lv.hub_level(), &host.hub.guests[gi])
+                .then_some((host, gi))
+        }) else {
+            return;
+        };
+        let Some(play) = self.server.players.by_conn(host, conn) else {
+            return;
+        };
+        let using = play.common.using.is_some();
+        let delayed = play.common.use_delay > 0 || play.server.attack_ticks < 100;
+        if using || delayed {
+            let players = if using {
+                self.stab_players_for(lp, conn)
+            } else {
+                Vec::new()
+            };
+            let _ = self.as_player_at(lp, gi, conn, |g, lp| {
+                let outer = std::mem::replace(&mut g.server.stab_players, players);
+                // Player.tick's attackStrengthTicker, part of the body.
+                if body {
+                    lp.pl.attack_ticks = lp.pl.attack_ticks.wrapping_add(1);
+                }
+                g.tick_using_server(lp);
+                g.server.stab_players = outer;
+                if lp.common.pl.use_delay > 0 {
+                    lp.common.pl.use_delay -= 1;
+                }
+            });
+            self.land_player_stabs(lp);
+        }
+        // Part of the body: after the item use and before the travel and
+        // updatePlayerPose, so a new scale modifier rebuilds the box this tick.
+        if body {
+            self.detect_guest_equipment_updates(lp, gi, conn);
         }
     }
 

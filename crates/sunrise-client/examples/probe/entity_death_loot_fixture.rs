@@ -131,7 +131,7 @@ fn ordered<'a>(
 }
 
 /// The catalog's own row order, with the tags its loot tables name.
-fn bind_tags(items: &Items) -> sunrise_client::Result<TagGeneration> {
+pub(super) fn bind_tags(items: &Items) -> sunrise_client::Result<TagGeneration> {
     let entities = items.entity_type_tags.registry_source();
     let mut blocks: Vec<&str> = items.block_items.keys().map(String::as_str).collect();
     blocks.sort_unstable();
@@ -150,7 +150,15 @@ fn bind_tags(items: &Items) -> sunrise_client::Result<TagGeneration> {
             ids: entities.ids.clone(),
             tags: entities.tags,
         },
-        ..Default::default()
+        // These probes load the vanilla catalog without opening a game's registry lease.
+        entity_keys: entities
+            .ids
+            .iter()
+            .filter_map(|id| {
+                mod_api::__private::entity_types::vanilla_key(id.as_str())
+                    .map(|key| (key, id.clone()))
+            })
+            .collect(),
     };
     let rows = ordered(
         RowRegistry::ENTITY_TYPE,

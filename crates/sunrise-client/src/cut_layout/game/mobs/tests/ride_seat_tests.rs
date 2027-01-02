@@ -113,7 +113,6 @@ fn a_rider_sits_at_the_vehicle_types_own_passenger_attachment() {
             for (kind, y, z) in SEATS {
                 mob_at(game, lp, kind, 1, at);
                 game.start_riding(lp, 1);
-                game.position_rider(lp);
                 let p = lp.common.pl.player.as_ref().expect("a player").position;
                 let (want_y, want_z) = (at[1] + y - 0.6, at[2] + z);
                 assert_eq!(
@@ -158,7 +157,8 @@ fn a_mob_rides_a_minecart() {
                 entity_key(lp, 7),
                 "the zombie rides the cart"
             );
-            game.seat_mob(lp, 1);
+            let cart = entity_key(lp, 7).unwrap();
+            game.server_position_riders(lp, ServerOccupant::Entity(cart));
             let p = lp.common.lv.store.base(zombie).unwrap().position();
             let want = at[1] + 0.1875 - f64::from(0.7_f32);
             assert_eq!(

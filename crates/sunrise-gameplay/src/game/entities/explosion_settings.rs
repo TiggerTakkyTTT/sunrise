@@ -67,14 +67,23 @@ impl ServerGame<'_> {
             ),
         }
     }
-    /// The mobs' side of `blast_damage_type`: the mod's type, else the
-    /// explosion kind, which tells a caused blast by its attacker.
+    /// The mobs' side of the resolved damage type. A regular explosion's
+    /// kind still chooses between the two vanilla types by its attacker.
     pub(in crate::game::server_side) fn blast_damage_kind(
         &self,
         lp: &crate::game::server_side::ServerTurn,
+        damage_type: &str,
     ) -> DamageKind {
-        let damage = lp.pl.combat.0.blast_settings.damage;
-        damage.map_or(DamageKind::Explosion, DamageKind::Named)
+        if let Some(damage) = lp.pl.combat.0.blast_settings.damage {
+            DamageKind::Named(damage)
+        } else if matches!(
+            damage_type,
+            "minecraft:explosion" | "minecraft:player_explosion"
+        ) {
+            DamageKind::Explosion
+        } else {
+            Self::damage_kind(&self.common.health_resources.damage, damage_type)
+        }
     }
     /// What a ray's step through block `name` takes and whether the block is
     /// spared, when the blast's calculator overrides the resistance rule: the

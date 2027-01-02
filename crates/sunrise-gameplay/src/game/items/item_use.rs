@@ -103,7 +103,7 @@ impl crate::game::ServerGame<'_> {
             0,
             &mut result,
         );
-        if result != before {
+        if !ItemStack::slot_keeps(before.as_ref(), result.as_ref()) {
             *self.common.held_mut(&mut lp.common) = result.filter(|s| s.count > 0);
         }
     }

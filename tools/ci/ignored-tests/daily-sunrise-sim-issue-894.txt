@@ -1,1 +1,2 @@
+sunrise-sim mobs::ravager::tests::ravager_tick_retains_armor_and_breaks_leaves_in_vanilla_order lib daily resources
 sunrise-sim mobs::ravager::tests::template_blocks_are_trampled_by_class lib daily resources

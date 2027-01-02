@@ -1,3 +1,5 @@
 # PACKAGE TEST TARGET daily REASON
+sunrise-gameplay game::server_side::shared_component_tests::a_hook_hands_back_the_shared_value_the_mod_set lib daily resources
 sunrise-gameplay game::server_side::shared_component_tests::a_mod_changes_a_shared_value_in_place_and_sends_no_slot_until_it_is_set_anew lib daily resources
+sunrise-gameplay game::server_side::shared_component_tests::a_quick_move_leaves_the_clicked_slot_the_shared_value_the_mod_set lib daily resources
 sunrise-gameplay game::server_side::shared_component_tests::a_slot_takes_the_shared_value_of_an_equal_stack_written_to_it lib daily resources

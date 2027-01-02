@@ -1,0 +1,2 @@
+# An evoker's vexes appear in the middle of a block.
+sunrise-sim mobs::illager::tests::vexes_appear_in_the_middle_of_a_block lib daily resources

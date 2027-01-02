@@ -1,0 +1,6 @@
+sunrise-gameplay game::server_side::lan::tests::a_leaving_rider_is_saved_before_it_gets_off lib daily resources
+sunrise-gameplay game::server_side::native_entity_riding::tests::riding_animals_search_for_all_living_passengers lib daily resources
+sunrise-gameplay game::server_side::native_entity_riding::tests::riding_player_saves_boat_center_without_moving_the_second_seat lib daily resources
+sunrise-gameplay game::server_side::native_entity_riding::tests::riding_positions_use_immediate_vehicle_in_data_and_chunk_passengers lib daily resources
+sunrise-gameplay game::server_side::native_entity_riding::tests::riding_stand_finds_free_space_when_vehicle_is_removed lib daily resources
+sunrise-gameplay game::server_side::native_entity_riding::tests::riding_stand_uses_standing_clearance_and_nonliving_riders_stay_put lib daily resources

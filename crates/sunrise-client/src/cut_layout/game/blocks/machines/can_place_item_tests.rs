@@ -181,7 +181,7 @@ fn source_at(
         .lv
         .world
         .block_entities
-        .insert((x, y, z), BlockEntity::Chest(items));
+        .insert((x, y, z), BlockEntity::Chest(items.into()));
     state
 }
 

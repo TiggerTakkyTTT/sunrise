@@ -257,8 +257,13 @@ impl StateTable {
     pub fn name(&self, state: BlockStateId) -> &str {
         &self.info(self.block(state)).name
     }
+    /// The block `name`, or the block a registry alias `name` stands for.
     pub fn block_by_name(&self, name: &str) -> Option<BlockId> {
-        self.by_name.get(name).copied()
+        use sunrise_core::registry_aliases::{AliasRegistry, target};
+        self.by_name
+            .get(name)
+            .or_else(|| self.by_name.get(target(AliasRegistry::Block, name)?))
+            .copied()
     }
     /// The growing-plant head and body for a block, or the block twice when it has no sibling.
     pub fn growing_plant_pair(&self, block: BlockId) -> (BlockId, BlockId) {

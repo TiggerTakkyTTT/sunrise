@@ -20,7 +20,7 @@ fn on_load_tracks_identity_and_skips_vanilla_and_retired_instances() {
     assert_eq!(entities.next_on_load(), None);
     entities.insert((2, 64, 1), holder());
     entities.remove(&(2, 64, 1));
-    entities.insert((3, 64, 1), BlockEntity::Chest(vec![]));
+    entities.insert((3, 64, 1), BlockEntity::Chest(vec![].into()));
     assert_eq!(entities.next_on_load(), None);
     entities.load_chunk(vec![(pos, holder())]);
     let replacement = entities.generation(&pos).unwrap();

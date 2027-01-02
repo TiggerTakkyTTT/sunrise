@@ -6,12 +6,7 @@ use sunrise_sim::{
     entities::ItemEntity,
     mobs::Mob,
     store::{
-        column::SlotColumn,
-        entity_store::EntityStore,
-        family::Family,
-        key::EntityKey,
-        occupant::ServerOccupant,
-        query::{FamilyTest, QueryControl, QueryHit, QueryRoute},
+        column::SlotColumn, entity_store::EntityStore, key::EntityKey, occupant::ServerOccupant,
     },
 };
 
@@ -34,26 +29,7 @@ pub fn dropped_in(
     dropped: &SlotColumn<ItemEntity>,
     area: Aabb,
 ) -> Vec<EntityKey> {
-    let mut keys = Vec::new();
-    store.visit(
-        area,
-        QueryRoute::Typed {
-            test: &FamilyTest(Family::Item),
-            max: 0,
-        },
-        |hit| {
-            if let QueryHit::Occupant(ServerOccupant::Entity(key)) = hit
-                && let Some(item) = dropped.get(key)
-                && let Some(base) = store.base(key)
-                && !base.is_removed()
-                && item.bounds_at(base.position()).intersects(area)
-            {
-                keys.push(key);
-            }
-            QueryControl::Continue
-        },
-    );
-    keys
+    sunrise_sim::mobs::item_sensor::DroppedItems::new(store, dropped).in_box(area)
 }
 
 impl MobParts<'_> {
@@ -224,5 +200,97 @@ pub(crate) mod test_store {
             vertical_collision: false,
             size_answer: None,
         }
+    }
+
+    #[test]
+    fn a_remembered_drop_resolves_its_live_position_until_removal() {
+        use sunrise_sim::mobs::item_sensor::DroppedItems;
+
+        let mut fixture = TestStore::new();
+        let mut drops = SlotColumn::default();
+        let start = Vec3::new(1.5, 64.0, 0.5);
+        let end = Vec3::new(4.5, 64.0, 0.5);
+        let key = fixture.spawn_item(
+            &mut drops,
+            1,
+            ItemStack::new("minecraft:gold_ingot", 1),
+            start,
+        );
+        let id = EntityId::new(1).unwrap();
+        let position = |fixture: &TestStore, drops: &SlotColumn<ItemEntity>| {
+            DroppedItems::new(&fixture.store, drops)
+                .by_id(id)
+                .map(|(_, base)| base.position())
+        };
+
+        assert_eq!(position(&fixture, &drops), Some(start));
+        fixture.move_to(key, end);
+        assert_eq!(position(&fixture, &drops), Some(end));
+        fixture.remove(key);
+        drops.remove(key);
+        fixture.spawn_item(
+            &mut drops,
+            2,
+            ItemStack::new("minecraft:gold_ingot", 2),
+            end,
+        );
+        assert_eq!(position(&fixture, &drops), None);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn nearest_wanted_drop_uses_section_order_and_vertical_range() {
+        use crate::game::native_entity_refs::tests::{
+            prepare_entity_ticking_neighborhood, with_game_at,
+        };
+        use sunrise_core::{
+            position::ChunkPos,
+            prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS},
+        };
+        use sunrise_sim::mobs::item_sensor::DroppedItems;
+
+        let root = crate::prepared_test_root::prepared_root(&[WORLDGEN_INPUTS, SERVER_INPUTS]);
+        with_game_at(root, |game| {
+            game.with_turn(|game, lp| {
+                prepare_entity_ticking_neighborhood(game, lp, ChunkPos::new(0, 0));
+                let kind = game.common.res.mob_types()["minecraft:allay"].clone();
+                let mob = Mob::new(kind, 0.0);
+                let base = EntityBase::new(
+                    EntityId::new(1).unwrap(),
+                    mob.kind.type_key,
+                    [0; 4],
+                    Vec3::new(8.5, 201.0, 8.5),
+                    DEFAULT_MAX_AIR,
+                );
+                let view = crate::game::server_side::ServerAtRef { g: game, lp };
+                let w = view.mob_world_base(&[]);
+                let mut fixture = TestStore::new();
+                let mut drops = SlotColumn::default();
+                let stack = || ItemStack::new("minecraft:gold_ingot", 1);
+                let above = fixture.spawn_item(&mut drops, 2, stack(), Vec3::new(8.5, 221.0, 8.5));
+                let nearest = |fixture: &TestStore, drops: &SlotColumn<ItemEntity>| {
+                    DroppedItems::new(&fixture.store, drops).nearest_wanted(
+                        &mob,
+                        &base,
+                        &w,
+                        |stack| stack.item.as_ref() == "minecraft:gold_ingot",
+                    )
+                };
+                assert_eq!(nearest(&fixture, &drops), None);
+                let first = fixture.spawn_item(&mut drops, 3, stack(), Vec3::new(10.5, 201.0, 8.5));
+                fixture.spawn_item(&mut drops, 4, stack(), Vec3::new(6.5, 201.0, 8.5));
+                fixture.spawn_item(
+                    &mut drops,
+                    5,
+                    ItemStack::new("minecraft:iron_ingot", 1),
+                    base.position(),
+                );
+                assert_eq!(nearest(&fixture, &drops), EntityId::new(3));
+                fixture.remove(first);
+                assert_eq!(nearest(&fixture, &drops), EntityId::new(4));
+                fixture.move_to(above, Vec3::new(8.5, 202.0, 8.5));
+                assert_eq!(nearest(&fixture, &drops), EntityId::new(2));
+            });
+        });
     }
 }

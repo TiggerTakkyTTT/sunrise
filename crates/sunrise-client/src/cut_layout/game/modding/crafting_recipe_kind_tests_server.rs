@@ -240,7 +240,7 @@ fn special_mod_machine_recipe_is_skipped_by_recipe_command_and_pickup_awards() {
                 game.as_player(lp, 12, |game, lp| {
                     lp.common.pl.inventory[0] =
                         Some(sunrise_items::items::ItemStack::new("minecraft:diamond", 1));
-                    game.tick_advancements(lp);
+                    game.tick_level_advancements(lp);
                 })
                 .unwrap();
                 assert!(knows(game, plain));

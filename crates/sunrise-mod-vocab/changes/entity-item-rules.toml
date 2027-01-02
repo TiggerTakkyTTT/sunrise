@@ -1,0 +1,11 @@
+ids = [
+    "hook:entity_can_place_item",
+    "hook:entity_can_take_item",
+    "method:EntityPart::entity_can_place_item",
+    "method:EntityPart::entity_can_take_item",
+    "type:EntityCanPlaceItemEvent",
+    "type:EntityCanTakeItemEvent",
+    "type:TakingContainer",
+]
+why = "Adds the entity-part hooks entity_can_place_item and entity_can_take_item, version 1: the item rules of a container entity (a minecart with slots, a chest boat), as vanilla's Container.canPlaceItem and canTakeItem with WorldlyContainer's face rules. HopperBlockEntity.canPlaceItemInContainer and canTakeItemFromContainer ask them slot by slot, for a block hopper and a hopper minecart alike, and so do inserts and sided extracts through ENTITY_AUTOMATION. A pull from above and a dropped item's pickup have no face. A take also gets the container taking the item (TakingContainer: its handle and slots), as Container.canTakeItem does, or None for an extract through ENTITY_AUTOMATION, which has none to name. A pending loot table is unpacked before a rule is asked. Container.setItem asks nothing, so /item, ENTITY_ITEMS and ItemPlace do not either. The entity's items are lent out of it while they move, so the event carries them as an InventoryView and the host is the read-only one."
+migrate = "Nothing to change for existing mods: a container entity whose type has no such part admits and yields everything, as before. To refuse items, implement the method on a part attached to the entity type and return Some(false)."

@@ -120,11 +120,11 @@ fn a_creeper_blast_primes_tnt_with_the_creeper_as_its_owner() {
             .get("minecraft:creeper")
             .unwrap()
             .clone();
-        admit_mob(
+        let key = admit_mob(
             game,
             lp,
             creeper,
-            Mob::new(kind.clone(), 0.0),
+            Mob::new(kind, 0.0),
             Vec3::new(8.5, 64.0, 8.5),
         );
         let uuid = game.uuid_for(lp, creeper);
@@ -135,19 +135,15 @@ fn a_creeper_blast_primes_tnt_with_the_creeper_as_its_owner() {
             .default_state("minecraft:tnt")
             .unwrap();
         lp.common.lv.world.set(9, 64, 8, tnt).unwrap();
-        let name = Text::translate("entity.minecraft.creeper", &[]);
+        let source =
+            sunrise_sim::mobs::combat::SourceName::capture_in(lp.common.lv.store.view(), key)
+                .unwrap();
         game.handle_mob_events(
             lp,
             vec![
                 MobEvent::ExplosionSource {
-                    entity: sunrise_sim::health::DamageEntity {
-                        id: creeper as i32,
-                        uuid,
-                        kind: kind.type_key,
-                        position: Vec3::new(8.5, 64.0, 8.5),
-                    },
+                    source,
                     charged: false,
-                    name,
                     in_water: false,
                     kind: "minecraft:creeper".into(),
                 },

@@ -139,7 +139,7 @@ pub fn with_raid_omen_position(data: &mut PlayerData, pos: Option<[i32; 3]>) -> 
 fn read_saved(world: &Path, uuid: u128) -> Option<Tag> {
     let file = path(world, uuid);
     let mut tag = read_dat(&file).or_else(|| read_dat(&file.with_extension("dat_old")))?;
-    crate::save::adopt_horizon_player(&mut tag);
+    crate::save::adopt_player(&mut tag);
     Some(tag)
 }
 
@@ -500,8 +500,18 @@ pub fn save_checked_with_context(
     mode: ModePartsRef<'_>,
     items: &crate::items::Items,
     encode_context: CodecContext<'_>,
+    vehicle: SavedRide,
 ) -> bool {
-    let tag = player_tag_with_context(guest, player, body, progress, mode, items, encode_context);
+    let tag = player_tag_with_vehicle(
+        guest,
+        player,
+        body,
+        progress,
+        mode,
+        items,
+        encode_context,
+        vehicle,
+    );
     match root.write_dat(&player_rel(guest.uuid), tag) {
         Ok(()) => true,
         Err(e) => {
@@ -663,7 +673,7 @@ pub fn save_owner_with_context(
         progress,
         mode,
         level,
-        None,
+        SavedRide::default(),
         encode_context,
     );
     level.player_uuid = Some(uuid_ints(guest.uuid));
@@ -847,7 +857,7 @@ fn migration_source(offline: OwnerFile, account: OwnerFile) -> Option<Tag> {
 
 /// The winning compound named after the account's `UUID` (`PlayerDataStorage.save`).
 fn migrated_tag(mut tag: Tag, new_ints: [i32; 4]) -> Tag {
-    crate::save::adopt_horizon_player(&mut tag);
+    crate::save::adopt_player(&mut tag);
     put(&mut tag, "UUID", uuid_tag(new_ints));
     tag
 }
@@ -1085,8 +1095,16 @@ pub fn player_tag_with_context(
         mode,
         items,
         encode_context,
-        None,
+        SavedRide::default(),
     )
+}
+
+/// Snapshot before logout detaches the rider. Shared vehicles still supply
+/// `Entity.saveWithoutId` coordinates even when no RootVehicle tree is saved.
+#[derive(Default)]
+pub struct SavedRide {
+    pub position: Option<[f64; 3]>,
+    pub root: Option<Tag>,
 }
 
 /// [`player_tag_with_context`] carrying the ride's `RootVehicle` (`ServerPlayer.saveParentVehicle`).
@@ -1098,7 +1116,7 @@ fn player_tag_with_vehicle(
     mode: ModePartsRef<'_>,
     items: &crate::items::Items,
     encode_context: CodecContext<'_>,
-    vehicle: Option<Tag>,
+    vehicle: SavedRide,
 ) -> Tag {
     let mut level = Level {
         player_uuid: Some(uuid_ints(guest.uuid)),
@@ -1372,7 +1390,7 @@ impl Autosaves {
             world,
             items,
             encode_context,
-            None,
+            SavedRide::default(),
         );
     }
 
@@ -1387,7 +1405,7 @@ impl Autosaves {
         world: &Path,
         items: &crate::items::Items,
         encode_context: CodecContext<'_>,
-        vehicle: Option<Tag>,
+        vehicle: SavedRide,
     ) {
         let tag = player_tag_with_vehicle(
             guest,
@@ -1561,7 +1579,7 @@ pub fn store_with_context(
     progress: ProgressPartsRef<'_>,
     mode: ModePartsRef<'_>,
     level: &mut Level,
-    vehicle: Option<Tag>,
+    vehicle: SavedRide,
     encode_context: CodecContext<'_>,
 ) {
     let encoded_attachments = if attachment_compound(
@@ -1591,7 +1609,7 @@ pub fn store_with_context(
     let motion = body.body.motion();
     level.player_impulse_grace = body.body.impulse_grace();
     level.player_fall_particles = body.body.fall_particles();
-    level.position = Some(body.body.position());
+    level.position = Some(vehicle.position.unwrap_or_else(|| body.body.position()));
     level.dimension = guest.dimension.clone();
     level.rotation = [body.yaw, body.pitch];
     level.health = body.body.health();
@@ -1639,7 +1657,7 @@ pub fn store_with_context(
     // The vehicle the player rides (`ServerPlayer.saveParentVehicle`), or
     // the one its file names that has not come back yet (kept in `saved`).
     level.root_vehicle = body.carry.saved_vehicle;
-    if let Some(vehicle) = vehicle {
+    if let Some(vehicle) = vehicle.root {
         level.root_vehicle = uuid_from_tag(vehicle.get("Attach"));
         let extra = level
             .player_extra
@@ -1754,7 +1772,10 @@ pub fn store(
         progress,
         mode,
         level,
-        vehicle,
+        SavedRide {
+            root: vehicle,
+            ..Default::default()
+        },
         CodecContext::empty(),
     );
 }
@@ -2486,6 +2507,35 @@ mod tests {
     }
 
     #[test]
+    fn a_player_holding_an_aliased_item_loads_and_saves_its_entry() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let dir = world("alias");
+        let mut g = holding(5, "demo:old_gem", 5);
+        g.record.inventory[0] =
+            Some(ItemStack::new("demo:old_gem", 5).with_potion("minecraft:luck"));
+        g.save_to(&dir);
+        let inventory = || {
+            let saved = read_dat(&path(&dir, 5)).unwrap();
+            sunrise_world::snbt_text::to_snbt(saved.get("Inventory").unwrap())
+        };
+        assert!(inventory().contains("demo:old_gem"));
+
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_gem", "minecraft:diamond")]);
+        let mut g = guest();
+        g.uuid = 5;
+        assert!(g.load_from(&dir));
+        assert_eq!(
+            g.record.inventory[0],
+            Some(ItemStack::new("minecraft:diamond", 5).with_potion("minecraft:luck"))
+        );
+        g.save_to(&dir);
+        let saved = inventory();
+        assert!(saved.contains("minecraft:diamond"), "{saved}");
+        assert!(!saved.contains("demo:old_gem"), "{saved}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_save_cut_off_between_its_renames_loads_the_dat_old() {
         // PlayerDataStorage.load: a file `write_dat` moved to `.dat_old` and
         // did not replace (the game stopped between the two renames) is read
@@ -3113,6 +3163,39 @@ mod tests {
         let mut back = guest();
         back.apply_level(&read);
         assert_eq!(back.record.carry.loaded_body.expect("a body").air, 99);
+    }
+
+    #[test]
+    fn shared_vehicle_autosave_keeps_the_riding_position_without_a_root_tag() {
+        let dir = world("shared-vehicle");
+        let g = guest();
+        let mut saves = Autosaves::default();
+        let seat = g.record.body_view().body.position();
+        let position = [0.25, seat[1], -0.25];
+        saves.enqueue_with_vehicle(
+            &g.guest,
+            g.record.view(),
+            g.record.body_view(),
+            g.record.progress_view(),
+            g.record.mode_view(),
+            &dir,
+            &Default::default(),
+            CodecContext::empty(),
+            SavedRide {
+                position: Some(position),
+                root: None,
+            },
+        );
+        assert_eq!(saves.completed(true).len(), 1);
+        let tag = read_dat(&path(&dir, g.uuid)).unwrap();
+        assert_eq!(tag.get("Pos"), Some(&crate::save::doubles(&position)));
+        assert!(tag.get("RootVehicle").is_none());
+        assert_eq!(g.record.body_view().body.position(), seat);
+        let mut back = guest();
+        assert!(back.load_from(&dir));
+        assert_eq!(back.record.body_view().body.position(), position);
+        assert!(back.record.carry.saved_vehicle.is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

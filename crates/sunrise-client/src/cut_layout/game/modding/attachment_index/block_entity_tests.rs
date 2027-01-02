@@ -62,8 +62,8 @@ fn block_entity_rows_follow_load_restore_replacement_and_chunk_unload_in_their_d
             lp.common.lv.world.load_chunk_block_entities(
                 (0, 0),
                 vec![
-                    (p, BlockEntity::Chest(vec![None; 27])),
-                    (q, BlockEntity::Chest(vec![None; 27])),
+                    (p, BlockEntity::Chest(vec![None; 27].into())),
+                    (q, BlockEntity::Chest(vec![None; 27].into())),
                 ],
             );
             for pos in [p, q] {
@@ -116,7 +116,7 @@ fn block_entity_rows_follow_load_restore_replacement_and_chunk_unload_in_their_d
             lp.common
                 .lv
                 .world
-                .load_chunk_block_entities((0, 0), vec![(p, BlockEntity::Chest(vec![]))]);
+                .load_chunk_block_entities((0, 0), vec![(p, BlockEntity::Chest(vec![].into()))]);
             lp.common
                 .lv
                 .world
@@ -136,7 +136,7 @@ fn block_entity_rows_follow_load_restore_replacement_and_chunk_unload_in_their_d
             lp.common
                 .lv
                 .world
-                .load_chunk_block_entities((0, 0), vec![(p, BlockEntity::Chest(vec![]))]);
+                .load_chunk_block_entities((0, 0), vec![(p, BlockEntity::Chest(vec![].into()))]);
             assert!(index.lock().unwrap().snapshot(&key).is_empty());
             assert!(!lp.common.lv.world.block_entities.contains_key(&q));
             lp.common

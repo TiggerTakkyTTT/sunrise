@@ -1,4 +1,5 @@
 sunrise-sim mobs::villager_brain::poi_classification_tests::a_block_a_mod_added_to_home_is_a_bed_to_a_villager lib daily child-process
+sunrise-sim mod_content::tests::a_keep_block_entity_from_tag_nobody_has_warns_and_still_loads lib daily resources
 sunrise-sim mod_content::tests::a_replacing_mod_tag_reaches_the_root lib daily resources
 sunrise-sim mod_content::tests::builds_past_sixteen_bit_states lib daily resources
 sunrise-sim mod_content::tests::farmland_tests::unknown_farmland_base_is_a_typed_load_error lib daily resources

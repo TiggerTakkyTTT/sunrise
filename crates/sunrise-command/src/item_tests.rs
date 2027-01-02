@@ -6,6 +6,7 @@ use super::item::decode_component;
 use std::borrow::Cow;
 use sunrise_core::java_number::double_to_string;
 use sunrise_core::nbt::{Compound, Tag, numeric_int};
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 use sunrise_world::datafix::dynamic::as_number;
 
 /// A codec error; `partial` is what the codec still decoded, with which an either keeps this error alone.
@@ -249,9 +250,17 @@ pub(super) fn one_of(t: &Tag, known: &[&str]) -> Check {
     }
 }
 
+/// The entry of `registry` that `id` names or is an alias of.
+fn entry_id(id: String, registry: &str) -> String {
+    match AliasRegistry::from_id(registry) {
+        Some(registry) => resolve(registry, &id).to_owned(),
+        None => id,
+    }
+}
+
 /// An element of a registry, by its id.
 pub(super) fn element(t: &Tag, reg: &Registries, registry: &str) -> Check {
-    let id = named(t)?;
+    let id = entry_id(named(t)?, registry);
     if reg.ids(registry).contains(&id) {
         return Ok(Tag::String(id.as_str().into()));
     }
@@ -345,6 +354,7 @@ fn explosion(t: &Tag) -> Check {
 /// A key of a registry, with its error.
 pub(super) fn key(name: &str, reg: &Registries, registry: &str) -> Result<String, String> {
     let id = named(&Tag::String(name.into())).map_err(|error| error.message)?;
+    let id = entry_id(id, registry);
     if reg.ids(registry).contains(&id) {
         return Ok(id);
     }

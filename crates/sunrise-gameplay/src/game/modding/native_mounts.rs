@@ -3,6 +3,7 @@
 //! `native_may_leave` first, and does nothing when a mod says no.
 use super::commands::{Target, entity_key_of};
 use crate::game::native_hooks::mob_kind;
+use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
 use sunrise_gameplay_common::game::resident_memory::{
     enter_preparing_vehicle_removal, leave_preparing_vehicle_removal,
 };
@@ -172,22 +173,17 @@ impl crate::game::ServerGame<'_> {
 
     /// The type of the vehicle with entity id `id`.
     fn native_vehicle_kind(&self, lp: &crate::game::server_side::ServerTurn, id: u32) -> String {
-        let key = entity_key_of(&lp.common.lv.store, id);
-        let bodies = &lp.common.lv.bodies;
         if let Some(b) = self.boat_object(lp, id) {
             b.entity_type()
         } else if let Some(c) = self.cart_object(lp, id) {
             c.id().into()
-        } else if key.is_some_and(|key| bodies.cushions.contains(key)) {
-            "minecraft:cushion".into()
         } else if let Some(kind) = Self::native_body_kind(lp, id) {
             kind
-        } else if key.is_some_and(|key| bodies.tnts.contains(key)) {
-            "minecraft:tnt".into()
-        } else if key.is_some_and(|key| bodies.armor_stands.contains(key)) {
-            self.target_type(lp, Target::Stand(id))
-        } else if key.is_some_and(|key| bodies.others.contains(key)) {
-            self.target_type(lp, Target::Other(id))
+        } else if let Some(family) = entity_key_of(&lp.common.lv.store, id)
+            .and_then(|key| lp.common.lv.store.base(key))
+            .and_then(|base| store_family(base.kind))
+        {
+            self.target_type(lp, Target::from_family(family, id))
         } else if self.player_vehicle(lp, id).is_some() {
             "minecraft:player".into()
         } else {

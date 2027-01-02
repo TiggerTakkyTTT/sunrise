@@ -286,6 +286,100 @@ fn swap_with_emptied_used_slot_clears_silently() {
     assert!(lines.is_empty(), "{lines:?}");
 }
 
+/// A guest's swap packet asks the listener for each hand: a cancel keeps both hands, a
+/// listener's stack lands in the off hand, and a spectator's swap is not heard.
+#[test]
+#[ignore = "daily"]
+fn guest_swap_asks_the_listener_for_each_hand() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use sunrise_items::items::ItemStack;
+    use sunrise_protocol::packets::play::{PlayerAction, Serverbound};
+    use {
+        sunrise_gameplay::game::server_side::native_item_places::tests::open_to_lan,
+        sunrise_gameplay_common::game::server_side::native_item_places::tests::guest,
+    };
+    struct Torch(Arc<AtomicBool>, Arc<AtomicUsize>);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for Torch {
+        fn player_swap_hands(
+            &self,
+            _: &mut dyn mod_api::ServerHost,
+            event: &mut mod_api::PlayerSwapHandsEvent<'_>,
+        ) -> mod_api::Flow {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            if self.0.load(Ordering::SeqCst) {
+                return mod_api::Flow::Cancel;
+            }
+            *event.to_off_hand = Some(
+                mod_api::ItemStack::new(
+                    mod_api::__private::item_key("minecraft:torch").unwrap(),
+                    1,
+                )
+                .unwrap(),
+            );
+            mod_api::Flow::Continue
+        }
+    }
+    let (cancel, calls) = (
+        Arc::new(AtomicBool::new(true)),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let torch = Torch(Arc::clone(&cancel), Arc::clone(&calls));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new("torch", Box::new(torch))].into();
+    mod_platform::testing::with_mods(mods, || {
+        sunrise_gameplay::game::native_entity_refs::tests::with_game(|game| {
+            game.with_turn(|game, lp| {
+                open_to_lan(game, lp);
+                let key = push_guest(game, guest(1));
+                let selected = game.server.players.get(key).unwrap().common.selected;
+                game.server.players.get_mut(key).unwrap().common.inventory[selected] =
+                    Some(ItemStack::new("minecraft:diamond_sword", 1));
+                // One press as a player in `mode`, then the (main, off) hand items.
+                let mut press = |mode| {
+                    game.server
+                        .players
+                        .get_mut(key)
+                        .unwrap()
+                        .mode_parts()
+                        .set_mode(mode);
+                    game.lan_guest_packet(
+                        lp,
+                        1,
+                        Serverbound::PlayerAction(PlayerAction {
+                            action: 7,
+                            pos: [0; 3],
+                            direction: 0,
+                            sequence: 0,
+                        }),
+                    );
+                    let common = &game.server.players.get(key).unwrap().common;
+                    let id = |stack: &Option<ItemStack>| stack.as_ref().map(|s| s.item.to_string());
+                    (id(&common.inventory[selected]), id(&common.offhand))
+                };
+                let sword = Some("minecraft:diamond_sword".to_owned());
+                assert_eq!(
+                    press(sunrise_core::game_mode::GameMode::Spectator),
+                    (sword.clone(), None)
+                );
+                assert_eq!(calls.load(Ordering::SeqCst), 0);
+                assert_eq!(
+                    press(sunrise_core::game_mode::GameMode::Survival),
+                    (sword, None)
+                );
+                cancel.store(false, Ordering::SeqCst);
+                assert_eq!(
+                    press(sunrise_core::game_mode::GameMode::Survival),
+                    (None, Some("minecraft:torch".to_owned()))
+                );
+            });
+        });
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+}
+
 #[test]
 #[ignore = "daily"]
 fn nether_portal_stops_use_in_target_level() {

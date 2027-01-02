@@ -19,6 +19,8 @@ struct Member {
 enum Node {
     Mob(Box<(EntityBase, ColdBase, Mob, MobSyncedWork)>),
     General(usize, GeneralEntityRecord),
+    /// Any other type by its id, which its own loader reads as it joins.
+    Plain(String),
 }
 
 fn spawn_tags(tag: &Tag) -> impl Iterator<Item = String> + '_ {
@@ -46,6 +48,7 @@ impl SpawnTree {
             let Some(kind) = entity_nbt::kind(&tag) else {
                 continue;
             };
+            let seats = game.seats_loaded_passengers(&kind);
             let (node, uuid) = if game.res.mob_types().contains_key(&kind) {
                 crate::game::ServerGame::normalize_loaded_mob_tags(&mut tag);
                 let (random, fresh_uuid) = sunrise_sim::mobs::living_random();
@@ -64,6 +67,12 @@ impl SpawnTree {
             {
                 let uuid = record.uuid;
                 (Node::General(slot, record), uuid)
+            } else if parent.is_some() && game.loads_beside_general(&tag) {
+                let uuid = entity_nbt::uuid(&tag).unwrap_or_else(sunrise_sim::save::random_uuid);
+                if let Tag::Compound(raw) = &mut tag {
+                    raw.insert("UUID".into(), Tag::IntArray(uuid.to_vec()));
+                }
+                (Node::Plain(kind), uuid)
             } else {
                 continue;
             };
@@ -75,7 +84,7 @@ impl SpawnTree {
                 parent,
                 resident: false,
             });
-            if let Some(Tag::List(riders)) = riders {
+            if seats && let Some(Tag::List(riders)) = riders {
                 todo.extend(riders.into_iter().rev().map(|rider| (Some(index), rider)));
             }
         }
@@ -85,7 +94,7 @@ impl SpawnTree {
     pub(in crate::game) fn root_mob(&self) -> Option<(&EntityBase, &Mob, &MobSyncedWork)> {
         match &self.0[0].node {
             Node::Mob(mob) => Some((&mob.0, &mob.2, &mob.3)),
-            Node::General(..) => None,
+            Node::General(..) | Node::Plain(_) => None,
         }
     }
 
@@ -98,7 +107,7 @@ impl SpawnTree {
                 let (base, cold, mob, synced) = mob.as_mut();
                 Some((base, cold, mob, synced))
             }
-            Node::General(..) => None,
+            Node::General(..) | Node::Plain(_) => None,
         }
     }
 
@@ -173,8 +182,12 @@ impl SpawnTree {
                 Node::General(slot, record) if resident => {
                     Some(game.insert_general_row(lp, slot, record, &tag, mount))
                 }
+                Node::Plain(kind) if resident => game
+                    .load_entity_passenger(lp, &kind, tag, mount)
+                    .ok()
+                    .flatten(),
                 // A refused duplicate is not admitted; its descendants load independently.
-                Node::Mob(_) | Node::General(..) => None,
+                Node::Mob(_) | Node::General(..) | Node::Plain(_) => None,
             };
             ids.push(id);
         }

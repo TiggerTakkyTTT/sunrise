@@ -7,12 +7,13 @@ use crate::game::native_entity_refs::tests::run_fresh_cases;
 use crate::game::native_guest_turn_tests::{
     add_fixture_guest, add_fixture_guest_listening, give_admitted_guest_body, open_fixture_hub,
 };
-use crate::game::server_side::{ServerAt, ServerTurn};
+use crate::game::server_side::{ServerAt, ServerTurn, dedicated::Lists};
 use mod_api::{DimensionKey, LevelHost, SharedComponent, Tag};
 use std::{
     borrow::Cow,
     collections::HashMap,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
 use sunrise_core::{game_mode::GameMode, geometry::Vec3, position::ChunkPos};
@@ -22,10 +23,18 @@ use sunrise_gameplay_common::game::{
 use sunrise_items::items::ItemStack;
 use sunrise_level::{
     chunk::Chunk,
-    containers::{BlockEntity, ModBlockEntity, ModBlockEntityFields},
+    chunk_streamer::ChunkStreamer,
+    containers::{
+        BlockEntity, ItemContainer, ItemContainerKind, ModBlockEntity, ModBlockEntityFields,
+    },
+    testgen::TestTerrain,
 };
 use sunrise_protocol::packets::play::{PickItemFromBlock, Serverbound};
-use sunrise_sim::motion::PlayerMotion;
+use sunrise_server_files::user_lists::{BanList, IpBanList, OpList, WhiteList};
+use sunrise_sim::{
+    motion::PlayerMotion,
+    save::{Persistent, SaveDir},
+};
 
 const AT: [i32; 3] = [4, 100, 4];
 const GUEST: u32 = 14;
@@ -560,7 +569,7 @@ fn a_broken_box_drops_its_stacks_as_they_are_and_fills_no_cache() {
             let shulker = (game.pack.assets.registry).default_state("minecraft:shulker_box");
             let world = &mut lp.common.lv.world;
             world.set(AT[0], AT[1], AT[2], shulker.unwrap()).unwrap();
-            let mut slots = vec![None; 27];
+            let mut slots = ItemContainer::empty(ItemContainerKind::ShulkerBox);
             slots[5] = Some(inside.clone());
             let key = (AT[0], AT[1], AT[2]);
             world.block_entities.insert(key, BlockEntity::Chest(slots));
@@ -573,6 +582,104 @@ fn a_broken_box_drops_its_stacks_as_they_are_and_fills_no_cache() {
             };
             assert_eq!(read(held, STEW), read(&inside, STEW), "{way}");
         }
+    });
+}
+
+/// The count `/data get block` reads of the stew in the chest at `at`.
+fn viewed_count(game: &ServerGame<'_>, lp: &ServerTurn, at: [i32; 3]) -> Option<i32> {
+    let chest = game.block_entity_nbt(lp, at)?;
+    match chest.get("Items") {
+        Some(Tag::List(items)) => saved_count(items.first()?),
+        _ => None,
+    }
+}
+
+/// The second chest's stew was first encoded as 4, whatever counts the first one's was read with.
+#[test]
+#[ignore = "daily"]
+fn two_loaded_blocks_keep_the_forms_their_shared_values_were_first_saved_in() {
+    let flag = "SUNRISE_SHARED_COMPONENT_LOADED_CHILD";
+    if run_fresh_cases(
+        "game::server_side::spill::shared_component_block_tests::two_loaded_blocks_keep_the_forms_their_shared_values_were_first_saved_in",
+        flag,
+        &["save_off", "save_off_first_unread", "eager_save"],
+    ) {
+        return;
+    }
+    let case = std::env::var(flag).unwrap();
+    let (first, second) = ([33, 65, 0], [32, 65, 0]);
+    let key = (2, 0);
+    with_engines(|game, lp, _| {
+        let (registry, biomes) = (game.pack.assets.registry, game.common.res.biomes());
+        let items = game.common.res.shared_items();
+        let root = game.server.session.fixture_root_path().clone();
+        let save = Arc::new(sunrise_sim::save::SaveDir::new(
+            root,
+            lp.common.lv.world.shape,
+            Some(items.clone()),
+        ));
+        let mut chunk = Chunk::with_layout(key.0, key.1, lp.common.lv.world.layout());
+        chunk.lit = true;
+        let chest = registry.default_state("minecraft:chest").unwrap();
+        for [x, y, z] in [first, second] {
+            chunk.set(x & 15, y, z & 15, chest.0);
+            let mut slots = vec![None; 27];
+            slots[0] = Some(stew(4));
+            let entity = BlockEntity::Chest(slots.into());
+            chunk.block_entities.push(((x, y, z), entity));
+        }
+        save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
+        items.encoder_cache().clear();
+        let mut chunk = save.load(key.0, key.1, registry, biomes).unwrap();
+        chunk.lit = true;
+        let world = &mut lp.common.lv.world;
+        world.install_chunk_block_entities(&mut chunk);
+        world.chunks.insert(key, Arc::new(chunk));
+        lp.lv.save.0 = save;
+
+        let mut now = std::time::Instant::now();
+        let mut eager_save = |game: &mut ServerGame<'_>, lp: &mut ServerTurn| {
+            if case == "eager_save" {
+                lp.common.lv.world.modified.insert(key);
+                game.save_chunks_eagerly_at(lp, now);
+                lp.lv.save.0.flush().unwrap();
+                now += std::time::Duration::from_secs(11);
+            }
+        };
+        let inside = |lp: &ServerTurn, [x, y, z]: [i32; 3]| match lp
+            .common
+            .lv
+            .world
+            .block_entities
+            .get(&(x, y, z))
+        {
+            Some(BlockEntity::Chest(slots)) => slots[0].clone().unwrap(),
+            other => panic!("no chest: {other:?}"),
+        };
+        eager_save(game, lp);
+        assert_eq!(viewed_count(game, lp, second), Some(4));
+        let mut seen = Vec::new();
+        for (at, counts) in [(first, [3, 2, 1, 0].as_slice()), (second, &[3, 2, 1])] {
+            let stack = inside(lp, at);
+            for &count in counts {
+                set_stew(game, lp, &stack, count);
+                eager_save(game, lp);
+                if at == second || case != "save_off_first_unread" {
+                    seen.push(viewed_count(game, lp, at));
+                }
+            }
+        }
+        assert_eq!(seen[seen.len() - 3..], [Some(4); 3], "{seen:?}");
+        let expected = if case == "save_off_first_unread" {
+            1
+        } else {
+            2
+        };
+        assert_eq!(
+            items.encoder_cache().len(),
+            expected,
+            "one entry for each stew"
+        );
     });
 }
 
@@ -651,5 +758,136 @@ fn a_click_is_compared_with_the_hash_kept_of_a_value_changed_in_place() {
             });
             assert_eq!(answers, expected, "changed first: {changed_first}");
         }
+    });
+}
+
+/// Saves a chunk whose two chests each hold a stew of 4 and loads it back as a restart does.
+fn reopen_with_two_stews(game: &mut ServerGame<'_>, lp: &mut ServerTurn, at: [[i32; 3]; 2]) {
+    let (registry, biomes) = (game.pack.assets.registry, game.common.res.biomes());
+    let save = Arc::new(SaveDir::new(
+        game.server.session.fixture_root_path().clone(),
+        lp.common.lv.world.shape,
+        Some(game.common.res.shared_items()),
+    ));
+    let key = (at[0][0] >> 4, at[0][2] >> 4);
+    let mut chunk = Chunk::with_layout(key.0, key.1, lp.common.lv.world.layout());
+    chunk.lit = true;
+    let chest = registry.default_state("minecraft:chest").unwrap();
+    for [x, y, z] in at {
+        chunk.set(x & 15, y, z & 15, chest.0);
+        let mut slots = vec![None; 27];
+        slots[0] = Some(stew(4));
+        chunk
+            .block_entities
+            .push(((x, y, z), BlockEntity::Chest(slots.into())));
+    }
+    save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
+    game.common.res.items().encoder_cache().clear();
+
+    let mut streaming = ChunkStreamer::new(
+        Arc::new(Persistent {
+            inner: Arc::new(TestTerrain::new(registry, biomes).unwrap()),
+            save: save.clone(),
+            registry: game.pack.assets.clone(),
+            biomes: biomes.clone(),
+        }),
+        game.pack.chunk_context.clone(),
+        1,
+    );
+    streaming.radius = -1;
+    lp.lv.save.0 = save;
+    lp.lv.streaming = streaming;
+    assert!(game.run_command(lp, &format!("forceload add {} {}", at[0][0], at[0][2])));
+    let loaded = |lp: &ServerTurn| {
+        let chunk = lp.common.lv.world.chunks.get(&key);
+        chunk.is_some_and(|chunk| chunk.lit)
+    };
+    let started = Instant::now();
+    while !loaded(lp) {
+        assert!(started.elapsed() < Duration::from_secs(60), "never loaded");
+        game.server_update_world(lp);
+        lp.lv.streaming.wait(Duration::from_millis(5));
+    }
+}
+
+/// The count of the stew saved in the chest at `at`.
+fn saved_in_chest(lp: &ServerTurn, at: [i32; 3]) -> Option<i32> {
+    lp.lv.save.0.flush().unwrap();
+    let chunk = lp.lv.save.0.raw_chunk(at[0] >> 4, at[2] >> 4).unwrap();
+    let Some(Tag::List(entities)) = chunk.tag.get("block_entities") else {
+        panic!("no block entities");
+    };
+    let chest = entities.iter().find(|entity| {
+        ["x", "y", "z"].map(|axis| entity.get(axis).cloned()) == at.map(|v| Some(Tag::Int(v)))
+    });
+    match chest?.get("Items") {
+        Some(Tag::List(items)) => saved_count(items.first()?),
+        _ => None,
+    }
+}
+
+fn in_chest(lp: &ServerTurn, [x, y, z]: [i32; 3]) -> ItemStack {
+    match lp.common.lv.world.block_entities.get(&(x, y, z)) {
+        Some(BlockEntity::Chest(slots)) => slots[0].clone().unwrap(),
+        other => panic!("no chest: {other:?}"),
+    }
+}
+
+fn set_autosave(game: &mut ServerGame<'_>, autosave: bool) {
+    let root = game.server.session.fixture_root_path().clone();
+    let lists = Lists {
+        ops: OpList::new(root.join("ops.json")),
+        white: WhiteList::new(root.join("whitelist.json")),
+        bans: BanList::new(root.join("banned-players.json")),
+        ip_bans: IpBanList::new(root.join("banned-ips.json")),
+        use_whitelist: false,
+        enforce_whitelist: false,
+        op_level: 4,
+        player_idle_timeout: 0,
+        stop: false,
+        autosave,
+    };
+    game.server.server_lists.0 = Some(Arc::new(Mutex::new(lists)));
+}
+
+/// Of two equal stews, the one the save after the load writes first keeps that save's form.
+#[test]
+#[ignore = "daily"]
+fn a_loaded_chunk_is_saved_before_its_shared_values_change() {
+    let flag = "SUNRISE_SHARED_COMPONENT_RELOAD_CHILD";
+    if run_fresh_cases(
+        "game::server_side::spill::shared_component_block_tests::a_loaded_chunk_is_saved_before_its_shared_values_change",
+        flag,
+        &["second_written_first", "first_written_first", "save_off"],
+    ) {
+        return;
+    }
+    let case = std::env::var(flag).unwrap();
+    let (at, expected) = match &*case {
+        "second_written_first" => ([[32, 65, 0], [33, 65, 0]], [Some(2), Some(4)]),
+        "first_written_first" => ([[36, 100, 4], [37, 100, 4]], [Some(4), Some(3)]),
+        _ => ([[32, 65, 0], [33, 65, 0]], [Some(2), Some(3)]),
+    };
+    with_engines(|game, lp, _| {
+        reopen_with_two_stews(game, lp, at);
+        set_autosave(game, case != "save_off");
+        let now = Instant::now();
+        game.save_chunks_eagerly_at(lp, now);
+        lp.lv.save.0.flush().unwrap();
+        let entries = game.common.res.items().encoder_cache().len();
+
+        for (at, count) in at.into_iter().zip([2, 3]) {
+            let stack = in_chest(lp, at);
+            assert_eq!(read(&stack, STEW), read(&stew(4), STEW));
+            set_stew(game, lp, &stack, count);
+        }
+        lp.common.lv.world.modified.insert((2, 0));
+        game.save_chunks_eagerly_at(lp, now + Duration::from_secs(9));
+        let unchanged = [Some(4), Some(4)];
+        assert_eq!(at.map(|at| saved_in_chest(lp, at)), unchanged, "too soon");
+        assert_eq!(entries, usize::from(case != "save_off"));
+        set_autosave(game, true);
+        game.save_chunks_eagerly_at(lp, now + Duration::from_secs(11));
+        assert_eq!(at.map(|at| saved_in_chest(lp, at)), expected);
     });
 }

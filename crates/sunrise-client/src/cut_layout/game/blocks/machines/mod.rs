@@ -91,7 +91,7 @@ pub(crate) mod brewing_fuel_transfer_tests {
                         .lv
                         .world
                         .block_entities
-                        .insert(pos, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
+                        .insert(pos, BlockEntity::Chest(vec![None; HOPPER_SLOTS].into()));
                     if fill {
                         let chest = game
                             .pack
@@ -104,7 +104,7 @@ pub(crate) mod brewing_fuel_transfer_tests {
                             .lv
                             .world
                             .block_entities
-                            .insert((8, 63, 8), BlockEntity::Chest(vec![None; 27]));
+                            .insert((8, 63, 8), BlockEntity::Chest(vec![None; 27].into()));
                     }
                     game.hopper_try_move_items(lp, pos);
                     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -179,7 +179,7 @@ pub(crate) mod brewing_fuel_transfer_tests {
                 lp.common.lv
                     .world
                     .block_entities
-                    .insert(hopper_pos, BlockEntity::Chest(vec![Some(stack); 5]));
+                    .insert(hopper_pos, BlockEntity::Chest(vec![Some(stack); 5].into()));
                 lp.common.lv.world.block_entities.insert(
                     stand_pos,
                     BlockEntity::Brewing(Box::new(BrewingStand::new())),
@@ -286,7 +286,7 @@ pub(crate) mod furnace_fuel_transfer_tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(hopper, BlockEntity::Chest(hopper_slots));
+                    .insert(hopper, BlockEntity::Chest(hopper_slots.into()));
                 lp.common.lv.world.block_entities.insert(
                     furnace,
                     BlockEntity::Furnace(Furnace {
@@ -770,7 +770,7 @@ pub(crate) mod hopper_cart_transfer_tests {
                                 .lv
                                 .world
                                 .block_entities
-                                .insert(key, BlockEntity::Chest(boat.items.clone()));
+                                .insert(key, BlockEntity::Chest(boat.items.clone().into()));
                             // The menu copy is authoritative, even if the entity is stale.
                             boat.items.fill(None);
                         }
@@ -899,7 +899,9 @@ pub(crate) mod hopper_cart_transfer_tests {
                 lp.common.lv.world.set(8, 65, 8, source).unwrap();
                 lp.common.lv.world.block_entities.insert(
                     (8, 65, 8),
-                    BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 27]),
+                    BlockEntity::Chest(
+                        vec![Some(ItemStack::new("minecraft:stone", 64)); 27].into(),
+                    ),
                 );
                 game.server.next_entity += 1;
                 let id = game.server.next_entity;
@@ -1199,7 +1201,7 @@ pub(crate) mod tests {
             .lv
             .world
             .block_entities
-            .insert(pos, BlockEntity::Chest(slots));
+            .insert(pos, BlockEntity::Chest(slots.into()));
     }
     fn hopper_count(
         _game: &sunrise_gameplay::game::ServerGame<'_>,
@@ -1366,11 +1368,10 @@ pub(crate) mod can_take_tests {
                 .block_entities
                 .insert(shelf_pos, BlockEntity::ChiseledBookshelf(Box::new(shelf)));
             let stone = ItemStack::new("minecraft:stone", 64);
-            lp.common
-                .lv
-                .world
-                .block_entities
-                .insert(hopper_pos, BlockEntity::Chest(vec![Some(stone.clone()); 5]));
+            lp.common.lv.world.block_entities.insert(
+                hopper_pos,
+                BlockEntity::Chest(vec![Some(stone.clone()); 5].into()),
+            );
             let shelf_view = game.containers(lp).view(shelf_pos, false).expect("shelf");
             let full_hopper = game.containers(lp).view(hopper_pos, false).expect("hopper");
             assert!(
@@ -1392,7 +1393,7 @@ pub(crate) mod can_take_tests {
                 .lv
                 .world
                 .block_entities
-                .insert(hopper_pos, BlockEntity::Chest(vec![None; 5]));
+                .insert(hopper_pos, BlockEntity::Chest(vec![None; 5].into()));
             let empty_hopper = game.containers(lp).view(hopper_pos, false).expect("hopper");
             assert!(
                 game.containers(lp).can_take_into(
@@ -1450,7 +1451,7 @@ pub(crate) mod can_take_tests {
                 .lv
                 .world
                 .block_entities
-                .insert(hopper_pos, BlockEntity::Chest(vec![None; 5]));
+                .insert(hopper_pos, BlockEntity::Chest(vec![None; 5].into()));
             lp.common
                 .lv
                 .world

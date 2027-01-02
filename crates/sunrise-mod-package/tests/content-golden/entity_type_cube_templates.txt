@@ -59,6 +59,9 @@ Content {
         EntityType {
             id: "entity_type_cube_templates:magma_cube",
             template: "minecraft:magma_cube",
+            client_tracking_range: None,
+            update_interval: None,
+            display_name: None,
             allowed_in_peaceful: None,
             shadow_radius: None,
             shadow_strength: None,
@@ -90,6 +93,9 @@ Content {
         EntityType {
             id: "entity_type_cube_templates:slime",
             template: "minecraft:slime",
+            client_tracking_range: None,
+            update_interval: None,
+            display_name: None,
             allowed_in_peaceful: None,
             shadow_radius: None,
             shadow_strength: None,

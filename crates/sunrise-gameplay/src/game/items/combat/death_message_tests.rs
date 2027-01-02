@@ -409,5 +409,84 @@ fn a_hit_of_a_cause_that_is_not_living_keeps_the_last_attacker() {
         };
         assert_eq!(hit(false), Some(7));
         assert_eq!(hit(true), None, "a living cause without credit replaces it");
+        lp.pl.combat.0.pending.clear();
+        let previous = ((7, Text::literal("zombie")), game.level_data.game_time);
+        lp.pl.combat.0.last_hurt_by = Some(previous);
+        game.note_named_attacker(
+            lp,
+            "minecraft:mob_attack_no_aggro",
+            11,
+            Text::literal("goat"),
+        );
+        game.commit_pending_hurt_memories(lp, "minecraft:mob_attack_no_aggro", None);
+        assert_eq!(
+            lp.pl.combat.0.last_hurt_by.as_ref().map(|((id, _), _)| *id),
+            Some(7)
+        );
+    });
+}
+
+/// `TamableAnimal.die` can still name a nonliving cause that has left the level.
+#[test]
+#[ignore = "daily"]
+fn mob_death_message_names_a_minecart_cause() {
+    with_survival_player(|game, lp| {
+        let wolf = spawn_vanilla(game, lp, "wolf", [13, 0, 0, 1], Some("Pet"));
+        let cart = spawn_vanilla(game, lp, "minecart", [13, 0, 0, 2], Some("Cart"));
+        let cart_name = sunrise_sim::save::uuid_text([13, 0, 0, 2]);
+        let team = game.common.score.board.add_team("crew");
+        team.color = Some("red".into());
+        team.prefix = sunrise_game_data::scoreboard::literal("[Crew] ");
+        team.suffix = sunrise_game_data::scoreboard::literal("!");
+        game.common.score.board.add_to_team(&cart_name, "crew");
+        assert!(game.hurt_target(
+            lp,
+            wolf,
+            1.0,
+            "minecraft:mob_attack",
+            Some(cart),
+            Some(cart),
+            None,
+        ));
+        let Target::Mob(id) = wolf else {
+            panic!("wolf target did not resolve as a mob");
+        };
+        let key = lp
+            .common
+            .lv
+            .store
+            .by_id(mod_api::EntityId::new(id).unwrap())
+            .and_then(|occupant| occupant.entity_key())
+            .unwrap();
+        let mob = lp.common.lv.bodies.mobs.get(key).unwrap().clone();
+        let tick = lp.common.lv.store.base(key).unwrap().tick_count;
+        for present in [true, false] {
+            if !present {
+                assert!(game.kill_target(lp, cart));
+                // A scoreboard can list an entity by UUID after its row is gone.
+                game.common.score.board.add_to_team(&cart_name, "crew");
+            }
+            let synced =
+                crate::game::server_side::creatures_server::borrowed_tick::lend_mob_synced(
+                    &lp.common.lv.store,
+                    key,
+                )
+                .unwrap();
+            let message = game.mob_death_message(lp, &mob, synced.read(), tick, None);
+            let component = message.component();
+            assert_eq!(component["translate"], "death.attack.mob");
+            let names = component["with"].as_array().unwrap();
+            assert_eq!(names.len(), 2);
+            assert_eq!(names[0]["text"], "Pet");
+            assert!(
+                names[1]["color"]
+                    .as_str()
+                    .is_some_and(|color| color == "red" || color == "#ff5555")
+            );
+            assert_eq!(
+                sunrise_game_data::scoreboard::comp_text(&names[1]).plain(),
+                "[Crew] Cart!"
+            );
+        }
     });
 }

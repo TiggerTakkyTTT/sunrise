@@ -376,8 +376,9 @@ The hook fires on replayed ticks with the read-only host, so `event.mob` and `gr
 listener changes, and it must change them the same way every time: a pure function of the event.
 
 `event.group` is the pack's `SpawnGroupData` as plain data (`SpawnGroup`, variants named as vanilla saves them):
-read it, change it, set it or clear it, and finalization reads what is left. Each hook call receives `None`; group data is not passed between natural pack members.
-Chunk generation shares group data inside the generator, outside this hook. A group you set affects
+read it, change it, set it or clear it, and finalization reads what is left. In a natural pack the first mob gets `None` and each later one what the finalization
+before it returned, so a group you set reaches the rest of the pack; a cancelled finalization leaves `None`.
+Chunk generation shares group data inside the generator, outside this hook. At any other spawn a group you set affects
 only this mob's finalization.
 
 See [the `finalize_spawn` contract](https://github.com/sunrise-org/sunrise/blob/main/crates/sunrise-mod-vocab/src/hooks/finalize_spawn.rs) for the spawn sites that fire the hook.

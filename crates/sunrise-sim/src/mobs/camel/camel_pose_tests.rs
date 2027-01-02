@@ -61,22 +61,25 @@ fn a_walk_target_stands_a_sitting_camel_up_and_then_it_walks() {
         // Settle on the grass.
         for _ in 0..5 {
             let old_pos = m.server_old().pos;
+            world.game_time += 1;
             crate::mobs::ai::tick(&mut m.turn(), old_pos, &world, &mut lr.level(), &mut events);
         }
         // Sit it down and let the 40-tick kneel finish.
         sit_down(&mut m.mob, &m.base, &mut events);
         m.base.tick_count += 40;
+        world.game_time += 40;
         assert!(
             sitting(&m) && !in_transition(&m, &m.base),
             "a settled sitting camel"
         );
         events.clear();
         let before = m.base.position().x;
-        // The tempt goal starts on a selector tick, then its next tick asks
-        // for a walk target.
+        // The brain looks for a tempting player every 20 ticks, then asks for a
+        // walk target.
         let mut ticks = 0;
-        while sitting(&m) && ticks < 4 {
+        while sitting(&m) && ticks < 24 {
             let old_pos = m.server_old().pos;
+            world.game_time += 1;
             crate::mobs::ai::tick(&mut m.turn(), old_pos, &world, &mut lr.level(), &mut events);
             ticks += 1;
         }
@@ -87,15 +90,22 @@ fn a_walk_target_stands_a_sitting_camel_up_and_then_it_walks() {
         // The stand-up's 52 ticks hold it where it is...
         while pose_time(&m, &m.base) < 51 {
             let old_pos = m.server_old().pos;
+            world.game_time += 1;
             crate::mobs::ai::tick(&mut m.turn(), old_pos, &world, &mut lr.level(), &mut events);
         }
         let held = (m.base.position().x - before).abs();
-        // ...then it walks toward the player.
-        for _ in 0..25 {
+        // ...then it walks toward the player. A walk given up while it was held
+        // waits up to 40 ticks, drawn at random, before the next one.
+        let mut walked = 0.0;
+        for _ in 0..25 + 40 {
             let old_pos = m.server_old().pos;
+            world.game_time += 1;
             crate::mobs::ai::tick(&mut m.turn(), old_pos, &world, &mut lr.level(), &mut events);
+            walked = m.base.position().x - before;
+            if walked > 0.5 {
+                break;
+            }
         }
-        let walked = m.base.position().x - before;
         outcome = Some((stood, sound, held, walked));
     });
     if !ran {
@@ -147,6 +157,13 @@ fn pressing_forward_during_the_kneel_waits_for_the_transition() {
             m.synced.read(),
             crate::test_resources::server_loop_context(),
         );
+        let told = [
+            m.outbox.iter().any(|e| matches!(e, MobEvent::Sound(..))),
+            m.outbox.iter().any(|e| {
+                matches!(e, MobEvent::GameEvent { event, .. } if *event == "minecraft:entity_action")
+            }),
+        ];
+        assert_eq!(told, [true; 2], "getting up is heard and posts its action");
         outcome = Some((during_kneel, sitting(&m)));
     });
     if !ran {

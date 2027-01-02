@@ -1,0 +1,10 @@
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::a_boat_boards_a_cart_with_its_own_passenger lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::a_cart_sped_up_by_the_cart_it_pushes_does_not_meet_its_passenger lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::a_picked_up_boat_is_loaded_back_onto_its_cart lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::an_empty_moving_cart_picks_up_every_kind_of_boat lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::an_empty_moving_cart_pushes_golems_carts_and_a_boat_that_rides lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::an_empty_moving_cart_pushes_guests lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::an_empty_moving_cart_pushes_players_and_takes_the_boat_behind_them lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::an_old_cart_meets_boats_mobs_and_carts_in_level_order lib daily resources
+sunrise-gameplay game::server_side::minecarts_server::old_push_tests::slow_chest_and_occupied_carts_leave_boats_on_the_ground lib daily resources

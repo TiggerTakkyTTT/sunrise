@@ -1,0 +1,3 @@
+ids = ["trait:SmithingRecipeKind", "type:SmithingInput"]
+why = "A mod can register its own smithing recipe serializer with Registrar::register_smithing_recipe_serializer. Its recipe files have the type minecraft:smithing and are matched at the smithing table with the vanilla ones, from the whole template, base and addition stacks."
+migrate = "Nothing to migrate. A mod that rewrote the result in prepare_smithing to add a recipe can implement SmithingRecipeKind instead: the table then shows no error arrow for it, awards its id and uses its inputs."

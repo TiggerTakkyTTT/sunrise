@@ -1,6 +1,7 @@
 //! Load-owned holder-set binding shared by gameplay and registry synchronization.
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
+use sunrise_core::registry_aliases::{AliasRegistry, target};
 
 /// Complete ordered registry and tag snapshots for enchantment holder-set fields.
 pub struct HolderSetBinding {
@@ -83,7 +84,13 @@ impl HolderSetBinding {
                     .cloned()
                     .map(Ok)
             };
-            let entry = |id: &str| Ok(vec![crate::recipe_sources::qualified(id)]);
+            let entry = |id: &str| {
+                let id = crate::recipe_sources::qualified(id);
+                Ok(vec![match AliasRegistry::from_id(registry) {
+                    Some(registry) => target(registry, &id).map_or(id, str::to_owned),
+                    None => id,
+                }])
+            };
             let lookup = sunrise_world::holder_set::StringLookup {
                 what: registry,
                 ids: Some(&universe),

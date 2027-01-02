@@ -212,6 +212,41 @@ damaging the shears. `Some(false)` keeps the entity unsheared, and `None` leaves
 keeps shearing as vanilla's does).
 Both hooks run on both sides, as `ShearsItem.interactLivingEntity` does: their first parameter is a `HostSide`, a client predicting a player's click answers `is_shearable` and runs `on_sheared` on its copy of the mob, and the drops, the shears' damage and a dispenser's shearing stay the server's.
 
+## Items a container entity moves
+
+`entity_can_place_item` and `entity_can_take_item` are the item rules of an entity with slots: a chest or hopper
+minecart, vanilla's or a mod's own [minecart type](../../how-to/content-mods.md#entity-types), and a chest boat. They
+are vanilla's `Container.canPlaceItem` and `canTakeItem` together with `WorldlyContainer`'s `canPlaceItemThroughFace`
+and `canTakeItemThroughFace`, asked slot by slot where the game itself moves an item:
+
+| The move | Asks | `event.face` |
+| --- | --- | --- |
+| A hopper, dropper or crafter pushes into the entity | `entity_can_place_item` | `Some`, the side it pushes through |
+| A hopper minecart pulls from what is above it | `entity_can_place_item` on the cart, after `entity_can_take_item` if the source is an entity too | `None` on the cart, `Down` on the source |
+| A hopper minecart picks up a dropped item | `entity_can_place_item` | `None` |
+| A hopper below pulls from the entity | `entity_can_take_item` | `Down` |
+| An insert through `ENTITY_AUTOMATION` | `entity_can_place_item` | the side of the lookup |
+| An extract through `ENTITY_AUTOMATION` with a side | `entity_can_take_item` | the side of the lookup |
+
+`Some(false)` refuses the slot, and the game tries the next one. `/item`, `ENTITY_ITEMS` and `ItemPlace` write a slot
+without asking, as `Container.setItem` does, and a menu has its own rules.
+
+```rust,ignore
+#[mod_api::sunrise_part]
+impl EntityPart for SorterCart {
+    // Only ever hold one kind of item.
+    fn entity_can_place_item(&self, _: &dyn Host, event: &mut EntityCanPlaceItemEvent<'_>) -> Option<bool> {
+        let same = event.items.iter().all(|(_, held)| held.item() == event.stack.item());
+        (!same).then_some(false)
+    }
+}
+```
+
+Read the entity's slots from `event.items`: while an item is moving they are lent out of the entity, so `host` finds its
+inventory empty. `event.into` of a take is the hopper or hopper minecart taking the item, with its slots, as the first
+argument of `Container.canTakeItem` is; it is `None` for an extract through `ENTITY_AUTOMATION`. The hooks' rustdoc says
+what `host` answers inside a hopper minecart's own tick.
+
 ## Equipped durability
 
 `living.hurt_and_break(host, slot, amount)` changes equipped durability on the server;

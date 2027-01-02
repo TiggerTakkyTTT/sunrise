@@ -1,0 +1,3 @@
+ids = ["method:LevelWriteHost::load_chunk"]
+why = "Block hooks and transactions holding a LevelWriteHost can synchronously load a chunk to FULL and schedule ticks on it immediately, matching LevelRef::load_chunk and vanilla Level.getChunk."
+migrate = "Call level.load_chunk(pos) from a block hook or transaction when a write needs an unloaded chunk resident first; existing LevelWriteHost callers need no changes."

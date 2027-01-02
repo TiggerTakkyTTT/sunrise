@@ -724,11 +724,12 @@ impl InventoryIndex {
     /// `tag` gives a `#tag`'s item ids (none for a tag that doesn't exist,
     /// which matches nothing).
     pub fn build<'t>(tree: &Tree, tag: impl Fn(&str) -> Vec<&'t str>) -> Self {
+        use sunrise_core::registry_aliases::{AliasRegistry, resolve};
         fn ids<'t>(v: &Value, tag: &impl Fn(&str) -> Vec<&'t str>, out: &mut Vec<String>) {
             match v {
                 Value::String(s) => match s.strip_prefix('#') {
                     Some(t) => out.extend(tag(&full(t)).into_iter().map(str::to_owned)),
-                    None => out.push(full(s).into_owned()),
+                    None => out.push(resolve(AliasRegistry::Item, &full(s)).to_owned()),
                 },
                 Value::Array(a) => a.iter().for_each(|x| ids(x, tag, out)),
                 _ => {}
@@ -1162,7 +1163,7 @@ pub fn id_matches(v: &Value, registry: &str, id: &str, w: &dyn World) -> bool {
         Value::Null => true,
         Value::String(s) => match s.strip_prefix('#') {
             Some(tag) => w.in_tag(registry, &full(tag), id),
-            None => full(s) == id,
+            None => full(s) == id || sunrise_core::registry_aliases::names(registry, s, id),
         },
         Value::Array(a) => a.iter().any(|x| id_matches(x, registry, id, w)),
         _ => false,
@@ -1769,9 +1770,13 @@ fn player_facts(p: &Value, f: &PlayerFacts) -> bool {
                     let (Some(ty), Some(stat)) = (m["type"].as_str(), m["stat"].as_str()) else {
                         return false;
                     };
+                    let (ty, stat) = (full(ty), full(stat));
+                    let entry = ty
+                        .strip_prefix("minecraft:")
+                        .and_then(|ty| crate::scoreboard::stat_entry(ty, &stat));
                     let value = counts
-                        .get(&*full(ty))
-                        .and_then(|of| of.get(&*full(stat)))
+                        .get(&*ty)
+                        .and_then(|of| of.get(entry.unwrap_or(&stat)))
                         .copied()
                         .unwrap_or(0);
                     range_i(&m["value"], i64::from(value))
@@ -4452,6 +4457,37 @@ mod tests {
         assert_eq!(&*icon.item, "minecraft:wooden_pickaxe");
         assert!(icon.has_foil(None), "the glint override survives the load");
     }
+    #[test]
+    fn an_advancement_names_an_aliased_item_as_its_entry() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let text =
+            json!({"text": "t", "hover_event": {"action": "show_item", "id": "demo:old_ruby"}});
+        let load = || {
+            let advancement = parse(
+                "demo:t",
+                &json!({
+                    "parent": "demo:root",
+                    "display": {"icon": {"id": "demo:old_ruby"}, "title": text, "description": text},
+                    "criteria": {"a": {"trigger": "minecraft:inventory_changed",
+                        "conditions": {"items": [{"items": "demo:old_ruby"}]}}}
+                }),
+            )
+            .unwrap();
+            let display = advancement.display.as_ref().unwrap();
+            let icon = display.icon.item.to_string();
+            let texts = [&display.title, &display.description];
+            let shown = texts.map(|text| text["hover_event"]["id"] == icon);
+            let mut tree = Tree::default();
+            tree.by_trigger
+                .insert("minecraft:inventory_changed".into(), vec![(0, 0)]);
+            tree.list.push(advancement);
+            let index = InventoryIndex::build(&tree, |_| Vec::new());
+            (icon, shown, index.candidates(["demo:ruby"]))
+        };
+        assert_eq!(load(), ("demo:old_ruby".into(), [true; 2], vec![]));
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_ruby", "demo:ruby")]);
+        assert_eq!(load(), ("demo:ruby".into(), [true; 2], vec![(0, 0)]));
+    }
     /// `Advancement.CODEC`: no criteria, and requirements that name a criterion the
     /// advancement lacks or leave one of its own out, refuse the file.
     #[test]
@@ -4725,6 +4761,38 @@ mod tests {
         }
         let walked = json!({"stats": [stat("custom", "walk_one_cm", json!({"min": 0}))]});
         assert!(!player_matches(walked, &PlayerFacts::default()));
+    }
+    #[test]
+    fn player_stats_of_a_registry_alias_are_its_entrys() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let counts = |ty: &str, id: &str| (ty.to_owned(), [(id.to_owned(), 3)].into());
+        let facts = PlayerFacts {
+            stats: Some(
+                [
+                    counts("minecraft:mined", "demo:machine"),
+                    counts("minecraft:used", "demo:gem"),
+                ]
+                .into(),
+            ),
+            ..PlayerFacts::default()
+        };
+        let counted = |ty: &str, id: &str| {
+            player_matches(
+                json!({"stats": [{"type": ty, "stat": id, "value": 3}]}),
+                &facts,
+            )
+        };
+        let old = [
+            ("minecraft:mined", "demo:old_machine"),
+            ("used", "demo:old_gem"),
+        ];
+        assert_eq!(old.map(|(ty, id)| counted(ty, id)), [false; 2]);
+        let _aliases = scope(&[
+            (AliasRegistry::Block, "demo:old_machine", "demo:machine"),
+            (AliasRegistry::Item, "demo:old_gem", "demo:gem"),
+        ]);
+        assert_eq!(old.map(|(ty, id)| counted(ty, id)), [true; 2]);
+        assert!(!counted("minecraft:mined", "demo:old_gem"));
     }
     #[test]
     fn player_recipes_are_known_or_not_as_asked() {

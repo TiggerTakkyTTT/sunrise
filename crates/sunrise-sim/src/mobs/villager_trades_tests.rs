@@ -85,3 +85,66 @@ fn displayed_trade_items_have_no_drop_chance_and_clear_restores_it() {
     // cannot be built: the test has nothing to check.
     assert!(ran, "vanilla data is missing");
 }
+
+/// The work step looks at the offers, which makes them, unless the villager has restocked enough.
+#[test]
+#[ignore = "daily"]
+fn a_work_step_asks_for_offers_not_made_yet() {
+    super::super::world::with_prepared_test_world(&[], |world, types| {
+        let mut w = world.clone();
+        w.game_time = 13000;
+        let asked = |trade: Option<Trader>| {
+            let crate::mobs::TestMob {
+                mob: mut m,
+                mut base,
+                mut synced,
+                ..
+            } = crate::mobs::TestMob::new(
+                1,
+                Arc::new(types.types["minecraft:villager"].clone()),
+                Vec3::new(0.5, 0.0, 0.5),
+                0.0,
+            );
+            m.extra.trade = trade.map(Box::new);
+            mem(&mut m).job_site.set([0, 0, 0]);
+            let mut test_level = crate::health::TestLevel::new(1);
+            let level = &mut test_level.level();
+            let mut events = Vec::new();
+            let mut cx = Bx {
+                base: &mut base,
+                synced: &mut synced,
+                w: &w,
+                level,
+                events: &mut events,
+                now: 13000,
+                refresh: false,
+            };
+            let mut behavior = B::WorkAtPoi {
+                t: timed(60, 60),
+                last_check: 0,
+                composter: false,
+            };
+            assert!((0..100).any(|_| behavior.try_start(&mut m, &mut cx)));
+            events.iter().find_map(|event| match event {
+                MobEvent::VillagerOffers {
+                    missed_restocks, ..
+                } => Some(*missed_restocks),
+                _ => None,
+            })
+        };
+        let unmade = |last_restock, restocks_today| {
+            Some(Trader {
+                unset: true,
+                last_restock,
+                restocks_today,
+                ..Trader::default()
+            })
+        };
+        assert_eq!(asked(None), Some(2));
+        assert_eq!(asked(unmade(0, 1)), Some(1));
+        assert_eq!(asked(unmade(10000, 1)), Some(0));
+        assert_eq!(asked(unmade(12000, 1)), None);
+        assert_eq!(asked(unmade(10000, 2)), None);
+        assert_eq!(asked(Some(Trader::default())), None);
+    });
+}

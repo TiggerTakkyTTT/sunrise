@@ -90,7 +90,9 @@ Register a provider with
 Use `r.entity_capability_before_game` to answer ahead of the game's provider for
 a minecart or boat. The context is `Option<Direction>`; `None` means no particular side.
 
-- Chest and hopper minecarts and chest boats expose their container slots.
+- Chest and hopper minecarts and chest boats expose their container slots. Their type's
+  [entity part](../parts/entity-parts-and-mob-goals.md#items-a-container-entity-moves) may
+  refuse an insert, or an extract through a side.
 - Players and chested donkeys, mules and llamas have no game-provided automation handler.
 - A pushing hopper requests the side it reaches the entity from (`Up` when the
   hopper is above it). A pulling hopper requests `Down` from the entity above it.

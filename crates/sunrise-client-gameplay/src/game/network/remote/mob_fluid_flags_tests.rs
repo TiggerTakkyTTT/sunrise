@@ -210,3 +210,34 @@ fn a_skipped_turn_keeps_the_driven_mounts_prior_sample() {
         );
     });
 }
+
+/// Every mount of the horse family draws its tail swish on the client too, camels and llamas included, though only the horse models show it.
+#[test]
+#[ignore = "daily"]
+fn every_displayed_mount_draws_its_tail_swish() {
+    use sunrise_core::random::{LegacyRandom, RandomSource};
+    use sunrise_sim::mobs::equine::TAIL;
+    let seed = (0..)
+        .find(|&seed| LegacyRandom::new(seed).next_int_bound(200).unwrap() == 0)
+        .unwrap();
+    with_mobs(|game, lp| {
+        for (id, kind) in (651..).zip([
+            "horse",
+            "donkey",
+            "mule",
+            "skeleton_horse",
+            "zombie_horse",
+            "camel",
+            "camel_husk",
+            "llama",
+            "trader_llama",
+        ]) {
+            let key = add_entity(game, lp, id, &format!("minecraft:{kind}"));
+            let m = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+            m.random = LegacyRandom::new(seed);
+            game.tick_remote_entities(lp, true);
+            let m = lp.common.lv.bodies.mobs.get(key).unwrap();
+            assert_eq!(m.anim.v[TAIL], 2.0, "{kind}");
+        }
+    });
+}

@@ -91,7 +91,7 @@ fn with_pending_container(test: impl FnOnce(&mut ServerGame<'_>, &std::sync::mps
                 .lv
                 .world
                 .block_entities
-                .insert(KEY, BlockEntity::Chest(vec![None; 9]));
+                .insert(KEY, BlockEntity::Chest(vec![None; 9].into()));
             let files = [("loot_table/test:lucky".into(), vec![LUCKY.to_vec()])];
             let item_tags = TagSources {
                 item: RegistrySource {

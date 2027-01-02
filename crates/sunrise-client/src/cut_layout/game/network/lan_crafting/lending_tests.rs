@@ -129,7 +129,7 @@ fn setup(
     );
     lp.common.lv.world.block_entities.insert(
         CHEST,
-        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:oak_planks", 3))]),
+        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:oak_planks", 3))].into()),
     );
     let (tx, _rx) = mpsc::channel();
     let key = sunrise_sim::lan::PlayerSlab::allocate(
@@ -284,7 +284,7 @@ fn recipe_checks_and_placement_use_late_sources_and_skip_invalid_answers() {
                 .lv
                 .world
                 .block_entities
-                .insert(STATION, BlockEntity::Chest(vec![None; 27]));
+                .insert(STATION, BlockEntity::Chest(vec![None; 27].into()));
             let invalid = (6, 200, 4);
             lp.common.lv.world.block_entities.insert(
                 invalid,
@@ -300,7 +300,7 @@ fn recipe_checks_and_placement_use_late_sources_and_skip_invalid_answers() {
                     .lv
                     .world
                     .block_entities
-                    .insert((x, y, z), BlockEntity::Chest(vec![stack]));
+                    .insert((x, y, z), BlockEntity::Chest(vec![stack].into()));
             }
             let mut answers = vec![
                 [4, 200, 4],
@@ -497,7 +497,7 @@ fn menu_links_keep_past_sixty_four_and_preserve_order_without_duplicates_or_self
             // Keep the opening container itself lendable so failing to skip `pos` shows up in `links`.
             lp.common.lv.world.block_entities.insert(
                 STATION,
-                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:bedrock", 1)); 80]),
+                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:bedrock", 1)); 80].into()),
             );
             // Refresh the opener after changing the station's block entity type.
             let openers = Slots::Block(STATION).block_openers(&lp.common.lv.world, Some(STATION));
@@ -538,7 +538,7 @@ fn menu_links_keep_past_sixty_four_and_preserve_order_without_duplicates_or_self
                 };
                 lp.common.lv.world.block_entities.insert(
                     (at[0], at[1], at[2]),
-                    BlockEntity::Chest(vec![Some(ItemStack::new(item, 1))]),
+                    BlockEntity::Chest(vec![Some(ItemStack::new(item, 1))].into()),
                 );
             }
             let mut answers = vec![

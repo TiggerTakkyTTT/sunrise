@@ -13,12 +13,12 @@ use sunrise_core::geometry::trig::DEG_TO_RAD;
 use sunrise_core::random::RandomSource;
 
 // Copper golem state: `variant` the weathering (0 unaffected .. 3 oxidized),
-// `variant3` the `CopperGolemState`, `main_hand` with `ints[1]` the carried
-// stack, the saddle slot the antenna (`EQUIPMENT_SLOT_ANTENNA`), `vector[0]`
-// the next weathering tick (-1 unset, -2 waxed), `ints[0]` the idle animation
-// start tick, `opened_chest` the `openedChestPos`. AnimationState slots: idle
-// (0), getting an item (1), getting nothing (2), dropping an item (3),
-// dropping nothing (4).
+// `variant3` the `CopperGolemState`, the main hand the carried stack, the
+// saddle slot the antenna (`EQUIPMENT_SLOT_ANTENNA`), `vector[0]` the next
+// weathering tick (-1 unset, -2 waxed), `ints[0]` the idle animation start
+// tick, `opened_chest` the `openedChestPos`. AnimationState slots: idle (0),
+// getting an item (1), getting nothing (2), dropping an item (3), dropping
+// nothing (4).
 pub const IDLE: u8 = 0;
 pub const GETTING_ITEM: u8 = 1;
 pub const GETTING_NO_ITEM: u8 = 2;

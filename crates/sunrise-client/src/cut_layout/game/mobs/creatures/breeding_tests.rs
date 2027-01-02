@@ -161,7 +161,9 @@ fn camel_breeding_leaves_the_parent_stream_unchanged() {
         game.with_turn(|game, lp| {
             let kind = "minecraft:camel";
             let result = tick_breeding(game, lp, kind, kind, 42, false);
-            assert_eq!(result.next_random, -1_170_105_035); // Random(42).nextInt(), no inheritance.
+            // Random(42).nextInt() after AbstractHorse.aiStep's nextInt(900) and
+            // nextInt(300): a camel inherits nothing.
+            assert_eq!(result.next_random, -1_360_544_799);
             assert_eq!(result.child.attrs.max_health, result.child.kind.max_health);
             assert_eq!(result.child.attrs.speed, result.child.kind.speed);
         });
@@ -316,6 +318,72 @@ fn empty_mod_never_defers_breeding_xp() {
                     .asks_baby_spawn
                 );
             });
+        });
+    });
+}
+
+/// `Hoglin` is an `Animal` and a monster: crimson fungus from the hand makes a grown one fall in love and a baby grow, one fungus each, and it stays from then on (`Hoglin.mobInteract`, for any click it takes: a golden dandelion that unlocks a baby is one, a lead is not). A monster that is no animal takes none.
+#[test]
+#[ignore = "daily"]
+fn a_hoglin_takes_crimson_fungus_like_any_animal_its_food() {
+    use sunrise_gameplay_common::game::{InteractTarget, ItemStack, PlayerMotion};
+    sunrise_gameplay::game::native_entity_refs::tests::with_resident_game(|game| {
+        game.with_turn(|game, lp| {
+            let body = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5));
+            game.hold_console_body(lp, Box::new(body));
+            lp.common.pl.selected = 0;
+            game.set_mode_id(lp, 0);
+            const FUNGUS: &str = "minecraft:crimson_fungus";
+            const DANDELION: &str = "minecraft:golden_dandelion";
+            const HOGLIN: &str = "minecraft:hoglin";
+            const LEAD: &str = "minecraft:lead";
+            let rows = [
+                (HOGLIN, FUNGUS, 0, false, 600, 0, 2, true),
+                (HOGLIN, FUNGUS, -24_000, false, 0, -21_600, 2, true),
+                ("minecraft:zoglin", FUNGUS, 0, false, 0, 0, 3, false),
+                (HOGLIN, DANDELION, -24_000, true, 0, -24_000, 2, true),
+                (HOGLIN, FUNGUS, -24_000, true, 0, -24_000, 3, false),
+                (HOGLIN, DANDELION, 0, false, 0, 0, 3, false),
+                (HOGLIN, LEAD, 0, false, 0, 0, 2, false),
+                (
+                    "minecraft:pig",
+                    DANDELION,
+                    -24_000,
+                    true,
+                    0,
+                    -24_000,
+                    2,
+                    false,
+                ),
+            ];
+            for (id, row) in (921..).zip(rows) {
+                let (kind, item, age, locked, love, grown, left, stays) = row;
+                let mut mob = Mob::new(game.res.mob_types().get(kind).unwrap().clone(), 0.0);
+                mob.extra.age = age;
+                mob.persistent = false;
+                let base = EntityBase::new(
+                    mod_api::EntityId::new(id).unwrap(),
+                    mob.kind.type_key,
+                    [0, 0, 0, id as i32],
+                    Vec3::new(2.5, 64.0, 2.5),
+                    DEFAULT_MAX_AIR,
+                );
+                let key = game.admit_new_mob(lp, base, Default::default(), mob);
+                game.with_mob_synced(lp, key, |w| w.set_age_locked(locked));
+                lp.common.pl.inventory[0] = Some(ItemStack::new(item, 3));
+                let target = InteractTarget {
+                    id: id as i32,
+                    location: [0.0; 3],
+                };
+                let _ = game.interact_mob(lp, Some(target)).unwrap();
+                let label = format!("{item} on {kind} of age {age}, locked {locked}");
+                let mob = lp.common.lv.bodies.mobs.get(key).unwrap();
+                assert_eq!(mob.extra.in_love, love, "{label}");
+                assert_eq!(mob.extra.age, grown, "{label}");
+                assert_eq!(mob.persistent, stays, "{label}");
+                let stack = lp.common.pl.inventory[0].as_ref().unwrap();
+                assert_eq!(stack.count, left, "{label}");
+            }
         });
     });
 }

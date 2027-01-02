@@ -299,7 +299,7 @@ fn internal_slots_preserve_automation_limits_and_nested_transactions() {
                     .lv
                     .world
                     .block_entities
-                    .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                    .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                 commit(
                     &mut sunrise_gameplay::game::server_side::ServerAt { g: game, lp },
                     |host, tx| {
@@ -1054,7 +1054,7 @@ fn storage_asks_a_game_container_by_kind_and_rolls_back_with_its_transaction() {
                     .lv
                     .world
                     .block_entities
-                    .insert((3, 64, 1), BlockEntity::Chest(vec![None; 27]));
+                    .insert((3, 64, 1), BlockEntity::Chest(vec![None; 27].into()));
                 let of =
                     |id: &str| ItemResource::of(&ItemStack::new(id, 1).try_into_api().unwrap());
                 let (stone, dirt) = (of("minecraft:stone"), of("minecraft:dirt"));

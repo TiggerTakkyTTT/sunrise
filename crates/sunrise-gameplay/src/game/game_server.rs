@@ -407,29 +407,8 @@ impl crate::game::ServerGame<'_> {
                 }
                 // InfestedBlock.spawnAfterBreak: its silverfish comes out unless the
                 // tool has silk touch (#prevents_infested_spawns) or blocks don't drop.
-                if facts.name.starts_with("minecraft:infested_")
-                    && !silk
-                    && !canceled
-                    && self
-                        .common
-                        .ui
-                        .rules
-                        .bool_at(sunrise_game_data::gamerules::vanilla::BLOCK_DROPS)
-                {
-                    let at = [
-                        f64::from(pos[0]) + 0.5,
-                        f64::from(pos[1]),
-                        f64::from(pos[2]) + 0.5,
-                    ];
-                    if let Some(id) = self.spawn_mob(
-                        lp,
-                        "minecraft:silverfish",
-                        at,
-                        false,
-                        sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
-                    ) {
-                        self.mob_poof(lp, id);
-                    }
+                if facts.name.starts_with("minecraft:infested_") && !silk && !canceled {
+                    self.spawn_infestation(lp, pos);
                 }
                 // TurtleEggBlock.playerDestroy: after the drops, one egg of a
                 // mined stack is taken and the rest stay.
@@ -710,30 +689,7 @@ impl crate::game::ServerGame<'_> {
         lp.common.pl.previous_mode = level
             .previous_game_mode
             .map(sunrise_gameplay_common::game_modes::mode_from_id);
-        let mut inventory = self.load_saved_inventory(lp, &level);
-        if lp.common.pl.creative && level.inventory.is_empty() && level.position.is_none() {
-            for (i, name) in [
-                "minecraft:grass_block",
-                "minecraft:stone",
-                "minecraft:oak_planks",
-                "minecraft:glass",
-                "minecraft:torch",
-                "minecraft:oak_log",
-                "minecraft:chest",
-                "minecraft:furnace",
-                "minecraft:diamond_pickaxe",
-            ]
-            .iter()
-            .enumerate()
-            {
-                inventory[i] = Some(ItemStack {
-                    item: Arc::from(*name),
-                    count: 1,
-                    damage: 0,
-                    extra: None,
-                });
-            }
-        }
+        let inventory = self.load_saved_inventory(lp, &level);
         let (yaw, pitch) = self
             .common
             .options
@@ -1135,7 +1091,7 @@ impl crate::game::ServerGame<'_> {
                 .world
                 .block_entities
                 .get_or_insert_with(key, || {
-                    BlockEntity::for_block(&name).unwrap_or(BlockEntity::Chest(Vec::new()))
+                    BlockEntity::for_block(&name).unwrap_or(BlockEntity::Chest(Vec::new().into()))
                 });
         } else if sunrise_gameplay_common::chests::is_shulker_box(&name)
             && !self.shulker_can_open(lp, pos)
@@ -1288,10 +1244,31 @@ impl crate::game::ServerGame<'_> {
             return None;
         }
         let id = self.take_entity_id();
+        let made = sunrise_sim::save::Constructed::fresh();
+        self.add_falling_block_entity(
+            lp,
+            (id, made),
+            state,
+            (position, velocity),
+            drop_item,
+            damage,
+        )
+    }
+
+    /// `Level.addFreshEntity` of a falling block constructed as `(id, made)`.
+    fn add_falling_block_entity(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        (id, made): (u32, sunrise_sim::save::Constructed),
+        state: BlockStateId,
+        (position, velocity): (Vec3, Vec3),
+        drop_item: bool,
+        damage: sunrise_sim::falling_block::Damage,
+    ) -> Option<u32> {
         let mut base = sunrise_sim::store::base::EntityBase::new(
             mod_api::EntityId::new(id)?,
             mod_api::__private::entity_types::FALLING_BLOCK,
-            sunrise_sim::save::random_uuid(),
+            made.uuid,
             position,
             sunrise_sim::store::base::DEFAULT_MAX_AIR,
         );
@@ -1316,7 +1293,8 @@ impl crate::game::ServerGame<'_> {
             saved: None,
             portal: Default::default(),
         };
-        let key = self.admit_new_falling(lp, base, sunrise_sim::store::cold::ColdBase::new(), body);
+        let cold = sunrise_sim::store::cold::ColdBase::with_random(made.random);
+        let key = self.admit_new_falling(lp, base, cold, body);
         if !self.announce_fresh_join(lp, key, id) {
             return None;
         }
@@ -1434,6 +1412,7 @@ impl crate::game::ServerGame<'_> {
                     pos,
                     state,
                     hurt_per_distance,
+                    entity,
                 } => {
                     let mut damage = sunrise_sim::falling_block::Damage::falling(
                         &self.common.res.facts().get(state).name,
@@ -1447,7 +1426,19 @@ impl crate::game::ServerGame<'_> {
                         f64::from(pos.y),
                         f64::from(pos.z) + 0.5,
                     );
-                    let _ = self.spawn_falling_block_entity(lp, state, p, Vec3::ZERO, true, damage);
+                    let _ = match entity {
+                        Some(new) => self.add_falling_block_entity(
+                            lp,
+                            (new.id, constructed(new)),
+                            state,
+                            (p, Vec3::ZERO),
+                            true,
+                            damage,
+                        ),
+                        None => {
+                            self.spawn_falling_block_entity(lp, state, p, Vec3::ZERO, true, damage)
+                        }
+                    };
                 }
                 LevelEvent::Player { pos, effect, .. } => match effect {
                     PlayerEffect::OpenMenu => {
@@ -1641,6 +1632,7 @@ impl crate::game::ServerGame<'_> {
                 LevelEvent::PushEntitiesUp { pos, old, new } => {
                     self.push_entities_up(lp, pos, old, new, |_, _lp| true);
                 }
+                LevelEvent::ChunksLoaded => self.native_chunks_loaded(lp),
                 LevelEvent::GrowTree { .. }
                 | LevelEvent::PlaceFeature { .. }
                 | LevelEvent::BlockEvent { .. } => {}
@@ -1870,10 +1862,14 @@ impl crate::game::ServerGame<'_> {
         self.common.level.selected_slot = lp.common.pl.selected as i32;
         let mode = self.common.mode_id(&lp.common);
         // The vehicle the player rides (`ServerPlayer.saveParentVehicle`).
-        let vehicle = self
-            .server_acting_vehicle_id(lp)
-            .and_then(|_| self.server_acting_body(lp))
-            .and_then(|body| self.ride_root_vehicle(lp, body));
+        let store = &lp.common.lv.store;
+        let riding = self.server_acting_body(lp).and_then(|body| {
+            let vehicle = store
+                .riding()
+                .vehicle_of(sunrise_sim::store::occupant::ServerOccupant::Player(body))?;
+            Some((body, store.base(vehicle.entity_key()?)?.position()))
+        });
+        let vehicle = riding.and_then(|(body, _)| self.ride_root_vehicle(lp, body));
         // In-frame singleplayer is gone; server players save through guest records.
         let level = &mut self.common.level;
         level.creative = lp.common.pl.creative;
@@ -1911,7 +1907,8 @@ impl crate::game::ServerGame<'_> {
         if let Some(p) = lp.common.pl.player.as_ref() {
             // A pending Bodyless is what the body becomes at settle, so the save reads it.
             let view = sunrise_sim::lan::BodyRef::new(&lp.common.pl.player);
-            level.position = Some(view.position());
+            let pos = view.position();
+            level.position = Some(riding.map_or(pos, |(_, at)| [at.x, pos[1], at.z]));
             level.health = view.health();
             level.absorption = p.health.absorption();
             let extra = level
@@ -2177,6 +2174,70 @@ impl crate::game::ServerGame<'_> {
             self.server.sleep_seen.1 = 0;
         }
     }
+    /// Whether a monster's box reaches within 8 blocks sideways and 5 up or down of the
+    /// bottom centre of the bed's `head`, wherever the player stands. A dying one counts
+    /// until its body goes; a zombified piglin only while angry at the player. Monsters
+    /// are looked up by the section of their feet, so a giant's head alone does not count.
+    pub(in crate::game::server_side) fn monster_near_bed(
+        &self,
+        lp: &crate::game::server_side::ServerTurn,
+        head: [i32; 3],
+    ) -> bool {
+        use sunrise_sim::{
+            mobs,
+            store::{
+                family::Family,
+                occupant::ServerOccupant,
+                query::{FamilyTest, QueryControl, QueryHit, QueryRoute},
+            },
+        };
+        let [x, y, z] = head.map(f64::from);
+        let (x, z) = (x + 0.5, z + 0.5);
+        let around = Aabb::new(
+            Vec3::new(x - 8.0, y - 5.0, z - 8.0),
+            Vec3::new(x + 8.0, y + 5.0, z + 8.0),
+        );
+        let universal_anger = self
+            .common
+            .ui
+            .rules
+            .bool_at(sunrise_game_data::gamerules::vanilla::UNIVERSAL_ANGER);
+        let game_time = self.common.level_data.game_time;
+        let sleeper = self.server.players.actor_conn();
+        let alone = self.server.lan.as_ref().is_none_or(|host| {
+            (host.hub.online_players()).all(|guest| Some(guest.conn) == sleeper)
+        });
+        // Nothing can attack a player in peaceful, however angry it still is.
+        let peaceful = self.common.ui.difficulty == 0;
+        let mut found = false;
+        let test = &FamilyTest(Family::Mob);
+        let route = QueryRoute::Typed { test, max: 0 };
+        lp.common.lv.store.visit(around, route, |hit| {
+            let QueryHit::Occupant(ServerOccupant::Entity(key)) = hit else {
+                return QueryControl::Continue;
+            };
+            found = lp.common.lv.bodies.mobs.get(key).is_some_and(|m| {
+                mobs::ai::is_monster(m.species())
+                    && (m.species() != mobs::Species::ZombifiedPiglin
+                        || !peaceful && {
+                            let angry = mobs::anger_left(m.extra.anger_end, game_time) > 0;
+                            // The anger is at its target; without one only a lone player is known.
+                            let named = if m.ai.target == Some(mobs::Who::Player) {
+                                self.selected_mob_player_conn(lp, key) == sleeper
+                            } else {
+                                alone
+                            };
+                            mobs::neutral_anger::angry_at_player(m, named, universal_anger, angry)
+                        })
+            });
+            if found {
+                QueryControl::Stop
+            } else {
+                QueryControl::Continue
+            }
+        });
+        found
+    }
     /// ServerPlayer.startSleepInBed: in reach, not obstructed, night or thunder,
     /// and (outside creative) no monsters within 8 blocks; the bed becomes the
     /// respawn point either way.
@@ -2281,23 +2342,7 @@ impl crate::game::ServerGame<'_> {
             problem = Some("not_possible_now");
         }
         // Creative players skip the monster check (`!this.isCreative()`).
-        if problem.is_none()
-            && !lp.common.pl.creative
-            && lp.common.lv.bodies.mobs.iter().any(|(key, m)| {
-                // `Monster.class` entities that `isPreventingPlayerRest`: a zombified piglin only while angry.
-                let Some(at) = lp.common.lv.store.base(key).map(|base| base.position()) else {
-                    return false;
-                };
-                sunrise_sim::mobs::ai::is_monster(m.species())
-                    && (m.species() != sunrise_sim::mobs::Species::ZombifiedPiglin
-                        || (m.extra.anger > 0 && m.ai.target.is_some()))
-                    && sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, key)
-                        .is_some_and(|s| s.alive())
-                    && (at.x - position.x).abs() < 8.0
-                    && (at.y - position.y).abs() < 5.0
-                    && (at.z - position.z).abs() < 8.0
-            })
-        {
+        if problem.is_none() && !lp.common.pl.creative && self.monster_near_bed(lp, head) {
             problem = Some("not_safe");
         }
         // NeoForge's CanPlayerSleepEvent: a mod may clear or replace the
@@ -3089,18 +3134,9 @@ impl crate::game::ServerGame<'_> {
         let [x, y, z] = pos;
         let at = BlockPos::new(x, y, z);
         let previous = lp.common.lv.world.block(x, y, z);
-        let b = self.common.res.behaviours();
-        let server_removal = flags & level_flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS == 0
-            && b.block(previous) != b.block(state)
-            && !b.keeps_block_entity(previous, state)
-            && (self.common.res.facts().get(previous).block_entity
-                || lp
-                    .common
-                    .lv
-                    .world
-                    .block_entities
-                    .stateful_entity(previous.0)
-                || lp.common.lv.world.block_entities.get(&(x, y, z)).is_some());
+        let (b, facts) = (self.common.res.behaviours(), self.common.res.facts());
+        let server_removal =
+            removes_block_entity_live(b, facts, &lp.common.lv.world, pos, state, flags);
         if !server_removal {
             return self.with_level(lp, |b, level, ticks| {
                 let changed = b.set_block(level, ticks, at, state, flags);
@@ -3134,15 +3170,47 @@ impl crate::game::ServerGame<'_> {
         self.with_level(lp, |b, level, ticks| {
             let removal_updates =
                 removal.map(|removal| level.finish_remove_entity(at, previous, removal));
-            let changed =
-                b.finish_block_write(level, ticks, write, removal_updates, |level, at, state| {
-                    level.ensure_block_entity(at, state)
-                });
+            let changed = b.finish_block_write(
+                level,
+                ticks,
+                write,
+                removal_updates,
+                |level, at, old, state| level.ensure_block_entity(at, old, state),
+            );
             if create_entity {
                 level.finish_native_block(pos, previous, state, changed);
             }
             changed
         })
+    }
+}
+
+/// Whether `Level.setBlock` of `state` at `pos` runs a block entity's `preRemoveSideEffects`,
+/// which needs the server at hand.
+pub(in crate::game) fn removes_block_entity_live(
+    b: &Behaviours,
+    facts: &sunrise_items::blocks::BlockFacts,
+    world: &sunrise_level::world::World,
+    [x, y, z]: [i32; 3],
+    state: BlockStateId,
+    flags: i32,
+) -> bool {
+    if flags & level_flags::UPDATE_SKIP_BLOCK_ENTITY_SIDEEFFECTS != 0 {
+        return false;
+    }
+    let previous = world.block(x, y, z);
+    b.block(previous) != b.block(state)
+        && !b.keeps_block_entity(previous, state)
+        && (facts.get(previous).block_entity
+            || world.block_entities.stateful_entity(previous.0)
+            || world.block_entities.get(&(x, y, z)).is_some())
+}
+
+/// The own random and UUID of an entity a level constructed.
+fn constructed(new: sunrise_world::level::NewEntity) -> sunrise_sim::save::Constructed {
+    sunrise_sim::save::Constructed {
+        random: sunrise_core::random::EntityRandom::own(new.random.into()),
+        uuid: new.uuid,
     }
 }
 
@@ -3377,6 +3445,8 @@ impl crate::game::ServerGame<'_> {
             let items = server_world_items!(self);
             let tag_items = tags_ready.then_some(items);
             let level_dim = lp.common.lv.dim();
+            let side = server_game_side!(lp; self; level_dim);
+            let biome_zoom = lp.lv.streaming.biome_zoom;
             let day_time = self.common.day_time(&lp.common.lv);
             let native_player_incarnation = self
                 .server_acting_body(lp)
@@ -3411,6 +3481,13 @@ impl crate::game::ServerGame<'_> {
                 trigger_hooks: &scratch.trigger_hooks,
                 trigger_extras: &scratch.trigger_extras,
                 world: &mut lp.common.lv.world,
+                chunk_loader: Some(
+                    sunrise_gameplay_common::game::chunk_tick_registry::LevelChunkLoader {
+                        streaming: &mut lp.lv.streaming,
+                        membership: &mut lp.lv.tick_chunks,
+                        light: &self.common.pack.chunk_context.light,
+                    },
+                ),
                 facts: self.common.res.facts(),
                 tables: native_block_tables::BlockTables::new(&self.common.res, &self.common.pack)
                     .with_side_tables(
@@ -3448,7 +3525,7 @@ impl crate::game::ServerGame<'_> {
                         .map(|t| &*t.data_maps.biome_keys)
                 })
                 .flatten(),
-                biome_zoom: lp.lv.streaming.biome_zoom,
+                biome_zoom,
                 seed: self.common.level.seed,
                 behaviours: self.common.res.behaviours(),
                 items,
@@ -3470,6 +3547,8 @@ impl crate::game::ServerGame<'_> {
                 rand_sequences: &mut self.server.rand_sequences,
                 pending: &mut self.common.pending,
                 spill: &mut self.server.spill.0,
+                entity_ids: (!super::lan_entities::entity_ids_spent(self.server.next_entity))
+                    .then_some(&mut self.server.next_entity),
                 tickets: lp.lv.chunk_ticking.tickets.levels(),
                 random_tick_sections: &mut lp.lv.chunk_ticking.random_tick_sections,
                 lid_openers: &mut lp.lv.lid_openers,
@@ -3485,7 +3564,7 @@ impl crate::game::ServerGame<'_> {
                 debug: self.server.world_debug,
                 native_sounds: &mut self.server.pending_native_sounds,
                 loop_context: &self.common.loop_context,
-                side: server_game_side!(lp; self; level_dim),
+                side,
                 native_particles: &mut self.server.pending_particles,
                 sound_seeds: self.server.lan.as_ref().map(|host| &host.hub),
                 drop_tool: None,
@@ -3847,7 +3926,7 @@ mod tests {
                 crate::game::native_entity_refs::tests::bind_local_player(game, lp, 5, 5);
                 lp.common.lv.world.block_entities.insert(
                     (4, 64, 4),
-                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                 );
                 game.record_open_container(lp, (4, 64, 4));
                 lp.common

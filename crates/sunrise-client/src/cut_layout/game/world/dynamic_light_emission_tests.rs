@@ -645,6 +645,72 @@ fn a_full_read_prepares_a_saved_columns_dynamic_light() {
     );
 }
 
+/// `LevelWriteHost::load_chunk` of a hook that holds the level: the parts cannot be asked during
+/// the call, so a saved column lights by its lamp's own state, and the next light update asks.
+#[test]
+#[ignore = "daily"]
+fn a_load_from_a_level_hook_lights_by_state_and_asks_at_the_next_light_update() {
+    use sunrise_gameplay_common::game::{GameGameExt1 as _, mod_api_host::LevelTicks};
+    use sunrise_level::{chunk_streamer::ChunkStreamer, testgen::TestTerrain};
+    use sunrise_sim::save::{Persistent, SaveDir};
+
+    with_lights(
+        "cut_layout::game::dynamic_light_emission_tests::a_load_from_a_level_hook_lights_by_state_and_asks_at_the_next_light_update",
+        |game, _, States { lamp, .. }, depth| {
+            game.with_turn(|game, lp| {
+                let scratch = tempfile::tempdir().unwrap();
+                let registry = game.pack.assets.registry;
+                let biomes = game.res.biomes();
+                let save = Arc::new(SaveDir::new(
+                    scratch.path().to_owned(),
+                    lp.common.lv.world.shape,
+                    Some(game.res.shared_items()),
+                ));
+                let column = (20, 22);
+                let [x, y, z] = [column.0 * 16 + 1, 64, column.1 * 16 + 2];
+                let mut chunk = Chunk::empty(column.0, column.1);
+                chunk.set(1, y, 2, lamp.0);
+                save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
+                let mut streaming = ChunkStreamer::new(
+                    Arc::new(Persistent {
+                        inner: Arc::new(TestTerrain::new(registry, biomes).unwrap()),
+                        save,
+                        registry: game.pack.assets.clone(),
+                        biomes: biomes.clone(),
+                    }),
+                    game.pack.chunk_context.clone(),
+                    1,
+                );
+                streaming.radius = -1;
+                let previous = std::mem::replace(&mut lp.lv.streaming, streaming);
+                // An edit the load's own relights take before its part is asked.
+                lp.common.lv.world.set(1, 64, 5, lamp).unwrap();
+
+                let loaded = game.with_level(lp, |_, level, ticks| {
+                    LevelWriteHost::load_chunk(
+                        &mut LevelTicks::new(level, ticks),
+                        [column.0, column.1],
+                    )
+                });
+                assert_eq!(loaded, Ok(()));
+                assert!(depth.take().is_empty(), "no part is asked during the call");
+                assert_eq!(
+                    lp.common.lv.world.light(x, y, z) & 15,
+                    4,
+                    "its state's light"
+                );
+
+                game.test_ask_edited_light_emission(lp, lp.common.lv.dim());
+                assert_eq!(depth.take(), [[1, 64, 5], [x, y, z]], "each asked once");
+                assert!(lp.lv.streaming.pump_column(&mut lp.common.lv.world));
+                assert_eq!(lp.common.lv.world.light(x, y, z) & 15, 12);
+                assert_eq!(lp.common.lv.world.light(x + 1, y, z) & 15, 11);
+                lp.lv.streaming = previous;
+            });
+        },
+    );
+}
+
 /// `check_light` asks a declared block's part again once at the next update however often it
 /// is called, and asks nothing of an undeclared block; on a server it is refused for another
 /// dimension's handle. A server's light update asks a client's part again, for the changed

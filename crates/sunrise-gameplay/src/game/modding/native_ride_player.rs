@@ -70,13 +70,13 @@ impl crate::game::ServerGame<'_> {
             Target::Player | Target::Guest(_) => return Err(RidePlayerRefusal::PlayerRider),
             _ => return Err(RidePlayerRefusal::UnsupportedRider),
         };
-        let (mob, _) = mob_row(lp, id)
+        let (mob, base) = mob_row(lp, id)
             .filter(|(_, b)| !b.is_removed())
             .ok_or(RidePlayerRefusal::NoEntity)?;
         if self.seated_passenger_vehicle(lp, id) == Some(vehicle_id) {
             return Err(RidePlayerRefusal::AlreadyRiding);
         }
-        let cannot_ride = mob.extra.boarding_cooldown > 0
+        let cannot_ride = base.boarding_cooldown > 0
             || matches!(mob.species(), Species::Warden | Species::Wither);
         if self.player_rides(lp, vehicle, id) {
             return Err(RidePlayerRefusal::Cycle);

@@ -1,5 +1,5 @@
 //! `LivingEntity.die`'s drops around the game's loot rolls: `death_prelude` before them, `finish_death` after.
-use super::{Mob, MobSyncedWork, Species, equine, gear, raider};
+use super::{Mob, MobSyncedWork, Species, equine, gear, species::is_animal};
 use crate::items::ItemStack;
 use std::sync::Arc;
 use sunrise_core::{
@@ -10,6 +10,8 @@ use sunrise_world::registry::BlockStateId;
 
 /// `DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE`.
 pub const DEFAULT_DROP_CHANCE: f32 = 0.085;
+/// `DropChances.PRESERVE_ITEM_DROP_CHANCE`, what `withGuaranteedDrop` records.
+pub const PRESERVE_DROP_CHANCE: f32 = 2.0;
 /// `EquipmentSlot.VALUES`.
 pub const SLOTS: [&str; 8] = [
     "mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle",
@@ -87,47 +89,6 @@ fn xp_reward(m: &Mob) -> i32 {
         _ => 0,
     }
 }
-/// The mobs that extend `Animal`.
-pub fn is_animal(s: Species) -> bool {
-    use Species as S;
-    matches!(
-        s,
-        S::Armadillo
-            | S::Axolotl
-            | S::Bee
-            | S::Camel
-            | S::CamelHusk
-            | S::Cat
-            | S::Chicken
-            | S::Cow
-            | S::Donkey
-            | S::Fox
-            | S::Frog
-            | S::HappyGhast
-            | S::Goat
-            | S::Hoglin
-            | S::Horse
-            | S::Llama
-            | S::Mooshroom
-            | S::Mule
-            | S::Nautilus
-            | S::Ocelot
-            | S::Panda
-            | S::Parrot
-            | S::Pig
-            | S::PolarBear
-            | S::Rabbit
-            | S::Sheep
-            | S::SkeletonHorse
-            | S::Sniffer
-            | S::Strider
-            | S::TraderLlama
-            | S::Turtle
-            | S::Wolf
-            | S::ZombieHorse
-            | S::ZombieNautilus
-    )
-}
 /// AgeableWaterCreature and WaterAnimal.
 fn is_water_creature(s: Species) -> bool {
     use Species as S;
@@ -148,13 +109,6 @@ fn zombie_family(s: Species) -> bool {
     matches!(
         s,
         S::Zombie | S::Husk | S::Drowned | S::ZombieVillager | S::ZombifiedPiglin
-    )
-}
-fn is_raider(s: Species) -> bool {
-    use Species as S;
-    matches!(
-        s,
-        S::Pillager | S::Vindicator | S::Evoker | S::Illusioner | S::Witch | S::Ravager
     )
 }
 /// The species whose body item Sunrise draws and handles as armour (and whose
@@ -218,24 +172,14 @@ pub fn clear_slot(m: &mut Mob, slot: &str) {
         gear::set(m, index, Vec::new());
     }
 }
-/// `Mob.dropChances.byEquipment(slot)`: the recorded chance, or the one the
-/// game's spawn and equip paths give (saddles and body armour are put on by
-/// `Equippable` and always drop; a captain's banner always drops; a vex
-/// never drops its sword).
+/// `Mob.dropChances.byEquipment(slot)`: the recorded chance, or the default every
+/// slot shares, the body and the saddle included. What always or never drops (a
+/// saddle a player put on, a captain's banner, a vex's sword) had its chance
+/// recorded when it was equipped; an item from a command or a save without
+/// `drop_chances` has none.
 pub fn drop_chance(m: &Mob, slot: &str) -> f32 {
     let index = SLOTS.iter().position(|s| *s == slot).unwrap_or(0);
-    if let Some(chances) = &m.extra.drop_chances {
-        return chances[index];
-    }
-    match slot {
-        // A saddle or a body-slot species' worn armour (put on by `Equippable`)
-        // always drops; a body item elsewhere came from a command or a save.
-        "saddle" => 2.0,
-        "body" if body_slot_species(m.species()) => 2.0,
-        "head" if is_raider(m.species()) && m.extra.head_id() == Some(raider::BANNER) => 2.0,
-        "mainhand" if m.species() == Species::Vex => 0.0,
-        _ => DEFAULT_DROP_CHANCE,
-    }
+    super::finalize::stored_drop_chance(m, index)
 }
 /// `DropChances.isPreserved`: whether the slot's drop chance is > 1.0.
 pub fn is_preserved(m: &Mob, slot: &str) -> bool {
@@ -396,8 +340,8 @@ pub fn finish_death(
             clear_slot(m, "mainhand");
         }
     }
-    // Piglin.dropCustomDeathLoot: everything in its inventory.
-    if s == Species::Piglin {
+    // Piglin.dropCustomDeathLoot: everything in its inventory, under the same rule as the table.
+    if table_rolled && s == Species::Piglin {
         out.extend(m.extra.inventory.take_all().into_iter().map(Drop::Item));
     }
     // dropEquipment: AbstractHorse's inventory, then a chested horse's chest.
@@ -419,6 +363,18 @@ pub fn finish_death(
         }
     }
     out
+}
+/// The body keeps nothing of what `finish_death` dropped off `dying`, its copy: what still acts on
+/// it afterwards (a killed piglin putting its off hand away) must not find the same stacks again.
+pub fn leave_drops(body: &mut Mob, dying: &Mob) {
+    for slot in SLOTS {
+        if slot_item(dying, slot).is_none() && slot_item(body, slot).is_some() {
+            clear_slot(body, slot);
+        }
+    }
+    if body.species() == Species::Piglin {
+        body.extra.inventory = dying.extra.inventory.clone();
+    }
 }
 
 /// `LivingEntity.dropExperience`: eligibility and reward do not require a loot table. Called after equipment drops, which may change the mob's experience reward.
@@ -494,6 +450,7 @@ pub fn base_experience(m: &mut Mob) -> i32 {
 mod tests {
     use super::*;
     use crate::mobs::sensor_scan_tests::kind;
+    use sunrise_core::nbt::Tag;
 
     fn mob(id: &str, species: Species) -> Mob {
         let mut kind = kind();
@@ -543,6 +500,55 @@ mod tests {
             .any(|d| matches!(d, Drop::Item(s) if &*s.item == item))
     }
 
+    /// A killed piglin's body keeps only what did not fall, and its inventory falls with the loot
+    /// alone.
+    #[test]
+    fn what_a_dead_piglin_dropped_is_off_its_body() {
+        use sunrise_items::equipment::{HEAD, OFFHAND};
+        let mut body = mob("minecraft:piglin", Species::Piglin);
+        for (slot, item) in [
+            (OFFHAND, "minecraft:golden_sword"),
+            (HEAD, "minecraft:golden_helmet"),
+        ] {
+            body.extra
+                .set_slot_stack(slot, Some(ItemStack::new(item, 1)));
+        }
+        let mut chances = [0.0; 8];
+        chances[1] = 2.0;
+        body.extra.drop_chances = Some(chances.into());
+        body.extra.inventory = [ItemStack::new("minecraft:stone", 3)].into_iter().collect();
+        let full = body.clone();
+
+        let mut dying = body.clone();
+        let out = dies(&mut dying, true, &mut Plain(None, Vec::new()));
+        assert!(dropped(&out, "minecraft:golden_sword") && dropped(&out, "minecraft:stone"));
+        leave_drops(&mut body, &dying);
+        assert!(slot_item(&body, "offhand").is_none());
+        assert!(slot_item(&body, "head").is_some());
+        assert_eq!(body.extra.inventory, Default::default());
+
+        // With `mob_drops` off no table rolls.
+        let mut dying = full.clone();
+        let mut synced = MobSyncedWork::for_mob(&dying, None);
+        let prelude = death_prelude(&mut dying);
+        let mut plain = Plain(None, Vec::new());
+        let out = finish_death(
+            &mut dying,
+            &mut synced,
+            prelude,
+            Vec::new(),
+            false,
+            true,
+            false,
+            &mut plain,
+        );
+        assert!(out.is_empty(), "{out:?}");
+        let mut body = full.clone();
+        leave_drops(&mut body, &dying);
+        assert!(slot_item(&body, "offhand").is_some());
+        assert_eq!(body.extra.inventory, full.extra.inventory);
+    }
+
     /// A wolf's armor is the body slot, with the durability it lost; a helmet beside it reads from the head slot.
     #[test]
     fn a_wolfs_slots_read_apart() {
@@ -557,8 +563,96 @@ mod tests {
         let head = slot_item(&wolf, "head").unwrap();
         assert_eq!((&*body.item, body.damage), ("minecraft:wolf_armor", 9));
         assert_eq!(&*head.item, "minecraft:iron_helmet");
-        // The armor was put on by `Equippable`, so it always drops.
-        assert_eq!(drop_chance(&wolf, "body"), 2.0);
+        // Nothing recorded a chance for the armor, so it has the default.
+        assert_eq!(drop_chance(&wolf, "body"), DEFAULT_DROP_CHANCE);
+    }
+
+    /// `/summon horse ~ ~ ~ {equipment:{saddle:{id:"minecraft:saddle"}}}`: without `drop_chances` every slot has `DropChances.DEFAULT`, so nothing worn drops unless a player made the kill, and then by the 0.085 roll.
+    #[test]
+    fn worn_items_without_recorded_chances_are_not_preserved() {
+        for (id, species, slot, item) in [
+            ("horse", Species::Horse, "saddle", "saddle"),
+            ("pig", Species::Pig, "saddle", "saddle"),
+            ("nautilus", Species::Nautilus, "saddle", "saddle"),
+            ("horse", Species::Horse, "body", "iron_horse_armor"),
+            ("wolf", Species::Wolf, "body", "wolf_armor"),
+            ("llama", Species::Llama, "body", "red_carpet"),
+            ("happy_ghast", Species::HappyGhast, "body", "red_harness"),
+            ("sulfur_cube", Species::SulfurCube, "body", "dirt"),
+            ("pillager", Species::Pillager, "head", "white_banner"),
+            ("vex", Species::Vex, "mainhand", "iron_sword"),
+        ] {
+            let kind = mob(&format!("minecraft:{id}"), species).kind;
+            let raw = Tag::compound([
+                ("id", Tag::String(format!("minecraft:{id}").as_str().into())),
+                ("Pos", Tag::List(vec![Tag::Double(0.0_f64.to_bits()); 3])),
+                (
+                    "equipment",
+                    Tag::compound([(
+                        slot,
+                        Tag::compound([
+                            (
+                                "id",
+                                Tag::String(format!("minecraft:{item}").as_str().into()),
+                            ),
+                            ("count", Tag::Int(1)),
+                        ]),
+                    )]),
+                ),
+            ]);
+            let types = [(format!("minecraft:{id}"), kind)].into();
+            let (_, mut m, _) = crate::entity_nbt::mob_from_nbt(&raw, &types, 1, None).unwrap();
+            assert!(slot_item(&m, slot).is_some(), "{id} {slot}");
+            assert!(m.extra.drop_chances.is_none(), "{id} {slot}");
+            assert_eq!(drop_chance(&m, slot), DEFAULT_DROP_CHANCE, "{id} {slot}");
+            assert!(!is_preserved(&m, slot), "{id} {slot}");
+            assert!(drop_preserved_equipment(&mut m).is_empty(), "{id} {slot}");
+            let item = format!("minecraft:{item}");
+            // The highest chance the roll can get: only the kill's kind decides.
+            let out = dies(&mut m, false, &mut Plain(Some(1.0), Vec::new()));
+            assert!(!dropped(&out, &item), "{id} {slot}: {out:?}");
+            let out = dies(&mut m, true, &mut Plain(Some(1.0), Vec::new()));
+            assert!(dropped(&out, &item), "{id} {slot}: {out:?}");
+        }
+    }
+
+    /// `Mob.setGuaranteedDrop`: the slot alone gets 2.0, which the save keeps, `setItemSlot(slot, EMPTY)` leaves, and any kill honours.
+    #[test]
+    fn a_guaranteed_drop_is_saved_and_drops_on_any_kill() {
+        use sunrise_items::equipment::{BODY, SADDLE};
+        for (slot, index, item) in [
+            ("saddle", SADDLE, "minecraft:saddle"),
+            ("body", BODY, "minecraft:iron_horse_armor"),
+        ] {
+            let mut horse = mob("minecraft:horse", Species::Horse);
+            horse.set_equipment_stack(index, Some(ItemStack::new(item, 1)));
+            horse.set_guaranteed_drop(index);
+            let saved = crate::entity_nbt::mob_to_nbt(
+                &horse,
+                &crate::mobs::living::test_base(&horse, 1, sunrise_core::geometry::Vec3::ZERO),
+                MobSyncedWork::for_mob(&horse, None).read(),
+                None,
+                None,
+                |_| None,
+                &Default::default(),
+            );
+            assert_eq!(
+                saved.get("drop_chances"),
+                Some(&Tag::compound([(slot, Tag::Float(2.0_f32.to_bits()))])),
+                "only the chance that is not the default"
+            );
+            let types = [("minecraft:horse".to_string(), horse.kind.clone())].into();
+            let (_, mut horse, _) =
+                crate::entity_nbt::mob_from_nbt(&saved, &types, 2, None).unwrap();
+            assert!(is_preserved(&horse, slot));
+            let out = dies(&mut horse, false, &mut Plain(None, Vec::new()));
+            assert!(dropped(&out, item), "{out:?}");
+            assert!(slot_item(&horse, slot).is_none());
+            assert!(
+                is_preserved(&horse, slot),
+                "taking the item keeps the chance"
+            );
+        }
     }
 
     /// A body item nothing equipped (a `/item replace ... armor.body` on a zombie) drops by the default chance, as vanilla's unequipped slot.

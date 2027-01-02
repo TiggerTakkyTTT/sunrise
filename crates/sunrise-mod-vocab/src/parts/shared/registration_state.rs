@@ -22,6 +22,7 @@ pub(crate) struct Installed {
     pub(crate) custom_stat_owners: Vec<&'static str>,
     pub(crate) sound_events: Vec<super::sound_events::SoundEventDeclaration>,
     pub(crate) mob_effects: Vec<MobEffectDeclaration>,
+    pub(crate) registry_aliases: Vec<sunrise_core::registry_aliases::RegistryAlias>,
     /// Enchanting table scan offsets the mods declared, in load order.
     pub(crate) enchanting_table_offsets: Vec<[i32; 3]>,
     pub(crate) game_rule_slots: Vec<u32>,

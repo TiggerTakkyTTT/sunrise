@@ -9,6 +9,8 @@ mod block_entity_tests;
 mod farmland_tests;
 #[path = "mod_content_jar_tests.rs"]
 mod jar_tests;
+#[path = "mod_content_support_tests.rs"]
+mod support_tests;
 #[path = "mod_content_waterlogged_tests.rs"]
 mod waterlogged_tests;
 
@@ -836,6 +838,7 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
         defaults: BTreeMap::new(),
         sounds: BTreeMap::new(),
         tabs: vec![&tab],
+        aliases: &[],
     };
     let mut doc: J = serde_json::from_str(
         r#"{"schema":4,"item_features":{},"potion_features":{},"tabs":[{"id":"minecraft:search","title":"Search Items","type":"SEARCH","build":[],"search_metadata":[]}]}"#,
@@ -906,6 +909,7 @@ fn tab_plan<'a>(
         defaults: BTreeMap::new(),
         sounds: BTreeMap::new(),
         tabs,
+        aliases: &[],
     }
 }
 
@@ -3097,6 +3101,62 @@ fn a_replacing_mod_tag_reaches_the_root() {
     let _ = fs::remove_dir_all(&scratch);
 }
 
+/// A `keep_block_entity_from` tag nobody has is a warning that a reused root repeats.
+#[test]
+#[ignore = "daily"]
+fn a_keep_block_entity_from_tag_nobody_has_warns_and_still_loads() {
+    let base = crate::prepared_test_root::prepared_root(&[
+        CONTENT_PLAN_INPUTS,
+        &["data/minecraft/tags/block/copper_chests.json"],
+    ]);
+    let scratch = std::env::temp_dir().join(format!("sunrise-mod-keep-tag-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let block = |tag: &str| {
+        format!(r#"{{"template": "minecraft:iron_block", "keep_block_entity_from": "{tag}"}}"#)
+    };
+    let keeper = folder_mod(
+        &scratch.join("keeper"),
+        &[
+            ("sunrise-mod.toml", &manifest("keeper", "")),
+            (
+                "data/keeper/sunrise/block/own.json",
+                &block("#keeper:stages"),
+            ),
+            (
+                "data/keeper/sunrise/block/vanilla.json",
+                &block("#minecraft:copper_chests"),
+            ),
+            (
+                "data/keeper/sunrise/block/convention.json",
+                &block("#c:chests"),
+            ),
+            (
+                "data/keeper/sunrise/block/typo.json",
+                &block("#keeper:stagse"),
+            ),
+            (
+                "data/keeper/sunrise/block/vanilla_typo.json",
+                &block("#minecraft:coper_chests"),
+            ),
+            (
+                "data/keeper/tags/block/stages.json",
+                r#"{"values": ["keeper:own"]}"#,
+            ),
+        ],
+    );
+    let root = resource_root_fixture(&base, Path::new(""), &[keeper], &scratch.join("cache"))
+        .expect("the mod still loads");
+    let warnings = fs::read_to_string(root.join(WARNINGS)).unwrap();
+    assert_eq!(
+        warnings.lines().collect::<Vec<_>>(),
+        [
+            "mod keeper: block keeper:typo: keep_block_entity_from #keeper:stagse: no such tag in the base or installed mods",
+            "mod keeper: block keeper:vanilla_typo: keep_block_entity_from #minecraft:coper_chests: no such tag in the base or installed mods",
+        ]
+    );
+    let _ = fs::remove_dir_all(&scratch);
+}
+
 /// `StructureCheck.onStructureLoad`: the references a chunk saved for its start
 /// count, so a map skips a start a vanilla map already pointed at.
 #[test]
@@ -4027,7 +4087,8 @@ fn tuple_shapes_follow_final_state_order_and_separate_collision() {
         ),
     ]));
     plan.nbt(&mut tag);
-    plan.declared_shapes(&mut tag, true).unwrap();
+    plan.declared_shapes(&mut tag, ShapeTable::Collision)
+        .unwrap();
     let Some(Tag::List(entries)) = tag.get("shapes") else {
         panic!("shapes")
     };
@@ -4090,7 +4151,8 @@ fn declared_shapes_drive_lighting_and_occlusion() {
             ),
         ]));
         plan.nbt(&mut shapes);
-        plan.declared_shapes(&mut shapes, false).unwrap();
+        plan.declared_shapes(&mut shapes, ShapeTable::Occlusion)
+            .unwrap();
         let Some(Tag::List(entries)) = shapes.get("shapes") else {
             panic!("shapes")
         };
@@ -4135,7 +4197,8 @@ fn declared_offset_occlusion_uses_origin_without_shifting_the_local_outline() {
         ("cached_shapes", Tag::IntArray(vec![-1, -1])),
     ]);
     plan.nbt(&mut occlusion);
-    plan.declared_shapes(&mut occlusion, false).unwrap();
+    plan.declared_shapes(&mut occlusion, ShapeTable::Occlusion)
+        .unwrap();
     let Some(Tag::List(shapes)) = occlusion.get("shapes") else {
         panic!("shapes")
     };
@@ -4878,7 +4941,8 @@ fn a_shape_and_the_state_count_cover_every_combination() {
         ),
     ]));
     plan.nbt(&mut tag);
-    plan.declared_shapes(&mut tag, true).unwrap();
+    plan.declared_shapes(&mut tag, ShapeTable::Collision)
+        .unwrap();
     let Some(Tag::List(entries)) = tag.get("shapes") else {
         panic!("no shapes")
     };
@@ -7807,7 +7871,8 @@ fn context_only_property_outline_moves_without_moving_the_fallback() {
         ("cached_shapes", Tag::IntArray(vec![0, 0])),
     ]);
     plan.nbt(&mut tag);
-    plan.declared_shapes(&mut tag, true).unwrap();
+    plan.declared_shapes(&mut tag, ShapeTable::Collision)
+        .unwrap();
     let cached = CachedCollisionRegistry::from_nbt(&tag, &registry).unwrap();
     for (id, axis) in [(2, "x"), (3, "y")] {
         let state = BlockStateId(id);
@@ -7901,7 +7966,8 @@ fn declared_offsets_resolve_modes_and_publish_only_declared_shape_channels() {
             ("cached_shapes", Tag::IntArray(vec![-1, -1])),
         ]);
         plan.nbt(&mut tag);
-        plan.declared_shapes(&mut tag, true).unwrap();
+        plan.declared_shapes(&mut tag, ShapeTable::Collision)
+            .unwrap();
         if expected.is_some() {
             let Some(Tag::List(offsets)) = tag.get("shape_offsets") else {
                 panic!("offsets")
@@ -7965,7 +8031,8 @@ fn force_solid_reaches_every_table_that_reads_solidity() {
             64 | 1,
             64 | 4,
             512,
-            0,
+            // The declared cube holds what stands on it.
+            u64::from(STURDY_TOP),
             0,
             2,
         ),
@@ -8156,7 +8223,8 @@ fn outline_offset_decides_whether_the_outline_follows_the_offset() {
             ("cached_shapes", Tag::IntArray(vec![-1, -1])),
         ]);
         plan.nbt(&mut tag);
-        plan.declared_shapes(&mut tag, true).unwrap();
+        plan.declared_shapes(&mut tag, ShapeTable::Collision)
+            .unwrap();
         let Some(Tag::List(offsets)) = tag.get("shape_offsets") else {
             panic!("offsets")
         };
@@ -8759,7 +8827,7 @@ fn creative_search_gets_no_rows_of_its_own_for_mod_items() {
 /// `redstone_conductor` rewrites both state tables, clears `CONDUCTOR_ERROR`, and marks the block row for overrides.
 #[test]
 fn redstone_conductor_reaches_the_bits_of_every_declared_state() {
-    use crate::mobs::data::REDSTONE_CONDUCTOR;
+    use crate::mobs::data::{REDSTONE_CONDUCTOR, STURDY_TOP};
     // (properties, shapes, behaviour template, behaviour flags, mob template, mob flags, declared block override).
     let cases = [
         (
@@ -8787,7 +8855,7 @@ fn redstone_conductor_reaches_the_bits_of_every_declared_state() {
             4,
             1,
             64,
-            0,
+            u32::from(STURDY_TOP),
             Some(false),
         ),
         (

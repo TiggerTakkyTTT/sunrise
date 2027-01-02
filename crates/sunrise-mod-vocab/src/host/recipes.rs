@@ -17,7 +17,7 @@ pub trait RecipesHost {
     /// aren't written into the JSON or sent to clients. The `type` field names the
     /// serializer; this can differ from the reported recipe kind. Dynamic rules are not fixed
     /// outputs; use `LevelRef::recipe_for` for engine-matchable recipe types.
-    /// Registered crafting kinds match through LevelRef::recipe_for. Cache other mod-owned
+    /// Registered crafting and smithing kinds match through LevelRef::recipe_for. Cache other mod-owned
     /// types once per load/reload and match those in mod memory; those return
     /// RecipeLookupError::NotMatchable. These are the
     /// recipes in force (`RecipeManager.getAllRecipesFor`): data packs merged and

@@ -1,0 +1,2 @@
+sunrise-sim mobs::armadillo::tests::a_burning_armadillo_panics_towards_water lib daily resources
+sunrise-sim mobs::armadillo::tests::an_armadillo_refuses_a_panicking_partner lib daily resources

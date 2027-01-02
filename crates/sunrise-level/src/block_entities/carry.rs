@@ -125,7 +125,7 @@ mod tests {
         entities.observe_attachments(Arc::new(IndexedAttachmentObserver::new(&index, Some)));
         entities.set_states(vec![Ticking::Yes]);
         let (from, to) = ((1, 64, 1), (2, 64, 1));
-        entities.insert(from, BlockEntity::Chest(vec![None, None, None]));
+        entities.insert(from, BlockEntity::Chest(vec![None, None, None].into()));
         VALUE
             .set(entities.attachments_mut(from).unwrap(), Holder::Level, 7)
             .unwrap();
@@ -163,7 +163,7 @@ mod tests {
     #[test]
     fn unloading_its_chunk_drops_a_carried_block_entity() {
         let mut entities = BlockEntities::default();
-        entities.insert((1, 64, 1), BlockEntity::Chest(vec![]));
+        entities.insert((1, 64, 1), BlockEntity::Chest(vec![].into()));
         assert!(entities.carry((1, 64, 1), (17, 64, 1)));
         entities.unload(|p| p.0 >> 4 == 1);
         assert!(entities.carried(&(17, 64, 1)).is_none());
@@ -174,14 +174,14 @@ mod tests {
     fn unloading_columns_drops_only_their_destined_payloads() {
         let mut entities = BlockEntities::default();
         let (west, east, retained) = ((-1, 64, 1), (16, 64, 1), (0, 64, 2));
-        entities.insert((0, 64, 1), BlockEntity::Chest(vec![]));
+        entities.insert((0, 64, 1), BlockEntity::Chest(vec![].into()));
         assert!(entities.carry((0, 64, 1), west));
-        entities.insert((15, 64, 1), BlockEntity::Chest(vec![]));
+        entities.insert((15, 64, 1), BlockEntity::Chest(vec![].into()));
         assert!(entities.carry((15, 64, 1), east));
-        entities.insert((-1, 64, 2), BlockEntity::Chest(vec![None; 3]));
+        entities.insert((-1, 64, 2), BlockEntity::Chest(vec![None; 3].into()));
         assert!(entities.carry((-1, 64, 2), retained));
 
-        entities.insert((17, 64, 1), BlockEntity::Chest(vec![]));
+        entities.insert((17, 64, 1), BlockEntity::Chest(vec![].into()));
         for column in [(-1, 0), (1, 0), (2, 0)] {
             entities.unload_column(column);
         }

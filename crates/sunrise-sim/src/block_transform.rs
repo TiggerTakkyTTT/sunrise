@@ -14,6 +14,7 @@ use sunrise_core::{
 };
 use sunrise_world::{
     chunk::BlockState,
+    datafix::aliases::rename_definition,
     heightmap::HeightmapType,
     registry::{BlockRegistry, BlockStateId},
     worldgen::{
@@ -431,7 +432,8 @@ fn project_provider_to_tag<'providers>(
     value: &Value,
     named_providers: &dyn Fn(&str) -> Option<&'providers Value>,
 ) -> std::result::Result<Tag, String> {
-    let inlined = inline_named_providers(value, named_providers);
+    let mut inlined = inline_named_providers(value, named_providers);
+    rename_definition(&mut inlined);
     json_value_to_tag(&inlined, 0)
         .map_err(|e| format!("block_state_provider: {e}"))?
         .ok_or_else(|| "block_state_provider: cannot be null".to_owned())
@@ -1324,6 +1326,27 @@ mod tests {
             "drop_strategy": "clicked_face",
             "item_damage_per_use": 3
         }])
+    }
+
+    #[test]
+    fn a_transformer_that_names_an_alias_acts_on_and_hints_its_block() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let _aliases = scope(&[
+            (AliasRegistry::Block, "demo:old_stone", "minecraft:stone"),
+            (AliasRegistry::Block, "demo:old_dirt", "minecraft:dirt"),
+        ]);
+        let registry = registry();
+        let text = hammer("test:drops").to_string();
+        let text = text.replace("minecraft:stone", "demo:old_stone");
+        let entry = serde_json::from_str(&text.replace("minecraft:dirt", "demo:old_dirt")).unwrap();
+        let transformers = Transformers::build([("test:hammer", &entry)], &registry).unwrap();
+        let (_, transform, state) = transformers
+            .apply(&Items::default(), &registry, "test:hammer", "up", &Stone)
+            .unwrap();
+        assert_eq!(state.name, "minecraft:dirt");
+        assert!(transformers.may_transform_hint("test:hammer", "minecraft:stone"));
+        let sent = sunrise_world::snbt_text::to_snbt(&transform.to_tag());
+        assert!(!sent.contains("demo:old"), "{sent}");
     }
 
     #[test]

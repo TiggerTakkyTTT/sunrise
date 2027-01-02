@@ -373,7 +373,7 @@ fn block_use_resolves_saved_event_block_without_requiring_the_location_neighbour
                 );
                 chunk
                     .block_entities
-                    .push(((x, y, z), BlockEntity::Chest(vec![None; 27])));
+                    .push(((x, y, z), BlockEntity::Chest(vec![None; 27].into())));
                 save.save(&[Arc::new(chunk)], registry, biomes).unwrap();
                 let mut streamer = Streaming::new(
                     Arc::new(Persistent {

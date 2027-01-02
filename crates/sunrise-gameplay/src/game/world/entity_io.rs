@@ -9,7 +9,9 @@ use sunrise_core::{
     nbt::{Compound, Tag},
     position::{BlockPos, ChunkPos},
 };
-use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
+use sunrise_gameplay_common::game::native_entity_refs_common::{
+    NativeEntityRefsCommonGameExt1 as _, store_family,
+};
 use sunrise_gameplay_common::game::resident_state::LevelBodies;
 use sunrise_sim::{
     entity_nbt,
@@ -657,6 +659,37 @@ pub(in crate::game) fn settle_vehicle_owner(
     );
 }
 
+/// `Entity.saveWithoutId`: a passenger saves its vehicle's x and z beside its own height.
+pub(in crate::game) fn save_rider_position(
+    game: &ServerGame<'_>,
+    lp: &ServerTurn,
+    rider: ServerOccupant,
+    tag: &mut Tag,
+) {
+    let Some(vehicle) = lp.common.lv.store.riding().vehicle_of(rider) else {
+        return;
+    };
+    let position = match vehicle {
+        ServerOccupant::Entity(key) => lp
+            .common
+            .lv
+            .store
+            .base(key)
+            .map(|base| base.position().components()),
+        ServerOccupant::Player(_) => game
+            .riding_entity_ref(lp, vehicle)
+            .and_then(|v| game.entity_position(lp, v)),
+    };
+    let Some([x, _, z]) = position else { return };
+    if let Tag::Compound(data) = tag
+        && let Some(Tag::List(pos)) = data.get_mut(&"Pos".into())
+        && let [px, _, pz] = pos.as_mut_slice()
+    {
+        *px = Tag::Double(x.to_bits());
+        *pz = Tag::Double(z.to_bits());
+    }
+}
+
 /// Steps 2-3 of every route: the top encode, unknown keys, tags, then passengers (live seats merged with retained branches) as `SaveAsPassenger`; `None` is a refusal.
 pub(in crate::game) fn encode_entity_with_children(
     game: &mut ServerGame<'_>,
@@ -684,6 +717,7 @@ pub(in crate::game) fn encode_entity_with_children(
     }
     let with_id = !matches!(top, TopEncode::SaveWithoutId { with_id: false });
     let mut tag = game.own_entity_nbt(lp, key, with_id)?;
+    save_rider_position(game, lp, me, &mut tag);
     let Tag::Compound(out) = &mut tag else {
         return None;
     };
@@ -1541,7 +1575,7 @@ mod family_slot_tests {
                     ("facing", Tag::Byte(2)),
                     ("variant", Tag::String("minecraft:kebab".into())),
                 ]);
-                game.load_painting(lp, painting, None, (0, 0));
+                game.load_painting(lp, painting, None);
                 let key = last_key(&lp.common.lv.bodies.paintings);
                 let (direction, variant) = slots(game, lp, key, |s| {
                     let direction = s

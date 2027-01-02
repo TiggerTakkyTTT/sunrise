@@ -53,7 +53,6 @@ pub(crate) mod nested_orb_spawn_tests {
                 assert!(game.entity_discard(lp, middle));
                 let mut expected = orb_ids(lp);
                 assert_eq!(expected, [first[0], first[2]]);
-                game.tick_experience(lp);
                 game.add_orb(lp, [3.5, 80.0, 3.5], 1);
                 let nested = *orb_ids(lp).last().unwrap();
                 expected.push(nested);

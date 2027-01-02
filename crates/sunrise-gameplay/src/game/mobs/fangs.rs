@@ -114,7 +114,7 @@ impl ServerGame<'_> {
             "minecraft:evoker_fangs",
             Some("discarded")
         );
-        self.edit_server(lp).remove(key, RemovalReason::Discarded);
+        self.set_removed(lp, key, RemovalReason::Discarded);
         lp.common.lv.bodies.fangs.remove(key);
         self.common
             .score

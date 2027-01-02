@@ -1,5 +1,6 @@
 //! FlatLevelSource: superflat worlds (`minecraft:flat` generator).
 use crate::chunk::{Chunk, LevelShape};
+use sunrise_core::registry_aliases::{AliasRegistry, read, resolve};
 use sunrise_level::chunk_streamer::ChunkGenerator;
 use {
     sunrise_core::nbt::Tag,
@@ -209,9 +210,10 @@ fn decode_layers(settings: &Tag) -> Option<Vec<(String, i32)>> {
     layers
         .iter()
         .map(|layer| {
-            let block = sunrise_core::identifier::Identifier::parse(&crate::save::text(
-                layer.get("block"),
-            )?)
+            let block = read(
+                AliasRegistry::Block,
+                &crate::save::text(layer.get("block"))?,
+            )
             .ok()?;
             let height = crate::save::number(layer.get("height"))?;
             total = total.checked_add(height)?;
@@ -253,7 +255,10 @@ pub fn settings_from_json(
     for layer in list {
         let height = layer.get("height").and_then(Json::as_string);
         let height = height.as_deref().and_then(|h| h.parse::<i64>().ok());
-        let block = layer.get("block").and_then(Json::as_string).map(|b| id(&b));
+        let block = layer
+            .get("block")
+            .and_then(Json::as_string)
+            .map(|b| resolve(AliasRegistry::Block, &id(&b)).to_owned());
         match (height, block) {
             (Some(h), _) if !(0..=Y_SIZE).contains(&h) => {
                 errors.push(format!("Value {h} outside of range [0:{Y_SIZE}]"));
@@ -420,6 +425,33 @@ mod tests {
             |b| ["minecraft:stone", "minecraft:bedrock"].contains(&b),
             |b| ["minecraft:plains", "minecraft:desert"].contains(&b),
         )
+    }
+
+    #[test]
+    fn a_flat_layer_that_names_an_alias_is_stored_as_its_block() {
+        let _aliases = sunrise_core::registry_aliases::scope(&[(
+            AliasRegistry::Block,
+            "demo:old_stone",
+            "minecraft:stone",
+        )]);
+        let layers = r#"{"layers":[{"block":"demo:old_stone","height":2}],"biome":"plains"}"#;
+        let (settings, errors) = read(layers);
+        assert_eq!(errors, [""; 0]);
+        let expected = vec![("minecraft:stone".to_owned(), 2)];
+        assert_eq!(decode_layers(&settings.unwrap()), Some(expected.clone()));
+        let stale = serde_json::from_str(layers).unwrap();
+        let stale = crate::save::json_tag(&stale);
+        assert_eq!(decode_layers(&stale), Some(expected));
+        let base = crate::world_options::FlatSettings::from_tag(&stale).unwrap();
+        assert_eq!(base.layers[0].block, "minecraft:stone");
+        let blocks = ["minecraft:stone".to_owned()].into();
+        let shared = crate::world_options::FlatSettings::parse(
+            "2*demo:old_stone",
+            &blocks,
+            &Default::default(),
+            &base,
+        );
+        assert_eq!(shared.unwrap().layers, base.layers);
     }
 
     /// A world_gen_settings with a flat overworld of `layers` (block, height).

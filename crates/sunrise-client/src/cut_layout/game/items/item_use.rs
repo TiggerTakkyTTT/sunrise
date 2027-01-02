@@ -602,7 +602,6 @@ pub(crate) mod interact_vibration_tests {
                         cake,
                         held.as_ref(),
                         Some(sunrise_world::level::UseBranch::WithoutItem),
-                        true,
                     );
                     let changes = dry_use.changes;
                     assert!(dry_use.ate_cake, "the client records the cake bite");

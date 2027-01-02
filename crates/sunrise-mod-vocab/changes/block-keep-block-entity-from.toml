@@ -1,0 +1,3 @@
+ids = ["type:Block.keep_block_entity_from"]
+why = "Content blocks could not keep an existing block entity across a block change (`BlockBehaviour.shouldChangedStateKeepBlockEntity(oldState)`), because `Behaviours::keeps_block_entity` only knew about vanilla copper chests and copper golem statues. Adding `Block::keep_block_entity_from` lets a block declare the block tag of prior blocks whose block entity survives when replaced by it."
+migrate = "Nothing to change; a content block that should keep its block entity when changing from blocks in a tag sets `keep_block_entity_from`."

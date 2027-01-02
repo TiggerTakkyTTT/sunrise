@@ -1724,7 +1724,7 @@ impl ServerGame<'_> {
         let v = sunrise_sim::entities::drop_motion(&mut m.random, yaw, pitch, randomly);
         let at = [position.x, eye_y - f64::from(0.3f32), position.z];
         let thrower = thrown_from_hand.then(|| self.uuid_for(lp, id));
-        self.spawn_item(lp, stack, at, v, 40);
+        self.spawn_item_thrown(lp, stack, at, v, 40);
         let item_key = self.just_spawned_item_key(lp)?;
         lp.common.lv.bodies.items.get_mut(item_key)?.thrower = thrower;
         Some(lp.common.lv.store.base(item_key)?.id.get())

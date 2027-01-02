@@ -380,15 +380,18 @@ pub(crate) mod tests {
                 let chest = registry.default_state("minecraft:chest").unwrap();
                 let air = registry.default_state("minecraft:air").unwrap();
                 lp.common.lv.world.set(4, 64, 4, chest).unwrap();
-                let entity = sunrise_level::chunk::block_entity::BlockEntity::Chest(vec![
-                    None,
-                    Some(sunrise_items::items::ItemStack {
-                        item: "minecraft:stone".into(),
-                        count: 3,
-                        damage: 0,
-                        extra: None,
-                    }),
-                ]);
+                let entity = sunrise_level::chunk::block_entity::BlockEntity::Chest(
+                    vec![
+                        None,
+                        Some(sunrise_items::items::ItemStack {
+                            item: "minecraft:stone".into(),
+                            count: 3,
+                            damage: 0,
+                            extra: None,
+                        }),
+                    ]
+                    .into(),
+                );
                 let tag = sunrise_sim::save::block_entity_encode::encode(
                     (4, 64, 4),
                     &entity,
@@ -463,15 +466,18 @@ pub(crate) mod tests {
                 let registry = game.pack.assets.registry;
                 let chest = registry.default_state("minecraft:chest").unwrap();
                 lp.common.lv.world.set(4, 64, 4, chest).unwrap();
-                let entity = sunrise_level::chunk::block_entity::BlockEntity::Chest(vec![
-                    None,
-                    Some(sunrise_items::items::ItemStack {
-                        item: "minecraft:stone".into(),
-                        count: 3,
-                        damage: 0,
-                        extra: None,
-                    }),
-                ]);
+                let entity = sunrise_level::chunk::block_entity::BlockEntity::Chest(
+                    vec![
+                        None,
+                        Some(sunrise_items::items::ItemStack {
+                            item: "minecraft:stone".into(),
+                            count: 3,
+                            damage: 0,
+                            extra: None,
+                        }),
+                    ]
+                    .into(),
+                );
                 let tag = sunrise_sim::save::block_entity_encode::encode(
                     (4, 64, 4),
                     &entity,
@@ -745,19 +751,22 @@ pub(crate) mod tests {
                 lp.common.lv.world.set(6, 64, 4, chest).unwrap();
                 lp.common.lv.world.block_entities.insert(
                     (4, 64, 4),
-                    sunrise_level::chunk::block_entity::BlockEntity::Chest(Vec::new()),
+                    sunrise_level::chunk::block_entity::BlockEntity::Chest(Vec::new().into()),
                 );
                 lp.common.lv.world.block_entities.insert(
                     (6, 64, 4),
-                    sunrise_level::chunk::block_entity::BlockEntity::Chest(vec![
-                        None,
-                        Some(sunrise_items::items::ItemStack {
-                            item: "minecraft:stone".into(),
-                            count: 3,
-                            damage: 0,
-                            extra: None,
-                        }),
-                    ]),
+                    sunrise_level::chunk::block_entity::BlockEntity::Chest(
+                        vec![
+                            None,
+                            Some(sunrise_items::items::ItemStack {
+                                item: "minecraft:stone".into(),
+                                count: 3,
+                                damage: 0,
+                                extra: None,
+                            }),
+                        ]
+                        .into(),
+                    ),
                 );
 
                 // Crash after prepared.
@@ -1043,7 +1052,7 @@ pub(crate) mod tests {
                 lp.common.lv.world.set(10, 64, 10, chest).unwrap();
                 lp.common.lv.world.block_entities.insert(
                     (10, 64, 10),
-                    sunrise_level::chunk::block_entity::BlockEntity::Chest(Vec::new()),
+                    sunrise_level::chunk::block_entity::BlockEntity::Chest(Vec::new().into()),
                 );
                 match game.carrier_disassemble(lp, 5, 1, [10, 64, 10], [1.0, 0.0, 0.0, 0.0]) {
                     Err(TransferError::DestinationOccupied(pos)) => assert_eq!(pos, [10, 64, 10]),

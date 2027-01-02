@@ -22,9 +22,8 @@ use {
 const CHILD: &str = "SUNRISE_SERVER_LIFECYCLE_CHILD";
 
 /// Runs `test`, this module's test of that name, in a child process of its own, and false there.
-/// A final save is admitted only while no entity pass is lifted anywhere in the process
-/// (`Game::admit_entity_save`), so in a shared runner another test's lifted pass drops the
-/// `saved` these tests expect.
+/// These tests stop a whole server and expect its final save, so nothing another test leaves in
+/// a shared runner's process may reach them.
 fn in_child(test: &str) -> bool {
     let name = format!("cut_layout::game::server_side::server_lifecycle::tests::{test}");
     run_fresh_cases(&name, CHILD, &["stop"])

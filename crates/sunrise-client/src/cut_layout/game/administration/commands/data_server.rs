@@ -816,6 +816,7 @@ pub(crate) mod falling_live_adoption_tests {
             falling.stuck = Vec3::new(0.2, 0.3, 0.4);
             falling.portal.cooldown = 17;
             falling.portal.process = Some(sunrise_sim::nether_portal::Process {
+                portal: sunrise_sim::nether_portal::PortalBlock::Dimension,
                 entry: BlockPos::new(8, 199, 8),
                 time: 7,
                 inside: true,

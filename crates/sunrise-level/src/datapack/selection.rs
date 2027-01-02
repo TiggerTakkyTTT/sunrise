@@ -134,13 +134,19 @@ pub struct SavedSelection {
 impl SavedSelection {
     /// The selection in `<world>/datapacks.json`; empty when the world has no such file.
     pub fn read(world: &Path) -> Result<Self, PackSelectionError> {
+        Self::read_saved(world).map(Option::unwrap_or_default)
+    }
+    /// [`Self::read`], `None` when the world has no such file.
+    pub fn read_saved(world: &Path) -> Result<Option<Self>, PackSelectionError> {
         let path = world.join("datapacks.json");
         let bytes = match std::fs::read(&path) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
             Err(source) => return Err(PackSelectionError::Read { path, source }),
         };
-        serde_json::from_slice(&bytes).map_err(|source| PackSelectionError::Parse { path, source })
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|source| PackSelectionError::Parse { path, source })
     }
     /// [`Self::read`] for a caller that saves no selection: a failure is logged and selects nothing.
     pub fn read_or_warn(world: &Path) -> Self {

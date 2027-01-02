@@ -89,13 +89,13 @@ AcquirePoi.findPathToPois	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::
 AcquirePoi.JitteredLinearRetry.markAttempt	port	crates/sunrise-sim/src/mobs/villager_brain/tasks.rs::mark
 AcquirePoi.JitteredLinearRetry.isStillValid	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::try_start	retries.retain(now - previous < 400)
 AnimalMakeLove.checkExtraStartConditions	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::try_start	in love and a partner from breed_partner
-AnimalMakeLove.canStillUse	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::tick_or_stop	gap: minor: partner_panicking is stubbed to false, so a partner that starts panicking does not end the pairing
+AnimalMakeLove.canStillUse	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::tick_or_stop	live and visible mate, birth deadline, and neither parent is panicking
 AnimalMakeLove.stop	port	crates/sunrise-sim/src/mobs/animal_brain.rs::do_stop
 AnimalMakeLove.hasBreedTargetOfRightType	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::can_mate_with	same-species test on the remembered partner
 AnimalPanic.checkExtraStartConditions	inline	crates/sunrise-sim/src/mobs/animal_brain.rs::try_start	hurt by a panic cause, or already panicking
 AnimalPanic.start	port	crates/sunrise-sim/src/mobs/animal_brain.rs::try_start	panic memory set, walk target cleared, navigation stopped
-AnimalPanic.lookForWater	missing		minor: a burning brain animal (sniffer, ghastling) does not run for nearby water; goal-driven animals do (goals.rs Panic)
-BabyFollowAdult.create	port	crates/sunrise-sim/src/mobs/animal_brain.rs::trigger	B::FollowAdult for the ghastling; goat, camel, armadillo, axolotl and hoglin babies use the FollowParent goal
+AnimalPanic.lookForWater	port	crates/sunrise-sim/src/mobs/goals/wander.rs::look_for_panic_water	shared water search with PanicGoal, with a wider water patch when required
+BabyFollowAdult.create	port	crates/sunrise-sim/src/mobs/animal_brain.rs::trigger	B::FollowAdult for the armadillo, axolotl and ghastling; goat, camel and hoglin babies use the FollowParent goal
 BackUpIfTooClose.create	inline	crates/sunrise-sim/src/mobs/piglin.rs::too_close	goal stand-in for the piglin brain (no tick parity: the probe has no piglin brain); only a crossbow piglin, and the backward strafe is BackUpIfTooClose's Goal::tick
 BecomePassiveIfMemoryPresent.create	port	crates/sunrise-sim/src/mobs/piglin.rs::hoglin_repellent	a hoglin near a repellent is pacified for 200 ticks and drops its target
 Behavior.hasRequiredMemories	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::try_start	each behaviour tests its memories at the top of its try_start arm
@@ -138,9 +138,9 @@ GiveGiftToHero.canStillUse	inline	crates/sunrise-sim/src/mobs/villager_brain.rs:
 GiveGiftToHero.stop	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::do_stop	next gift in 600 to 6600 ticks, memories cleared
 GiveGiftToHero.throwGift	port	crates/sunrise-gameplay/src/game/mobs/raids/mod.rs::throw_gift	loot table by profession (villager::gift_table), tossed toward the player
 GiveGiftToHero.isWithinThrowingDistance	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::tick_or_stop	block distance under 5
-GoAndGiveItemsToTarget.start	inline	crates/sunrise-sim/src/mobs/allay.rs::tick	the Deliver goal flies to the deposit
-GoAndGiveItemsToTarget.tick	port	crates/sunrise-gameplay/src/allays.rs::allay_deliver	within 3 blocks of the deposit it throws one item a tick
-GoAndGiveItemsToTarget.canThrowItemToTarget	inline	crates/sunrise-sim/src/mobs/allay.rs::can_use	holding something and a deposit (note block or tame owner) exists
+GoAndGiveItemsToTarget.start	inline	crates/sunrise-sim/src/mobs/animal_brain/allay_schedule.rs::AllayBehavior::try_start	sets the look and walk targets
+GoAndGiveItemsToTarget.tick	port	crates/sunrise-sim/src/mobs/allay.rs::deliver	within 3 blocks of the deposit it throws one item a tick
+GoAndGiveItemsToTarget.canThrowItemToTarget	inline	crates/sunrise-sim/src/mobs/animal_brain/allay_schedule.rs::AllayBehavior::try_start	carried inventory and a deposit target are present
 GoToClosestVillage.create	port	crates/sunrise-sim/src/mobs/villager_brain.rs::try_start	B::GoToClosestVillage arm: five tries at a land position closer to a village
 GoToPotentialJobSite.checkExtraStartConditions	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::try_start	idle, work or play activity
 GoToPotentialJobSite.tick	inline	crates/sunrise-sim/src/mobs/villager_brain.rs::tick_or_stop	walk to the potential job site

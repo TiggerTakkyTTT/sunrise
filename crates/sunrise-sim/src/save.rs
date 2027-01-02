@@ -19,10 +19,10 @@ use compression_pool::{CompressedWrite, compress_records};
 pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;
+pub use block_entity_order::block_entity_save_order;
 pub mod carrier;
 pub mod handoff;
 mod horizon_names;
-pub(crate) use horizon_names::adopt_in_player as adopt_horizon_player;
 #[cfg(test)]
 mod horizon_names_tests;
 pub mod level_mods;
@@ -35,6 +35,7 @@ mod respawn;
 pub mod root;
 use lifecycle::{Lifecycle, WriteTicket};
 pub use lifecycle::{RetireFailed, SaveClosed};
+use sunrise_world::datafix::aliases::rename as rename_aliases;
 mod writes;
 use writes::{EvictionWrites, Outstanding, Writer};
 
@@ -98,8 +99,9 @@ mod record;
 use record::{Encoding, Record};
 
 /// Snapshot live block entities and custom names for a save batch without
-/// mutating the world. Each map is visited once, retaining its iteration order
-/// within each chunk (including repeated chunk coordinates in the input).
+/// mutating the world. Each map is visited once (including repeated chunk
+/// coordinates in the input); chunk encoding (`column::encode_full`) puts
+/// block entities in Java's save order.
 /// An empty batch skips both maps; one chunk uses the direct filter path.
 pub fn chunks_with_block_entities<'a, E: std::hash::BuildHasher, N: std::hash::BuildHasher>(
     chunks: impl IntoIterator<Item = &'a Arc<Chunk>>,
@@ -580,6 +582,11 @@ impl DatafixContext {
         })
     }
 }
+/// A saved player's older names, brought up to this build's: attachment keys and aliased registry IDs.
+pub(crate) fn adopt_player(player: &mut Tag) {
+    horizon_names::adopt_in_player(player);
+    rename_aliases(sunrise_world::datafix::schema::Ty::Player, player);
+}
 /// `SimpleRegionStorage.upgradeChunkTag`, as `ChunkMap.upgradeChunkTag` (chunks),
 /// `EntityStorage` and `SectionStorage.PackedChunk.parse` (POI) call it on every
 /// record they read: a world 26.3 has opened keeps the chunks nobody loaded since
@@ -587,6 +594,20 @@ impl DatafixContext {
 /// for an older level.dat. A record without a DataVersion counts as -1 (POI: 1945).
 /// `context` is needed only for an older chunk; without one it stays as saved.
 fn upgrade_record<'a>(
+    folder: Folder,
+    record: &mut NamedTag,
+    context: impl FnOnce() -> Option<&'a DatafixContext>,
+) -> Result<()> {
+    upgrade_record_version(folder, record, context)?;
+    if folder == Folder::Entities {
+        rename_aliases(
+            sunrise_world::datafix::schema::Ty::EntityChunk,
+            &mut record.tag,
+        );
+    }
+    Ok(())
+}
+fn upgrade_record_version<'a>(
     folder: Folder,
     record: &mut NamedTag,
     context: impl FnOnce() -> Option<&'a DatafixContext>,

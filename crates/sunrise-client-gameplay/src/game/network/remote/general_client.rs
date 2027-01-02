@@ -13,7 +13,6 @@ use indexmap::IndexMap;
 use sunrise_core::geometry::{Aabb, Vec3};
 use sunrise_game_data::text::Text;
 use sunrise_gameplay_common::game::general::general_type_catalog;
-use sunrise_gameplay_common::game::side_ops::mobs_rest::MobsRestSideGameExt as _;
 use sunrise_mod_runtime::attachments::{Attachments, Holder};
 use sunrise_protocol::general_entity::{self, Message};
 use sunrise_sim::store::occupant::ClientOccupant;
@@ -64,8 +63,6 @@ pub struct RemoteGenerals {
     pub(in crate::game) unknown: sunrise_core::fast_hash::FxHashSet<String>, // LOOKUP
     /// Whether a spawn for an id already held was refused before, warned about once.
     pub(in crate::game) duplicate: bool,
-    // Reuse the parent-before-child placement order while the window ticks.
-    pub(in crate::game) riders: Vec<(usize, i32, u32, usize)>,
 }
 
 impl Remote {
@@ -237,67 +234,6 @@ impl crate::game::ClientGame<'_> {
             }
         }
         self.pick_section_sync_id(lp, id as u32);
-    }
-
-    /// `ClientLevel.tickPassenger` for general rows, seating a nested general vehicle before its passengers.
-    pub(in crate::game) fn position_remote_general_passengers(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        mob_backed: bool,
-    ) {
-        let Some(remote) = self.client.remote.as_mut() else {
-            return;
-        };
-        if remote.general.rows.is_empty() {
-            return;
-        }
-        let mut riders = std::mem::take(&mut remote.general.riders);
-        riders.clear();
-        let client = &self.client;
-        let graph = client.replica_store.view().riding();
-        let mobs = &lp.common.lv.bodies.mobs;
-        if let Some(remote) = client.remote.as_ref() {
-            riders.extend(remote.general.rows.keys().filter_map(|&id| {
-                let entity = client.replicas.key_by_wire_i32(id)?;
-                if client.local_chain_seated.contains(&entity) {
-                    return None;
-                }
-                let key = ClientOccupant(entity);
-                let vehicle = graph.vehicle_of(key)?;
-                let vehicle_wire = client.replicas.wire_of_key(vehicle.key())?.get();
-                let seat = graph.seat_of(key)?;
-                let (depth, has_mob_ancestor) =
-                    std::iter::successors(Some(vehicle), |&v| graph.vehicle_of(v)).fold(
-                        (0usize, false),
-                        |(depth, has_mob), ancestor| {
-                            (depth + 1, has_mob || mobs.contains(ancestor.key()))
-                        },
-                    );
-                (has_mob_ancestor == mob_backed).then_some((
-                    depth,
-                    id,
-                    vehicle_wire,
-                    usize::from(seat),
-                ))
-            }));
-        }
-        riders.sort_unstable();
-        for &(_, id, vehicle, _) in &riders {
-            if let Some(at) = self.side_general_passenger_position(lp, vehicle, id as u32)
-                && let Some(remote) = self.client.remote.as_mut()
-                && let Some(row) = remote.general.rows.get_mut(&id)
-            {
-                row.position = [at.x, at.y, at.z];
-                if let Some(key) = self.client.replicas.key_by_wire_i32(id) {
-                    let mut edit = self.client.replica_store.edit();
-                    edit.set_position(ClientOccupant(key), at);
-                    edit.commit();
-                }
-            }
-        }
-        if let Some(remote) = self.client.remote.as_mut() {
-            remote.general.riders = riders;
-        }
     }
 }
 

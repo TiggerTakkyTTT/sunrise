@@ -432,6 +432,11 @@ impl Mob {
                 rotate_if_necessary(self.head_yaw, self.body_yaw, self.kind.max_head_y_rot);
         }
     }
+    /// `LivingEntity.clampHeadRotationToBody`, with `getMaxHeadYRot` for `limit`.
+    pub(super) fn clamp_head_to_body(&mut self, limit: f32) {
+        let turn = super::living::wrap(self.body_yaw - self.head_yaw);
+        self.head_yaw = self.head_yaw + turn - turn.clamp(-limit, limit);
+    }
     /// `setYHeadRot`: `LivingEntity` stores `yaw`, `Goat` keeps it within `getMaxHeadYRot` of the body.
     pub fn set_head_yaw(&mut self, yaw: f32) {
         self.head_yaw = if self.species() == Species::Goat {

@@ -883,7 +883,6 @@ impl ServerGame<'_> {
             let Some(kind) = lp.common.lv.bodies.mobs.get(key).map(|m| m.kind.id.clone()) else {
                 continue;
             };
-            let kind = format!("minecraft:{}", kind.trim_start_matches("minecraft:"));
             let amount = self.enchanted_damage(lp, &kind, base, Some(id)) * scale;
             let source = self.attack_source(lp, from);
             // hurtServer first; the knockback and post-attack effects follow only when it landed.

@@ -35,8 +35,8 @@ pub struct DryLevel<'w> {
     /// The live level's ticks a mod's placement and survival hooks read, where the guess
     /// schedules into scratch ones; `None` where it runs on the live ticks.
     pub reads: Option<&'w sunrise_world::level::Ticks>,
-    /// Whether the guess asks mods' placement and survival hooks: a click does, a look at what
-    /// a click would do (the controller guide) leaves them to the templates' rules.
+    /// Whether the guess asks mods' placement and survival hooks: a click does, the trace of
+    /// a placement's writes (`preview_set_placed_by`) leaves them to the templates' rules.
     pub asks_mods: bool,
 }
 

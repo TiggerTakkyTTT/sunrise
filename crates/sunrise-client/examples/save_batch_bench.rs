@@ -88,7 +88,7 @@ fn fixture(per_chunk: usize) -> (Vec<Arc<Chunk>>, Entities, Names) {
             let (block, mut e) = match j % 4 {
                 0 => (4, BlockEntity::for_block(BLOCKS[4]).unwrap()),
                 1 => (3, BlockEntity::for_block(BLOCKS[3]).unwrap()),
-                _ => (2, BlockEntity::Chest(vec![Some(stack.clone()); 27])),
+                _ => (2, BlockEntity::Chest(vec![Some(stack.clone()); 27].into())),
             };
             if let BlockEntity::Furnace(f) = &mut e {
                 f.items[0] = Some(stack.clone());

@@ -582,15 +582,15 @@ impl Goal for AvoidEntity {
     }
     #[inline]
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let from = match &self.what {
-            Avoid::Player => {
-                cx.w.selected_player()
-                    .map(|p| p.position)
-                    .unwrap_or(self.from)
-            }
-            Avoid::Species(_) => self.from,
+        // The speed follows where the threat stands now; one that left the level counts from where it was last.
+        let now = match self.found {
+            None => cx.w.selected_player().map(|p| p.position),
+            Some(id) => cx.w.seen(id).map(|s| s.position),
         };
-        m.ai.nav.speed_modifier = if m.distance_sqr(cx.base, from) < 49.0 {
+        if let Some(now) = now {
+            self.from = now;
+        }
+        m.ai.nav.speed_modifier = if m.distance_sqr(cx.base, self.from) < 49.0 {
             self.sprint
         } else {
             self.walk

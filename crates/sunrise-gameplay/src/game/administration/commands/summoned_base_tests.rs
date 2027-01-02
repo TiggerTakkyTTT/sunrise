@@ -149,7 +149,6 @@ fn a_portal_cooldown_counts_down_in_every_ticking_entity() {
                     game.begin_level_entity_walk(lp);
                     game.server.ticked_entities_through = u32::MAX;
                     game.tick_entities_walk(lp, true).unwrap();
-                    game.find_entity_portals(lp);
                 }
                 let (shown, saved) = shown_and_saved(game, lp, t);
                 assert_eq!(count(&shown), *left, "{kind} after three ticks");
@@ -351,6 +350,59 @@ fn data_merge_loads_resting_entities() {
                     assert_eq!(shown.value().count(), 5, "setItem shows the new item");
                 }
             }
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn data_merge_rebuilds_an_armadillos_brain_from_its_resident_random() {
+    use sunrise_core::random::RandomSource as _;
+    use sunrise_sim::{mobs::living_random, random_source};
+    let root = crate::prepared_test_root::prepared_root(&[WORLDGEN_INPUTS, SERVER_INPUTS]);
+    with_game_at(root, |game| {
+        game.options.dedicated = Some(Vec::new());
+        game.with_turn(|game, lp| {
+            game.build_registries();
+            let t = game
+                .summon_with_nbt(lp, "minecraft:armadillo", [4.5, 200.0, 4.5], "{}")
+                .unwrap()
+                .unwrap();
+            let key = entity_key(lp, t.entity_id().unwrap()).unwrap();
+            let mut expected = lp.common.lv.bodies.mobs.get(key).unwrap().random.clone();
+            for bound in [20, 20, 20, 20, 5] {
+                let _ = expected.next_int_bound(bound);
+            }
+            // Java allocates one random for each of its two weighted lists
+            // when the new brain is decoded. The next mob gets the next seed.
+            let (next_uuid, seeds) = random_source::record_seeds(|| {
+                let _ = random_source::entity();
+                let _ = random_source::entity();
+                living_random().1
+            });
+            random_source::replay_seeds(seeds.clone(), || {
+                assert!(game.as_console(lp, |g, lp| g.run_command(
+                    lp,
+                    r#"data merge entity @e[type=armadillo,limit=1] {Brain:{memories:{"minecraft:danger_detected_recently":{value:1b,ttl:52L},"minecraft:cant_reach_walk_target_since":{value:23L}}}}"#,
+                )));
+                assert_eq!(living_random().1, next_uuid);
+            });
+            assert!(seeds.complete());
+            let mut actual = lp.common.lv.bodies.mobs.get(key).unwrap().random.clone();
+            assert_eq!(actual.next_int(), expected.next_int());
+            let result = game.data_of(lp, &DataRef::Entity(t)).unwrap();
+            let memories = result
+                .get("Brain")
+                .and_then(|t| t.get("memories"))
+                .unwrap();
+            let danger = memories.get("minecraft:danger_detected_recently").unwrap();
+            assert_eq!(danger.get("value"), Some(&Tag::Byte(1)));
+            assert_eq!(danger.get("ttl"), Some(&Tag::Long(52)));
+            assert!(
+                memories
+                    .get("minecraft:cant_reach_walk_target_since")
+                    .is_none()
+            );
         });
     });
 }

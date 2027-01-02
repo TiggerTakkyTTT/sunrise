@@ -149,11 +149,23 @@ fn keep_packed(tag: &Tag) -> Tag {
     Tag::Byte(i8::from(flag(tag.get("keepPacked")).unwrap_or(false)))
 }
 
-/// The unsigned-byte slot addressed by a saved `Items` row, if it names one.
+/// The slot `ItemStackWithSlot.CODEC` reads from an `Items` row; a row of no item needs a `Slot` in byte range.
 pub fn saved_item_slot(entry: &Tag) -> Option<usize> {
-    crate::nbt_value::number(entry.get("Slot"))
-        .filter(|slot| (-128..=255).contains(slot))
-        .map(|slot| usize::from(slot as u8))
+    // `Number.byteValue` narrows a float through an int.
+    let slot = match entry.get("Slot") {
+        Some(Tag::Float(bits)) => Some(i64::from(f32::from_bits(*bits) as i32)),
+        Some(Tag::Double(bits)) => Some(i64::from(f64::from_bits(*bits) as i32)),
+        tag => crate::nbt_value::number(tag),
+    };
+    let holds_item = text(entry.get("id"))
+        .and_then(|id| crate::identifier::normalize_id(&id))
+        .is_some_and(|id| id != "minecraft:air");
+    let slot = if holds_item {
+        slot.unwrap_or(0)
+    } else {
+        slot.filter(|slot| (-128..=255).contains(slot))?
+    };
+    Some(usize::from(slot as u8))
 }
 
 /// Encode an `Items` row's slot as vanilla's `ItemStackWithSlot.CODEC` does: an unsigned
@@ -423,11 +435,10 @@ fn items(tag: Option<&Tag>, size: usize, stack: &dyn Fn(&Tag) -> Option<Tag>) ->
     let mut slots: Vec<Option<Tag>> = vec![None; size];
     if let Some(Tag::List(list)) = tag {
         for entry in list {
-            let (Some(slot), Some(item)) = (int(entry.get("Slot")), stack(entry)) else {
-                continue;
-            };
-            if (0..size as i32).contains(&slot) {
-                slots[slot as usize] = Some(item);
+            if let Some(cell) = saved_item_slot(entry).and_then(|slot| slots.get_mut(slot))
+                && let Some(item) = stack(entry)
+            {
+                *cell = Some(item);
             }
         }
     }
@@ -1589,6 +1600,36 @@ mod tests {
         assert_eq!(item_slot_tag(256), None);
         assert_eq!(saved_item_slot(&snbt("{Slot:256}")), None);
         assert_eq!(saved_item_slot(&snbt("{raw:1}")), None);
+    }
+
+    /// `ItemStackWithSlot.CODEC`: `Slot` is the low byte of any number, and 0 without one.
+    #[test]
+    fn an_item_rows_slot_is_read_as_vanilla_reads_it() {
+        for (slot, expected) in [
+            ("0", 0),
+            ("1s", 1),
+            ("2L", 2),
+            ("3.9f", 3),
+            ("4.9d", 4),
+            ("-0.5f", 0),
+            ("-1.5d", 255),
+            ("1e10f", 255),
+            ("1e10d", 255),
+            ("-1b", 255),
+            ("-1", 255),
+            ("256", 0),
+            ("300s", 44),
+            ("-255", 1),
+            ("4294967297L", 1),
+            ("\"3\"", 0),
+            ("{}", 0),
+        ] {
+            let row = snbt(&format!(r#"{{Slot:{slot},id:"coal"}}"#));
+            assert_eq!(saved_item_slot(&row), Some(expected), "{slot}");
+        }
+        assert_eq!(saved_item_slot(&snbt(r#"{id:"coal"}"#)), Some(0));
+        assert_eq!(saved_item_slot(&snbt(r#"{id:"air"}"#)), None);
+        assert_eq!(saved_item_slot(&snbt(r#"{id:"Not An Id"}"#)), None);
     }
 
     #[test]

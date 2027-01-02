@@ -1,9 +1,7 @@
 //! Common entity helpers shared by client and server (`PlacementWorld`, spawn/placement checks,
 //! body motion/restitution/item contacts, suffocation, dismount, critical check, and sound wrapper).
 use super::Hit;
-use crate::game::{
-    armor_stands_common::overlaps as stand_overlaps, cushions_common::aabb as cushion_aabb,
-};
+use crate::game::cushions_common::aabb as cushion_aabb;
 use sunrise_core::geometry::{Aabb, Vec3};
 use sunrise_gameplay_common::painting_variants::painting_facing;
 use sunrise_items::items::ItemStack;
@@ -96,11 +94,13 @@ impl crate::game::CommonGame<'_> {
     }
 
     /// `ArmorStandItem.useOn` up to its `FAIL`s; the server caller assigns the entity id.
+    /// `entity_in` is the side's search of a box: any entity there refuses the stand.
     pub fn armor_stand_spawn(
         &self,
         lp: &crate::game::CommonTurn,
         hit: &Hit,
         stack: &ItemStack,
+        entity_in: impl FnOnce(Aabb) -> bool,
     ) -> Option<(
         [i32; 3],
         ArmorStand,
@@ -142,14 +142,7 @@ impl crate::game::CommonGame<'_> {
             binding: self.collision,
             subject: None,
         };
-        if !scene.unobstructed(bounds).unwrap_or(false)
-            || lp.lv.bodies.armor_stands.iter().any(|(key, _)| {
-                lp.lv
-                    .store
-                    .bounds(key)
-                    .is_some_and(|o| stand_overlaps(o, bounds))
-            })
-        {
+        if !scene.unobstructed(bounds).unwrap_or(false) || entity_in(b) {
             return None;
         }
         Some((pos, stand, uuid, random))

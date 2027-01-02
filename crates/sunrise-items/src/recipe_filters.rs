@@ -29,6 +29,7 @@
 use mod_vocab::{Namespace, RecipeAction, RecipeFilter, RecipeItem, RecipePattern, RecipeSelector};
 use serde_json::Value;
 use std::path::Path;
+use sunrise_core::registry_aliases::{AliasRegistry, any_in, resolve, target};
 use sunrise_world::loot::PackOverlay;
 
 /// The keys under which a recipe lists what it makes.
@@ -151,14 +152,15 @@ fn parse_filter(v: &Value) -> Result<RecipeFilter, String> {
             Some(_) => Err(format!("`{k}` is not a string")),
         }
     };
+    let item = |s: &str| RecipeItem::parse(resolve(AliasRegistry::Item, s));
     let swap = |k: &str| -> Result<Option<(RecipeItem, RecipeItem)>, String> {
         let Some(s) = obj.get(k) else {
             return Ok(None);
         };
         match (s["from"].as_str(), s["to"].as_str()) {
             (Some(from), Some(to)) => Ok(Some((
-                RecipeItem::parse(from).map_err(|e| format!("`{k}.from`: {e}"))?,
-                RecipeItem::parse(to).map_err(|e| format!("`{k}.to`: {e}"))?,
+                item(from).map_err(|e| format!("`{k}.from`: {e}"))?,
+                item(to).map_err(|e| format!("`{k}.to`: {e}"))?,
             ))),
             _ => Err(format!("`{k}` needs `from` and `to` strings")),
         }
@@ -205,12 +207,10 @@ fn parse_filter(v: &Value) -> Result<RecipeFilter, String> {
             .with_namespace(Namespace::parse(&namespace).map_err(|e| format!("`namespace`: {e}"))?);
     }
     if let Some(input) = text("input")? {
-        selector =
-            selector.with_input(RecipeItem::parse(&input).map_err(|e| format!("`input`: {e}"))?);
+        selector = selector.with_input(item(&input).map_err(|e| format!("`input`: {e}"))?);
     }
     if let Some(output) = text("output")? {
-        selector =
-            selector.with_output(RecipeItem::parse(&output).map_err(|e| format!("`output`: {e}"))?);
+        selector = selector.with_output(item(&output).map_err(|e| format!("`output`: {e}"))?);
     }
     Ok(RecipeFilter::new(selector, action))
 }
@@ -357,6 +357,54 @@ fn contains(v: &Value, item: &RecipeItem, inside: bool, outputs: bool) -> bool {
         }
     }
     walk(v, None, WalkCtx::Root, item, inside, outputs)
+}
+
+/// Slot fields that hold ingredients in the loaders' composite ingredient types.
+const INGREDIENT_CHILDREN: [&str; 3] = ["children", "base", "subtracted"];
+
+/// Renames every item reference that is a registry alias, so filters and every recipe reader see the item it names.
+/// Every field of a vanilla recipe type can hold an item; a mod's own fields are read by the mod.
+pub(crate) fn rename_aliases(recipe: &mut Value) {
+    fn walk(v: &mut Value, key: Option<&str>, ctx: WalkCtx, vanilla: bool) {
+        match v {
+            Value::String(s) => {
+                if matches!(ctx, WalkCtx::ItemSlot | WalkCtx::ItemField)
+                    && key != Some("tag")
+                    && let Some(item) = target(AliasRegistry::Item, s)
+                {
+                    *s = item.to_owned();
+                }
+            }
+            Value::Array(a) => a.iter_mut().for_each(|v| walk(v, key, ctx, vanilla)),
+            Value::Object(o) => {
+                for (k, v) in o.iter_mut() {
+                    let Some((next, _)) = child_ctx(ctx, k, false) else {
+                        continue;
+                    };
+                    let next = match (ctx, next) {
+                        (WalkCtx::Root, WalkCtx::ModOther) if vanilla && k == "shapes" => {
+                            WalkCtx::ShapedKeyMap
+                        }
+                        (WalkCtx::Root, WalkCtx::ModOther) if vanilla => WalkCtx::ItemSlot,
+                        (WalkCtx::ItemSlot | WalkCtx::ItemField, WalkCtx::ModOther)
+                            if INGREDIENT_CHILDREN.contains(&k.as_str()) =>
+                        {
+                            WalkCtx::ItemSlot
+                        }
+                        (_, next) => next,
+                    };
+                    walk(v, Some(k), next, vanilla);
+                }
+            }
+            _ => {}
+        }
+    }
+    if any_in(AliasRegistry::Item) {
+        let vanilla = recipe["type"]
+            .as_str()
+            .is_some_and(|kind| kind.starts_with("minecraft:"));
+        walk(recipe, None, WalkCtx::Root, vanilla);
+    }
 }
 
 /// Swaps every input (`outputs` false) or output that is `from` for `to`.
@@ -576,6 +624,43 @@ mod tests {
         let mut brew = json!({"type": "minecraft:brewing", "output": "stick"});
         assert!(f.apply("x:brew", &mut brew));
         assert_eq!(brew["output"], "minecraft:blaze_rod");
+    }
+
+    #[test]
+    fn aliases_are_renamed_in_every_item_reference_before_filters_match() {
+        use sunrise_core::registry_aliases::scope;
+        let recipes = |gem: &str| {
+            [
+                json!({"type": "minecraft:crafting_shaped", "pattern": ["a"], "key": {"a": gem},
+                       "group": "demo:old_gem", "result": {"id": gem, "count": 2}}),
+                json!({"type": "minecraft:crafting_shapeless",
+                       "ingredients": [gem, [gem, "#demo:old_gem"],
+                           {"neoforge:ingredient_type": "neoforge:difference",
+                            "base": {"neoforge:ingredient_type": "neoforge:compound", "children": [gem]},
+                            "subtracted": gem}],
+                       "result": gem}),
+                json!({"type": "minecraft:brewing", "input": {"item": gem}, "reagent": {"item": gem},
+                       "output": {"id": gem}}),
+                json!({"type": "minecraft:crafting_special_fireworkstar", "fuel": gem,
+                       "shapes": {"star": gem}}),
+                json!({"type": "demo:grinding", "input": {"item": gem}, "fluid": "demo:old_gem",
+                       "result": {"id": gem}}),
+            ]
+        };
+        let mut old = recipes("demo:old_gem");
+        old.iter_mut().for_each(rename_aliases);
+        assert_eq!(
+            old,
+            recipes("demo:old_gem"),
+            "nothing is renamed without an alias"
+        );
+
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_gem", "minecraft:diamond")]);
+        old.iter_mut().for_each(rename_aliases);
+        assert_eq!(old, recipes("minecraft:diamond"));
+
+        let f = filters(json!({"filters": [{"output": "demo:old_gem", "remove": true}]}));
+        assert!(!f.apply("demo:a", &mut old[0]));
     }
 
     #[test]

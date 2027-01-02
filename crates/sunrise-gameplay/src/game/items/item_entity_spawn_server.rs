@@ -101,4 +101,27 @@ mod tests {
             });
         });
     }
+
+    #[test]
+    fn short_item_ctor_draws_two_motion_doubles_and_motion_ctor_draws_none() {
+        use sunrise_core::random::RandomSource;
+        let (short, seeds) =
+            sunrise_level::random_source::record_seeds(|| spill::prepare_item_random(None));
+        let mut with_motion = sunrise_level::random_source::replay_seeds(seeds, || {
+            spill::prepare_item_random(Some([0.0, 0.2, 0.0]))
+        });
+
+        assert_eq!(short.uuid, with_motion.uuid);
+        assert_eq!(short.bob, with_motion.bob);
+        assert_eq!(short.yaw, with_motion.yaw);
+        assert_ne!(short.own, with_motion.own);
+
+        let mut expected_own = LegacyRandom::from(with_motion.own);
+        let dx = expected_own.next_double() * 0.2 - 0.1;
+        let dz = expected_own.next_double() * 0.2 - 0.1;
+        assert_eq!(short.velocity, [dx, 0.2, dz]);
+        assert_eq!(short.own, (&expected_own).into());
+        with_motion.own = (&expected_own).into();
+        assert_eq!(short.own, with_motion.own);
+    }
 }

@@ -744,3 +744,93 @@ pub(super) fn apply<I: LootItems>(
     }
     Ok(stack)
 }
+
+/// `ListOperation.Append/Insert/ReplaceSection.apply` with `/item modify`'s lore limit of 256
+/// (`SetLoreFunction` passes 256): an operation that cannot be done logs an error in vanilla and
+/// gives the old list back unchanged. The expected lists are worked out from the vanilla bytecode,
+/// not from the code under test.
+#[cfg(test)]
+mod list_operation_tests {
+    use super::{ListOp, Tag, list_op};
+
+    const LIMIT: usize = 256;
+
+    fn ints(range: std::ops::Range<i32>) -> Vec<Tag> {
+        range.map(Tag::Int).collect()
+    }
+
+    #[test]
+    fn an_append_that_would_pass_256_entries_changes_nothing() {
+        let old = ints(0..250);
+        // 250 + 7 = 257 is over the limit: the old list, whole.
+        assert_eq!(
+            list_op(ListOp::Append, old.clone(), ints(1000..1007), LIMIT),
+            old
+        );
+        // 250 + 6 = 256 is exactly the limit: all of it.
+        let mut full = old.clone();
+        full.extend(ints(1000..1006));
+        assert_eq!(list_op(ListOp::Append, old, ints(1000..1006), LIMIT), full);
+    }
+
+    #[test]
+    fn an_insert_past_the_end_or_over_the_limit_changes_nothing() {
+        let old = ints(0..3);
+        let at = |offset| ListOp::Insert { offset };
+        // Offset 4 is past the end of three entries.
+        assert_eq!(list_op(at(4), old.clone(), ints(9..10), LIMIT), old);
+        // Offset 3 is the end: an insert there is an append.
+        assert_eq!(
+            list_op(at(3), old.clone(), ints(9..11), LIMIT),
+            [0, 1, 2, 9, 10].map(Tag::Int)
+        );
+        // Offset 1 in the middle.
+        assert_eq!(
+            list_op(at(1), old, ints(9..11), LIMIT),
+            [0, 9, 10, 1, 2].map(Tag::Int)
+        );
+        // 255 + 2 = 257 is over the limit, at any offset.
+        let big = ints(0..255);
+        assert_eq!(list_op(at(0), big.clone(), ints(9..11), LIMIT), big);
+    }
+
+    #[test]
+    fn a_section_replaced_past_the_end_or_over_the_limit_changes_nothing() {
+        let old = ints(0..4);
+        let section = |offset, size| ListOp::ReplaceSection { offset, size };
+        // Offset 5 is past the end of four entries.
+        assert_eq!(
+            list_op(section(5, None), old.clone(), ints(9..10), LIMIT),
+            old
+        );
+        // Offset 4 is the end: nothing to replace, the new entries go after.
+        assert_eq!(
+            list_op(section(4, None), old.clone(), ints(9..10), LIMIT),
+            [0, 1, 2, 3, 9].map(Tag::Int)
+        );
+        // Entries 1 and 2 (size 2) become one entry.
+        assert_eq!(
+            list_op(section(1, Some(2)), old, ints(9..10), LIMIT),
+            [0, 9, 3].map(Tag::Int)
+        );
+        // No size: as many entries as the new ones.
+        assert_eq!(
+            list_op(section(0, None), ints(0..3), ints(7..9), LIMIT),
+            [7, 8, 2].map(Tag::Int)
+        );
+        // 256 entries, one replaced by two: 257 is over the limit.
+        let full = ints(0..256);
+        assert_eq!(
+            list_op(section(0, Some(1)), full.clone(), ints(9..11), LIMIT),
+            full
+        );
+    }
+
+    #[test]
+    fn replacing_everything_gives_the_new_list() {
+        assert_eq!(
+            list_op(ListOp::ReplaceAll, ints(0..3), ints(7..9), LIMIT),
+            [7, 8].map(Tag::Int)
+        );
+    }
+}

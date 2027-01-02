@@ -8,7 +8,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::{io, path::Path};
-use sunrise_core::identifier::Identifier;
+use sunrise_core::{
+    identifier::Identifier,
+    registry_aliases::{AliasRegistry, resolve},
+};
 
 /// A tag's entries over its layers, in pack order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,27 +137,28 @@ impl TagLayers {
     /// removals never do. Members retain their insertion order.
     pub fn build<'a>(
         &self,
+        registry: Option<AliasRegistry>,
         contains: impl Fn(&str) -> bool,
         mut members: impl FnMut(&str) -> Option<&'a [String]>,
     ) -> Option<Vec<String>> {
         let mut out = Vec::new();
         for entry in &self.0 {
-            let ids = match entry.id.strip_prefix('#') {
-                Some(tag) => members(tag),
-                None => contains(&entry.id).then_some(std::slice::from_ref(&entry.id)),
-            };
-            let Some(ids) = ids else {
-                if entry.required && !entry.remove {
-                    return None;
-                }
-                continue;
-            };
-            for id in ids {
+            let mut apply = |id: &str| {
                 if entry.remove {
                     out.retain(|kept| kept != id);
-                } else if !out.contains(id) {
-                    out.push(id.clone());
+                } else if !out.iter().any(|kept| kept == id) {
+                    out.push(id.to_owned());
                 }
+            };
+            let applied = match entry.id.strip_prefix('#') {
+                Some(tag) => members(tag).map(|ids| ids.iter().for_each(|id| apply(id))),
+                None => {
+                    let id = registry.map_or(&*entry.id, |registry| resolve(registry, &entry.id));
+                    contains(id).then(|| apply(id))
+                }
+            };
+            if applied.is_none() && entry.required && !entry.remove {
+                return None;
             }
         }
         Some(out)
@@ -185,7 +189,9 @@ impl TagLayers {
             let Some(entries) = raw.get(name) else {
                 continue;
             };
-            match entries.build(&contains, |id| bound.get(id).map(Vec::as_slice)) {
+            match entries.build(AliasRegistry::from_id(kind), &contains, |id| {
+                bound.get(id).map(Vec::as_slice)
+            }) {
                 Some(members) => {
                     bound.insert(name.to_owned(), members);
                 }
@@ -302,6 +308,25 @@ mod tests {
     /// A tag file whose name is not an identifier (`Bad.json`) is skipped, as a pack never
     /// lists it, so the valid tag beside it binds with its members and no invalid name binds.
     #[test]
+    fn a_registry_alias_adds_and_removes_its_entry() {
+        let _aliases = sunrise_core::registry_aliases::scope(&[(
+            AliasRegistry::Item,
+            "demo:old",
+            "minecraft:stick",
+        )]);
+        let mut layers = TagLayers::from_file(json!({"values": ["demo:old", "stone"]})).unwrap();
+        let build = |layers: &TagLayers| {
+            let known = |id: &str| id != "demo:old";
+            layers
+                .build(Some(AliasRegistry::Item), known, |_| None)
+                .unwrap()
+        };
+        assert_eq!(build(&layers), ["minecraft:stick", "minecraft:stone"]);
+        layers.push(TagLayers::decode(json!({"values": [], "remove": ["demo:old"]})).unwrap());
+        assert_eq!(build(&layers), ["minecraft:stone"]);
+    }
+
+    #[test]
     fn a_tag_file_name_that_is_not_an_identifier_is_skipped() {
         let root = std::env::temp_dir().join(format!("sunrise-tag-names-{}", std::process::id()));
         let dir = root.join("data/test/tags/item");
@@ -344,11 +369,14 @@ mod tests {
         let other = ["minecraft:sand".into()];
         let members = |tag: &str| (tag == "test:other").then_some(other.as_slice());
         assert_eq!(
-            things.build(|_| true, members).unwrap(),
+            things.build(None, |_| true, members).unwrap(),
             ["minecraft:gravel", "minecraft:sand"]
         );
         things.push(decode(json!({"replace": true, "values": ["dirt"]})));
-        assert_eq!(things.build(|_| true, members).unwrap(), ["minecraft:dirt"]);
+        assert_eq!(
+            things.build(None, |_| true, members).unwrap(),
+            ["minecraft:dirt"]
+        );
     }
 
     #[test]

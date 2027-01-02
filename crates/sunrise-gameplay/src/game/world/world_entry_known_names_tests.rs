@@ -26,6 +26,7 @@ fn items() -> Items {
     let registry = |id: &str| json!({"ids": [id], "tags": []});
     items.component_registry = Arc::new(sunrise_game_data::registries::Registries::from_export(
         &json!({"by_registry": {
+            "minecraft:block": registry("minecraft:stone"),
             "minecraft:item": registry("minecraft:stick"),
             "minecraft:sound_event": registry("minecraft:ui.button.click"),
             "minecraft:trigger_type": registry("minecraft:tick"),
@@ -34,6 +35,29 @@ fn items() -> Items {
         }}),
     ));
     items
+}
+
+#[test]
+fn aliased_block_and_item_names_are_known() {
+    use sunrise_core::registry_aliases::{AliasRegistry, scope};
+
+    let items = items();
+    let _aliases = scope(&[
+        (AliasRegistry::Block, "sample:old_stone", "minecraft:stone"),
+        (AliasRegistry::Item, "sample:old_stick", "minecraft:stick"),
+    ]);
+    assert_eq!(
+        known_without_file(&items, false, "block", "sample:old_stone"),
+        Some(true)
+    );
+    assert_eq!(
+        known_without_file(&items, false, "item", "sample:old_stick"),
+        Some(true)
+    );
+    assert_eq!(
+        known_without_file(&items, false, "item", "sample:missing"),
+        Some(false)
+    );
 }
 
 /// A sound or a trigger a mod names is in no list, so any name may be a mod's once there is one.

@@ -318,18 +318,7 @@ fn death_weapon_harming_potion_does_not_read_thrower_sword() {
             let mut potion = ItemStack::new("minecraft:splash_potion", 1);
             potion.data_mut().potion = Some("minecraft:harming".into());
             let owner = game.potion_owner(lp, Some(Who::Player));
-            game.splash(
-                lp,
-                &potion,
-                at,
-                Some(at),
-                None,
-                3,
-                0,
-                &owner,
-                true,
-                Vec3::ZERO,
-            );
+            game.splash(lp, &potion, at, Some(at), None, 3, 0, &owner, true);
             let dead = mob_body(lp, 70);
             assert_eq!(mob_synced(lp, 70).health(), 0.0);
             assert_eq!(

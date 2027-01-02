@@ -76,6 +76,7 @@ impl ServerGame<'_> {
                 Some(Who::Player),
                 Some(state),
             );
+            self.campfire_changed(lp, key);
             self.mark_block_entity_updated(lp, key);
         }
         // `ServerPlayerGameMode.useItemOn` triggers ITEM_USED_ON_BLOCK with
@@ -108,17 +109,17 @@ impl ServerGame<'_> {
         let Some(BlockEntity::Campfire(c)) = lp.common.lv.world.block_entities.get_mut(&pos) else {
             return Ok(());
         };
-        // BlockEntity.setChanged: a timer that moved is saved with the
-        // chunk (no update to the clients, who don't see the timers).
+        // A changed timer needs a save and a comparator update. Clients
+        // only receive the slot changes.
         let changed = if lit {
             c.items.iter().any(Option::is_some)
         } else {
             c.cooldown_tick()
         };
-        if changed {
-            lp.common.lv.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
-        }
         if !lit {
+            if changed {
+                self.campfire_changed(lp, pos);
+            }
             self.sleep_idle_campfire(lp, pos, false);
             return Ok(());
         }
@@ -142,8 +143,17 @@ impl ServerGame<'_> {
                 Some(state),
             );
         }
+        if changed {
+            self.campfire_changed(lp, pos);
+        }
         self.sleep_idle_campfire(lp, pos, true);
         Ok(())
+    }
+
+    /// `BlockEntity.setChanged`: save the chunk and notify nearby comparators.
+    fn campfire_changed(&mut self, lp: &mut crate::game::server_side::ServerTurn, pos: Pos) {
+        lp.common.lv.world.modified.insert((pos.0 >> 4, pos.2 >> 4));
+        self.update_output_signal(lp, pos);
     }
 
     pub(in crate::game::server_side) fn sleep_idle_campfire(
@@ -172,7 +182,7 @@ impl ServerGame<'_> {
             at,
             stack.count,
         ) {
-            self.spawn_item(
+            self.spawn_item_thrown(
                 lp,
                 ItemStack {
                     count: piece.count,
@@ -189,3 +199,70 @@ impl ServerGame<'_> {
 use sunrise_gameplay_common::game::tables::GameItems as _;
 
 use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::native_entity_refs::tests::{
+        prepare_entity_ticking_neighborhood, with_game_at,
+    };
+    use sunrise_core::{
+        position::ChunkPos,
+        prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS},
+        ticks::{TickArea, TickTypeId},
+    };
+    use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
+
+    #[test]
+    #[ignore = "daily"]
+    fn campfire_progress_and_completion_wake_a_comparator() {
+        let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS, WORLDGEN_INPUTS]);
+        with_game_at(root, |game| {
+            game.with_turn(|game, lp| {
+                game.set_allow_commands(true);
+                game.build_registries();
+                prepare_entity_ticking_neighborhood(game, lp, ChunkPos::new(0, 0));
+                for (x, lit, progress, total, expected) in [
+                    (2, true, 0, 20, true),
+                    (4, true, 0, 1, true),
+                    (6, false, 10, 20, true),
+                    (8, false, 0, 20, false),
+                ] {
+                    for command in [
+                        format!("setblock {x} 63 5 minecraft:stone"),
+                        format!("setblock {x} 64 4 minecraft:campfire[lit={lit}]"),
+                        format!("setblock {x} 64 5 minecraft:comparator[facing=north]"),
+                    ] {
+                        assert!(game.run_command(lp, &command), "{command}");
+                    }
+                    let pos = (x, 64, 4);
+                    let comp = BlockPos::new(x, 64, 5);
+                    let Some(BlockEntity::Campfire(fire)) =
+                        lp.common.lv.world.block_entities.get_mut(&pos)
+                    else {
+                        panic!("campfire block entity");
+                    };
+                    fire.items[0] = Some(ItemStack::new("minecraft:beef", 1));
+                    fire.progress[0] = progress;
+                    fire.total[0] = total;
+                    lp.common
+                        .lv
+                        .block_ticks
+                        .blocks
+                        .clear_area(TickArea::new(comp, comp));
+                    lp.common.lv.block_ticks.comparator_outputs.insert(comp, 15);
+                    let state = lp.common.lv.world.block(comp.x, comp.y, comp.z);
+                    let kind = TickTypeId(u32::from(game.res.behaviours().block(state).0));
+
+                    game.tick_campfire(lp, pos).unwrap();
+
+                    assert_eq!(
+                        lp.common.lv.block_ticks.blocks.has_scheduled(comp, kind),
+                        expected,
+                        "lit={lit}, progress={progress}, total={total}"
+                    );
+                }
+            });
+        });
+    }
+}

@@ -252,8 +252,8 @@ fn display_block_state(registry: &BlockRegistry, c: &Minecart) -> Option<BlockSt
 }
 
 impl ClientGame<'_> {
-    /// The lava check of a client cart's tick, scanned where the cart stands at the end of its move and never at frame time.
-    pub(in crate::game) fn tick_cart_lava(
+    /// A client cart checks water entry and lava where it stands at the end of its tick.
+    pub(in crate::game) fn tick_cart_fluids(
         &mut self,
         lp: &mut crate::game::ClientTurn,
         key: EntityKey,
@@ -264,17 +264,40 @@ impl ClientGame<'_> {
             return;
         };
         let bounds = c.bounds_at(at);
-        let mut scratch_velocity = Vec3::ZERO;
-        let (_, lava, _) = sunrise_sim::entities::update_entity_fluids(
+        // The splash uses motion before the current pushes the cart.
+        let splash_velocity = self
+            .client
+            .replica_store
+            .view()
+            .base(key)
+            .map_or(Vec3::ZERO, |base| base.velocity);
+        let mut velocity = splash_velocity;
+        let (water, lava, _) = sunrise_sim::entities::update_entity_fluids(
             bounds,
             at,
             bounds.max_position().y,
-            &mut scratch_velocity,
+            &mut velocity,
             &lv.world,
             &self.common.res.motion().fluids,
             &self.common.loop_context,
         );
-        if !ignite_in_lava(c, lava) {
+        let first_tick = c.first_tick;
+        let splash = c.update_water_contact(water, first_tick);
+        let ignites = ignite_in_lava(c, lava);
+        if splash && let Some(random) = self.client.replica_store.random_mut(key) {
+            let mut effects = Vec::new();
+            sunrise_sim::entities::water_splash_effect(
+                at,
+                splash_velocity,
+                WIDTH as f32,
+                random,
+                &mut |effect| effects.push(effect),
+            );
+            for effect in effects {
+                self.client_apply_item_splash(effect);
+            }
+        }
+        if !ignites {
             return;
         }
         // `Entity.lavaIgnite`'s `setTicksFrozen(0)` lands on the synced `DATA_TICKS_FROZEN`, which the entity's NBT reads.

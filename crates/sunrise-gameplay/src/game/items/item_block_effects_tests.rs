@@ -82,8 +82,6 @@ fn tick(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
     game.begin_level_entity_walk(lp);
     game.server.ticked_entities_through = u32::MAX;
     game.tick_entities_walk(lp, true).unwrap();
-    game.find_entity_portals(lp);
-    game.find_end_gateway_portals(lp);
 }
 
 fn no_physics(lp: &ServerTurn, item: EntityKey) -> bool {
@@ -187,13 +185,74 @@ fn an_item_without_physics_enters_no_end_gateway() {
     with_block(Dim::End, "end_gateway", |game, lp| {
         let item = summon(game, lp, "minecraft:coal", [STUCK, 200.5]);
         let id = id(lp, item);
-        never_triggers(game, lp, item, |g, _| g.end.gateways.contains_key(&id));
+        never_triggers(game, lp, item, |_, lp| {
+            lp.lv.portal_states.entities.contains_key(&id)
+        });
     });
     with_block(Dim::End, "end_gateway", |game, lp| {
         let item = summon(game, lp, "minecraft:coal", [FREE, 200.5]);
         tick(game, lp);
         let id = id(lp, item);
-        assert!(game.end.gateways.contains_key(&id));
+        assert!(lp.lv.portal_states.entities.contains_key(&id));
+    });
+}
+
+/// An item that fell through a portal and rests under it meets the portal again until its next move, which `tickCount`
+/// and its id put up to 3 ticks later.
+#[test]
+#[ignore = "daily"]
+fn an_item_at_rest_meets_the_portals_of_its_last_move() {
+    let floor = "setblock 4 198 4 stone";
+    let portal = "setblock 4 200 4 nether_portal";
+    for (commands, again) in [(&[floor, portal][..], true), (&[floor][..], false)] {
+        with_level(Dim::Overworld, commands, |game, lp| {
+            // Of two ids in a row, one at least is not due to move on the tick after its fall.
+            for item in ["coal", "stick"] {
+                let nbt = format!(
+                    r#"{{Item:{{id:"minecraft:{item}"}},PortalCooldown:9,Motion:[0d,-3d,0d]}}"#
+                );
+                game.summon_with_nbt(lp, "minecraft:item", [FREE, 201.1, 4.5], &nbt)
+                    .unwrap()
+                    .expect("the summoned item");
+            }
+            tick(game, lp);
+            let last_moves = |lp: &ServerTurn| -> Vec<_> {
+                let items = lp.common.lv.bodies.items.iter();
+                items.map(|(k, i)| (k, i.last_move.unwrap())).collect()
+            };
+            let falls = last_moves(lp);
+            assert_eq!(falls.len(), 2);
+            let mut rests = 0;
+            for n in 0..3 {
+                tick(game, lp);
+                for (key, last) in last_moves(lp) {
+                    assert_eq!(motion(lp, key).0.y, 199.0);
+                    if falls.contains(&(key, last)) {
+                        rests += 1;
+                        let left = lp.lv.portal_states.entities[&id(lp, key)].cooldown;
+                        assert_eq!(left, if again { 300 } else { 7 - n }, "tick {n}");
+                    }
+                }
+            }
+            assert!(rests > 0);
+        });
+    }
+}
+
+/// `ShulkerBullet.tick` handles the portal its move ended in at once.
+#[test]
+#[ignore = "daily"]
+fn a_shulker_bullet_leaves_through_a_gateway_in_the_tick_it_meets_it() {
+    let gateway = "end_gateway{Age:200L,exit_portal:[I;8,210,8],ExactTeleport:1b}";
+    with_block(Dim::Overworld, gateway, |game, lp| {
+        run(
+            game,
+            lp,
+            "summon shulker_bullet 4.5 200.3 4.5 {NoGravity:1b}",
+        );
+        tick(game, lp);
+        let bullet = lp.common.lv.bodies.projectiles.iter().next().unwrap().0;
+        assert_eq!(motion(lp, bullet).0.y, 210.0);
     });
 }
 
@@ -658,4 +717,55 @@ fn an_item_in_a_pulled_block_rises_out_of_the_sticky_piston() {
         let left = ends.iter().filter(|[_, y]| *y < 1.0).count();
         assert!(left <= 1, "{left} of 32 items are still inside: {ends:.3?}");
     });
+}
+
+/// `BigDripleafBlock.entityInside` asks for no player: whatever lands on a leaf tilts it in its own tick. A powered leaf holds.
+#[test]
+#[ignore = "daily"]
+fn whatever_lands_on_a_big_dripleaf_tilts_it() {
+    let leaf = [
+        "gamerule spawn_mobs false",
+        "setblock 4 199 4 clay",
+        "setblock 4 200 4 big_dripleaf",
+    ];
+    for (kind, nbt) in [
+        ("cow", ""),
+        ("item", r#" {Item:{id:"minecraft:coal"},Motion:[0d,0d,0d]}"#),
+        ("experience_orb", ""),
+        ("oak_boat", ""),
+        ("minecart", ""),
+        ("armor_stand", ""),
+        ("tnt", " {Motion:[0d,0d,0d],fuse:200}"),
+        (
+            "falling_block",
+            r#" {BlockState:{Name:"minecraft:sand"},Time:1}"#,
+        ),
+    ] {
+        let summon = format!("summon {kind} 4.5 201 4.5{nbt}");
+        with_level(Dim::Overworld, &leaf, |game, lp| {
+            run(game, lp, &summon);
+            let landed = (1..=12).any(|_| {
+                tick(game, lp);
+                property(game, lp, "tilt") != "none"
+            });
+            assert!(landed, "{kind} never tilts the leaf");
+            assert_eq!(property(game, lp, "tilt"), "unstable", "{kind}");
+            for (ticks, before, after) in [(10, "unstable", "partial"), (10, "partial", "full")] {
+                for _ in 1..ticks {
+                    tick(game, lp);
+                    assert_eq!(property(game, lp, "tilt"), before, "{kind}");
+                }
+                tick(game, lp);
+                assert_eq!(property(game, lp, "tilt"), after, "{kind}");
+            }
+        });
+        with_level(Dim::Overworld, &leaf, |game, lp| {
+            run(game, lp, "setblock 3 200 4 redstone_block");
+            run(game, lp, &summon);
+            for n in 0..20 {
+                tick(game, lp);
+                assert_eq!(property(game, lp, "tilt"), "none", "{kind}, tick {n}");
+            }
+        });
+    }
 }

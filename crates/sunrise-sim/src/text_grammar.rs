@@ -5,6 +5,7 @@ use crate::command::Registries;
 use crate::component;
 use serde_json::{Map, Value, json};
 use sunrise_core::identifier::Identifier;
+use sunrise_core::registry_aliases::{AliasRegistry, read};
 
 /// Content kinds in the order the codec tries them without a `type`.
 pub const KINDS: [&str; 7] = [
@@ -37,6 +38,23 @@ pub fn build(value: &Value, reg: &Registries, snbt: bool) -> Option<Value> {
             dialog_item: None,
         },
     )
+}
+
+#[cfg(test)]
+#[test]
+fn hovered_items_name_the_entry_of_an_alias() {
+    use sunrise_core::registry_aliases::scope;
+    let reg = Registries {
+        items: vec!["demo:ruby".into()],
+        ..Default::default()
+    };
+    let text = |id: &str| json!({"text": "gem", "hover_event": {"action": "show_item", "id": id}});
+    assert_eq!(build(&text("demo:old_ruby"), &reg, false), None);
+    let _aliases = scope(&[(AliasRegistry::Item, "demo:old_ruby", "demo:ruby")]);
+    assert_eq!(
+        build(&text("demo:old_ruby"), &reg, false),
+        Some(text("demo:ruby"))
+    );
 }
 
 /// A dialog supplies the click codec (with its registry-aware holder lookup).
@@ -178,7 +196,7 @@ fn hover(event: &Map<String, Value>, ctx: &Grammar<'_>) -> Option<Value> {
     let out = match action {
         "show_text" => json!({"action":action,"value":build_component(event.get("value")?, ctx)?}),
         "show_item" => {
-            let id = Identifier::parse(event.get("id")?.as_str()?)
+            let id = read(AliasRegistry::Item, event.get("id")?.as_str()?)
                 .ok()?
                 .to_string();
             let registered = ctx.dialog_item.map_or_else(

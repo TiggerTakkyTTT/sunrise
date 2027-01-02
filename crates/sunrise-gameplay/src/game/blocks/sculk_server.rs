@@ -110,11 +110,6 @@ fn mob_has_rider(lp: &crate::game::server_side::ServerTurn, id: u32) -> bool {
     })
 }
 
-/// The wire id of an entity occupant of this level.
-fn occupant_id(lp: &crate::game::server_side::ServerTurn, at: ServerOccupant) -> Option<u32> {
-    Some(lp.common.lv.store.base(at.entity_key()?)?.id.get())
-}
-
 /// The wardens and allays of this level, the mobs that hear game events, in store order.
 fn listener_keys(lp: &crate::game::server_side::ServerTurn, out: &mut Vec<EntityKey>) {
     let view = lp.common.lv.store.view();
@@ -236,8 +231,6 @@ pub struct SculkLevelState {
     pub known_revision: Option<u64>,
     /// Items that have fallen since last touching the ground or water.
     pub(in crate::game) falling_items: FxHashSet<u32>, // LOOKUP
-    /// The vehicle each rider had last tick and where it stood.
-    pub(in crate::game) mounts: FxHashMap<Who, (u32, [f64; 3])>, // LOOKUP
     pub damaged: FxHashMap<u32, i64>, // LOOKUP
     pub(in crate::game) ticks: u32,
     /// Which sections may hold a redstone ore, for the tick and block revisions it was read at.
@@ -270,7 +263,7 @@ pub struct SculkState {
     /// Recyclable buffers for `active`, kept separate from the published scope.
     pub(in crate::game) pool: MobSlots,
     pub(in crate::game) present_scratch: FxHashSet<u32>, // LOOKUP
-    pub(in crate::game) ore_items_scratch: Vec<[f64; 3]>,
+    pub(in crate::game) ore_items_scratch: Vec<(Vec3, Option<BlockPos>)>,
     pub(in crate::game) mob_snapshot_scratch: Vec<MobSculkSnapshot>,
     pub(in crate::game) standing_scratch: Vec<Standing>,
     /// Who causes the block changes being processed (the player's actions).
@@ -297,10 +290,10 @@ pub(in crate::game) struct MobSculkSnapshot {
     id: u32,
     at: [f64; 3],
     on_ground: bool,
+    supporting_block: Option<BlockPos>,
     in_water: bool,
     species: Species,
     damaged: Option<i64>,
-    vehicle: Option<u32>,
     age: u32,
     resting: bool,
 }
@@ -341,22 +334,31 @@ pub struct Index {
     pub(in crate::game) cells: FxHashMap<(i32, i32, i32), Vec<(u64, (i32, i32, i32))>>, // LOOKUP
     pub(in crate::game) next: u64,
 }
-/// Checks each queued dropped-item's support block right before handling so earlier neighbor writes apply.
+/// Resolve the legacy step block using the support already selected by movement.
+fn ore_step_position(
+    world: &sunrise_level::world::World,
+    movement: Option<&sunrise_world::movement_properties::BoundMovementProperties>,
+    feet: Vec3,
+    support: Option<BlockPos>,
+) -> [i32; 3] {
+    let pos = sunrise_sim::motion::block_support_at(
+        world,
+        movement,
+        feet,
+        support,
+        sunrise_world::movement_support::LEGACY_SUPPORT_OFFSET,
+    );
+    [pos.x, pos.y, pos.z]
+}
+
+/// Check each dropped item's step against the live world so earlier neighbor writes apply.
 fn step_dropped_item_contacts<S>(
     state: &mut S,
-    positions: &mut Vec<[f64; 3]>,
-    mut is_redstone_ore: impl FnMut(&mut S, [i32; 3]) -> bool,
-    mut attack: impl FnMut(&mut S, [i32; 3]),
+    positions: &mut Vec<(Vec3, Option<BlockPos>)>,
+    mut step: impl FnMut(&mut S, Vec3, Option<BlockPos>),
 ) {
-    for at in positions.drain(..) {
-        let pos = [
-            at[0].floor() as i32,
-            (at[1] - 0.2).floor() as i32,
-            at[2].floor() as i32,
-        ];
-        if is_redstone_ore(state, pos) {
-            attack(state, pos);
-        }
+    for (feet, support) in positions.drain(..) {
+        step(state, feet, support);
     }
 }
 
@@ -888,36 +890,23 @@ impl crate::game::ServerGame<'_> {
         let mut items = std::mem::take(&mut self.server.sculk.ore_items_scratch);
         items.clear();
         let view = lp.common.lv.store.view();
-        items.extend(
-            view.iter_bases()
-                .filter(|(key, base)| {
-                    matches!(view.body(*key), Some(FamilyBody::Item(_)))
-                        && base.flags.contains(BaseFlags::ON_GROUND)
-                        && ticking(
-                            base.position().x.floor() as i32,
-                            base.position().z.floor() as i32,
-                        )
-                })
-                .map(|(_, base)| {
-                    let at = base.position();
-                    [at.x, at.y, at.z]
-                }),
+        items.extend(view.iter_bases().filter_map(|(key, base)| {
+            let item = lp.common.lv.bodies.items.get(key)?;
+            let at = base.position();
+            if !base.flags.contains(BaseFlags::ON_GROUND)
+                || !ticking(at.x.floor() as i32, at.z.floor() as i32)
+            {
+                return None;
+            }
+            Some((at, item.ground.supporting_block))
+        }));
+        step_dropped_item_contacts(
+            &mut (&mut *self, &mut *lp),
+            &mut items,
+            |(game, lp), feet, support| {
+                game.step_on_redstone_ore(lp, feet, support, false);
+            },
         );
-        if !items.is_empty() {
-            self.sculk_prepare(lp);
-            step_dropped_item_contacts(
-                &mut (&mut *self, &mut *lp),
-                &mut items,
-                |(game, lp), pos| {
-                    let state = lp.common.lv.world.block(pos[0], pos[1], pos[2]);
-                    game.section_may_hold_redstone_ore(lp, pos)
-                        && game.state_is(&game.server.sculk.tables.redstone_ore, state)
-                },
-                |(game, lp), pos| {
-                    let _ = game.attack_block(lp, pos);
-                },
-            );
-        }
         self.server.sculk.ore_items_scratch = items;
     }
     pub(in crate::game::server_side) fn with_mob_sculk_slots<R>(
@@ -958,13 +947,10 @@ impl crate::game::ServerGame<'_> {
                 id: base.id.get(),
                 at: [at.x, at.y, at.z],
                 on_ground: base.flags.contains(BaseFlags::ON_GROUND),
+                supporting_block: m.ground.supporting_block,
                 in_water: base.flags.contains(BaseFlags::IN_WATER),
                 species: m.species(),
                 damaged: m.last_damage.map(|hit| hit.tick),
-                vehicle: view
-                    .riding()
-                    .vehicle_of(ServerOccupant::Entity(key))
-                    .and_then(|vehicle| occupant_id(lp, vehicle)),
                 age: base.tick_count,
                 resting: m.species() == Species::Bat && sunrise_sim::mobs::bat::resting(m),
             });
@@ -978,10 +964,10 @@ impl crate::game::ServerGame<'_> {
                         id,
                         at,
                         on_ground,
+                        supporting_block,
                         in_water,
                         species,
                         damaged,
-                        vehicle,
                         age,
                         resting,
                     } = *entry;
@@ -989,13 +975,13 @@ impl crate::game::ServerGame<'_> {
                         .is_some_and(|key| lp.lv.was_ticked(&lp.common.lv.bodies, key))
                         || ticking(at[0].floor() as i32, at[2].floor() as i32);
                     if on_ground && ticked {
-                        game.step_on_redstone_ore(lp, at, false);
+                        game.step_on_redstone_ore(
+                            lp,
+                            Vec3::new(at[0], at[1], at[2]),
+                            supporting_block,
+                            false,
+                        );
                     }
-                    // A mob first seen already riding raised its event when it spawned.
-                    let seen = mob_key(lp, id)
-                        .and_then(|key| lp.common.lv.bodies.mobs.get(key))
-                        .is_some_and(|m| m.movement_emission.is_some());
-                    game.mount_events(lp, Who::Mob(id), vehicle, seen);
                     let emits = !matches!(species, Species::Shulker);
                     if emits && !ticked {
                         // Track non-ticking mob placement without emitting walk steps.
@@ -1049,7 +1035,7 @@ impl crate::game::ServerGame<'_> {
         if let Err(payload) = result {
             std::panic::resume_unwind(payload);
         }
-        if !lp.lv.sculk.damaged.is_empty() || !lp.lv.sculk.mounts.is_empty() {
+        if !lp.lv.sculk.damaged.is_empty() {
             let mut alive = std::mem::take(&mut self.server.sculk.present_scratch);
             alive.clear();
             let view = lp.common.lv.store.view();
@@ -1060,11 +1046,6 @@ impl crate::game::ServerGame<'_> {
             );
             // ORDER-FREE: drops the entries of gone mobs, each decided alone.
             lp.lv.sculk.damaged.retain(|id, _| alive.contains(id));
-            // ORDER-FREE: drops the entries of gone mobs, each decided alone.
-            lp.lv.sculk.mounts.retain(|who, _| match who {
-                Who::Player => false,
-                Who::Mob(id) => alive.contains(id),
-            });
             alive.clear();
             self.server.sculk.present_scratch = alive;
         }
@@ -1079,17 +1060,21 @@ impl crate::game::ServerGame<'_> {
             (
                 [p.position.x, p.position.y, p.position.z],
                 p.ground.on_ground,
+                p.ground.supporting_block,
                 p.health.health(),
                 p.flying,
             )
         });
-        if let Some((at, on_ground, health, flying)) = player {
+        if let Some((at, on_ground, supporting_block, health, flying)) = player {
             let crouch = self.server_acting_sneak(lp);
             if on_ground && !self.common.spectator(&lp.common) {
-                self.step_on_redstone_ore(lp, at, crouch);
+                self.step_on_redstone_ore(
+                    lp,
+                    Vec3::new(at[0], at[1], at[2]),
+                    supporting_block,
+                    crouch,
+                );
             }
-            let vehicle = self.server_acting_vehicle_id(lp);
-            self.mount_events(lp, Who::Player, vehicle, true);
             let in_water = self.in_water_at(lp, at);
             self.entity_motion_events(
                 lp,
@@ -3057,21 +3042,22 @@ impl crate::game::ServerGame<'_> {
 
     /// `RedStoneOreBlock.stepOn`: standing on the ore lights it, unless the
     /// entity is stepping carefully (`attack_block` only lights an unlit ore).
-    pub(in crate::game) fn step_on_redstone_ore(
+    fn step_on_redstone_ore(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
-        at: [f64; 3],
+        feet: Vec3,
+        support: Option<BlockPos>,
         carefully: bool,
     ) {
         if carefully {
             return;
         }
-        // getOnPosLegacy: 0.2 below the feet.
-        let pos = [
-            at[0].floor() as i32,
-            (at[1] - 0.2).floor() as i32,
-            at[2].floor() as i32,
-        ];
+        let pos = ore_step_position(
+            &lp.common.lv.world,
+            Some(&self.res.motion().blocks),
+            feet,
+            support,
+        );
         self.sculk_prepare(lp);
         if !self.section_may_hold_redstone_ore(lp, pos) {
             return;
@@ -3156,63 +3142,6 @@ impl crate::game::ServerGame<'_> {
         }))
     }
 
-    /// Where the vehicle `id` stands: a mob, boat, minecart or cushion.
-    pub(in crate::game::server_side) fn vehicle_position(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        id: u32,
-    ) -> Option<[f64; 3]> {
-        let p = lp.common.lv.store.base(entity_key(lp, id)?)?.position();
-        Some([p.x, p.y, p.z])
-    }
-    /// `Entity.startRiding` and `removeVehicle`: `entity_mount` at the new
-    /// vehicle and `entity_dismount` at the old one, derived from the vehicle
-    /// the rider has now and the one it had last tick. `announce` is false
-    /// for a rider first seen riding.
-    pub(in crate::game) fn mount_events(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        who: Who,
-        vehicle: Option<u32>,
-        announce: bool,
-    ) {
-        let last = match who {
-            Who::Player => lp.pl.sculk_mount,
-            Who::Mob(_) => lp.lv.sculk.mounts.get(&who).copied(),
-        };
-        // Riding nothing, as last tick: nothing to tell or keep.
-        if vehicle.is_none() && last.is_none() {
-            return;
-        }
-        let now = vehicle.and_then(|id| self.vehicle_position(lp, id));
-        if last.map(|l| l.0) != vehicle {
-            if let Some((_, at)) = last {
-                let ctx = self.who_context(lp, Some(who), None);
-                self.post_game_event(lp, "minecraft:entity_dismount", at, ctx);
-            }
-            if let (true, Some(at)) = (announce, now) {
-                let ctx = self.who_context(lp, Some(who), None);
-                self.post_game_event(lp, "minecraft:entity_mount", at, ctx);
-            }
-        }
-        // A vehicle that is gone keeps the spot it was last seen at.
-        let kept = last.filter(|l| Some(l.0) == vehicle).map(|l| l.1);
-        let entry = match (vehicle, now.or(kept)) {
-            (Some(id), Some(at)) => Some((id, at)),
-            _ => None,
-        };
-        match who {
-            Who::Player => lp.pl.sculk_mount = entry,
-            Who::Mob(_) => match entry {
-                Some(entry) => {
-                    lp.lv.sculk.mounts.insert(who, entry);
-                }
-                None => {
-                    lp.lv.sculk.mounts.remove(&who);
-                }
-            },
-        }
-    }
     pub(in crate::game) fn in_water_at(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -5038,28 +4967,25 @@ mod index_order_tests {
 
         let mut scratch = Vec::with_capacity(8);
         scratch.extend([
-            [1.5, 65.0, 1.5], // rests on (1, 64, 1): ore -> triggers support changes
-            [2.5, 65.0, 1.5], // rests on (2, 64, 1): replaced with stone before its turn
-            [3.5, 65.0, 1.5], // rests on (3, 64, 1): replaced with ore before its turn
+            (Vec3::new(1.5, 65.0, 1.5), None),
+            (Vec3::new(2.5, 65.0, 1.5), None),
+            // The item rests on the edge of (3, 64, 1), centered over air.
+            (Vec3::new(4.05, 65.0, 1.5), Some(BlockPos::new(3, 64, 1))),
         ]);
         let cap_before = scratch.capacity();
         let mut attacked = Vec::new();
-        step_dropped_item_contacts(
-            &mut world,
-            &mut scratch,
-            |w, pos| {
-                let s = w.block(pos[0], pos[1], pos[2]);
-                redstone_ore.get(s.0 as usize).copied().unwrap_or(false)
-            },
-            |w, pos| {
+        step_dropped_item_contacts(&mut world, &mut scratch, |w, feet, support| {
+            let pos = ore_step_position(w, None, feet, support);
+            let state = w.block(pos[0], pos[1], pos[2]);
+            if redstone_ore.get(state.0 as usize).copied().unwrap_or(false) {
                 attacked.push(pos);
                 if pos == [1, 64, 1] {
                     // Lighting the first ore changes the support blocks under both later items.
                     w.set(2, 64, 1, stone).unwrap();
                     w.set(3, 64, 1, ore).unwrap();
                 }
-            },
-        );
+            }
+        });
         assert_eq!(attacked, vec![[1, 64, 1], [3, 64, 1]]);
         assert!(scratch.is_empty());
         assert_eq!(scratch.capacity(), cap_before);

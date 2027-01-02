@@ -332,7 +332,7 @@ fn a_drop_listener_sees_the_old_block_and_an_abort_undoes_the_loot_it_unpacked()
                     .lv
                     .world
                     .block_entities
-                    .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                    .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                 let loot = PendingContainerLoot {
                     table: Tag::String("minecraft:chests/simple_dungeon".into()),
                     seed: Some(Tag::Long(42)),
@@ -557,7 +557,7 @@ fn journalled_removal_keeps_fluid_and_restores_a_block_entity_on_abort() {
                 .lv
                 .world
                 .block_entities
-                .insert(pos, BlockEntity::Chest(slots));
+                .insert(pos, BlockEntity::Chest(slots.into()));
             lp.common.lv.world.block_log = Some(Vec::new());
             let drops = lp.common.lv.bodies.items.iter().len();
 
@@ -680,7 +680,7 @@ fn staged_copper_chest_weathering_keeps_its_inventory() {
                 .lv
                 .world
                 .block_entities
-                .insert(pos, BlockEntity::Chest(slots));
+                .insert(pos, BlockEntity::Chest(slots.into()));
             for commit in [false, true] {
                 game.storage_scope(lp, |game, lp, _| {
                     let mut host = JournalLevelWrite::new(lp, game, level).unwrap();
@@ -1000,7 +1000,7 @@ fn liquid_hosts_read_the_same_comparator_signal_without_unpacking_loot() {
             lp.common.lv.world.set(x, y, z, chest).unwrap();
             lp.common.lv.world.block_entities.insert(
                 (x, y, z),
-                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 27]),
+                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 27].into()),
             );
             let [x, y, z] = LOOT_POS;
             let loot_pos = (x, y, z);
@@ -1009,7 +1009,7 @@ fn liquid_hosts_read_the_same_comparator_signal_without_unpacking_loot() {
                 .lv
                 .world
                 .block_entities
-                .insert(loot_pos, BlockEntity::Chest(vec![None; 27]));
+                .insert(loot_pos, BlockEntity::Chest(vec![None; 27].into()));
             let pending = PendingContainerLoot {
                 table: Tag::String("minecraft:chests/simple_dungeon".into()),
                 seed: Some(Tag::Long(42)),

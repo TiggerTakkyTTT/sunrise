@@ -112,3 +112,23 @@ fn animal_save_uses_the_parsed_love_cause_instead_of_stale_raw() {
         loaded_raw.get("LoveCause")
     );
 }
+
+/// A content mod's animal has an id of its own and the species it copies: its love is read back like the copied animal's.
+#[test]
+fn a_content_mods_animal_is_still_in_love_after_a_load() {
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let ty = Arc::make_mut(&mut kind);
+    ty.id = "example:pig".into();
+    ty.species = Species::Pig;
+    let types = HashMap::from([("example:pig".to_string(), kind)]);
+    let cause = [57, 1, 2, 3];
+    let saved = Tag::compound([
+        ("id", string("example:pig")),
+        ("Pos", doubles(&[1.5, 200.0, 4.5])),
+        ("InLove", Tag::Int(123)),
+        ("LoveCause", Tag::IntArray(cause.to_vec())),
+    ]);
+    let (_, mob, _) = mob_from_nbt(&saved, &types, 1, None).unwrap();
+    assert_eq!(mob.extra.in_love, 123);
+    assert_eq!(mob.extra.love_cause, Some(cause));
+}

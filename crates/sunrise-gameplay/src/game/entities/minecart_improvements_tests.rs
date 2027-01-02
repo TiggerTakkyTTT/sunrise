@@ -84,7 +84,7 @@ fn hopper_tick(
             .lv
             .world
             .block_entities
-            .insert((x, 65, z), BlockEntity::Chest(slots));
+            .insert((x, 65, z), BlockEntity::Chest(slots.into()));
     }
     let lying = lp.common.lv.bodies.items.iter().count();
     let middle = f64::from(x) + 0.5;
@@ -399,7 +399,7 @@ fn set_minecart_dispenser(game: &ServerGame<'_>, lp: &mut ServerTurn, pos: [i32;
         .lv
         .world
         .block_entities
-        .insert(pos.into(), BlockEntity::Chest(slots));
+        .insert(pos.into(), BlockEntity::Chest(slots.into()));
 }
 
 /// The newest cart stands at `expected.0` from the corner of the rail at `rail`, with the yaw and pitch `expected.1`.

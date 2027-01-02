@@ -681,7 +681,7 @@ mod tests {
                 lp2.common.lv.world.set(3, 64, 3, chest).unwrap();
                 lp2.common.lv.world.block_entities.insert(
                     (3, 64, 3),
-                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                 );
                 let side = game_side!(lp2; game, game.side_game_side_meta(&lp2.common, &lp2.pl));
                 let coefficient = |_: sunrise_world::registry::BlockStateId| None;

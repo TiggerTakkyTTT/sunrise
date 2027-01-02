@@ -25,20 +25,19 @@ impl crate::game::ClientGame<'_> {
     /// the block react (no sneaking with full hands): a door, a button, a
     /// container, and the blocks it changed. Vanilla's client runs it on its
     /// own level first; this runs it on a copy, and `predict_use` keeps the
-    /// changes it predicts. `asks_mods` as for `DryLevel`.
+    /// changes it predicts.
     pub fn remote_block_reacts(
         &mut self,
         lp: &mut crate::game::ClientTurn,
         hit: &sunrise_gameplay_common::game::Hit,
         held: Option<&ItemStack>,
-        asks_mods: bool,
     ) -> (InteractionResult, DryUse) {
         if let Some(reacts) = self.remote_block_shortcut(lp, hit, held) {
             return reacts;
         }
         let [x, y, z] = hit.pos;
         let state = lp.common.lv.world.block(x, y, z);
-        let (result, changes) = self.remote_block_template(lp, hit, state, held, None, asks_mods);
+        let (result, changes) = self.remote_block_template(lp, hit, state, held, None);
         (result.unwrap_or(InteractionResult::Pass), changes)
     }
     /// Main-hand client `useItemOn` branches handled outside the dry level.
@@ -96,7 +95,6 @@ impl crate::game::ClientGame<'_> {
         state: BlockStateId,
         held: Option<&ItemStack>,
         branch: Option<sunrise_world::level::UseBranch>,
-        asks_mods: bool,
     ) -> (Option<InteractionResult>, DryUse) {
         use sunrise_core::geometry::Direction;
         use sunrise_world::level::UseBranch;
@@ -125,7 +123,6 @@ impl crate::game::ClientGame<'_> {
         self.with_block_use_level(lp, |b, level, live| {
             let mut level = DryLevel::new(level);
             level.reads = Some(live);
-            level.asks_mods = asks_mods;
             let hit = sunrise_core::geometry::BlockHit {
                 block: sunrise_core::position::BlockPos::new(hit.pos[0], hit.pos[1], hit.pos[2]),
                 direction: face,
@@ -231,12 +228,16 @@ impl crate::game::ClientGame<'_> {
         // applyAfterUseComponentSideEffects, then LivingEntityUseItemEvent.Finish.
         self.remote_use_item_finished(lp, slot, &stack, &info);
     }
-    pub(in crate::game::client_side) fn remote_place_preview(
+    /// Run BlockItem.place on a disposable level for a click: where it placed
+    /// and the blocks it set. The real level supplies collision shapes and
+    /// building-blocking entities; random draws, scheduled ticks and events
+    /// stay in the preview. `ItemStack.useOn` runs it in adventure mode only
+    /// when the used stack's `can_place_on` names the clicked block.
+    pub fn remote_can_place(
         &mut self,
         lp: &mut crate::game::ClientTurn,
         hit: &sunrise_gameplay_common::game::Hit,
         stack: &ItemStack,
-        asks_mods: bool,
     ) -> Option<DryPlace> {
         if !self.may_build(lp) && !self.stack_can_place_on_in_adventure(lp, stack, hit.pos) {
             return None;
@@ -251,13 +252,12 @@ impl crate::game::ClientGame<'_> {
                 ctx.can_use_game_master_blocks,
             )
         };
-        let has_part = asks_mods
-            && mod_api::__private::item_listens(mod_api::HookId::PlacementContext, &stack.item);
+        let has_part =
+            mod_api::__private::item_listens(mod_api::HookId::PlacementContext, &stack.item);
         let placer = has_part.then(|| self.placement_placer(lp)).flatten();
         self.with_level(lp, |b, level, ticks| {
             let mut dry = DryLevel::new(level);
             dry.reads = Some(ticks);
-            dry.asks_mods = asks_mods;
             let mut ticks = sunrise_world::level::Ticks::default();
             // The rewrite reads the base level: the scratch level has not written anything yet.
             let (decision, _) =

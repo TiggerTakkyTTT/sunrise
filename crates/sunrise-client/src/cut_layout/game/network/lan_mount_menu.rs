@@ -48,8 +48,80 @@ pub(crate) mod tests {
                         .get(key)
                         .unwrap()
                         .equipment_stacks()[6],
-                    Some(armor)
+                    Some(armor.clone())
                 );
+                // The armor stayed in its slot: only a stack the menu puts there is a
+                // guaranteed drop (`Mob.createEquipmentSlotContainer`).
+                let preserved = |lp: &sunrise_gameplay::game::server_side::ServerTurn| {
+                    let horse = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    ["saddle", "body"]
+                        .map(|slot| sunrise_sim::mobs::drops::is_preserved(horse, slot))
+                };
+                assert_eq!(preserved(lp), [false, false]);
+                assert!(!lp.common.lv.bodies.mobs.get(key).unwrap().persistent);
+                // The saddle from the first inventory slot, then the armor off and on again.
+                let mut menu = game.mount_engine_menu(lp, 12, 0).unwrap();
+                menu.load_slot(2, Some(ItemStack::new("minecraft:saddle", 1)));
+                for (slot, expected, expected_persistent) in [
+                    (2, [false, false], false),
+                    (0, [true, false], true),
+                    (1, [true, false], true),
+                    (1, [true, true], true),
+                ] {
+                    let at = sunrise_gameplay_common::game::SideGame::at_ref(&*game, &*lp);
+                    let env = game.menu_env(lp, &at);
+                    let _ = menu.click(&env, slot, 0, Input::Pickup);
+                    game.lan_mount_store(lp, 12, 0, &menu);
+                    assert_eq!(preserved(lp), expected, "slot {slot}");
+                    assert_eq!(
+                        lp.common.lv.bodies.mobs.get(key).unwrap().persistent,
+                        expected_persistent,
+                        "slot {slot} persistent"
+                    );
+                }
+                // Gear a command gave the mount, then a hotbar key with an equal stack, or half
+                // of the stack taken: `setByPlayer` guarantees the drop and marks the mount
+                // persistent, `splitTheItem` does neither.
+                let saddle = ItemStack::new("minecraft:saddle", 1);
+                armor.count = 1;
+                let mut two = armor.clone();
+                two.count = 2;
+                for (slot, button, input, expected, expected_persistent) in [
+                    (0, 0, Input::Swap, [true, false], true),
+                    (1, 1, Input::Swap, [false, true], true),
+                    (1, 1, Input::Pickup, [false, false], false),
+                ] {
+                    let horse = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                    horse.extra.drop_chances = None;
+                    horse.persistent = false;
+                    horse.set_saddle(Some(saddle.clone()));
+                    let worn = if input == Input::Swap { &armor } else { &two };
+                    horse.extra.set_body_stack(Some(worn.clone()));
+                    let mut menu = game.mount_engine_menu(lp, 12, 0).unwrap();
+                    menu.load_slot(29, Some(saddle.clone()));
+                    menu.load_slot(30, Some(armor.clone()));
+                    let at = sunrise_gameplay_common::game::SideGame::at_ref(&*game, &*lp);
+                    let env = game.menu_env(lp, &at);
+                    let _ = menu.click(&env, slot, button, input);
+                    game.lan_mount_store(lp, 12, 0, &menu);
+                    assert_eq!(preserved(lp), expected, "slot {slot} {input:?}");
+                    assert_eq!(
+                        lp.common.lv.bodies.mobs.get(key).unwrap().persistent,
+                        expected_persistent,
+                        "slot {slot} {input:?} persistent"
+                    );
+                }
+                // Control: saddling a tame horse by hand sets only the guaranteed drop, not
+                // `PersistenceRequired` (`Equippable.equipOnTarget`).
+                let horse = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                horse.extra.drop_chances = None;
+                horse.persistent = false;
+                horse.set_saddle(None);
+                lp.common.pl.selected = 0;
+                lp.common.pl.inventory[0] = Some(saddle.clone());
+                assert!(game.interact_mount(lp, key, "minecraft:saddle"));
+                assert_eq!(preserved(lp), [true, false]);
+                assert!(!lp.common.lv.bodies.mobs.get(key).unwrap().persistent);
             });
         });
     }

@@ -723,7 +723,7 @@ pub fn write_mob(
         }
     }
     // Animal.addAdditionalSaveData: the love ticks left, whatever the save had.
-    if is_animal(id) {
+    if crate::mobs::species::is_animal(species) {
         map.insert("InLove".into(), Tag::Int(m.extra.in_love));
         // Animal.addAdditionalSaveData: the player who fed it.
         if let Some(cause) = m.extra.love_cause {
@@ -1003,7 +1003,7 @@ pub fn write_mob(
                     "CannotHunt".into(),
                     Tag::Byte(m.extra.piglin.cannot_hunt as i8),
                 );
-                crate::mobs::piglin::write_guarded_anger(m, map);
+                crate::mobs::piglin::write_memories(m, map);
                 // InventoryCarrier.writeInventoryToTag.
                 map.insert(
                     "Inventory".into(),
@@ -1044,6 +1044,7 @@ pub fn write_mob(
                     "LastPoseTick".into(),
                     Tag::Long(crate::mobs::camel::synced_pose_tick(m, entity, game_time)),
                 );
+                write_animal_memories(m, map);
             }
             if id == "minecraft:horse" {
                 let loaded = map.get_str("Variant").and_then(int_value);
@@ -1199,10 +1200,10 @@ pub fn write_mob(
                     )]),
                 ));
             }
-            if m.extra.ints[2] > 0 {
+            if let Some(ticks) = m.extra.allay.as_ref().and_then(|st| st.noteblock_cooldown) {
                 memories.push((
                     "minecraft:liked_noteblock_cooldown_ticks",
-                    Tag::compound([("value", Tag::Int(m.extra.ints[2]))]),
+                    Tag::compound([("value", Tag::Int(ticks))]),
                 ));
             }
             // ITEM_PICKUP_COOLDOWN_TICKS (`Codec.INT`), which a throw sets to 60,
@@ -1263,6 +1264,7 @@ pub fn write_mob(
         // the state it is in, which is always written (`idle` when it is not
         // rolled up).
         "minecraft:armadillo" => {
+            write_animal_memories(m, map);
             map.insert(
                 "state".into(),
                 string(crate::mobs::armadillo::state_name(

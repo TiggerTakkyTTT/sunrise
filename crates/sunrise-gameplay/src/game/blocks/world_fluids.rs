@@ -193,8 +193,7 @@ impl crate::game::ServerGame<'_> {
         let key = (pos[0], pos[1], pos[2]);
         let b = self.common.res.behaviours();
         let to = write.to(b);
-        let removes = to != write.from
-            && b.block(to) != b.block(write.from)
+        let removes = !b.keeps_block_entity(write.from, to)
             && lp.common.lv.world.block_entities.get(&key).is_some();
         if removes {
             self.journal_block_entity(lp, key);

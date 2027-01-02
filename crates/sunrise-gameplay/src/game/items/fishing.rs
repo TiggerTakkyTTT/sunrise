@@ -373,9 +373,9 @@ impl crate::game::ServerGame<'_> {
             return;
         };
         let _id = base.id.wire() as u32;
-        let mut edit = self.edit_server(lp);
-        let removed = edit.remove(key, RemovalReason::Discarded).is_some();
-        drop(edit);
+        let removed = self
+            .set_removed(lp, key, RemovalReason::Discarded)
+            .is_some();
         lp.common.lv.bodies.hooks.remove(key);
         // Whatever took it out first has told its leave.
         if !removed {
@@ -1010,7 +1010,7 @@ impl crate::game::ServerGame<'_> {
                     dy * 0.1 + (dx * dx + dy * dy + dz * dz).sqrt().sqrt() * 0.08,
                     dz * 0.1,
                 ];
-                self.spawn_item(lp, item, [pos.x, pos.y, pos.z], v, 0);
+                self.spawn_item_thrown(lp, item, [pos.x, pos.y, pos.z], v, 0);
                 let xp = reel_draw(lp, key, &mut held, |random| random.next_int_bound(6))
                     .unwrap_or(0) as u32
                     + 1;

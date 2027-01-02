@@ -292,7 +292,6 @@ impl BodyDigest for GeneralRow {
             self.owner,
             self.payload_version,
             &self.payload_bytes,
-            self.boarding_cooldown,
         )
             .hash(h);
     }

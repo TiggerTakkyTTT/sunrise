@@ -338,7 +338,7 @@ fn redstone_ore_use_checks_block_place_context_can_place() {
                              hit: Hit,
                              item: Option<&str>| {
                                 let held = item.map(|id| ItemStack::new(id, 1));
-                                game.remote_block_reacts(lp, &hit, held.as_ref(), true).0
+                                game.remote_block_reacts(lp, &hit, held.as_ref()).0
                             };
 
                         // Air above redstone ore: cobblestone and redstone (item != block name) PASS;

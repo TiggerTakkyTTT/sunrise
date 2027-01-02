@@ -292,10 +292,10 @@ fn a_chest_cart_broken_by_a_player_angers_the_piglins_that_see_them() {
                 .is_none(),
             "a creative hit angers no piglin"
         );
-        // `/damage ... by @p`: the player is the hit's direct entity, too.
+        // `/damage ... by @s`: the player is the hit's direct entity, too.
         assert!(game.run_command(
             lp,
-            "damage @e[type=chest_minecart,limit=1] 100 minecraft:player_attack by @p"
+            "damage @e[type=chest_minecart,limit=1] 100 minecraft:player_attack by @s"
         ));
         assert_eq!(
             lp.common.lv.bodies.carts.iter().len(),
@@ -313,7 +313,7 @@ fn a_chest_cart_broken_by_a_player_angers_the_piglins_that_see_them() {
                 .piglin
                 .guarded_angry_at
                 .is_some(),
-            "by @p angers the piglins that see the player"
+            "by @s angers the piglins that see the player"
         );
         calm(game, lp, piglin);
         // A player's own hit that breaks it does.

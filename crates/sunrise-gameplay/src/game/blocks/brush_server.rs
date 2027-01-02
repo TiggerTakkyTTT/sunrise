@@ -206,7 +206,7 @@ impl crate::game::ServerGame<'_> {
                 &mut drops,
             );
             for item in drops {
-                self.spawn_item(lp, item, at, [0.0; 3], 0);
+                self.spawn_item_thrown(lp, item, at, [0.0; 3], 0);
             }
         }
         // Level event 3008 for every player, then the block change.

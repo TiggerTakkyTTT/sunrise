@@ -1,0 +1,26 @@
+# /ride: every type that takes a passenger, the types that take none, a forced rider on a full vehicle, getting off, a save and load, and a summoned tree.
+sunrise-client cut_layout::game::ride_vehicle_tests::a_mob_leaves_an_item_it_rides_and_one_that_despawns lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::a_mob_that_sits_below_its_vehicles_feet_gets_off_at_their_height lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::a_summoned_tree_seats_its_passengers_on_every_vehicle lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::a_summoned_tree_with_a_passengers_uuid_in_use_is_refused_on_every_vehicle lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::an_older_rider_gets_off_in_the_tick_its_vehicle_goes lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::every_vehicle_and_its_passenger_come_back_seated_from_a_save lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::passengers_over_the_vehicles_room_come_back_in_order_from_a_save lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::the_ride_command_is_refused_by_the_types_that_take_no_passenger lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::the_ride_command_mounts_a_mob_on_every_type_that_takes_a_passenger lib daily resources
+sunrise-client cut_layout::game::ride_vehicle_tests::the_ride_command_seats_a_second_rider_on_a_full_vehicle_and_a_plain_mount_does_not lib daily resources
+sunrise-gameplay game::server_side::native_entities::tests::a_refused_join_sets_its_passenger_down lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_boss_and_a_warden_ride_only_when_forced lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_cart_lets_its_rider_off_beside_its_motion_direction lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_dragon_gets_off_where_its_vehicle_lets_it lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_loaded_rider_is_silent_and_one_whose_vehicle_dies_is_heard lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_mob_that_converts_while_riding_waits_for_its_ride_tick lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_mob_that_switches_vehicles_waits_beside_the_old_one lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_player_leaves_a_cart_onto_a_slab_and_crawls_out_of_a_low_tunnel lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::a_rider_gets_off_a_cart_into_a_ladder_or_an_open_trapdoor lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::every_player_aboard_hears_a_goat_mount_the_boat lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::every_rider_is_heard_mounting_and_getting_off lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::every_rider_waits_out_its_boarding_cooldown_unless_forced lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::no_passenger_uses_a_portal_but_a_throwable lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::water_a_stab_and_an_eject_set_the_rider_down_off_the_mount lib daily resources
+sunrise-gameplay game::server_side::ride_rules_tests::what_rides_a_rider_moves_as_it_gets_off lib daily resources

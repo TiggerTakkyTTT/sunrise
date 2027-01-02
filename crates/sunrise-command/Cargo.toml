@@ -14,6 +14,9 @@ sunrise-items = { path = "../sunrise-items" }
 sunrise-protocol = { path = "../sunrise-protocol" }
 sunrise-world = { path = "../sunrise-world" }
 
+[dev-dependencies]
+sunrise-core = { path = "../sunrise-core", features = ["test-support"] }
+
 [features]
 # Sunrise's own commands (/pregen; docs/forking.md): without it, set_sunrise_commands turns none on.
 sunrise-extras = []

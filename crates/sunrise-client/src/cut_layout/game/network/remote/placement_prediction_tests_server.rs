@@ -77,7 +77,7 @@ fn an_active_vault_ends_a_held_item_s_click_on_the_client() {
                 }
             }
             // TRY_WITH_EMPTY_HAND otherwise: the vault has no useWithoutItem, so the click goes on.
-            let (empty, _) = game.remote_block_reacts(lp, &hit, None, true);
+            let (empty, _) = game.remote_block_reacts(lp, &hit, None);
             assert!(!empty.consumes_action());
             lp.common
                 .lv
@@ -85,7 +85,7 @@ fn an_active_vault_ends_a_held_item_s_click_on_the_client() {
                 .set(0, 64, 0, vault("unlocking"))
                 .unwrap();
             let key = ItemStack::new("minecraft:trial_key", 1);
-            let (unlocking, _) = game.remote_block_reacts(lp, &hit, Some(&key), true);
+            let (unlocking, _) = game.remote_block_reacts(lp, &hit, Some(&key));
             assert!(!unlocking.consumes_action());
         });
     });

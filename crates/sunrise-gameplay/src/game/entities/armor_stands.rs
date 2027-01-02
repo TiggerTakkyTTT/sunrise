@@ -102,13 +102,8 @@ pub(crate) fn armor_stand_sync_client_flags(
         stand.no_physics = None;
     }
     let no_physics = stand.no_physics();
-    let held_answer = stand
-        .size_answer
-        .filter(|answer| answer.size.is_some() && answer.vanilla == stand.default_dimensions());
-    if let Some(answer) = held_answer
-        && let Some(position) = edit.base(key).map(|base| base.position())
-    {
-        let [width, height, eye] = answer.effective();
+    if let Some(position) = edit.base(key).map(|base| base.position()) {
+        let [width, height, eye] = stand.dimensions();
         edit.set_bounds(at, width, height, eye, stand.bounds_at(position));
     }
     if let Some((mut actor, _)) = edit.turn_view(key) {
@@ -312,8 +307,9 @@ impl crate::game::ServerGame<'_> {
         lp: &mut ServerTurn,
         mut base: EntityBase,
         cold: sunrise_sim::store::cold::ColdBase,
-        stand: ArmorStand,
+        mut stand: ArmorStand,
     ) -> EntityKey {
+        stand.load_scale(None, self.common.motion.attributes());
         base.flags.set(BaseFlags::NO_PHYSICS, stand.no_physics());
         let bounds = stand.bounds_at(base.position());
         let kind = base.kind;
@@ -333,6 +329,22 @@ impl crate::game::ServerGame<'_> {
         .expect("a new armor stand's id and UUID are free in its pinned level");
         self.sync_family_slots(lp, key);
         key
+    }
+
+    /// Publish the stand's refreshed dimensions to the level store and spatial index.
+    pub(in crate::game) fn refresh_stand_bounds(&mut self, lp: &mut ServerTurn, key: EntityKey) {
+        let lv = &lp.common.lv;
+        if let Some((stand, base)) = lv.bodies.armor_stands.get(key).zip(lv.store.base(key)) {
+            let [width, height, eye] = stand.dimensions();
+            let bounds = stand.bounds_at(base.position());
+            self.edit_server(lp).set_bounds(
+                ServerOccupant::Entity(key),
+                width,
+                height,
+                eye,
+                bounds,
+            );
+        }
     }
 
     /// Writes every synced slot of the stand `key` from its row, then drains the latches the writes set.
@@ -398,7 +410,10 @@ impl crate::game::ServerGame<'_> {
             return false;
         }
         let Some((pos, mut stand, uuid, random)) =
-            self.common.armor_stand_spawn(&lp.common, hit, stack)
+            self.common
+                .armor_stand_spawn(&lp.common, hit, stack, |room| {
+                    self.server_entity_in(lp, room)
+                })
         else {
             return false;
         };
@@ -1190,14 +1205,20 @@ impl crate::game::ServerGame<'_> {
             });
         }
         self.commit_stand_motion(lp, key, (pos, vel, fall, fire), on_ground);
-        // ArmorStand.tickHeadTurn copies the view angle to its body after aiStep.
-        if let Some(stand) = lp.common.lv.bodies.armor_stands.get_mut(key) {
+        // `LivingEntity.refreshDirtyAttributes` publishes SCALE near the end of the turn.
+        let resized = if let Some(stand) = lp.common.lv.bodies.armor_stands.get_mut(key) {
             stand.previous_body_yaw = stand.previous_yaw;
             stand.body_yaw = yaw;
             // The end of LivingEntity.tick.
             if stand.impulse_grace > 0 {
                 stand.impulse_grace -= 1;
             }
+            stand.scale_dirty && stand.refresh_scale(self.common.motion.attributes())
+        } else {
+            false
+        };
+        if resized {
+            self.refresh_stand_bounds(lp, key);
         }
         if from != pos {
             self.entity_section_step(lp, id, [from.x, from.y, from.z], [pos.x, pos.y, pos.z]);
@@ -1557,7 +1578,7 @@ impl crate::game::ServerGame<'_> {
             effects,
             |game, lp| {
                 if lp.common.lv.bodies.armor_stands.contains(key) {
-                    game.edit_server(lp).remove(key, RemovalReason::Killed);
+                    game.set_removed(lp, key, RemovalReason::Killed);
                     lp.common.lv.bodies.remove(Family::ArmorStand, key);
                     crate::game::record_departure!(lp.common.lv.dim(), id, TYPE_ID, None);
                 }
@@ -1899,24 +1920,23 @@ impl crate::game::ServerGame<'_> {
         let a = stand.clone();
         let removed = self.remove_armor_stand_after(lp, key, |game, lp| {
             let (width, height) = stand_box(&a);
-            let center = [at[0], at[1] + if a.small { 0.4875 } else { 0.9875 }, at[2]];
+            let block_pos = [
+                at[0].floor() as i32,
+                at[1].floor() as i32,
+                at[2].floor() as i32,
+            ];
             let mut stand = ItemStack::new("minecraft:armor_stand", 1);
             if let Some(name) = &a.custom_name {
                 stand
                     .data_mut()
                     .set_loot_name("minecraft:custom_name", &name.component());
             }
-            game.spawn_item(lp, stand, center, [0.0; 3], 10);
+            game.pop_resource(lp, block_pos, stand);
             game.server_play_sound("minecraft:entity.armor_stand.break", at, 1.0, 1.0);
             game.armor_stand_death_drops(lp, key, &a, damage_type, causing_id);
-            for stack in a.equipment.into_iter().flatten() {
-                let r = lp.common.lv.world.random.get_mut();
-                let v = [
-                    f64::from(r.next_float()) * 0.2 - 0.1,
-                    0.2,
-                    f64::from(r.next_float()) * 0.2 - 0.1,
-                ];
-                game.spawn_item(lp, stack, center, v, 10);
+            let (pos, drops) = broken_armor_stand_equipment(a, Vec3::new(at[0], at[1], at[2]));
+            for stack in drops {
+                game.pop_resource(lp, pos, stack);
             }
             game.show_breaking_particles(lp, at, f64::from(width), f64::from(height));
         });
@@ -2045,13 +2065,10 @@ impl crate::game::ServerGame<'_> {
         true
     }
 }
-/// `ArmorStand.getBbWidth` and `getBbHeight`: a marker has no box, a small stand is half size.
+/// `ArmorStand.getBbWidth` and `getBbHeight` from the stand's current dimensions.
 pub(in crate::game) fn stand_box(a: &ArmorStand) -> (f32, f32) {
-    match (a.marker, a.small) {
-        (true, _) => (0.0, 0.0),
-        (false, true) => (0.25, 0.9875),
-        (false, false) => (0.5, 1.975),
-    }
+    let [width, height, _] = a.dimensions();
+    (width, height)
 }
 /// `ArmorStand.ignoreExplosion` (an invisible stand), and `hurtServer`
 /// refusing an invisible or marker stand: such a stand outlasts any blast.

@@ -73,10 +73,8 @@ pub trait NativeBlockEntityReadGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         lp: &crate::game::Turn<Self::TurnSide>,
         entity: BlockEntityRef,
     ) -> Option<BlockEntityTypeKey> {
-        let (world, block_entity) = self.native_block_entity_target(lp, entity)?;
-        let [x, y, z] = entity.fields().position;
-        let block = &self.pack.assets.registry.state(world.block(x, y, z))?.name;
-        mod_api::__private::block_entity_type_key(save::block_entity_id(block_entity, block))
+        let (_, block_entity) = self.native_block_entity_target(lp, entity)?;
+        mod_api::__private::block_entity_type_key(block_entity.id())
     }
 
     /// The block entity's position.

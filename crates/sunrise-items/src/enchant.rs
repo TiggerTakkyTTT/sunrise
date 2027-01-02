@@ -22,6 +22,7 @@ use sunrise_core::identifier::Identifier;
 use sunrise_core::nbt::{Compound, Tag};
 use sunrise_core::position::BlockPos;
 use sunrise_core::random::RandomSource;
+use sunrise_world::datafix::aliases::rename_definition;
 use sunrise_world::enchant_values::{
     self, BoundJsonCondition, BoundJsonLevelValue, BoundJsonValueEffect, EnchantValueError,
     EnchantmentConditionExtra, EnchantmentEntityExtra,
@@ -645,6 +646,7 @@ impl Enchantments {
         defaults: &sunrise_world::item_defaults::ItemDefaults,
         mut files: BTreeMap<String, Value>, // ORDER: RegistryDataLoader enchantment entries, sorted by id
     ) -> crate::Result<Self> {
+        files.values_mut().for_each(rename_definition);
         if files.values().any(HolderSetBinding::needed) {
             let binding =
                 HolderSetBinding::load(root, overlay, defaults, files.keys().cloned().collect())?;
@@ -2684,6 +2686,61 @@ pub mod tests {
                 .get("wpenchant:loaded")
                 .is_none()
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_pack_enchantment_supports_the_item_and_block_an_alias_names() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let root = std::env::temp_dir().join(format!("sunrise-ench-alias-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("items.json"), "{}").unwrap();
+        std::fs::write(root.join("entity-types.json"), "{}").unwrap();
+        let file = |supported: Value| {
+            json!({
+                "description": "Keen", "max_level": 1, "weight": 1, "anvil_cost": 1,
+                "min_cost": {"base": 1, "per_level_above_first": 0},
+                "max_cost": {"base": 2, "per_level_above_first": 0},
+                "slots": ["mainhand"], "supported_items": supported,
+                "primary_items": "demo:old_ruby",
+                "effects": {"minecraft:hit_block": [{"requirements": {
+                    "condition": "minecraft:location_check",
+                    "predicate": {"block": {"blocks": ["demo:old_ore"]}}}, "effect": {"type": "minecraft:ignite", "duration": 1.0}}]}
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let files = [
+            (
+                "enchantment/demo:one".to_owned(),
+                vec![file(json!("demo:old_ruby"))],
+            ),
+            (
+                "enchantment/demo:list".to_owned(),
+                vec![file(json!(["demo:old_ruby", "minecraft:stick"]))],
+            ),
+        ];
+        let defaults = sunrise_world::item_defaults::read(&root).unwrap();
+        let _aliases = scope(&[
+            (AliasRegistry::Item, "demo:old_ruby", "demo:ruby"),
+            (AliasRegistry::Block, "demo:old_ore", "demo:ore"),
+        ]);
+        let overlay = sunrise_world::loot::PackOverlay::new(&files);
+        let loaded = Enchantments::load_with(&root, &overlay, &defaults).unwrap();
+        let items = Items::for_tests(Default::default());
+        for id in ["demo:one", "demo:list"] {
+            let enchantment = loaded.get(id).unwrap();
+            assert!(Enchantments::item_in(
+                &items,
+                &enchantment.supported,
+                "demo:ruby"
+            ));
+            let primary = enchantment.primary.as_ref().unwrap();
+            assert!(Enchantments::item_in(&items, primary, "demo:ruby"));
+            let requirements = &enchantment.effects["minecraft:hit_block"][0]["requirements"];
+            let block = &requirements["predicate"]["block"];
+            assert!(effect_block_matches(block, "demo:ore", None).unwrap());
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

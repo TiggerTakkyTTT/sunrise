@@ -247,7 +247,7 @@ fn the_answers_are_bounded_to_one_to_ninety_nine_and_the_items_limit() {
                 lp.common.lv.world.set(pos.0, pos.1, pos.2, stone).unwrap();
                 lp.common.lv.world.block_entities.insert(
                     pos,
-                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                 );
                 let host = game.server.lan.as_mut().unwrap();
                 host.hub.open_container(
@@ -426,7 +426,7 @@ fn a_lan_hub_click_asks_the_same_questions_in_the_same_order() {
                 lp.common.lv.world.set(pos.0, pos.1, pos.2, stone).unwrap();
                 lp.common.lv.world.block_entities.insert(
                     pos,
-                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27]),
+                    sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into()),
                 );
                 let host = game.server.lan.as_mut().unwrap();
                 host.hub.open_container(
@@ -624,7 +624,7 @@ fn nested_menu_reads_use_base_slot_rules() {
                             .lv
                             .world
                             .block_entities
-                            .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                            .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                         let host = game.server.lan.as_mut().unwrap();
                         host.hub.open_container(
                             &lp.common.lv.world,
@@ -764,7 +764,7 @@ impl mod_api::ItemPart for GuestFeetOnly {
 }
 
 /// An admitted block-backed menu, with registration and storage scoped to this game.
-fn open_live_rules_fixture(
+pub(in crate::game) fn open_live_rules_fixture(
     game: &mut crate::game::ServerGame<'_>,
     lp: &mut crate::game::server_side::ServerTurn,
     menu_type: &'static sunrise_level::containers::ModMenuType,
@@ -883,7 +883,9 @@ fn live_slot_queries_read_live_siblings_limits_acting_armor_and_stale_handles() 
                     let linked = (1, 64, 2);
                     lp.common.lv.world.block_entities.insert(
                         linked,
-                        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:oak_planks", 3))]),
+                        BlockEntity::Chest(
+                            vec![Some(ItemStack::new("minecraft:oak_planks", 3))].into(),
+                        ),
                     );
                     game.server
                         .lan
@@ -992,12 +994,12 @@ fn live_slot_queries_read_live_siblings_limits_acting_armor_and_stale_handles() 
                         .lv
                         .world
                         .block_entities
-                        .insert(left, BlockEntity::Chest(vec![None; 27]));
+                        .insert(left, BlockEntity::Chest(vec![None; 27].into()));
                     lp.common
                         .lv
                         .world
                         .block_entities
-                        .insert(right, BlockEntity::Chest(vec![None; 27]));
+                        .insert(right, BlockEntity::Chest(vec![None; 27].into()));
                     lp.common.lv.world.set_container_stack_limit(left, 5);
                     lp.common.lv.world.set_container_stack_limit(right, 11);
                     game.server.lan.as_mut().unwrap().hub.open_container(
@@ -1195,7 +1197,7 @@ fn cached_machine_menu_unhides_linked_slot_when_storage_binds() {
             let linked_b = (1, 64, 3);
             lp.common.lv.world.block_entities.insert(
                 linked_a,
-                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:oak_planks", 3))]),
+                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:oak_planks", 3))].into()),
             );
             game.server
                 .lan
@@ -1253,7 +1255,7 @@ fn cached_machine_menu_unhides_linked_slot_when_storage_binds() {
             // Bind a second container to slot 2 in the same open window without reopening.
             lp.common.lv.world.block_entities.insert(
                 linked_b,
-                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:dirt", 4))]),
+                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:dirt", 4))].into()),
             );
             game.server
                 .lan
@@ -1383,7 +1385,7 @@ fn quick_move_routes_bound_linked_and_craft_result_slots() {
                     open_live_rules_fixture(game, lp, menu_type, items);
                     lp.common.lv.world.block_entities.insert(
                         linked,
-                        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:dirt", 6))]),
+                        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:dirt", 6))].into()),
                     );
                     game.server
                         .lan

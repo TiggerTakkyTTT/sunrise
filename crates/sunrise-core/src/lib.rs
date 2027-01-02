@@ -50,6 +50,7 @@ pub mod prepared_profile;
 pub mod prepared_test_support;
 pub mod profile;
 pub mod random;
+pub mod registry_aliases;
 pub mod release;
 pub mod short_open_set;
 pub mod storage;

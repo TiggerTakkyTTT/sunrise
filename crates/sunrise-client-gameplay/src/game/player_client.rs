@@ -315,28 +315,6 @@ impl crate::game::ClientGame<'_> {
         }
     }
 
-    pub(in crate::game) fn client_bind_local_player_residency(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-    ) {
-        let Some(player) = lp.common.pl.player.as_ref() else {
-            return;
-        };
-        let id = player.entity_id as u32;
-        let old = self
-            .client
-            .replicas
-            .local_id()
-            .map(|local| local.wire.get());
-        if self.client.remote.is_some() {
-            if let Some(old) = old.filter(|old| *old != id) {
-                self.pick_section_remove(lp, old);
-            }
-            self.pick_section_sync_id(lp, id);
-        }
-        self.client_publish_local_player();
-    }
-
     // Aim, raycast & targeting.
     /// Verbatim body of live `game_client.rs::aim`.
     pub(in crate::game) fn client_aim(

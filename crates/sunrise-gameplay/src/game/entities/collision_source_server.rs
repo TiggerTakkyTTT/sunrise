@@ -223,38 +223,37 @@ impl crate::game::ServerGame<'_> {
                         each(&c, Some(key));
                     }
                 });
-                for (c, target) in bodies
-                    .boats
-                    .iter()
-                    .filter_map(|(key, b)| {
-                        let base = store.base(key)?;
-                        Some((
-                            boat(
-                                |id, p, bounds| self.client_copy_box(lp, id, p, bounds),
-                                base,
-                                b,
-                            ),
-                            Target::Boat(base.id.get()),
-                        ))
-                    })
-                    .chain(bodies.carts.iter().filter_map(|(key, c)| {
-                        let base = store.base(key)?;
-                        Some((
-                            cart(
-                                |id, p, bounds| self.client_copy_box(lp, id, p, bounds),
-                                base,
-                                c,
-                            ),
-                            Target::Cart(base.id.get()),
-                        ))
-                    }))
-                    .chain(
-                        self.players_outside(lp, id)
-                            .into_iter()
-                            .map(|(bb, target, id)| {
+                for (c, target) in
+                    bodies
+                        .boats
+                        .iter()
+                        .filter_map(|(key, b)| {
+                            let base = store.base(key)?;
+                            Some((
+                                boat(
+                                    |id, p, bounds| self.client_copy_box(lp, id, p, bounds),
+                                    base,
+                                    b,
+                                ),
+                                Target::Boat(base.id.get()),
+                            ))
+                        })
+                        .chain(bodies.carts.iter().filter_map(|(key, c)| {
+                            let base = store.base(key)?;
+                            Some((
+                                cart(
+                                    |id, p, bounds| self.client_copy_box(lp, id, p, bounds),
+                                    base,
+                                    c,
+                                ),
+                                Target::Cart(base.id.get()),
+                            ))
+                        }))
+                        .chain(self.players_outside(lp, id).into_iter().map(
+                            |(bb, _, target, id)| {
                                 (Candidate::fixed(SolidKind::Player, id, bb), target)
-                            }),
-                    )
+                            },
+                        ))
                 {
                     if solids.accepts(&c, || self.server_boat_collision_root(lp, target))
                         && !self.target_removed(lp, &target)

@@ -10,11 +10,17 @@
 
 use crate::{
     chunk::BlockState,
+    datafix::aliases::renamed_components,
     particle_type::ParticleType,
     registry::{BlockRegistry, BlockStateId},
 };
 use serde_json::Value;
-use sunrise_core::{identifier::Identifier, json_nbt, nbt::Tag};
+use sunrise_core::{
+    identifier::Identifier,
+    json_nbt,
+    nbt::Tag,
+    registry_aliases::{AliasRegistry, read},
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParticleOptions {
@@ -36,6 +42,11 @@ pub enum ParticleOptions {
 
 fn id(name: &str) -> Option<String> {
     Some(Identifier::parse(name).ok()?.to_string())
+}
+
+/// The ID of a registry entry, with a registry alias resolved to its entry.
+fn entry_id(registry: AliasRegistry, name: &str) -> Option<String> {
+    Some(read(registry, name).ok()?.to_string())
 }
 
 fn integer(value: &Value) -> Option<i32> {
@@ -93,7 +104,10 @@ impl ParticleOptions {
         Some(match ty {
             T::Block | T::BlockMarker | T::FallingDust | T::DustPillar | T::BlockCrumble => {
                 let state = value.get("block_state")?;
-                let name = id(state.as_str().or_else(|| state.get("id")?.as_str())?)?;
+                let name = entry_id(
+                    AliasRegistry::Block,
+                    state.as_str().or_else(|| state.get("id")?.as_str())?,
+                )?;
                 let properties = state["properties"]
                     .as_object()
                     .into_iter()
@@ -104,7 +118,10 @@ impl ParticleOptions {
             }
             T::Item => {
                 let item = value.get("item")?;
-                let name = id(item.as_str().or_else(|| item.get("id")?.as_str())?)?;
+                let name = entry_id(
+                    AliasRegistry::Item,
+                    item.as_str().or_else(|| item.get("id")?.as_str())?,
+                )?;
                 // `Item.CODEC`: "Item must not be minecraft:air".
                 if name == "minecraft:air" {
                     return None;
@@ -118,8 +135,8 @@ impl ParticleOptions {
                     ("count", Tag::Int(count)),
                 ];
                 if let Some(components) = item.get("components") {
-                    let tag =
-                        Tag::Compound(json_nbt::json_to_compound(components.as_object()?).ok()?);
+                    let components = json_nbt::json_to_compound(components.as_object()?).ok()?;
+                    let tag = Tag::Compound(renamed_components(&components).into_owned());
                     crate::item_defaults::validate_component_map_tag(&tag).ok()?;
                     fields.push(("components", tag));
                 }

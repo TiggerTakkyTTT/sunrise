@@ -43,6 +43,16 @@ pub(super) fn level(
     for (&id, &state) in ordered(states.iter()) {
         portal_values(state).hash(portals.row(id));
     }
+    let level = &lp.lv.portal_states;
+    portals.count += level.gateway_arrivals.len();
+    let h = &mut portals.hash;
+    level.gateway_arrivals.len().hash(h);
+    for arrival in &level.gateway_arrivals {
+        gateway_job(h, arrival.job);
+        vec3(h, arrival.target);
+        arrival.traveller.hash(h);
+    }
+    level.gateway_areas.hash(h);
     portals.append(out, "entity_portals");
 }
 
@@ -286,7 +296,6 @@ fn gateway_job(h: &mut DefaultHasher, job: GatewayJob) {
 
 fn travel(game: &ServerGame<'_>) -> Group {
     let portals = &game.server.portals;
-    let end = &game.common.end;
     let mut group = Group::default();
     let h = &mut group.hash;
     portals.pending.len().hash(h);
@@ -294,7 +303,6 @@ fn travel(game: &ServerGame<'_>) -> Group {
         (pending.root, pending.cause.id()).hash(h);
         plan(h, &pending.plan);
     }
-    sorted(portals.present.iter()).hash(h);
     portals.carrying.len().hash(h);
     for (dim, id, entry) in &portals.carrying {
         (dim.id(), id, entry).hash(h);
@@ -304,19 +312,7 @@ fn travel(game: &ServerGame<'_>) -> Group {
     vec_map(h, portals.carried_at.iter());
     ordered(portals.carried_cooldown.iter()).hash(h);
 
-    let travellers = ordered(end.gateways.iter());
-    travellers.len().hash(h);
-    for (id, traveller) in travellers {
-        // Traveller's debug view exposes its scalar portal process without advancing it.
-        (id, format!("{traveller:?}")).hash(h);
-    }
-    end.arrivals.len().hash(h);
-    for arrival in &end.arrivals {
-        gateway_job(h, arrival.job);
-        vec3(h, arrival.target);
-        arrival.traveller.hash(h);
-    }
-    (end.gateway_cooldown, &end.areas, &end.tickets).hash(h);
+    game.common.end.gateway_cooldown.hash(h);
 
     let trips = &game.server.server_trips;
     trips.len().hash(h);
@@ -349,7 +345,7 @@ fn travel(game: &ServerGame<'_>) -> Group {
         )
             .hash(h);
     }
-    group.count = portals.pending.len() + end.arrivals.len() + trips.len() + teleports.len();
+    group.count = portals.pending.len() + trips.len() + teleports.len();
     group
 }
 

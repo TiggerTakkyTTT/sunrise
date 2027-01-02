@@ -1,0 +1,2 @@
+# A mod's brewing recipe kind in a placed brewing stand (prepared resources).
+sunrise-gameplay game::server_side::brewing_recipe_kind_tests::a_placed_stand_brews_a_mods_recipe_and_a_vanilla_one lib daily resources

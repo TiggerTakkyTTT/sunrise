@@ -955,10 +955,7 @@ impl Containers<'_> {
         };
         let resident = entity.and_then(|entity| {
             let handle = block_entity_handle(self.world, at.level, at.pos)?;
-            let kind = mod_api::__private::block_entity_type_key(save::block_entity_id(
-                entity,
-                self.name(state),
-            ));
+            let kind = mod_api::__private::block_entity_type_key(entity.id());
             Some((handle, kind))
         });
         Some(BlockCapabilitySite::new(

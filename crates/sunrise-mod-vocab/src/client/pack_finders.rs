@@ -66,8 +66,8 @@ pub enum PackPosition {
 /// contain `pack.mcmeta`. Packages may be folders or archives; discovery and
 /// reload read the same logical directory without extracting it.
 ///
-/// The repository id is `mod/<location>`. Optional packs remain unselected until
-/// the player selects them. Startup recovery does not clear a newer selection
+/// The repository id is `mod/<location>` unless [`Self::id`] names another. Optional packs
+/// remain unselected until the player selects them. Startup recovery does not clear a newer selection
 /// the player committed while a client resource load was in progress.
 /// Always-active packs cannot be disabled; `position` determines their default
 /// priority (later resource layers win).
@@ -92,9 +92,15 @@ pub struct PackRegistration {
     /// implementation detail players should not see or toggle. A selected hidden pack still loads;
     /// `/datapack` still lists it.
     pub hidden: bool,
+    /// The pack's repository id (`PackLocationInfo.id`), which `/datapack` and the saved pack
+    /// selections use. `None` keeps `mod/<location>`. Any text without control characters will
+    /// do, such as `example:high_contrast`; the `file/` and `server/` prefixes belong to the
+    /// player's and downloaded packs. Keep it stable: a saved selection drops an id it no
+    /// longer finds.
+    pub id: Option<String>,
 }
 impl PackRegistration {
-    /// An optional built-in pack, offered at the top of the selection.
+    /// An optional built-in pack, offered at the top of the selection under its default id.
     pub fn new(location: Identifier, pack_type: PackType, title: Text) -> Self {
         Self {
             location,
@@ -104,6 +110,7 @@ impl PackRegistration {
             always_active: false,
             position: PackPosition::Top,
             hidden: false,
+            id: None,
         }
     }
 }
@@ -121,8 +128,12 @@ pub enum PackFinderError {
     MissingPackage,
     /// The directory does not contain readable pack metadata.
     InvalidMetadata,
-    /// Another source already supplied the same repository id.
+    /// Another source already supplied the same repository id, or one of the game's own packs
+    /// has it.
     Duplicate,
+    /// [`PackRegistration::id`] is empty, holds a control character, or starts with `file/` or
+    /// `server/`.
+    InvalidId,
 }
 impl std::fmt::Display for PackFinderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -132,6 +143,9 @@ impl std::fmt::Display for PackFinderError {
             Self::MissingPackage => f.write_str("the pack's mod package is not loaded"),
             Self::InvalidMetadata => f.write_str("the pack metadata could not be read"),
             Self::Duplicate => f.write_str("the repository already contains this pack id"),
+            Self::InvalidId => f.write_str(
+                "the pack id is empty, holds a control character, or starts with file/ or server/",
+            ),
         }
     }
 }

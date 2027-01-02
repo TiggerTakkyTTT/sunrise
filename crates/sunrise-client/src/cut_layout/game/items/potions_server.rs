@@ -3,8 +3,6 @@
 use sunrise_core::geometry::Direction;
 use sunrise_core::geometry::Vec3;
 use sunrise_core::nbt::Tag;
-#[cfg(test)]
-use sunrise_gameplay::game::server_side::potions_server::PotionOwner;
 use sunrise_items::items::ItemStack;
 #[cfg(test)]
 use sunrise_level::brewing;
@@ -1358,11 +1356,16 @@ pub(crate) mod host_write_effect_tests {
                                 lp.common.pl.player.as_ref().unwrap().health.dead_or_dying(),
                                 "the tick killed its holder through the host"
                             );
-                            // Sunrise clears a dead player's effects on the next tick_mob_effects pass.
+                            // Active effects keep ticking while dead until death_time == 20 removal.
                             game.tick_mob_effects(lp);
-                            assert!(
-                                lp.common.pl.potion_effects.list.is_empty(),
-                                "the dead holder's effects left on the next pass"
+                            assert_eq!(
+                                lp.common
+                                    .pl
+                                    .potion_effects
+                                    .get(id)
+                                    .map(|effect| effect.duration),
+                                Some(38),
+                                "the dead holder's effect keeps counting down on the next pass"
                             );
                         }
                         APPEND_EFFECT => {
@@ -1701,12 +1704,7 @@ pub(crate) mod xp_bottle_tests {
                 let at = Vec3::new(8.5, 70.5, 8.5);
                 // (hit face, the bottle's motion, the axis and sign the orbs leave by)
                 for (face, motion, axis, sign) in [
-                    (
-                        Some(([9, 70, 8], Direction::West)),
-                        Vec3::new(1.0, 0.0, 0.0),
-                        0,
-                        -1.0,
-                    ),
+                    (Some(Direction::West), Vec3::new(1.0, 0.0, 0.0), 0, -1.0),
                     (None, Vec3::new(0.0, 0.0, 1.0), 2, -1.0),
                 ] {
                     let known: Vec<EntityKey> = lp
@@ -1717,18 +1715,7 @@ pub(crate) mod xp_bottle_tests {
                         .iter()
                         .map(|(key, _)| key)
                         .collect();
-                    game.splash(
-                        lp,
-                        &bottle,
-                        at,
-                        None,
-                        face,
-                        0,
-                        0,
-                        &PotionOwner::default(),
-                        false,
-                        motion,
-                    );
+                    game.experience_bottle_splash(lp, &bottle, at, face, false, motion);
                     let fresh: Vec<EntityKey> = lp
                         .common
                         .lv

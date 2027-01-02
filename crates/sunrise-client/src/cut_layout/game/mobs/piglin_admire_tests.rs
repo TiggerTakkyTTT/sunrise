@@ -163,7 +163,14 @@ fn piglin_admire_preserves_components_on_death_and_finish() {
                         d.stack.count == 1 && d.stack.same_item_same_components(&expected)
                     }));
                     if sword {
+                        // The hit that killed it finishes the admiring too: the sword fell once.
                         let id = lp.common.lv.store.base(key).unwrap().id.get();
+                        g.finish_admiring(lp, id);
+                        let body = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                        assert!(item_stack(body, OFFHAND).is_none());
+                        assert!(item_stack(body, 0).is_none());
+                        body.extra
+                            .set_slot_stack(sunrise_items::equipment::OFFHAND, Some(held));
                         g.finish_admiring(lp, id);
                         let kept =
                             item_stack(lp.common.lv.bodies.mobs.get(key).unwrap(), 0).unwrap();
@@ -256,6 +263,89 @@ fn piglin_admire_hit_keeps_baby_gold_and_cancels_adult_barter() {
                         baby.then_some("minecraft:gold_ingot")
                     );
                     assert!(lp.common.lv.bodies.items.iter().len() == 0);
+                }
+            })
+        })
+    });
+}
+
+/// A hit puts away whatever the off hand holds: a shield goes back to it, now sure to drop, and
+/// an item that blocks by its own component goes to the main hand with its count. Without a hit
+/// both stay.
+#[test]
+#[ignore = "daily"]
+fn piglin_admire_hit_puts_away_what_blocks() {
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_game(|g| {
+            g.with_turn(|g, lp| {
+                g.build_registries();
+                g.set_allow_commands(true);
+                lp.common.lv.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                );
+                let stick = r#"{id:"minecraft:stick",count:5,components:{"minecraft:blocks_attacks":{}}}"#;
+                for (item, slot) in [(r#"{id:"minecraft:shield",count:1}"#, OFFHAND), (stick, 0)] {
+                    sunrise_gameplay::game::server_side::creatures_server::projectile_targets_tests::clear_entities(g, lp);
+                    assert!(g.run_command(
+                        lp,
+                        &format!("summon minecraft:piglin 0 100 0 {{IsImmuneToZombification:1b,equipment:{{offhand:{item}}}}}")
+                    ));
+                    let key = piglin_key(lp).unwrap();
+                    let id = lp.common.lv.store.base(key).unwrap().id.get();
+                    let held = item_stack(lp.common.lv.bodies.mobs.get(key).unwrap(), OFFHAND);
+                    assert!(held.is_some());
+                    g.finish_admiring(lp, id);
+                    let m = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                    assert_eq!(item_stack(m, OFFHAND), held, "no hit");
+                    assert!(!m.persistent);
+                    m.extra.piglin.hit_stop = true;
+                    g.finish_admiring(lp, id);
+                    let m = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    assert_eq!(item_stack(m, slot), held);
+                    assert_eq!(item_stack(m, OFFHAND).is_some(), slot == OFFHAND);
+                    assert_eq!(sunrise_sim::mobs::finalize::stored_drop_chance(m, slot), 2.0);
+                    assert!(m.persistent);
+                }
+            })
+        })
+    });
+}
+
+/// With `mob_griefing` off a piglin wants no item: the gold it only saw is forgotten though it
+/// lies there, and with something in the off hand the memory runs on.
+#[test]
+#[ignore = "daily"]
+fn piglin_admire_without_griefing_forgets_what_it_saw() {
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_game(|g| {
+            g.with_turn(|g, lp| {
+                g.build_registries();
+                g.set_allow_commands(true);
+                lp.common.lv.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+                );
+                assert!(g.run_command(lp, "gamerule mob_griefing false"));
+                for (hand, left) in [("", None), ("offhand:{id:\"minecraft:shield\",count:1}", Some(40))] {
+                    sunrise_gameplay::game::server_side::creatures_server::projectile_targets_tests::clear_entities(g, lp);
+                    assert!(g.run_command(
+                        lp,
+                        &format!("summon minecraft:piglin 0 100 0 {{IsImmuneToZombification:1b,equipment:{{{hand}}}}}")
+                    ));
+                    let key = piglin_key(lp).unwrap();
+                    lp.common.lv.bodies.mobs.get_mut(key).unwrap().extra.piglin.seen_admire.set(40);
+                    lp.common.lv.bodies.mark_ticked(key, lp.lv.tick_pass);
+                    g.spawn_item(
+                        lp,
+                        ItemStack::new("minecraft:gold_ingot", 1),
+                        [3.0, 100.0, 0.0],
+                        [0.0; 3],
+                        0,
+                    );
+                    g.piglin_pickups(lp);
+                    let m = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    assert_eq!(m.extra.piglin.seen_admire.left(), left, "{hand}");
                 }
             })
         })

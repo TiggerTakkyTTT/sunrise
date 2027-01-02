@@ -87,6 +87,7 @@ sunrise-world level::tests::dispenser_buckets_pick_up_and_empty lib daily resour
 sunrise-world level::tests::doors_beds_and_plants_place_both_halves lib daily resources
 sunrise-world level::tests::dripstone_fills_cauldrons lib daily resources
 sunrise-world level::tests::dust_on_a_downward_piston_survives_extend_and_retract lib daily resources
+sunrise-world level::tests::falling_waterloggable_blocks_only_accept_still_water lib daily resources
 sunrise-world level::tests::fences_connect_and_disconnect lib daily resources
 sunrise-world level::tests::flowers_and_saplings_can_be_placed_in_flower_pots lib daily resources
 sunrise-world level::tests::fluid_tick::refused_fluid_tick_leaves_the_water_alone lib daily resources
@@ -181,6 +182,7 @@ sunrise-world level::tests::tnt_duper_3856_server_still_primes_each_powered_tnt 
 sunrise-world level::tests::torch_and_door_halves_break_with_support lib daily resources
 sunrise-world level::tests::torch_survives_on_a_box_opening_down_but_not_on_an_open_lid lib daily resources
 sunrise-world level::tests::update_shape_hook_can_answer_for_the_block lib daily resources
+sunrise-world level::tests::updates_blocks_ignore_change_nothing_when_passed_over lib daily resources
 sunrise-world level::tests::use_on_a_block_says_which_branch_answered lib daily resources
 sunrise-world level::tests::using_storage_and_interactable_blocks_succeeds lib daily resources
 sunrise-world level::tests::walls_and_panes_connect lib daily resources

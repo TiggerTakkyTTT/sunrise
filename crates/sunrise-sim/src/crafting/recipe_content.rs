@@ -375,10 +375,8 @@ impl ResolvedRecipe {
                     result("output", Some(&recipe.output.item), recipe.output.count),
                 );
             }
-            DecodedRecipe::Mod(slot) => {
-                let Some(recipe) =
-                    slot.get_or_init(|| super::mod_kinds::decode(&self.name, &self.file))
-                else {
+            DecodedRecipe::Mod(_) => {
+                let Some(recipe) = self.mod_recipe() else {
                     return Ok(None);
                 };
                 let Some(text) = recipe.written()? else {

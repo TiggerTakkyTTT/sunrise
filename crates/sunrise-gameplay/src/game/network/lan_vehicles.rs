@@ -194,13 +194,12 @@ impl crate::game::ServerGame<'_> {
         })
     }
 
-    /// Seats guest `gi`'s body at `at`, keeping the place it left as its previous position.
+    /// Seats guest `gi`'s body at `at`, off the ground, keeping the place it left as its previous position.
     fn seat_guest_body(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         gi: usize,
         at: [f64; 3],
-        off_ground: bool,
     ) {
         let Some(host) = self.server.lan.as_ref() else {
             return;
@@ -211,9 +210,7 @@ impl crate::game::ServerGame<'_> {
         let mut body = players.body_parts(key).expect(NO_RECORD);
         body.presence.previous_position = body.body.view().position();
         body.body.set_position(at);
-        if off_ground {
-            body.body.set_on_ground(false);
-        }
+        body.body.set_on_ground(false);
     }
 
     /// Whether a server player other than the one acting sits on `vehicle`.
@@ -436,7 +433,7 @@ impl crate::game::ServerGame<'_> {
                 .map(|at| Vec3::new(at.x, at.y, at.z))
         };
         if let Some(seat) = seat {
-            self.seat_guest_body(lp, gi, [seat.x, seat.y, seat.z], true);
+            self.seat_guest_body(lp, gi, [seat.x, seat.y, seat.z]);
         }
     }
 
@@ -497,8 +494,7 @@ impl crate::game::ServerGame<'_> {
         let g = &host.hub.guests[gi];
         let owner = host.hub.singleplayer_owner == Some(g.uuid);
         let allow_flight = host.hub.config.allow_flight;
-        let (player, rider, last_vehicle, good) =
-            (g.player, g.entity_id as u32, g.last_vehicle, g.vehicle_good);
+        let (player, last_vehicle, good) = (g.player, g.last_vehicle, g.vehicle_good);
         let Some(sender) = self.guest_sender(lp, player) else {
             return;
         };
@@ -706,11 +702,12 @@ impl crate::game::ServerGame<'_> {
         if let Some(b) = lp.common.lv.bodies.boats.get_mut(root_key) {
             // `vehicle.move` records the accepted move for the boat's next pass.
             b.record_move(old, wanted, resolved);
+            if !skipped {
+                b.last_y_velocity = velocity.y;
+            }
         }
         self.server_boat_after_client_move(lp, root_key, old, yaw, resolved.y);
         self.server_position_riders(lp, root);
-        let seat = self.server_boat_seat_of(lp, id, rider);
-        self.seat_guest_body(lp, gi, [seat.x, seat.y, seat.z], false);
     }
 
     /// `absSnapTo` of the accepted move: the vehicle's position, look and ground in one pinned store edit, with the boat's own motion when given.

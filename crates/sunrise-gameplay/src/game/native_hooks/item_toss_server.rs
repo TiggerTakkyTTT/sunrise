@@ -15,7 +15,8 @@ impl crate::game::ServerGame<'_> {
         v: [f64; 3],
         thrower: Option<[i32; 4]>,
     ) -> Option<u32> {
-        self.push_item_entity(lp, thrown, at, Some(v), 40, None);
+        let random = sunrise_gameplay_common::game::spill_common::prepare_item_random(None);
+        self.push_item_entity(lp, thrown, at, Some(v), 40, Some(random));
         let id = self.server.next_entity;
         let key = entity_key_of(lp, id).filter(|&key| lp.common.lv.bodies.items.contains(key));
         if let Some(item) = key.and_then(|key| lp.common.lv.bodies.items.get_mut(key)) {

@@ -33,7 +33,6 @@ pub struct StateProviderBindings<'r> {
     biomes: Option<Arc<super::biome_predicate::BiomePredicateBindings>>,
     fluids: super::fluid_predicate::FluidPredicateBindings,
     codec: BlockStateJsonCodec<'r>,
-    blocks: BTreeMap<String, BlockStateId>,         // LOOKUP
     tags: BTreeMap<String, Arc<Vec<BlockStateId>>>, // LOOKUP
     registry: &'r BlockRegistry,
     rotations: OnceLock<Result<Rotations, String>>,
@@ -89,24 +88,12 @@ impl<'r> StateProviderBindings<'r> {
     ) -> Result<Self, DecodeError> {
         let codec = BlockStateJsonCodec::new(registry, integers.clone())
             .map_err(|e| DecodeError::Registry(e.to_string()))?;
-        let mut blocks = BTreeMap::new(); // LOOKUP
-        for index in 0..registry.len() {
-            let name = &registry.state(BlockStateId(index as u32)).unwrap().name;
-            blocks
-                .entry(name.clone())
-                .or_insert_with(|| registry.default_state(name).unwrap());
-        }
         let mut bound_tags = BTreeMap::new(); // LOOKUP
         // ORDER-FREE: BTreeMap input, sorted keys
         for (name, entries) in tags {
             let values = entries
                 .iter()
-                .map(|name| {
-                    blocks
-                        .get(&identifier(name)?)
-                        .copied()
-                        .ok_or_else(|| DecodeError::Registry(format!("unknown block {name}")))
-                })
+                .map(|name| default_state(registry, name))
                 .collect::<Result<Vec<_>, _>>()?;
             if bound_tags
                 .insert(super::tags::identifier(name)?, Arc::new(values))
@@ -120,7 +107,6 @@ impl<'r> StateProviderBindings<'r> {
             biomes: None,
             physical_properties: None,
             fluids: super::fluid_predicate::FluidPredicateBindings::new(registry)?,
-            blocks,
             tags: bound_tags,
             registry,
             rotations: OnceLock::new(),
@@ -157,12 +143,7 @@ impl<'r> StateProviderBindings<'r> {
                         DecodeError::Registry(format!("unknown provider block tag {tag}"))
                     });
             }
-            let state = self
-                .blocks
-                .get(&identifier(&name)?)
-                .copied()
-                .ok_or_else(|| DecodeError::Registry(format!("unknown block {name}")))?;
-            return Ok(Arc::new(vec![state]));
+            return Ok(Arc::new(vec![default_state(self.registry, &name)?]));
         }
         let names: Vec<String> = serde_json::from_str(raw.get())?;
         if names.len() > 8192 {
@@ -171,15 +152,16 @@ impl<'r> StateProviderBindings<'r> {
         Ok(Arc::new(
             names
                 .iter()
-                .map(|name| {
-                    self.blocks
-                        .get(&identifier(name)?)
-                        .copied()
-                        .ok_or_else(|| DecodeError::Registry(format!("unknown block {name}")))
-                })
+                .map(|name| default_state(self.registry, name))
                 .collect::<Result<Vec<_>, _>>()?,
         ))
     }
+}
+/// The default state of the block `name`, or of the block a registry alias `name` stands for.
+fn default_state(registry: &BlockRegistry, name: &str) -> Result<BlockStateId, DecodeError> {
+    registry
+        .default_state(&identifier(name)?)
+        .ok_or_else(|| DecodeError::Registry(format!("unknown block {name}")))
 }
 impl PredicateBlockResolver for StateProviderBindings<'_> {
     fn block_registry(&self) -> Option<&BlockRegistry> {
@@ -217,7 +199,8 @@ impl PredicateBlockResolver for StateProviderBindings<'_> {
             let mut states = BTreeMap::<BlockStateId, BTreeSet<BlockStateId>>::new(); // LOOKUP
             for id in 0..self.registry.len() {
                 let id = BlockStateId(id as u32);
-                let default = self.blocks[&self.registry.state(id).unwrap().name];
+                let name = &self.registry.state(id).unwrap().name;
+                let default = self.registry.default_state(name).unwrap();
                 states.entry(default).or_default().insert(id);
             }
             states
@@ -722,6 +705,25 @@ mod tests {
                 .iter()
                 .all(|state| state.0 == 1)
         );
+    }
+
+    #[test]
+    fn a_block_set_reads_an_aliased_block_as_its_entry() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let registry = registry();
+        let bindings =
+            StateProviderBindings::new(&registry, BTreeSet::new(), &BTreeMap::new()).unwrap();
+        let set = |json: &str| {
+            let states = bindings.predicate_block_set(json).ok()?;
+            Some(states.iter().map(|state| state.0).collect::<Vec<_>>())
+        };
+        let one = r#""demo:old_log""#;
+        let list = r#"["demo:old_log","minecraft:stone"]"#;
+        assert_eq!((set(one), set(list)), (None, None));
+
+        let _aliases = scope(&[(AliasRegistry::Block, "demo:old_log", "minecraft:oak_log")]);
+        assert_eq!(set(one), Some(vec![2, 3, 4]));
+        assert_eq!(set(list), Some(vec![1, 2, 3, 4]));
     }
 
     /// Rotations follow the direction (down, up, north, south, west, east):

@@ -18,6 +18,7 @@ use sunrise_protocol::{
     packets::configuration::{RegistryData, RegistryEntry, RegistryTags, TagEntry, UpdateTags},
     registry::{Builtin, Dynamic},
 };
+use sunrise_world::datafix::aliases::rename_definition;
 use sunrise_world::loot::bind::{GenerationSources, LootGeneration};
 use sunrise_world::worldgen::biome::BiomeDefinition;
 use sunrise_world::{damage_source::Catalog, level::classes::is_generated_tag};
@@ -1022,13 +1023,15 @@ impl SyncData {
                     data: order
                         .iter()
                         .map(|name| {
-                            let file = table
+                            let mut file = table
                                 .pack_file(name)
                                 .or_else(|| table.builtin_file(name))
                                 .ok_or_else(|| {
-                                format!("biome {name}: missing admitted definition")
-                            })?;
-                            BiomeDefinition::encode_network(file)
+                                    format!("biome {name}: missing admitted definition")
+                                })?
+                                .clone();
+                            rename_definition(&mut file);
+                            BiomeDefinition::encode_network(&file)
                                 .map_err(|error| format!("biome {name}: {error}"))
                         })
                         .collect::<Result<_, _>>()?,
@@ -1125,7 +1128,10 @@ impl SyncData {
             } else {
                 entries
                     .into_iter()
-                    .map(|(key, value, packed)| (key, json_to_nbt(&value), packed))
+                    .map(|(key, mut value, packed)| {
+                        rename_definition(&mut value);
+                        (key, json_to_nbt(&value), packed)
+                    })
                     .collect()
             };
             if let Some(packed) = &packed {

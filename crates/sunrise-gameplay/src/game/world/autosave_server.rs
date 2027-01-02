@@ -93,7 +93,7 @@ impl crate::game::ServerGame<'_> {
     fn guests_to_autosave(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
-    ) -> sunrise_level::fast_hash::FxHashMap<u128, Option<sunrise_core::nbt::Tag>> {
+    ) -> sunrise_level::fast_hash::FxHashMap<u128, sunrise_sim::lan::playerdata::SavedRide> {
         // LOOKUP
         let Some(host) = self.server.lan.as_ref() else {
             return Default::default();
@@ -114,7 +114,15 @@ impl crate::game::ServerGame<'_> {
             .collect();
         saving
             .into_iter()
-            .map(|(uuid, key, dim)| (uuid, self.guest_root_vehicle(lp, key, &dim)))
+            .map(|(uuid, key, dim)| {
+                (
+                    uuid,
+                    sunrise_sim::lan::playerdata::SavedRide {
+                        position: self.riding_save_position(lp, &dim, key),
+                        root: self.guest_root_vehicle(lp, key, &dim),
+                    },
+                )
+            })
             .collect()
     }
 

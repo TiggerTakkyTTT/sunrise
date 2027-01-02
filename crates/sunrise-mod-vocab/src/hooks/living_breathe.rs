@@ -3,18 +3,18 @@
 pub trait Hooks {
     /// An entity's breathing this tick (`LivingBreatheEvent`, posted from
     /// `LivingEntity.baseTick` every tick for a living entity with the generic
-    /// air logic): `entity` is the player or mob. `can_breathe`, `consume` and
-    /// `refill` come in as Sunrise does it (a mod-free game changes nothing); set
+    /// air logic): `entity` is the player, mob or ender
+    /// dragon. `can_breathe`, `consume` and `refill` come in as Sunrise does it (a mod-free game changes nothing); set
     /// them to change this tick. With `can_breathe` the air rises by `refill`, up
     /// to its maximum (`entity_max_air_supply`: 300 for every entity except
     /// dolphins, which have 4800); a dolphin's vanilla `refill` is its maximum
     /// minus its current air. Without breath, air falls by `consume`, and at -20
     /// it is set to 0 and the entity takes 2 drowning damage. Negative amounts
-    /// count as 0. Asked on servers for players and mobs. A water animal,
+    /// count as 0. Asked on servers for players, mobs and the ender dragon. A water animal,
     /// axolotl or nautilus comes in with its own air logic's answer: where it
     /// breathes (water, or rain for an axolotl) `can_breathe` and a `refill` to
     /// its full air; elsewhere no breath and `consume` 1. Running out deals its
-    /// own damage (drowning, or drying out).
+    /// own damage (drowning, or drying out); an ender dragon takes none.
     ///
     /// The listener has the entity's level and can read its air
     /// (`entity_air_supply`), its equipment and the block it stands in, and

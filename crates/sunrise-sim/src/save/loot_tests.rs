@@ -73,7 +73,7 @@ fn queued_chunk_stacks_save_against_the_loaded_item_prototypes() {
     chunk.block_entities.push(((1, 64, 2), crate::containers::BlockEntity::Chest(vec![
         parse(r#"{id:"minecraft:red_banner",count:1,components:{"minecraft:banner_patterns":[]}}"#),
         parse(r#"{id:"minecraft:diamond_pickaxe",count:1,components:{"minecraft:damage":0,"minecraft:custom_data":{keep:87}}}"#),
-    ])));
+    ].into())));
     mod_platform::testing::with_mods(Vec::new().into(), || {
         let root = scratch.path().join("world");
         let save = SaveDir::new(root.clone(), LevelShape::OVERWORLD, Some(items));
@@ -186,7 +186,7 @@ fn reload_loot_case(
     chunk.set(pos.0, pos.1, pos.2, 1);
     chunk
         .block_entities
-        .push((pos, crate::containers::BlockEntity::Chest(slots)));
+        .push((pos, crate::containers::BlockEntity::Chest(slots.into())));
     chunk.block_names.push((pos, custom_name));
     chunk.saved = Some(Arc::new(extras));
     let encoded = encode(&chunk, registry, biomes, &Default::default());
@@ -250,9 +250,10 @@ fn unopened_loot_tags_round_trip_with_zero_seed_omitted() {
         });
         let mut chunk = Chunk::empty(0, 0);
         chunk.set(1, 64, 2, 1);
-        chunk
-            .block_entities
-            .push((pos, crate::containers::BlockEntity::Chest(vec![None; 27])));
+        chunk.block_entities.push((
+            pos,
+            crate::containers::BlockEntity::Chest(vec![None; 27].into()),
+        ));
         chunk.saved = Some(Arc::new(ChunkExtras {
             pending_loot: [(pos, pending)].into(),
             ..Default::default()
@@ -295,7 +296,7 @@ fn retained_loot_and_live_items_are_written_before_chunk_metadata() {
     slots[0] = Some(crate::items::ItemStack::new("minecraft:gold_ingot", 1));
     chunk
         .block_entities
-        .push((pos, crate::containers::BlockEntity::Chest(slots)));
+        .push((pos, crate::containers::BlockEntity::Chest(slots.into())));
     chunk.saved = Some(Arc::new(ChunkExtras {
         pending_loot: [(
             pos,
@@ -424,9 +425,10 @@ fn container_limit_survives_chunk_save_and_reload() {
     let pos = (1, 64, 2);
     let mut chunk = Chunk::empty(0, 0);
     chunk.set(1, 64, 2, 1);
-    chunk
-        .block_entities
-        .push((pos, crate::containers::BlockEntity::Chest(vec![None; 27])));
+    chunk.block_entities.push((
+        pos,
+        crate::containers::BlockEntity::Chest(vec![None; 27].into()),
+    ));
     chunk.saved = Some(Arc::new(ChunkExtras {
         block_entity_sources: vec![(pos, Tag::compound([("sunrise:stack_limit", Tag::Int(10))]))],
         ..Default::default()
@@ -448,7 +450,7 @@ fn unmodified_container_nbt_has_no_stack_limit() {
     chunk.set(1, 64, 2, 1);
     chunk.block_entities.push((
         (1, 64, 2),
-        crate::containers::BlockEntity::Chest(vec![None; 27]),
+        crate::containers::BlockEntity::Chest(vec![None; 27].into()),
     ));
     let loaded = decode(
         &encode(&chunk, &registry, &biomes, &Default::default()),
@@ -578,9 +580,10 @@ fn a_loot_table_that_is_not_an_identifier_is_dropped_with_its_seed() {
     let pos = (1, 64, 2);
     let mut chunk = Chunk::empty(0, 0);
     chunk.set(pos.0, pos.1, pos.2, 1);
-    chunk
-        .block_entities
-        .push((pos, crate::containers::BlockEntity::Chest(vec![None; 27])));
+    chunk.block_entities.push((
+        pos,
+        crate::containers::BlockEntity::Chest(vec![None; 27].into()),
+    ));
     let mut encoded = encode(&chunk, &registry, &biomes, &Default::default());
     let Tag::Compound(root) = &mut encoded.tag else {
         panic!("chunk root");

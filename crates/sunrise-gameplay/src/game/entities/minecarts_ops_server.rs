@@ -2,7 +2,7 @@
 use crate::game::ServerGame;
 use crate::game::deflect::with_flag;
 use crate::game::minecarts_server::CartHit;
-use sunrise_core::{geometry::Vec3, random::RandomSource};
+use sunrise_core::random::RandomSource;
 use sunrise_game_data::sound_source::BLOCKS;
 use sunrise_gameplay_common::game::minecarts::{
     CART_KEY_Y, CartKind, CartType, Minecart, TNT_PRIME_EVENT, cart_is_destroyed, display_offset,
@@ -202,17 +202,15 @@ impl ServerGame<'_> {
         if self.dismount_in_portal(lp, position) {
             return;
         }
-        let target = self.cart_player_dismount_target(lp, key);
-        let from = lp.common.pl.player.as_ref().map(|player| player.position);
-        if let Some(p) = lp.common.pl.player.as_mut() {
-            p.position = target;
-            p.velocity = Vec3::ZERO;
-        }
-        super::minecarts_server::section_steps::tell_player(
-            lp,
-            self,
-            from.map(|from| (from, target)),
-        );
+        let Some(from) = lp.common.pl.player.as_ref().map(|player| player.position) else {
+            return;
+        };
+        let rider = self.acting_rider(lp, lp.common.pl.yaw);
+        let Some((target, pose)) = self.cart_dismount(lp, id, &rider) else {
+            return;
+        };
+        super::mounts::set_down_player(lp, target, pose);
+        super::minecarts_server::section_steps::tell_player(lp, self, Some((from, target)));
     }
 
     /// The slots of the cart `id`, for a command: `getChestVehicleItem` and
@@ -280,7 +278,7 @@ impl ServerGame<'_> {
                         count: piece.count,
                         ..stack.clone()
                     };
-                    self.spawn_item(lp, piece_stack, piece.pos, piece.motion, 0);
+                    self.spawn_item_thrown(lp, piece_stack, piece.pos, piece.motion, 0);
                 }
             }
         }
@@ -505,8 +503,6 @@ fn item_name(name: &sunrise_core::nbt::Tag) -> sunrise_core::nbt::Tag {
             name.clone()
         })
 }
-
-use sunrise_gameplay_common::game::minecarts::CartDismountGameExt as _;
 
 #[cfg(test)]
 mod name_tests {

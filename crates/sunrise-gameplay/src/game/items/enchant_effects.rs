@@ -2534,7 +2534,10 @@ impl ServerGame<'_> {
                 .is_some_and(|t| t.contains(b.block(state))),
             // `MatchingBlocksPredicate`
             "minecraft:matching_blocks" => {
-                names(&p["blocks"]).iter().any(|n| n == b.table.name(state))
+                use sunrise_core::registry_aliases::{AliasRegistry, resolve};
+                names(&p["blocks"])
+                    .iter()
+                    .any(|n| resolve(AliasRegistry::Block, n) == b.table.name(state))
             }
             // `MatchingFluidsPredicate`: Fluids.WATER is the source.
             "minecraft:matching_fluids" => {

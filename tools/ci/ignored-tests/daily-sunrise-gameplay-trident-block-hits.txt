@@ -1,0 +1,3 @@
+sunrise-gameplay game::server_side::trident::tests::a_guests_trident_powers_a_target_and_rings_a_bell_for_the_guest lib daily resources
+sunrise-gameplay game::server_side::trident::tests::a_trident_falls_the_tick_after_it_breaks_its_block lib daily resources
+sunrise-gameplay game::server_side::trident::tests::every_amethyst_block_chimes_for_any_projectile lib daily resources

@@ -1912,7 +1912,9 @@ mod exit_contract {
         world.set(key.0, key.1, key.2, chest).unwrap();
         let mut slots = vec![None; 27];
         slots[0] = item;
-        world.block_entities.insert(key, BlockEntity::Chest(slots));
+        world
+            .block_entities
+            .insert(key, BlockEntity::Chest(slots.into()));
     }
 
     #[test]

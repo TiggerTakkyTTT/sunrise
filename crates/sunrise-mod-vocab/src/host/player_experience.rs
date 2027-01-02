@@ -53,6 +53,14 @@ pub trait PlayerExperienceBackendMut {
     /// unavailable player.
     fn player_give_experience_points(&mut self, player: PlayerRef, points: i32) -> bool;
     /// Side: server.
+    /// `Player.increaseScore`: adds signed `points` to the player's score, the number the death
+    /// screen shows, wrapping past `i32`'s range as Java's `int` does. The player's experience and
+    /// every scoreboard objective are kept, no hook fires, and the client hears the new score with
+    /// the player's other synced data. `PlayerRef::give_experience_points` already adds its points
+    /// to the score. A dead player's score changes too. False, and nothing written, for a stale or
+    /// unavailable player.
+    fn player_increase_score(&mut self, player: PlayerRef, points: i32) -> bool;
+    /// Side: server.
     /// `ExperienceOrb.repairPlayerItems`: spends `points` on the player's damaged equipment
     /// enchanted with `minecraft:repair_with_xp` (Mending), as an orb's pickup does before it
     /// gives the rest. A piece is drawn at random, repaired by its enchantments' xp rate and the

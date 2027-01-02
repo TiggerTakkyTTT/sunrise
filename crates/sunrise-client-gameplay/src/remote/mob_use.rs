@@ -1,5 +1,5 @@
 //! Predicates behind a client answering a right click on a remote mob.
-use sunrise_client::mobs::{Mob, Species, equine, llama, panda};
+use sunrise_client::mobs::{Mob, Species, equine, llama, panda, species::is_animal};
 use sunrise_sim::mobs::MobSyncedRef;
 
 /// `AbstractNautilus.mobInteract` on a client: its food is answered while the
@@ -93,7 +93,7 @@ pub fn mob_swings(m: &Mob, synced: MobSyncedRef<'_>, item: &str) -> bool {
     }
     // Animal.mobInteract: a baby's food is SUCCESS, since it ages up; an
     // adult's is CONSUME, as only the server knows whether it can breed.
-    if m.kind.flags.animal
+    if is_animal(m.species())
         && !matches!(m.species(), Species::Nautilus | Species::ZombieNautilus)
         && food
     {

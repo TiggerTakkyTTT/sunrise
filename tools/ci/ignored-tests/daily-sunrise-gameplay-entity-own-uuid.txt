@@ -1,0 +1,4 @@
+sunrise-gameplay game::server_side::falling_blocks::tests::a_falling_block_takes_its_seed_and_id_before_the_items_its_write_drops lib daily game-boot
+sunrise-gameplay game::server_side::minecarts_server::new_cart::tests::a_cart_an_item_makes_draws_its_uuid_from_its_own_random lib daily game-boot
+sunrise-gameplay game::server_side::natural_spawning::tests::a_spawners_mob_draws_its_uuid_from_its_own_random lib daily game-boot
+sunrise-gameplay game::server_side::ominous_item_spawner::tests::an_ominous_item_spawner_draws_its_uuid_from_its_own_random lib daily game-boot

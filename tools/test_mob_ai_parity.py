@@ -255,6 +255,23 @@ def scenarios():
     for i, seed in enumerate([72, 73, 74]):
         add(f'sniffer_alone_{i}', 600, [f'mob minecraft:sniffer 0.5 -60 0.5 {90 * i} {seed} persistent'])
     add('sniffer_baby', 300, ['mob minecraft:sniffer 0.5 -60 0.5 0 75 persistent baby'])
+    add('armadillo_idle', 1000, ['mob minecraft:armadillo 0.5 -60 0.5 0 171 persistent'])
+    add('armadillo_scared', 500, [
+        'mob minecraft:armadillo 0.5 -60 0.5 0 172 persistent',
+        'mob minecraft:zombie 4.5 -60 0.5 0 173 persistent noai',
+    ], 'time=18000')
+    add('armadillo_love', 500, [
+        'mob minecraft:armadillo 0.5 -60 0.5 0 174 persistent inlove',
+        'mob minecraft:armadillo 1.5 -60 0.5 0 175 persistent inlove',
+    ])
+    add('armadillo_tempted', 500, [
+        'player 5.5 -60 0.5 hand=minecraft:spider_eye',
+        'mob minecraft:armadillo 0.5 -60 0.5 0 176 persistent',
+    ])
+    add('armadillo_baby_follow', 80, [
+        'mob minecraft:armadillo 0.5 -60 0.5 0 235 persistent baby',
+        'mob minecraft:armadillo 8.5 -60 0.5 0 177 persistent noai',
+    ])
     # Happy ghasts float above the grass; ghastlings follow players and adults.
     add('happy_ghast_player', 200, ['player 6.5 -60 0.5', 'mob minecraft:happy_ghast 0.5 -55 0.5 0 81 persistent'])
     add('happy_ghast_alone', 200, ['mob minecraft:happy_ghast 0.5 -55 0.5 90 82 persistent'])
@@ -555,11 +572,52 @@ def scenarios():
     add('zombie_spear_strength_villager', 200, [
         'mob minecraft:zombie 0.5 -60 0.5 0 365 persistent hand=iron_spear*1 effect=strength:1',
         'mob minecraft:villager 6.5 -60 0.5 90 366 persistent noai'], 'difficulty=1 time=18000')
+    # CamelAi: standing and sitting (RandomSitting after 400 ticks in a pose), looks, food, breeding, a calf
+    # behind an adult, panic, a camel husk, and a herd.
+    CORRAL = ['fill -11 -60 -11 11 -60 11 minecraft:oak_fence', 'fill -10 -60 -10 10 -60 10 minecraft:air']
+    add('camel_idle', 800, ['player 4.5 -60 0.5'] + CORRAL + [
+        'mob minecraft:camel 0.5 -60 0.5 0 701 persistent pose=60', 'mob minecraft:camel -5.5 -60 3.5 90 702 persistent pose=390',
+        'mob minecraft:camel 5.5 -60 -5.5 0 703 persistent posesit=390', 'mob minecraft:camel -4.5 -60 -6.5 0 704 persistent posesit=10'])
+    add('camel_tempted', 400, ['player 9.5 -60 0.5 hand=minecraft:cactus',
+                               'mob minecraft:camel 0.5 -60 0.5 0 711 persistent pose=100',
+                               'mob minecraft:camel 2.5 -60 6.5 0 712 persistent posesit=100',
+                               'mob minecraft:camel 2.5 -60 -5.5 0 713 persistent pose=100 baby'])
+    add('camel_breed', 143, CORRAL + ['mob minecraft:camel 0.5 -60 0.5 0 721 persistent pose=100 inlove',
+                                      'mob minecraft:camel 6.5 -60 2.5 90 722 persistent pose=100 inlove',
+                                      'mob minecraft:camel -5.5 -60 -3.5 90 723 persistent pose=100'])
+    add('camel_calf', 600, CORRAL + ['mob minecraft:camel 0.5 -60 0.5 0 731 persistent pose=100',
+                                     'mob minecraft:camel 8.5 -60 6.5 90 732 persistent pose=100 baby',
+                                     'mob minecraft:camel -7.5 -60 -6.5 90 733 persistent posesit=100 baby'])
+    add('camel_panic', 300, ['player 3.5 -60 0.5', 'mob minecraft:camel 0.5 -60 0.5 0 741 persistent pose=100',
+                             'mob minecraft:camel -3.5 -60 4.5 0 742 persistent pose=100', 'hurt 20 0', 'hurt 60 1', 'hurt 155 0'])
+    add('camel_husk', 800, ['player 6.5 -60 0.5', 'mob minecraft:camel_husk 0.5 -60 0.5 0 751 persistent pose=380',
+                            'mob minecraft:camel_husk -5.5 -60 4.5 0 752 persistent posesit=380'], 'time=18000')
+    add('camel_herd', 800, ['player 14.5 -60 0.5'] + [
+        f'mob minecraft:camel {(k % 4) * 5 - 9.5 + k * 0.07:.2f} -60 {(k // 4) * 5 - 7.5 - k * k * 0.01:.2f} {k * 40} {760 + k} persistent '
+        + ('posesit' if k % 3 == 0 else 'pose') + f'={60 + 45 * k}' + (' baby' if k % 5 == 4 else '') for k in range(16)])
     # WitherBoss.checkDespawn: clears noActionTime without drawing nextInt(800) even when non-persistent and far from a player.
     add('wither_far_no_despawn', 650, [
         'player 40.5 -60 0.5',
         'mob minecraft:wither 0.5 -58 0.5 0 42',
     ], 'difficulty=2 time=18000')
+    # AnimalPanic.getPanicPos: a burning mob looks for water (a wide one for two by two blocks of it) before it runs
+    # anywhere. They stop short of it: in water a fire goes out a tick later here than in vanilla.
+    for name, mob, pond in [
+            ('sniffer', 'sniffer 0.5 -60 0.5', 1), ('sniffer_small_pond', 'sniffer 0.5 -60 0.5', 0),
+            ('snifflet', 'sniffer 0.5 -60 0.5 baby', 0), ('camel', 'camel 0.5 -60 0.5 pose=100', 1),
+            ('camel_small_pond', 'camel 0.5 -60 0.5 pose=100', 0), ('tadpole', 'tadpole 0.5 -60 0.5', 0),
+            ('copper_golem', 'copper_golem 0.5 -60 0.5', 0), ('ghastling', 'happy_ghast 0.5 -60 0.5 baby', 1)]:
+        species, x, y, z, *flags = mob.split()
+        for seed in (771, 772):
+            add(f'burning_{name}_{seed}', 26, [
+                f'fill 4 -61 0 {4 + pond} -61 {pond} minecraft:water',
+                ' '.join(['mob', f'minecraft:{species}', x, y, z, '0', str(seed), 'persistent', 'fire=200', *flags])])
+    # AnimalMakeLove passes over a partner that panics: the second of each pair is hit, then falls in love.
+    for species in ('sniffer', 'camel'):
+        flags = ' pose=100' if species == 'camel' else ''
+        add(f'panicking_partner_{species}', 110, ['player 40.5 -60 0.5'] + CORRAL + [
+            f'mob minecraft:{species} 0.5 -60 0.5 0 781 persistent inlove{flags}',
+            f'mob minecraft:{species} 5.5 -60 0.5 0 782 persistent{flags}', 'hurt 30 1', 'love 36 1'])
 
     return s
 

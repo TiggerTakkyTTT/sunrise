@@ -1448,6 +1448,7 @@ pub fn content_root_with(
         let _step = sunrise_level::spans::startup::step("mods.overlay");
         content_overlay(root, sources, &jar_store)?
     };
+    install_registry_aliases(overlay.root.prepared())?;
     let world_fluids = sunrise_sim::mod_content::register_world_fluids(&overlay.mods)?;
     register_block_entity_types(overlay.root.prepared(), &overlay.mods)?;
     if overlay.announce {
@@ -1596,6 +1597,26 @@ pub fn register_iterated_registries(
             .map_err(|errors| errors.join("\n"))?;
     }
     Ok(spawner_types)
+}
+
+/// Checks the declared aliases against the finished registries of `root` and puts them in force, before any
+/// resource or world is read.
+fn install_registry_aliases(root: &Path) -> sunrise_game_data::Result<()> {
+    use sunrise_core::registry_aliases::{RegistryAliases, install};
+    use sunrise_protocol::registry::Builtin;
+    let declared = mod_api::__private::registry_alias_declarations();
+    if declared.is_empty() {
+        return Ok(());
+    }
+    let builtin = Builtin::load(&Builtin::find(root).ok_or("registries.json not found")?)?;
+    let aliases = RegistryAliases::new(declared, |registry, id| {
+        builtin
+            .get(registry.id())
+            .is_some_and(|entries| entries.id(id).is_some())
+    })
+    .map_err(|errors| errors.join("\n"))?;
+    install(aliases)?;
+    Ok(())
 }
 
 pub(in crate::game) fn register_block_entity_types(
@@ -1870,27 +1891,33 @@ pub fn validate_entity_type_families(
     Ok(())
 }
 
-/// the mods' entity types' templates, which the tracker reads their settings
-/// from, and their minecart, thrown and arrow types, as their mob effects: set once,
-/// from the startup root. Living types are mobs, loaded with vanilla's from the
+/// the mods' entity types' templates and own tracking settings, which the tracker
+/// reads, their fixed display names, and their minecart, thrown and arrow types, as
+/// their mob effects: set once, from the startup root. Living types are mobs, loaded with vanilla's from the
 /// content root's `entity-types.json`.
 pub(in crate::game) fn register_entity_types(mods: &[sunrise_sim::mod_content::ContentMod]) {
-    use sunrise_sim::{lan::track, minecart_types, projectiles};
+    use sunrise_sim::{entity_display_names, lan::track, minecart_types, projectiles};
     let mut types = sunrise_sim::mod_content::entity_types(mods);
-    let templates = types.iter().map(|t| (t.id.clone(), t.template.clone()));
+    let names_changed = !entity_display_names::register(types.iter().copied());
+    let templates = types
+        .iter()
+        .map(|t| (t.id.clone(), t.template.clone(), (*t).into()));
     let templates_set = track::register_templates(templates);
     let templates_changed = !templates_set
-        && track::templates()
+        && (track::templates()
             .iter()
             .copied()
-            .ne(types.iter().map(|t| (t.id.as_str(), t.template.as_str())));
+            .ne(types.iter().map(|t| (t.id.as_str(), t.template.as_str())))
+            || types
+                .iter()
+                .any(|&t| track::own_tracking(&t.id) != track::OwnTracking::from(t)));
     let carts = types.iter().copied().filter(|t| t.is_minecart());
     let set = minecart_types::register_minecart_types(carts.clone());
     let carts_changed = !set
         && !minecart_types::minecart_types()
             .iter()
-            .map(|t| t.id)
-            .eq(carts.map(|t| t.id.as_str()));
+            .map(|t| (t.id, &t.passenger_attachments))
+            .eq(carts.map(|t| (t.id.as_str(), &t.passenger_attachments)));
     types.retain(|t| t.item.is_some() && !t.is_minecart());
     let (arrows, thrown): (Vec<_>, Vec<_>) = types.into_iter().partition(|t| t.is_arrow());
     let set = projectiles::register_thrown_types(
@@ -1906,7 +1933,7 @@ pub(in crate::game) fn register_entity_types(mods: &[sunrise_sim::mod_content::C
     }));
     let arrows_changed =
         !set && projectiles::declared_arrow_ids().ne(arrows.iter().map(|t| t.id.as_str()));
-    if templates_changed || carts_changed || thrown_changed || arrows_changed {
+    if names_changed || templates_changed || carts_changed || thrown_changed || arrows_changed {
         log::warn!("Sunrise: the mods' entity types changed; restart the game to use them");
     }
 }

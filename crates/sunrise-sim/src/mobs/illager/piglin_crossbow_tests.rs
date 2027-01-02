@@ -77,6 +77,39 @@ fn stopping_the_use_ends_a_shield_bearing_piglins_charge() {
     assert!(is_loading_start(&step(&mut goal, &mut m)));
 }
 
+/// Without `ADMIRING_ITEM` (a piglin loaded or summoned with something in its off hand) the item
+/// is finished at once, but one that blocks attacks stays, by the stack's own component.
+#[test]
+fn an_off_hand_without_the_memory_is_finished_unless_it_blocks() {
+    let finished = |m: &mut TestMob| {
+        let mut events = Vec::new();
+        piglin::tick_held_admire(&mut m.mob, &m.base, None, &mut events);
+        !events.is_empty()
+    };
+    let mut m = piglin("minecraft:stick");
+    assert!(finished(&mut m));
+    m.extra.piglin.seen_admire.set(3);
+    assert!(!finished(&mut m), "the memory is there");
+    m.extra.piglin.seen_admire.erase();
+    let blocking = sunrise_items::item_data::parse_stack(
+        r#"{id:"minecraft:stick",count:1,components:{"minecraft:blocks_attacks":{}}}"#,
+    );
+    m.extra.set_slot_stack(OFFHAND, blocking.unwrap());
+    assert!(!finished(&mut m), "it blocks");
+    m.extra.set_slot_stack(OFFHAND, None);
+    assert!(!finished(&mut m), "an empty hand");
+}
+/// A hit empties a piglin's off hand and never a brute's.
+#[test]
+fn a_hit_leaves_a_brutes_off_hand_alone() {
+    let mut m = piglin("minecraft:gold_ingot");
+    piglin::stop_admiring(&mut m.mob, &m.base);
+    assert_eq!(m.outbox.len(), 1);
+    m.outbox.clear();
+    std::sync::Arc::make_mut(&mut m.kind).species = Species::PiglinBrute;
+    piglin::stop_admiring(&mut m.mob, &m.base);
+    assert!(m.outbox.is_empty());
+}
 /// `ADMIRING_ITEM` set for 119 ticks is there for 119 brain ticks and finished in the 120th.
 #[test]
 fn admiring_a_held_ingot_lasts_119_ticks_beside_a_charge() {
@@ -87,14 +120,14 @@ fn admiring_a_held_ingot_lasts_119_ticks_beside_a_charge() {
     spear_use::stop_using_item(&mut m);
     let mut events = Vec::new();
     for tick in 1..=119 {
-        piglin::tick_held_admire(&mut m.mob, &m.base, &mut events);
+        piglin::tick_held_admire(&mut m.mob, &m.base, None, &mut events);
         assert!(events.is_empty(), "{tick}");
         assert_eq!(piglin::activity(&m), Activity::Admire, "{tick}");
     }
     step(&mut goal, &mut m);
     step(&mut goal, &mut m);
     assert!(spear_use::is_using_item(&m));
-    piglin::tick_held_admire(&mut m.mob, &m.base, &mut events);
+    piglin::tick_held_admire(&mut m.mob, &m.base, None, &mut events);
     assert!(matches!(
         events.as_slice(),
         [MobEvent::FinishAdmiring { mob: 1 }]

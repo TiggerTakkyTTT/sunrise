@@ -665,6 +665,162 @@ fn a_foxs_later_custom_effect_keeps_the_original_user_and_stack_after_discard() 
     });
 }
 
+const MOD_STEW: &str = "fox_stew:stew";
+const MOD_CRUMBS: &str = "fox_stew:crumbs";
+const MOD_TRAP: &str = "fox_stew:trap";
+
+/// The finishes a mod heard: the item, the entity and what the consumable left in the mouth.
+type Finishes = Arc<Mutex<Vec<(String, Option<i32>, Option<(String, i32)>)>>>;
+
+/// A mod whose stew's `finishUsingItem` hands back a bowl, whose crumbs' answers nothing and whose trap's panics.
+struct FoxStew(Finishes);
+#[mod_api::__subscriptions]
+impl Hooks for FoxStew {
+    fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+        for id in [MOD_STEW, MOD_CRUMBS, MOD_TRAP] {
+            r.item_key(id);
+        }
+    }
+    /// Food and consumable as an apple's, with no `use_remainder`.
+    fn items(&self, _: &mod_api::RegistrationContext, event: &mut mod_api::ItemsEvent<'_>) {
+        for id in [MOD_STEW, MOD_CRUMBS, MOD_TRAP] {
+            event
+                .register(mod_api::Item::new(id, "minecraft:apple"))
+                .unwrap();
+        }
+    }
+    fn living_entity_use_item_finish(
+        &self,
+        _: mod_api::HostSide<'_>,
+        event: &mut mod_api::LivingEntityUseItemFinishEvent<'_>,
+    ) {
+        let id = |stack: &mod_api::ItemStack| {
+            mod_api::__private::item_key_id(stack.item())
+                .unwrap()
+                .to_owned()
+        };
+        let used = id(event.stack);
+        let left = event
+            .result
+            .as_ref()
+            .map(|stack| (id(stack), stack.count() as i32));
+        self.0
+            .lock()
+            .unwrap()
+            .push((used.clone(), event.entity, left));
+        assert_ne!(used, MOD_TRAP, "the finish traps");
+        *event.result =
+            (used == MOD_STEW).then(|| ItemStack::new("minecraft:bowl", 1).try_into_api().unwrap());
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_fox_keeps_what_a_mods_food_leaves_and_never_asks_for_vanilla_food() {
+    use sunrise_gameplay::game::native_entity_refs::tests::{run_fresh_cases, with_game_at};
+
+    if run_fresh_cases(
+        "cut_layout::game::consume_effect_dispatch_tests::a_fox_keeps_what_a_mods_food_leaves_and_never_asks_for_vanilla_food",
+        "SUNRISE_FOX_MOD_FOOD_CHILD",
+        &["valid"],
+    ) {
+        return;
+    }
+    let heard = Finishes::default();
+    let mods: mod_api::Mods =
+        vec![ModEntry::new("fox_stew", Box::new(FoxStew(heard.clone())))].into();
+    mod_platform::__private::install(mods.clone());
+    sunrise_gameplay_common::game::api_values::install_parts(&mods).unwrap();
+    let base = crate::prepared_test_root::prepared_root(&[]);
+    let root =
+        sunrise_gameplay_common::game::mods::content_root(&base, &Default::default()).unwrap();
+    with_game_at(root.prepared().to_path_buf(), |game| {
+        game.with_turn(|game, lp| {
+            fixture_resident_column(&mut lp.common.lv.world, (0, 0));
+            let kind = game.res.mob_types().get("minecraft:fox").unwrap().clone();
+
+            // A trapped finish takes the eaten item and the eating timer back.
+            let cases = [
+                (MOD_STEW, 1, Some(("minecraft:bowl", 1))),
+                (MOD_CRUMBS, 3, Some((MOD_CRUMBS, 2))),
+                (MOD_CRUMBS, 1, None),
+                ("minecraft:rabbit_stew", 1, Some(("minecraft:bowl", 1))),
+                ("minecraft:apple", 1, None),
+                (MOD_TRAP, 1, Some((MOD_TRAP, 1))),
+            ];
+            for (id, (item, count, mouth)) in (30..).zip(cases) {
+                let mut fox = Mob::new(kind.clone(), 0.0);
+                fox.extra.ints[1] = 601;
+                fox.extra
+                    .set_main_hand_stack(Some(ItemStack::new(item, count)));
+                let mut base = EntityBase::new(
+                    EntityId::new(id).unwrap(),
+                    fox.kind.type_key,
+                    [0, 0, 0, id as i32],
+                    Vec3::new(8.5, 64.0, 8.5),
+                    DEFAULT_MAX_AIR,
+                );
+                base.flags
+                    .insert(sunrise_sim::store::base::BaseFlags::ON_GROUND);
+                let synced = sunrise_sim::mobs::MobSyncedWork::for_mob(&fox, None);
+                let decision = sunrise_sim::mobs::fox::decide_consumption(
+                    &fox,
+                    &base,
+                    synced.read(),
+                    &sunrise_gameplay::game::server_side::ServerAtRef {
+                        g: &*game,
+                        lp: &*lp,
+                    }
+                    .mob_world_base(&[]),
+                )
+                .unwrap();
+                game.admit_new_mob(lp, base, ColdBase::new(), fox);
+
+                let traps = item == MOD_TRAP;
+                assert_eq!(
+                    game.apply_fox_consumption(lp, &decision),
+                    !traps,
+                    "{item} x{count}"
+                );
+
+                let key = lp
+                    .common
+                    .lv
+                    .store
+                    .by_id(EntityId::new(id).unwrap())
+                    .and_then(|occupant| occupant.entity_key())
+                    .unwrap();
+                let held = lp.common.lv.bodies.mobs.get_mut(key).unwrap();
+                assert_eq!(
+                    held.extra
+                        .main_hand_stack()
+                        .map(|stack| (&*stack.item, stack.count)),
+                    mouth,
+                    "{item} x{count}"
+                );
+                assert_eq!(
+                    held.extra.ints[1],
+                    if traps { 601 } else { 0 },
+                    "{item} x{count}"
+                );
+            }
+            assert_eq!(
+                *heard.lock().unwrap(),
+                [
+                    (MOD_STEW.to_owned(), Some(30), None),
+                    (
+                        MOD_CRUMBS.to_owned(),
+                        Some(31),
+                        Some((MOD_CRUMBS.to_owned(), 2))
+                    ),
+                    (MOD_CRUMBS.to_owned(), Some(32), None),
+                    (MOD_TRAP.to_owned(), Some(35), None),
+                ]
+            );
+        });
+    });
+}
+
 struct HealingMeal;
 #[mod_api::__subscriptions]
 impl Hooks for HealingMeal {

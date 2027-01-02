@@ -2892,7 +2892,6 @@ impl crate::game::ServerGame<'_> {
         world.fast_lava = self.common.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.common.dimension_type_of(dim)));
         world.golem_heads = Some(self.resolve_golem_heads());
-        world.item_catalog = self.common.res.shared_items();
         let border = self.load_border(dim);
         let mut record = new_level_record(dim, clock, world, streaming, locator, save, border);
         record.common.world_flat = self.world_is_flat();
@@ -5035,6 +5034,23 @@ impl PumpScope<'_, '_> {
     ) -> std::result::Result<(&mut ChunkStreamer, &mut World), level_parts::PartsMiss> {
         self.game.full_load_level_exact(self.lp, &self.pin)
     }
+
+    /// `ChunkTickRegistry::admit_loaded` for the pinned level: a block written next in a chunk
+    /// the load brought in can schedule.
+    fn admit_loaded_ticks(&mut self) {
+        let game = &mut *self.game;
+        // A miss is reported by the `parts` read that follows, or by the scope's end.
+        if let Ok(parts) = game
+            .server
+            .levels
+            .0
+            .physical_parts_mut(self.lp, level_parts::LevelAt::Pinned(&self.pin))
+        {
+            let items = server_world_items!(game);
+            super::persist::chunk_tick_registry(&game.common, items, parts.common, parts.server)
+                .admit_loaded();
+        }
+    }
 }
 
 impl Drop for PumpScope<'_, '_> {
@@ -5065,7 +5081,8 @@ impl crate::game::ServerGame<'_> {
     /// timeout, as vanilla's `managedBlock`. Each column the wait brings in is announced while
     /// it is resident, before this returns: its `dynamic_light` cells asked (the light job
     /// waits for them) and `chunk_load` fired, at the same point as vanilla's FULL task fires
-    /// NeoForge's `ChunkEvent.Load` inside `getChunk`. `Ok` once FULL; `Failed` when a
+    /// NeoForge's `ChunkEvent.Load` inside `getChunk`. Its scheduled ticks are registered before
+    /// that (`PumpScope::admit_loaded_ticks`). `Ok` once FULL; `Failed` when a
     /// generation the column needs panicked, before or during the wait
     /// (`ChunkStreamer::full_column_failed`); `Unloaded` when `begin_full_column` refuses, when
     /// the level is gone, and when generation is aborted during the wait.
@@ -5115,6 +5132,7 @@ impl crate::game::ServerGame<'_> {
         loop {
             let (streaming, world) = scope.parts().map_err(|_| ChunkLoadError::Unloaded)?;
             let alive = streaming.pump_column(world);
+            scope.admit_loaded_ticks();
             scope.game.announce_synchronous_loads(scope.lp, key, raw);
             let (streaming, world) = scope.parts().map_err(|_| ChunkLoadError::Unloaded)?;
             let failed = streaming.full_column_failed(chunk);
@@ -5239,7 +5257,6 @@ impl crate::game::ServerGame<'_> {
         // Only a server ticks its own world from here: its players are guests, swapped in for
         // their turns (`as_player`), and the window's player is a client of it.
         self.common.ticks += 1;
-        span("mods_inventory_ticks", || self.native_inventory_ticks(lp));
         if running {
             self.tick_level_environment(lp, lp.common.lv.dim());
             self.common.level_data.game_time += 1;

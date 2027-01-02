@@ -142,23 +142,8 @@ impl crate::game::ServerGame<'_> {
             // @s: the executing entity (none for a server source).
             ('s', Some(source)) => players.extend(source.entity),
             ('s', None) => players.extend(self.source_entity(lp)),
-            // A guest in place is among the players, in join order.
-            _ if lp.common.pl.player.is_some()
-                && self.server.players.actor_conn().is_none()
-                && (!alive_only
-                    || lp
-                        .common
-                        .pl
-                        .player
-                        .as_ref()
-                        .is_some_and(|p| p.health.health() > 0.0)) =>
-            {
-                players.push(Target::Player);
-            }
-            _ => {}
-        }
-        if s.kind != 's' {
-            players.extend(self.player_candidates(lp, s, alive_only));
+            // The players, in join order; a guest in place is among them.
+            _ => players.extend(self.player_candidates(lp, s, alive_only)),
         }
         // `@s` is tested where the entity is, whichever level the command runs in.
         let own_dim = match players.first() {

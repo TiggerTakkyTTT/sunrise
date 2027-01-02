@@ -78,7 +78,7 @@ def cases(cmd, setup):
         # A dispensed firework rocket (FireworkRocketItem.asProjectile, then Projectile.spawnProjectileUsingShoot): one
         # Entity.random makes the UUID, the constructor's motion and lifetime, and then the shot's spread.
         *setup('/setblock 13 201 13 minecraft:dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:firework_rocket",count:2}]}'),
-        sync(14), {'op': 'crafter_tick', 'pos': [13, 201, 13]},
+        sync(21), {'op': 'crafter_tick', 'pos': [13, 201, 13]},
         *get('@e[type=firework_rocket,x=13.5,y=202,z=13.5,distance=..6,sort=nearest,limit=1]', 'UUID', 'LifeTime', 'Motion'),
         *setup('/kill @e[type=!player]', '/setblock 13 201 13 minecraft:air'),
         # A chicken due to lay lays on its first tick and draws the next egg time from its own random, which carries

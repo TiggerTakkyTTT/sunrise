@@ -19,6 +19,7 @@ use sunrise_gameplay_common::game::{
 };
 use sunrise_items::{
     equipment::Equipment,
+    item_data::encoder_cache::encoding_live,
     item_nbt::item_to_nbt,
     items::{ItemStack, Items},
 };
@@ -28,7 +29,7 @@ use sunrise_sim::{
     lan::GuestRead,
     mobs::{MobRead, leash::Holder},
     motion::PlayerMotion,
-    nether_portal::PortalState,
+    nether_portal::{PortalBlock, PortalState},
     pose::SizeAnswer,
     projectiles::{Projectile, ProjectileKind},
     store::{
@@ -91,7 +92,7 @@ fn optional_tag(h: &mut impl Hasher, value: Option<&Tag>) {
 fn stack(h: &mut impl Hasher, value: Option<&ItemStack>, items: &Items) {
     value.is_some().hash(h);
     if let Some(value) = value {
-        tag(h, &item_to_nbt(value, items));
+        tag(h, &encoding_live(|| item_to_nbt(value, items)));
     }
 }
 
@@ -307,13 +308,11 @@ shared_parts!(ExperienceOrb, Orb, |e, _game, base| Shared {
     air: Some(e.air),
     ..Shared::default()
 });
-shared_parts!(Projectile, Projectile, |e, game, base| Shared {
+shared_parts!(Projectile, Projectile, |e, _game, base| Shared {
     uuid: Some(base.uuid),
     fire: Some(e.arrow.as_ref().map_or(e.fire_ticks, |a| a.fire_ticks)),
     air: Some(e.air_supply),
     visual_fire: Some(e.has_visual_fire),
-    portal: matches!(e.kind, ProjectileKind::EnderPearl)
-        .then(|| game.pearl_portal_cooldown(base.id.get())),
     ..Shared::default()
 });
 shared_parts!(Rocket, Rocket, |e, _game, _base| Shared {
@@ -480,13 +479,13 @@ fn hash_support(
         .hash(h);
 }
 
-fn process_values(
-    p: sunrise_sim::nether_portal::Process,
-) -> (sunrise_core::position::BlockPos, i32, bool) {
-    (p.entry, p.time, p.inside)
+type ProcessValues = (PortalBlock, sunrise_core::position::BlockPos, i32, bool);
+
+fn process_values(p: sunrise_sim::nether_portal::Process) -> ProcessValues {
+    (p.portal, p.entry, p.time, p.inside)
 }
 
-fn portal_values(p: PortalState) -> (i32, Option<(sunrise_core::position::BlockPos, i32, bool)>) {
+fn portal_values(p: PortalState) -> (i32, Option<ProcessValues>) {
     (p.cooldown, p.process.map(process_values))
 }
 
@@ -1888,6 +1887,47 @@ fn effect(h: &mut DefaultHasher, active: &EffectInstance) {
 #[cfg(test)]
 mod tests {
     use super::{super::hasher, *};
+    use mod_api::EncodingKey;
+    use sunrise_items::item_data::encoder_cache::with_cached_encodings_for_tests;
+
+    /// A saved form answers for every value its Java `equals` calls equal; the digest reads each.
+    #[test]
+    fn a_digest_reads_stacks_as_they_are_and_leaves_the_encoder_cache_alone() {
+        const ENGINE: &str = "test:engine";
+        let stack_of = |energy| {
+            let mut stack = ItemStack::new("minecraft:stone", 1);
+            let value = [("serial", Tag::Int(1)), ("energy", Tag::Int(energy))];
+            let value = Tag::compound(value);
+            stack.data_mut().set_other(ENGINE, Some(value));
+            stack
+        };
+        let items = Items::default();
+        let held = |energy| {
+            let mut h = hasher();
+            stack(&mut h, Some(&stack_of(energy)), &items);
+            h.finish()
+        };
+        let in_a_chest = |energy| {
+            let mut slots = vec![None; 27];
+            slots[0] = Some(stack_of(energy));
+            let chest = sunrise_level::containers::BlockEntity::Chest(slots);
+            super::super::block_entity_tag((1, 64, 2), &chest, "minecraft:chest", &items)
+        };
+        let key = EncodingKey::fields(["serial"]);
+        with_cached_encodings_for_tests(&[(ENGINE, key)], || {
+            for saved in [false, true] {
+                if saved {
+                    let first = item_to_nbt(&stack_of(10), &items);
+                    assert_eq!(item_to_nbt(&stack_of(20), &items), first, "a save reuses");
+                }
+                let entries = items.encoder_cache().len();
+                assert_eq!(entries, usize::from(saved));
+                assert_ne!(held(10), held(20), "a stack; saved: {saved}");
+                assert_ne!(in_a_chest(10), in_a_chest(20), "a chest; saved: {saved}");
+                assert_eq!(items.encoder_cache().len(), entries, "saved: {saved}");
+            }
+        });
+    }
 
     #[test]
     fn player_detail_preserves_hash_writes_and_lists_nonzero_stats() {

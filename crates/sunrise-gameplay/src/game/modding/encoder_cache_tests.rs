@@ -248,7 +248,9 @@ fn a_boxs_item_holds_its_stacks_as_they_are() {
             .world
             .set(at[0], at[1], at[2], shulker)
             .unwrap();
-        let mut slots = vec![None; 27];
+        let mut slots = sunrise_level::containers::ItemContainer::empty(
+            sunrise_level::containers::ItemContainerKind::ShulkerBox,
+        );
         slots[0] = Some(engine);
         let entity = sunrise_level::containers::BlockEntity::Chest(slots);
         let pos = (at[0], at[1], at[2]);
@@ -304,7 +306,7 @@ fn a_block_command_loads_a_changed_value_of_an_equal_encoder_cache_key() {
         let chest = (game.pack.assets.registry).default_state("minecraft:chest");
         let chest = chest.unwrap();
         lp.common.lv.world.set(4, 65, 4, chest).unwrap();
-        let empty = sunrise_level::containers::BlockEntity::Chest(vec![None; 27]);
+        let empty = sunrise_level::containers::BlockEntity::Chest(vec![None; 27].into());
         lp.common.lv.world.block_entities.insert((4, 65, 4), empty);
         assert_eq!(place(game, lp, 10), (true, 10));
         assert_eq!(place(game, lp, 30), (true, 30));

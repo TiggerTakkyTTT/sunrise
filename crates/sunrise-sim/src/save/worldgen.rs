@@ -109,10 +109,11 @@ pub fn world_gen_unstable(world: &Path, data: &crate::datapack::DataPacks) -> bo
 }
 
 /// The generator settings used for this world session. A replacement from
-/// enabled packs is kept in memory until the first save.
+/// enabled packs, or a rename of aliased blocks, is kept in memory until the first save.
 #[derive(Clone, Debug)]
 pub struct WorldGenerator {
     pub(super) data: Tag,
+    /// The file on disk lacks `data`: the next save writes it.
     pub(super) recovered: bool,
 }
 
@@ -151,14 +152,14 @@ impl WorldGenerator {
             .flatten()
             .find_map(|s| number(s.get("seed")))
             .unwrap_or(0);
-        let generator = candidates
-            .into_iter()
-            .flatten()
-            .find(usable)
-            .map(|data| Self {
+        let generator = candidates.into_iter().flatten().find(usable).map(|saved| {
+            let mut data = saved.clone();
+            super::rename_aliases(Ty::WorldGenSettings, &mut data);
+            Self {
+                recovered: data != saved,
                 data,
-                recovered: false,
-            });
+            }
+        });
         let seed = generator
             .as_ref()
             .and_then(|g| number(g.data.get("seed")))

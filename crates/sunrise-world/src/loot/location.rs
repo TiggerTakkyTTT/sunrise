@@ -134,6 +134,7 @@ pub(super) fn expected_tag(id: &str, want: &Value) -> Option<Tag> {
 /// Equal tags, or equal values of `id`'s codec; a component without one is its tag.
 pub fn component_value_equals(id: &str, want: &Tag, have: &Tag) -> bool {
     let decode = |tag: &Tag| crate::component_value::source::from_component_tag(id, tag);
+    let want = &*crate::datafix::aliases::renamed_component(id, want);
     want == have || matches!((decode(want), decode(have)), (Ok(a), Ok(b)) if a == b)
 }
 
@@ -180,6 +181,28 @@ mod tests {
         };
         assert!(holds(64));
         assert!(!holds(16));
+    }
+
+    #[test]
+    fn an_exact_component_may_name_an_alias() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        const DATA: &str = "minecraft:block_entity_data";
+        let data = |id: &str| Tag::compound([("id", Tag::String(id.into()))]);
+        let components: Compound = [(DATA.into(), data("demo:crate"))].into();
+        let matchers = json!({"components": {"block_entity_data": {"id": "demo:old_crate"}}});
+        let holds = || {
+            [
+                components_match(&matchers, &components, &patch_only()),
+                component_value_equals(DATA, &data("demo:old_crate"), &data("demo:crate")),
+            ]
+        };
+        assert_eq!(holds(), [false; 2]);
+        let _aliases = scope(&[(
+            AliasRegistry::BlockEntityType,
+            "demo:old_crate",
+            "demo:crate",
+        )]);
+        assert_eq!(holds(), [true; 2]);
     }
 
     /// A patch names `minecraft:damage` as `damage` too, set or removed.

@@ -37,6 +37,9 @@ impl ServerGame<'_> {
         lp: &crate::game::server_side::ServerTurn,
         t: Target,
     ) -> KillDisplay {
+        if let Some(name) = self.fixed_display_name(lp, t) {
+            return KillDisplay::Ready(name);
+        }
         match t {
             Target::Player | Target::Guest(_) | Target::Mob(_) => {
                 KillDisplay::Ready(self.target_name(lp, t))

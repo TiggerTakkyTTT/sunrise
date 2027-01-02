@@ -21,7 +21,7 @@ api = "0.2"
 side = "both"
 capabilities = ["registries"]
 "#;
-        let rows: [(&str, &[u8]); 3] = [
+        let rows: [(&str, &[u8]); 4] = [
             (
                 "data/peaceful_test/sunrise/entity_type/trader.json",
                 br#"{"template":"minecraft:wandering_trader","allowed_in_peaceful":false}"#,
@@ -33,6 +33,10 @@ capabilities = ["registries"]
             (
                 "data/peaceful_test/sunrise/entity_type/inherited_zombie.json",
                 br#"{"template":"minecraft:zombie"}"#,
+            ),
+            (
+                "data/minecraft/tags/entity_type/sensitive_to_smite.json",
+                br#"{"values":["peaceful_test:zombie"]}"#,
             ),
         ];
         std::fs::write(&path, Package::write_files(manifest, &rows).unwrap()).unwrap();

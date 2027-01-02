@@ -94,7 +94,7 @@ fn far_chests(
             .lv
             .world
             .block_entities
-            .insert(far, BlockEntity::Chest(vec![None; 27]));
+            .insert(far, BlockEntity::Chest(vec![None; 27].into()));
         let host = game.server.lan.as_mut().unwrap();
         host.hub.open_container(
             &lp.common.lv.world,

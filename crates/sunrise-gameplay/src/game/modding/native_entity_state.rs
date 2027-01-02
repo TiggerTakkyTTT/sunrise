@@ -355,8 +355,8 @@ impl crate::game::ServerGame<'_> {
         Some(self.read_entity_base(lp, target)?.base.fire_ticks)
     }
     /// `Entity.getPortalCooldown`: a player's own portal state, the falling
-    /// block's, a pearl's End gateway state, or the level's for the other
-    /// kinds its portal walk carries (zero when it keeps no state for one).
+    /// block's, or the level's for the other kinds its portal walk carries
+    /// (zero when it keeps no state for one).
     pub(in crate::game) fn entity_portal_cooldown(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -377,15 +377,7 @@ impl crate::game::ServerGame<'_> {
                 );
             }
             Target::Projectile(id) => {
-                let p = body_by_id(&lp.common.lv.store, &lp.common.lv.bodies.projectiles, id)?;
-                if matches!(p.kind, sunrise_sim::projectiles::ProjectileKind::EnderPearl) {
-                    return Some(self.pearl_portal_cooldown(id));
-                }
-                if !super::nether_portal::is_arrow(p)
-                    && !super::nether_portal::is_portal_projectile(p)
-                {
-                    return None;
-                }
+                body_by_id(&lp.common.lv.store, &lp.common.lv.bodies.projectiles, id)?;
                 id
             }
             Target::Mob(id)
@@ -409,15 +401,15 @@ impl crate::game::ServerGame<'_> {
     /// `Entity.setPortalCooldown`: writes the value `entity_portal_cooldown`
     /// reads, where that read keeps it — the level's portal state for the
     /// kinds its portal walk carries (mobs, items, experience orbs, boats,
-    /// minecarts, primed TNT, fireworks, tridents, arrows and the thrown
-    /// items and fireballs a chunk saves). Server-only; a negative value or a
+    /// minecarts, primed TNT, fireworks, tridents and the other
+    /// projectiles). Server-only; a negative value or a
     /// client-side write is refused. A positive value blocks portal entry on
     /// the next tick (and is refilled while the entity stands in a portal);
     /// 0 lets it enter at once. The write refuses a player, an acting guest,
-    /// a falling block and an ender pearl: their cooldown lives in a store of
-    /// its own (the player and guest portal states, the falling block's saved
-    /// field, an End gateway traveller) that this write does not own, so it
-    /// needs its own owner decision before it can reach them. False for a kind
+    /// a falling block and an ender pearl: the first three keep their cooldown
+    /// in a store of their own (the player and guest portal states, the falling
+    /// block's saved field) that this write does not own, and only an End
+    /// gateway gives a pearl one. False for a kind
     /// the read refuses or a stale handle.
     pub(in crate::game) fn entity_set_portal_cooldown(
         &mut self,
@@ -438,9 +430,7 @@ impl crate::game::ServerGame<'_> {
                 if matches!(
                     projectile.kind,
                     sunrise_sim::projectiles::ProjectileKind::EnderPearl
-                ) || (!super::nether_portal::is_arrow(projectile)
-                    && !super::nether_portal::is_portal_projectile(projectile))
-                {
+                ) {
                     return false;
                 }
                 lp.lv.portal_states.entities.entry(id).or_default().cooldown = ticks;
@@ -1402,23 +1392,31 @@ pub mod tests {
     #[cfg(test)]
     #[test]
     #[ignore = "daily"]
-    fn portal_cooldown_write_is_refused_for_a_non_portal_projectile() {
+    fn portal_cooldown_write_reaches_every_projectile_but_a_pearl() {
         use super::super::native_entity_refs::tests::with_resident_game;
         use sunrise_core::geometry::Vec3;
         use sunrise_sim::projectiles::{Projectile, ProjectileKind};
 
-        with_resident_game(|game| {
-            game.with_turn(|game, lp| {
-                add_test_projectile(
-                    game,
-                    lp,
-                    Projectile::new(ProjectileKind::WindCharge, Vec3::ZERO, None),
-                );
-                let charge = game.entity(lp, first_projectile_id(lp)).unwrap();
-                assert!(!charge.set_portal_cooldown(&mut game.at(lp), 40));
-                assert_eq!(charge.portal_cooldown(&game.at_ref(lp)), None);
-            })
-        });
+        for (kind, written) in [
+            (ProjectileKind::WindCharge, true),
+            (ProjectileKind::LlamaSpit, true),
+            (ProjectileKind::EnderPearl, false),
+        ] {
+            with_resident_game(|game| {
+                game.with_turn(|game, lp| {
+                    add_test_projectile(game, lp, Projectile::new(kind.clone(), Vec3::ZERO, None));
+                    let projectile = game.entity(lp, first_projectile_id(lp)).unwrap();
+                    assert_eq!(
+                        projectile.set_portal_cooldown(&mut game.at(lp), 40),
+                        written
+                    );
+                    assert_eq!(
+                        projectile.portal_cooldown(&game.at_ref(lp)),
+                        Some(if written { 40 } else { 0 })
+                    );
+                })
+            });
+        }
     }
 
     #[cfg(test)]

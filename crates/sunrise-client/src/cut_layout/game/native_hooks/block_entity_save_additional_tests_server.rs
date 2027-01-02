@@ -335,4 +335,138 @@ pub(crate) mod tests {
             });
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn with_entities_calls_save_additional_in_the_saved_chunks_java_order() {
+        use crate::game::native_hooks::block_entity_save_additional_tests::tests::SAVED_AT;
+        use sunrise_level::chunk::{ChunkExtras, LevelShape};
+        use sunrise_sim::save::{encode_with, number, text};
+
+        // 24 modelled mod block entities + 1 raw comparator at (11, 200, 3) = 25 total,
+        // crossing Fastutil's 32 -> 64 rehash border so `(5, 200, 3)` precedes `(7, 200, 1)`.
+        let mod_positions: [(i32, i32, i32); 24] = [
+            (5, 200, 3),
+            (7, 200, 1),
+            (8, 200, 1),
+            (6, 200, 3),
+            (7, 200, 3),
+            (9, 200, 1),
+            (8, 200, 3),
+            (10, 200, 1),
+            (9, 200, 3),
+            (11, 200, 1),
+            (12, 200, 1),
+            (10, 200, 3),
+            (13, 200, 1),
+            (12, 200, 3),
+            (14, 200, 1),
+            (1, 200, 1),
+            (2, 200, 1),
+            (3, 200, 1),
+            (4, 200, 1),
+            (2, 200, 3),
+            (3, 200, 3),
+            (5, 200, 1),
+            (4, 200, 3),
+            (6, 200, 1),
+        ];
+        let raw_pos = (11, 200, 3);
+
+        let serial = Arc::new(AtomicI32::new(1));
+        let mods = vec![ModEntry::new("test", Box::new(Mod(serial.clone())))].into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                game.with_turn(|game, lp| {
+                    mod_api::__private::resolve_block_entity_types(
+                        ["test:counter", "test:silent"],
+                        |_| Some(()),
+                    )
+                    .unwrap();
+                    let registry = game.pack.assets.registry;
+                    let dirt = registry.default_state("minecraft:dirt").unwrap();
+                    let comparator = registry.default_state("minecraft:comparator").unwrap();
+
+                    let mut chunk = Chunk::empty(0, 0);
+                    let mut extras = ChunkExtras::default();
+                    for &pos in &mod_positions {
+                        chunk.set(pos.0, pos.1, pos.2, dirt.0);
+                        extras.block_entity_order.push(pos);
+                        lp.common.lv.world.block_entities.insert(
+                            pos,
+                            BlockEntity::Mod(Box::new(ModBlockEntity::new(
+                                "test:counter".into(),
+                                ModBlockEntityFields {
+                                    nbt: Compound::from([("count".into(), Tag::Int(7))]),
+                                    ..Default::default()
+                                },
+                            ))),
+                        );
+                    }
+                    chunk.set(raw_pos.0, raw_pos.1, raw_pos.2, comparator.0);
+                    extras.block_entity_order.push(raw_pos);
+                    extras.block_entities.push(Tag::compound([
+                        ("id", Tag::String("minecraft:comparator".into())),
+                        ("x", Tag::Int(raw_pos.0)),
+                        ("y", Tag::Int(raw_pos.1)),
+                        ("z", Tag::Int(raw_pos.2)),
+                    ]));
+                    chunk.saved = Some(Arc::new(extras));
+                    lp.common.lv.world.chunks.insert((0, 0), Arc::new(chunk));
+
+                    SAVED_AT.with_borrow_mut(Vec::clear);
+                    let capture = game.with_entities(lp, [&lp.common.lv.world.chunks[&(0, 0)]]);
+                    let hook_order: Vec<(i32, i32, i32)> = SAVED_AT.with_borrow(|seen| {
+                        seen.iter().map(|([x, y, z], _)| (*x, *y, *z)).collect()
+                    });
+
+                    let tables = lp.lv.save.0.tables.get().map(|t| &**t);
+                    let encoded = encode_with(
+                        &capture[0],
+                        registry,
+                        game.res.biomes(),
+                        tables,
+                        LevelShape::OVERWORLD,
+                        game.common.res.items(),
+                    );
+                    let Some(Tag::List(entries)) = encoded.tag.get("block_entities") else {
+                        panic!("missing saved block_entities");
+                    };
+                    let saved_all: Vec<((i32, i32, i32), String)> = entries
+                        .iter()
+                        .map(|entry| {
+                            let pos = (
+                                number(entry.get("x")).unwrap() as i32,
+                                number(entry.get("y")).unwrap() as i32,
+                                number(entry.get("z")).unwrap() as i32,
+                            );
+                            let id = text(entry.get("id")).unwrap_or_default().to_owned();
+                            (pos, id)
+                        })
+                        .collect();
+                    let saved_mod_order: Vec<(i32, i32, i32)> = saved_all
+                        .iter()
+                        .filter(|(_, id)| id == "test:counter")
+                        .map(|(p, _)| *p)
+                        .collect();
+
+                    assert_eq!(hook_order.len(), 24);
+                    assert_eq!(
+                        hook_order, saved_mod_order,
+                        "block_entity_save_additional must run in the saved chunk's Java order"
+                    );
+                    let idx = |v: &[(i32, i32, i32)], p| v.iter().position(|&q| q == p).unwrap();
+                    assert!(
+                        idx(&hook_order, (5, 200, 3)) < idx(&hook_order, (7, 200, 1)),
+                        "raw comparator counts at the 24 -> 25 growth border for hook order too"
+                    );
+                    assert_ne!(
+                        saved_all.last().map(|(p, _)| *p),
+                        Some(raw_pos),
+                        "raw comparator sits in its Java slot in the saved chunk"
+                    );
+                });
+            });
+        });
+    }
 }

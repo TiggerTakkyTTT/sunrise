@@ -8,7 +8,8 @@ pub trait Hooks {
     /// Eight bubbles are the vanilla entity event; another positive count is
     /// sent as that many bubble particles, and none sends nothing. Asked on
     /// servers, for the entities `living_breathe` is; a water animal,
-    /// axolotl or nautilus shows no bubbles, as in vanilla.
+    /// axolotl or nautilus shows no bubbles, as in vanilla. An ender dragon
+    /// takes no drowning damage, whatever `damage_amount` says.
     /// It is given the loop `context` of the server that ticks the entity (its
     /// registries, settings and mod list), because it fires inside the tick's
     /// own air and damage update.

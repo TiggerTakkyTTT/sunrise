@@ -453,6 +453,18 @@ pub fn build_with_conditions(
         .flatten()
         .map(|(id, _)| id.clone());
     let known = Known::new(base, &plan, &tags, mod_biomes)?;
+    for m in mods {
+        for block in &m.content.blocks {
+            if let Some(tag) = &block.keep_block_entity_from
+                && !known.has_tag("block", tag)
+            {
+                warnings.push(format!(
+                    "mod {}: block {}: keep_block_entity_from #{tag}: no such tag in the base or installed mods",
+                    m.id, block.id
+                ));
+            }
+        }
+    }
     // ORDER-FREE: sorted keys
     for (file, merge) in &mut tags {
         for (values, _) in &mut merge.layers {

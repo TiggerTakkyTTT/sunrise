@@ -399,6 +399,7 @@ impl ServerGame<'_> {
         // uses left, which `out.fuel_taken` reports.
         let fuel_item = b.items[4].as_ref().map(|s| s.item.clone());
         let (mut out, due) = b.tick_to_brew(
+            &self.common.loop_context,
             &server_world_stations!(self).brewing,
             server_world_items!(self),
             match self.server.world_tables.0.as_ref() {
@@ -430,7 +431,10 @@ impl ServerGame<'_> {
                 b.items = stacks;
                 (None, post)
             } else {
-                let ingredient = b.brew_bottles(&server_world_stations!(self).brewing);
+                let ingredient = b.brew_bottles(
+                    &self.common.loop_context,
+                    &server_world_stations!(self).brewing,
+                );
                 let post = ingredient.is_some();
                 (ingredient, post)
             };

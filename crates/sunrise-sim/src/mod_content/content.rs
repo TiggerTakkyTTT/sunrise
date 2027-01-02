@@ -480,6 +480,24 @@ fn with_conductor_bit(
     Ok((flags & !(CONDUCTOR | CONDUCTOR_ERROR)) | if conducts { CONDUCTOR } else { 0 })
 }
 
+/// Rewrites the flags (column 1) of one `mob-data.json` state row.
+fn rewrite_mob_flags(row: &mut J, state: u32, rewrite: impl FnOnce(u32) -> u32) -> Result<()> {
+    let J::Arr(columns) = row else {
+        return Err(format!("mob-data.json: missing state row {state}").into());
+    };
+    let flags = columns
+        .get_mut(1)
+        .ok_or("mob-data.json: missing state flags")?;
+    let mask = flags.as_u32().ok_or("mob-data.json: invalid state flags")?;
+    *flags = J::Num(rewrite(mask).into());
+    Ok(())
+}
+
+/// `mask` with the bits of `flag` set or cleared.
+fn with_flag(mask: u32, flag: u16, set: bool) -> u32 {
+    (mask & !u32::from(flag)) | if set { u32::from(flag) } else { 0 }
+}
+
 /// Puts a declared state property's values on one of a block's state rows.
 /// Only `facts.json` keeps a state's own row, whose fifth field is
 /// `{"id": …, "properties": {…}}`; the other files' rows are per block, so
@@ -680,6 +698,55 @@ enum SkylightRule {
     Template,
 }
 
+/// What the template class's `getBlockSupportShape` returns.
+#[derive(Clone, Copy)]
+enum SupportRule {
+    /// `BlockBehaviour`'s: the collision shape.
+    Collision,
+    /// A hanging sign's: the outline.
+    Outline,
+    /// A shape of the class's own, whatever the block declares.
+    Template,
+}
+impl SupportRule {
+    /// The rule of the most derived class in `classes` that has one.
+    fn of(classes: &[&str]) -> Self {
+        let rule = classes.iter().find_map(|class| match *class {
+            "CeilingHangingSignBlock" | "WallHangingSignBlock" => Some(Self::Outline),
+            "ChorusFlowerBlock" | "FenceGateBlock" | "LeavesBlock" | "MudBlock"
+            | "ShulkerBoxBlock" | "SnowLayerBlock" | "SoulSandBlock" => Some(Self::Template),
+            _ => None,
+        });
+        rule.unwrap_or(Self::Collision)
+    }
+}
+
+/// The per-state shape tables a declaration rewrites.
+#[derive(Clone, Copy, PartialEq)]
+enum ShapeTable {
+    Collision,
+    Support,
+    Occlusion,
+}
+
+/// A shape's exact boxes, for telling equal shapes apart from different ones.
+fn shape_key(shape: &VoxelShape) -> Vec<[u64; 6]> {
+    let boxes = shape.boxes().iter();
+    boxes
+        .map(|bounds| {
+            [
+                bounds.min(Axis::X),
+                bounds.min(Axis::Y),
+                bounds.min(Axis::Z),
+                bounds.max(Axis::X),
+                bounds.max(Axis::Y),
+                bounds.max(Axis::Z),
+            ]
+            .map(f64::to_bits)
+        })
+        .collect()
+}
+
 /// A block being added: its declaration and where its states go.
 struct NewBlock<'a> {
     stew_effects: Option<J>,
@@ -690,6 +757,7 @@ struct NewBlock<'a> {
     item: Option<String>,
     shapes: Option<Vec<VoxelShape>>,
     collision_shapes: Option<Vec<VoxelShape>>,
+    support_shapes: Option<Vec<VoxelShape>>,
     /// The template's `isAir` property, which precedes the fluid check in the walk evaluator.
     is_air: bool,
     /// Whether each shaped state contains fluid, including intrinsic template fluids.
@@ -697,6 +765,9 @@ struct NewBlock<'a> {
     /// Resolved per-state limits; template inheritance is resolved once at load.
     offset_limits: Vec<Option<(f32, f32)>>,
     skylight: SkylightRule,
+    support: SupportRule,
+    /// `StateFacts::sturdy` per state from the declared support shape; none keeps the template's.
+    sturdy: Option<Vec<u32>>,
     custom_dampening: bool,
     /// Fullness of the published occlusion shape when explicitly enabling occlusion.
     template_occlusion_full: Vec<bool>,
@@ -736,13 +807,68 @@ impl NewBlock<'_> {
     fn declared_occlusion(&self, index: usize, shape: &VoxelShape) -> VoxelShape {
         // A still outline (`outline_offset: false`) is cached where it was declared.
         let still = self.decl.properties.outline_offset == Some(false);
-        self.offset_limits[index].filter(|_| !still).map_or_else(
+        if still {
+            return shape.clone();
+        }
+        self.at_origin(index, shape)
+    }
+
+    /// `shape` with the state's offset at `BlockPos.ZERO`.
+    fn at_origin(&self, index: usize, shape: &VoxelShape) -> VoxelShape {
+        self.offset_limits[index].map_or_else(
             || shape.clone(),
             |limits| {
                 let [x, y, z] = sunrise_core::random::column_offset(limits, 0, 0);
                 shape.moved(Vec3::new(x, y, z))
             },
         )
+    }
+
+    /// The declared shapes `getCollisionShape` returns, before any offset.
+    fn declared_collision(&self) -> Option<&[VoxelShape]> {
+        self.collision_shapes.as_deref().or(self.shapes.as_deref())
+    }
+
+    /// `getBlockSupportShape` in the empty context, at `BlockPos.ZERO` for a shape with an offset;
+    /// none where the template's own stays.
+    fn declared_support(&self, index: usize) -> Option<VoxelShape> {
+        if let Some(shapes) = &self.support_shapes {
+            return Some(shapes[index].clone());
+        }
+        match self.support {
+            SupportRule::Collision
+                if self.decl.context_collision == Some(ContextCollision::Scaffolding) =>
+            {
+                Some(scaffolding_stable_shape())
+            }
+            SupportRule::Collision => self
+                .declared_collision()
+                .map(|shapes| self.at_origin(index, &shapes[index])),
+            SupportRule::Outline => self
+                .shapes
+                .as_ref()
+                .map(|shapes| self.declared_occlusion(index, &shapes[index])),
+            SupportRule::Template => None,
+        }
+    }
+
+    /// The `sturdy` column of [`Self::declared_support`], once per distinct shape.
+    fn declared_sturdy(&self) -> Result<Option<Vec<u32>>> {
+        let mut known = BTreeMap::new(); // LOOKUP
+        (0..self.order.len())
+            .map(|index| {
+                let Some(shape) = self.declared_support(index) else {
+                    return Ok(None);
+                };
+                let key = shape_key(&shape);
+                if let Some(&bits) = known.get(&key) {
+                    return Ok(Some(bits));
+                }
+                let bits = sturdy_bits(&shape)?;
+                known.insert(key, bits);
+                Ok(Some(bits))
+            })
+            .collect()
     }
 
     /// Template states and declared combinations in registry order.
@@ -787,6 +913,8 @@ struct Plan<'a> {
     sounds: BTreeMap<String, J>, // LOOKUP
     /// The mods' creative tabs, in mod order.
     tabs: Vec<&'a CreativeTab>,
+    /// Retired IDs that content may still name.
+    aliases: &'a [RegistryAlias],
 }
 
 /// Component types present in the vanilla item table.

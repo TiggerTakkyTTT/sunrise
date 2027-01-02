@@ -14,6 +14,8 @@ use sunrise_world::loot::PackOverlay;
 use sunrise_world::native_load_context::LoopContext;
 #[cfg(test)]
 mod grindstone_part_tests;
+#[cfg(test)]
+mod mod_brewing_tests;
 mod models;
 #[cfg(test)]
 mod recipe_load_tests;
@@ -122,6 +124,7 @@ impl StationData {
                 let mut brewing = crate::brewing::Brewing::from_recipes(
                     sources.brewing_recipes().cloned().collect(),
                 );
+                brewing.mods = crate::crafting::mod_kinds::ModBrewingRecipes::of(items, sources);
                 let added = |key| sources.property_additions.get(key).into_iter().flatten();
                 brewing.reagents.extend(added("brewing_reagent").cloned());
                 brewing.inputs.extend(added("brewing_input").cloned());
@@ -863,9 +866,20 @@ pub fn grindstone_experience(
 
 pub(crate) use crate::crafting::ParsedStationRecipe;
 pub use crate::crafting::{Smithing, Stonecutting};
+/// One recipe of the type `minecraft:smithing`.
+#[derive(Clone, Debug)]
+pub enum SmithingRecipe {
+    Vanilla(Smithing),
+    /// A mod's own kind (`mod_api::SmithingRecipeKind`).
+    Mod {
+        id: String,
+        recipe: crate::crafting::mod_kinds::ModRecipe,
+    },
+}
 #[derive(Clone, Default)]
 pub struct StationRecipes {
-    pub smithing: Vec<Smithing>,
+    /// In the registration order of all recipe files, vanilla's and mods' together.
+    pub smithing: Vec<SmithingRecipe>,
     /// Descending recipe priority, then vanilla's registration order.
     pub stonecutting: Vec<Stonecutting>,
     /// What mods added to the smithing slots' property sets (template, base,
@@ -896,11 +910,10 @@ impl StationRecipes {
     }
     /// The station tables of `sources`, the recipes one load resolved.
     pub fn from_sources(items: &Items, sources: &crate::crafting::ResolvedSources) -> Self {
-        let mut smithing = Vec::new();
         let mut stonecutting = Vec::new();
         for recipe in sources.station_recipes() {
             match recipe {
-                ParsedStationRecipe::Smithing(recipe) => smithing.push(recipe.clone()),
+                ParsedStationRecipe::Smithing(_) => {}
                 ParsedStationRecipe::Stonecutting(recipe) if !recipe.input.items.is_empty() => {
                     stonecutting.push(recipe.clone())
                 }
@@ -915,7 +928,7 @@ impl StationRecipes {
                 .unwrap_or_default()
         };
         Self {
-            smithing,
+            smithing: sources.smithing_recipes().collect(),
             stonecutting,
             stack_defaults: items.stack_defaults(),
             item_limits: items
@@ -942,6 +955,11 @@ impl StationRecipes {
             || self
                 .smithing
                 .iter()
+                .filter_map(|r| match r {
+                    SmithingRecipe::Vanilla(recipe) => Some(recipe),
+                    // A mod's kind names its items in the property sets.
+                    SmithingRecipe::Mod { .. } => None,
+                })
                 .filter(|r| match r {
                     Smithing::Transform {
                         template,
@@ -1003,7 +1021,8 @@ impl StationRecipes {
         addition: Option<&ItemStack>,
     ) -> Option<(&str, ItemStack)> {
         let nonempty = |stack: &ItemStack| stack.count > 0 && &*stack.item != "minecraft:air";
-        let base = base.filter(|s| nonempty(s))?;
+        let slots = [template, base, addition];
+        let base = base.filter(|s| nonempty(s));
         let optional_matches = |ingredient: &Option<Ingredient>, stack: Option<&ItemStack>| match (
             ingredient,
             stack.filter(|s| nonempty(s)),
@@ -1012,7 +1031,27 @@ impl StationRecipes {
             (Some(ingredient), Some(stack)) => ingredient.test_in(context, stack),
             _ => false,
         };
+        // Built for the first mod recipe reached: a table without one never converts its stacks.
+        let mut mod_input = None;
         for r in &self.smithing {
+            let r = match r {
+                SmithingRecipe::Vanilla(recipe) => recipe,
+                SmithingRecipe::Mod { id, recipe } => {
+                    let input = mod_input.get_or_insert_with(|| {
+                        crate::crafting::mod_kinds::smithing_input(
+                            slots.map(|slot| slot.filter(|s| nonempty(s))),
+                        )
+                    });
+                    if let Some(input) = input
+                        && let Some(output) = recipe.smith(context, input, &self.stack_defaults)
+                    {
+                        return output.map(|output| (id.as_str(), output));
+                    }
+                    continue;
+                }
+            };
+            // Every vanilla recipe has a base.
+            let Some(base) = base else { continue };
             match r {
                 Smithing::Transform {
                     id,
@@ -1081,13 +1120,13 @@ impl StationRecipes {
         pick: &mut dyn FnMut(usize) -> usize,
     ) -> Option<ItemStack> {
         let (base, addition, pattern) = self.smithing.iter().find_map(|r| match r {
-            Smithing::Trim {
+            SmithingRecipe::Vanilla(Smithing::Trim {
                 id: i,
                 base,
                 addition,
                 pattern,
                 ..
-            } if i == id => Some((&base.order, &addition.order, pattern)),
+            }) if i == id => Some((&base.order, &addition.order, pattern)),
             _ => None,
         })?;
         if base.is_empty() || addition.is_empty() {
@@ -1260,7 +1299,7 @@ mod tests {
     fn smithing_trim_reads_the_additions_trim_material() {
         let e = sample();
         let recipes = StationRecipes {
-            smithing: vec![Smithing::Trim {
+            smithing: vec![SmithingRecipe::Vanilla(Smithing::Trim {
                 id: "minecraft:coast".into(),
                 template: Ingredient::of(vec![
                     "minecraft:coast_armor_trim_smithing_template".into(),
@@ -1268,7 +1307,7 @@ mod tests {
                 base: Ingredient::of(vec!["minecraft:diamond_chestplate".into()]),
                 addition: Ingredient::of(vec!["minecraft:gold_ingot".into()]),
                 pattern: crate::crafting::RecipeTrimPattern::Reference("minecraft:coast".into()),
-            }],
+            })],
             ..Default::default()
         };
         let template = ItemStack::new("minecraft:coast_armor_trim_smithing_template", 1);
@@ -1323,13 +1362,13 @@ mod tests {
     fn smithing_trim_names_a_packs_pattern_and_material() {
         let e = sample();
         let recipes = StationRecipes {
-            smithing: vec![Smithing::Trim {
+            smithing: vec![SmithingRecipe::Vanilla(Smithing::Trim {
                 id: "test:zigzag".into(),
                 template: Ingredient::of(vec!["minecraft:stone".into()]),
                 base: Ingredient::of(vec!["minecraft:iron_chestplate".into()]),
                 addition: Ingredient::of(vec!["minecraft:emerald_block".into()]),
                 pattern: crate::crafting::RecipeTrimPattern::Reference("test:zigzag".into()),
-            }],
+            })],
             ..Default::default()
         };
         let template = ItemStack::new("minecraft:stone", 1);
@@ -2445,7 +2484,7 @@ mod tests {
             panic!("wrong rule")
         };
         let stations = StationRecipes {
-            smithing: vec![recipe],
+            smithing: vec![SmithingRecipe::Vanilla(recipe)],
             ..Default::default()
         };
         let base = ItemStack::new("minecraft:stone", 1);
@@ -2476,7 +2515,7 @@ mod tests {
             panic!("wrong rule")
         };
         let stations = StationRecipes {
-            smithing: vec![recipe],
+            smithing: vec![SmithingRecipe::Vanilla(recipe)],
             item_limits: [(Arc::from("minecraft:netherite_sword"), (1, 2031))]
                 .into_iter()
                 .collect(),

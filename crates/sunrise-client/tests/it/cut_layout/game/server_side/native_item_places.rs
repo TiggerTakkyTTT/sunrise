@@ -4054,7 +4054,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(key, BlockEntity::Chest(vec![None; 27]));
+                    .insert(key, BlockEntity::Chest(vec![None; 27].into()));
                 game.edit_entity_slots(lp, 600, |slots, _| {
                     assert!(slots[0].is_none());
                     slots[0] = Some(ItemStack::new("minecraft:sand", 7));
@@ -4188,11 +4188,10 @@ pub(crate) mod tests {
                 let sand = ItemStack::new("minecraft:sand", 7);
                 let mut open = vec![None; 27];
                 open[2] = Some(sand.clone());
-                lp.common
-                    .lv
-                    .world
-                    .block_entities
-                    .insert((i32::MAX - 15, CART_KEY_Y, 600), BlockEntity::Chest(open));
+                lp.common.lv.world.block_entities.insert(
+                    (i32::MAX - 15, CART_KEY_Y, 600),
+                    BlockEntity::Chest(open.into()),
+                );
                 assert_eq!(
                     ItemPlace::EntitySlot {
                         entity: 600,
@@ -4394,7 +4393,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(key, BlockEntity::Chest(vec![None; 27]));
+                    .insert(key, BlockEntity::Chest(vec![None; 27].into()));
                 assert_eq!(
                     game.edit_cart_slots(lp, 600, |slots| {
                         slots[0] = Some(ItemStack::new("minecraft:sand", 7));
@@ -4661,7 +4660,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert((0, 64, 0), BlockEntity::Chest(slots));
+                    .insert((0, 64, 0), BlockEntity::Chest(slots.into()));
                 pig(game, lp, 700, 63.0);
                 let dropped = lp.common.lv.bodies.items.len();
                 game.dispense_from(lp, sunrise_core::position::BlockPos::new(0, 64, 0), dropper)

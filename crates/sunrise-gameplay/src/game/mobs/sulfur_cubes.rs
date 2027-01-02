@@ -30,7 +30,7 @@ impl ServerGame<'_> {
             return;
         };
         let at = [pos.x, pos.y + f64::from(m.height()), pos.z];
-        self.spawn_item(lp, item, at, [0.0, 0.2, 0.0], 10);
+        self.spawn_item_own(lp, item, at, 10);
     }
     /// `SulfurCube.mobInteract`. Returns whether the click was used.
     pub fn interact_sulfur_cube(
@@ -137,6 +137,7 @@ impl ServerGame<'_> {
                 .map(|s| ItemStack { count: 1, ..s });
             if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
                 m.extra.set_body_stack(held);
+                m.set_guaranteed_drop(sunrise_items::equipment::BODY);
             }
             self.consume_held(lp);
             self.sulfur_sound(lp, key, "entity.sulfur_cube.absorb");
@@ -342,6 +343,7 @@ impl ServerGame<'_> {
             }
             if let Some(m) = lp.common.lv.bodies.mobs.get_mut(key) {
                 m.extra.set_body_stack(Some(swallowed.clone()));
+                m.set_guaranteed_drop(sunrise_items::equipment::BODY);
                 m.extra.point = None;
             }
             self.sulfur_sound(lp, key, "entity.sulfur_cube.absorb");

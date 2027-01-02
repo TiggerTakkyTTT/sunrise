@@ -1,7 +1,7 @@
 //! `NeutralMob`'s persistent anger: the absolute end time vanilla saves
 //! (`anger_end_time`) beside Sunrise's per-tick countdown (`Extra::anger`).
 
-use super::{Mob, MobSyncedRef, MobTurn, Species};
+use super::{Mob, MobSyncedRef, MobTurn, Species, Who};
 use crate::store::base::EntityBase;
 
 /// `NeutralMob.readPersistentAngerSaveData`: the anger runs until its end
@@ -11,6 +11,15 @@ pub fn anger_left(anger_end: i64, game_time: i64) -> i32 {
         return 0;
     }
     (anger_end - game_time).clamp(0, i64::from(i32::MAX)) as i32
+}
+/// `NeutralMob.isAngryAt(player)`: the player the anger names, even once it has
+/// run out, or, with the `universal_anger` rule on and nobody named, any player
+/// while the mob is `angry`. In its own tick that is the countdown
+/// (`Extra::anger`), between ticks what is left until the end time. The anger only
+/// names "a player": `may_be_named` is false for one who is known not to be it.
+pub fn angry_at_player(m: &Mob, may_be_named: bool, universal_anger: bool, angry: bool) -> bool {
+    (may_be_named && m.extra.angry_at == Some(Who::Player))
+        || (universal_anger && angry && m.extra.angry_at.is_none())
 }
 /// The `NeutralMob`s whose anger is `Extra::anger`: they write and read
 /// `anger_end_time` and `angry_at`. The bee keeps its own anger, and a

@@ -1,0 +1,1 @@
+sunrise-gameplay game::server_side::melee::mod_mob_tests::a_mods_own_mob_is_hit_under_its_own_id lib daily resources

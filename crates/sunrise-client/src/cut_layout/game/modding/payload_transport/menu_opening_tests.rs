@@ -390,7 +390,7 @@ fn typed_menu_edits_resolve_only_the_current_valid_opening() {
                     .lv
                     .world
                     .block_entities
-                    .replace(POS, BlockEntity::Chest(vec![None; 27]))
+                    .replace(POS, BlockEntity::Chest(vec![None; 27].into()))
                     .unwrap();
                 assert_eq!(
                     menu.opening(&sunrise_gameplay::game::server_side::ServerAtRef {

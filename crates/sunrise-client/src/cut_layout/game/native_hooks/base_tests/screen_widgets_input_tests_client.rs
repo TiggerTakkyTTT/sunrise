@@ -51,7 +51,7 @@ fn inventory_release_post_distinguishes_quick_craft_from_swallowed_release() {
                 .lv
                 .world
                 .block_entities
-                .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
             game.client
                 .remote
                 .as_mut()

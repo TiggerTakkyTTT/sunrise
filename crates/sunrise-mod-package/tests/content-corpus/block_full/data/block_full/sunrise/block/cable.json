@@ -1,6 +1,7 @@
 {
   "template": "minecraft:chorus_plant",
   "connects_to": "#block_full:sockets",
+  "keep_block_entity_from": "#block_full:sockets",
   "thickness": 6,
   "properties": {
     "push_reaction": "PUSH",

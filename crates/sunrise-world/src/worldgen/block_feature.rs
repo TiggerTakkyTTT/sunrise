@@ -125,9 +125,10 @@ impl<'r> FeatureBlockBindings<'r> {
     pub fn registry(&self) -> &'r BlockRegistry {
         self.registry
     }
-    /// All bound states of a block by canonical id (e.g. `minecraft:stone`).
+    /// All bound states of a block by canonical id (e.g. `minecraft:stone`) or by a registry alias of it.
     pub fn block_states(&self, name: &str) -> Option<&Arc<BTreeSet<BlockStateId>>> {
-        self.blocks.get(name)
+        use sunrise_core::registry_aliases::{AliasRegistry, resolve};
+        self.blocks.get(resolve(AliasRegistry::Block, name))
     }
     /// All bound states of a block tag by canonical id (without leading `#`).
     pub fn tag_states(&self, name: &str) -> Option<&Arc<BTreeSet<BlockStateId>>> {
@@ -349,8 +350,7 @@ impl super::block_predicate::PredicateBlockResolver for FeatureBlockBindings<'_>
                     });
             }
             return self
-                .blocks
-                .get(&identifier(name)?)
+                .block_states(&identifier(name)?)
                 .cloned()
                 .ok_or_else(|| DecodeError::Registry(format!("unknown predicate block {name}")));
         }
@@ -381,8 +381,7 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
     fn entry(&self, id: &str) -> Result<Vec<BlockStateId>, String> {
         let name = identifier(id).map_err(|e| e.to_string())?;
         self.bindings
-            .blocks
-            .get(&name)
+            .block_states(&name)
             .map(|states| states.iter().copied().collect())
             .ok_or_else(|| format!("unknown block {id}"))
     }
@@ -683,6 +682,40 @@ mod bound_tag_tests {
             &tags(&[("minecraft:logs", &["minecraft:birch_log"])]),
         );
         assert!(matches!(unknown, Err(DecodeError::Registry(_))));
+    }
+
+    #[test]
+    fn predicates_and_rule_tests_read_an_aliased_block_as_its_entry() {
+        use super::super::{block_predicate::PredicateBlockResolver as _, rule_test::RuleTest};
+        use sunrise_core::random::LegacyRandom;
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let registry = registry();
+        let bindings = FeatureBlockBindings::new(&registry, BTreeSet::new()).unwrap();
+        let set = |json: &str| {
+            let states = bindings.predicate_block_set(json).ok()?;
+            Some(states.iter().map(|state| state.0).collect::<Vec<_>>())
+        };
+        let rule = |kind: &str| {
+            let json = format!(
+                r#"{{"predicate_type":"{kind}","block":"demo:old_log","probability":1.0}}"#
+            );
+            let rule = RuleTest::from_json(&json, &bindings).ok()?;
+            let matches = |state| {
+                rule.test(BlockStateId(state), [0; 3], &mut LegacyRandom::new(0))
+                    .unwrap()
+            };
+            Some((0..7).filter(|&state| matches(state)).collect::<Vec<_>>())
+        };
+        let one = r#""demo:old_log""#;
+        let list = r#"["demo:old_log","minecraft:dirt"]"#;
+        let kinds = ["block_match", "random_block_match"];
+        assert_eq!((set(one), set(list)), (None, None));
+        assert_eq!(kinds.map(rule), [None, None]);
+
+        let _aliases = scope(&[(AliasRegistry::Block, "demo:old_log", "minecraft:oak_log")]);
+        assert_eq!(set(one), Some(vec![2, 3]));
+        assert_eq!(set(list), Some(vec![2, 3, 4]));
+        assert_eq!(kinds.map(rule), [Some(vec![2, 3]), Some(vec![2, 3])]);
     }
 
     #[test]

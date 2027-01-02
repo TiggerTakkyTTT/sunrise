@@ -473,7 +473,9 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = writeln!(result, "G {} {}", p(*pos), event);
                 }
                 // Raised by mods only; block behaviour never queues it.
-                LevelEvent::ContextualGameEvent { .. } | LevelEvent::PushEntitiesUp { .. } => {}
+                LevelEvent::ContextualGameEvent { .. }
+                | LevelEvent::PushEntitiesUp { .. }
+                | LevelEvent::ChunksLoaded => {}
                 // Dispensing from the fixture's empty block entities, as the
                 // client does: the fail event, plus `block_activate` for a
                 // dispenser; a crafter without a recipe only fails.

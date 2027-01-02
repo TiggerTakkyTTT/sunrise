@@ -7,6 +7,7 @@ pub(in crate::game::server_side) use crate::game::commands::data::summon_type_na
 use sunrise_core::nbt::{Compound, JavaString, Tag};
 #[allow(unused_imports)]
 use sunrise_game_data::text::Text;
+use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 use sunrise_gameplay_common::game::native_entity_base::owned;
 use sunrise_gameplay_common::game::potions_common::area_effect_cloud_to_nbt;
 use sunrise_items::item_data::encoder_cache::encoding_live;
@@ -26,6 +27,7 @@ use sunrise_sim::{
         synced::types::SlotComponent,
     },
 };
+use sunrise_world::datafix::{aliases::rename_as, schema::Ty};
 
 #[path = "data_resting_server.rs"]
 mod resting;
@@ -189,6 +191,7 @@ impl crate::game::ServerGame<'_> {
         // `Game::load_mob` would run the finalize it asks for on the next load.
         strip_finalize_tree(&mut tag);
         let kind = self.target_type(lp, t);
+        rename_as(Ty::EntityTree, &kind, &mut tag);
         // What the write left alone is not read anew from here, though a mod it names be away.
         let old = self
             .names_an_absent_mod(&tag)
@@ -264,15 +267,20 @@ impl crate::game::ServerGame<'_> {
                 if let Some(k) = kind {
                     set_key(&mut tag, "id", Tag::String(k.as_str().into()));
                 }
-                let (loaded_base, mut new, mut synced) = entity_nbt::mob_from_nbt_into(
-                    &tag,
-                    self.common.res.mob_types(),
-                    id,
-                    Some(self.common.pack.assets.registry),
-                    self.common.res.items(),
-                    key.and_then(|key| lp.common.lv.bodies.mobs.get(key)),
-                )
-                .ok_or_else(stale)?;
+                let live = key.and_then(|key| lp.common.lv.bodies.mobs.get(key));
+                let load = || {
+                    entity_nbt::mob_from_nbt_into(
+                        &tag,
+                        self.common.res.mob_types(),
+                        id,
+                        Some(self.common.pack.assets.registry),
+                        self.common.res.items(),
+                        live,
+                    )
+                };
+                // Vanilla builds no second mob, of any kind, so this one takes no seeds.
+                let loaded = sunrise_sim::random_source::discard_seeds(load);
+                let (loaded_base, mut new, mut synced) = loaded.ok_or_else(stale)?;
                 let angry_at = sunrise_sim::mobs::loaded_anger_target(&new, &tag);
                 sunrise_sim::mobs::armor::prepare(&new, self.common.motion.attributes());
                 self.resolve_loaded_profession(&loaded_base, &mut new);
@@ -292,7 +300,13 @@ impl crate::game::ServerGame<'_> {
                     let keep_liked_player =
                         unreadable_brain && slot.species() == sunrise_sim::mobs::Species::Allay;
                     new.random = slot.random.clone();
-                    let old = std::mem::replace(slot, new);
+                    let mut old = std::mem::replace(slot, new);
+                    // A brain made with its mob stays, or is made again from the resident random.
+                    if slot.species() == sunrise_sim::mobs::Species::Armadillo
+                        || sunrise_sim::mobs::camel::is_camel(slot.species())
+                    {
+                        sunrise_sim::mobs::animal_brain::load_live(slot, &mut old, &tag);
+                    }
                     // Entity.load updates saved data on the existing entity; lastTradedPlayer survives a live NoAI edit.
                     if slot.species() == sunrise_sim::mobs::Species::Villager {
                         sunrise_sim::mobs::villager::ext_mut(slot).last_traded_player =
@@ -308,15 +322,7 @@ impl crate::game::ServerGame<'_> {
                     slot.extra.passenger = old.extra.passenger;
                     slot.extra.seat = old.extra.seat;
                     slot.extra.vehicle_body = old.extra.vehicle_body;
-                    slot.extra.boarding_cooldown = old.extra.boarding_cooldown;
                     slot.rider = old.rider;
-                    // Runtime-only state (AI, animation) carries over.
-                    // Reset saved armadillo sensors from the resident random.
-                    if slot.species() == sunrise_sim::mobs::Species::Armadillo
-                        && tag.get("Brain").is_some()
-                    {
-                        sunrise_sim::mobs::armadillo::delay_sensors(slot);
-                    }
                     // The anger's sounds and alerts, and a bear's stand, are runtime state.
                     if matches!(
                         slot.species(),
@@ -504,6 +510,8 @@ impl crate::game::ServerGame<'_> {
                     new.attachment_lifetime = std::mem::take(&mut slot.attachment_lifetime);
                     let on_ground = new.ground.on_ground;
                     let no_physics = new.no_physics.unwrap_or(new.marker || new.no_gravity);
+                    new.size_answer = slot.size_answer;
+                    new.load_scale(Some(slot), self.common.motion.attributes());
                     *slot = new;
                     self.write_loaded_base(lp, key, at, |base| {
                         base.velocity = velocity;
@@ -513,6 +521,7 @@ impl crate::game::ServerGame<'_> {
                         base.flags.set(BaseFlags::ON_GROUND, on_ground);
                         base.flags.set(BaseFlags::NO_PHYSICS, no_physics);
                     });
+                    self.refresh_stand_bounds(lp, key);
                 }
             }
             Target::Frame(id) => {
@@ -1614,6 +1623,9 @@ impl crate::game::ServerGame<'_> {
         if let Some(key) = super::target_id(t).and_then(|id| entity_key(lp, id)) {
             self.save_live_portal_cooldown(lp, key, &mut tag);
         }
+        if let Some(rider) = self.riding_target_occupant(lp, t) {
+            crate::game::server_side::entity_io::save_rider_position(self, lp, rider, &mut tag);
+        }
         // `Entity.saveWithoutId` writes `Tags` from the live set, only when nonempty.
         if let Tag::Compound(c) = &mut tag {
             match self.live_tag_set(lp, t).filter(|set| !set.is_empty()) {
@@ -1749,6 +1761,7 @@ impl crate::game::ServerGame<'_> {
         at: Option<[i32; 3]>,
     ) {
         use sunrise_command::block_fields::{report, settle};
+        rename_as(Ty::BlockEntity, kind, tag);
         let errors = settle(kind, tag, &self.common.ui.registries);
         if !errors.is_empty() {
             log::warn!(
@@ -1788,12 +1801,14 @@ impl crate::game::ServerGame<'_> {
                 if let Some(Tag::String(kind)) = own.as_ref().and_then(|own| own.get("id")) {
                     self.settle_block_fields(&kind.to_string_lossy(), &mut tag, Some(*p));
                 }
+                let key = (p[0], p[1], p[2]);
                 if self.set_pot_data(lp, *p, &tag).is_some() {
+                    self.output_signal_changed(lp, key);
                     return Ok(());
                 }
-                let key = (p[0], p[1], p[2]);
                 if let Some(changed) = self.load_comparator_output(lp, *p, &tag) {
                     changed.ok_or_else(|| err("commands.data.block.invalid", &[]))?;
+                    self.output_signal_changed(lp, key);
                     self.mark_block_entity_updated(lp, key);
                     return Ok(());
                 }
@@ -1824,6 +1839,7 @@ impl crate::game::ServerGame<'_> {
                     self.command_block_loaded(lp, key, was_auto);
                     // BlockDataAccessor.setData: setChanged and sendBlockUpdated(3),
                     // even when the block state itself stays the same.
+                    self.output_signal_changed(lp, key);
                     self.mark_block_entity_updated(lp, key);
                     let state = lp.common.lv.world.block(p[0], p[1], p[2]);
                     // Redraw what shows the block entity (signs, banners).
@@ -1929,6 +1945,10 @@ impl crate::game::ServerGame<'_> {
 }
 
 #[cfg(test)]
+#[path = "data/camel_brain_tests_server.rs"]
+mod camel_brain_tests;
+
+#[cfg(test)]
 #[path = "data/drop_chances_tests_server.rs"]
 mod drop_chances_tests;
 
@@ -1936,7 +1956,6 @@ mod drop_chances_tests;
 #[path = "data/fire_tests_server.rs"]
 pub mod fire_tests;
 
-use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 use sunrise_gameplay_common::game::tables::GameItems as _;
 
 use sunrise_gameplay_common::game::entity_sections::EntitySectionsGameExt1 as _;

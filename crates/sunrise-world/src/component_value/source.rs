@@ -904,9 +904,16 @@ pub fn item_stack_from_tag_with(
     )
 }
 
+/// An item's `Identifier`, with a registry alias resolved to its item.
+fn item_identifier(t: &Tag) -> Result<String> {
+    use sunrise_core::registry_aliases::{AliasRegistry, target};
+    let id = identifier(&string(t)?)?;
+    Ok(target(AliasRegistry::Item, &id).map_or(id, str::to_owned))
+}
+
 fn template_tag(t: &Tag, source: Source<'_>) -> Result<Template> {
     if matches!(t, Tag::String(_)) {
-        let item = identifier(&string(t)?)?;
+        let item = item_identifier(t)?;
         if item == "minecraft:air" {
             return Err("air is not a template item".into());
         }
@@ -925,7 +932,7 @@ fn template_tag(t: &Tag, source: Source<'_>) -> Result<Template> {
 }
 
 fn compound_template_tag(t: &Tag, source: Source<'_>) -> Result<Template> {
-    let item = identifier(&string(t.get("id").ok_or("missing template item")?)?)?;
+    let item = item_identifier(t.get("id").ok_or("missing template item")?)?;
     if item == "minecraft:air" {
         return Err("air is not a template item".into());
     }
@@ -1006,6 +1013,7 @@ fn template_patch(tag: &Tag, source: Source<'_>) -> Result<Patch> {
     let Tag::Compound(components) = tag else {
         return Err("template components are not a map".into());
     };
+    let components = &*crate::datafix::aliases::renamed_components(components);
     let mut patch = Vec::with_capacity(components.len());
     for (name, value) in components {
         let name = name.to_string_lossy();

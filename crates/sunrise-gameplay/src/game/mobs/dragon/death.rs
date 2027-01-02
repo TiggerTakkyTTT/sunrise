@@ -25,7 +25,7 @@ impl crate::game::ServerGame<'_> {
                     "minecraft:ender_dragon",
                     Some("killed")
                 );
-                self.discard_resident_dragon(lp, key);
+                self.remove_resident_dragon(lp, key, RemovalReason::Killed);
             }
             return;
         }
@@ -77,7 +77,7 @@ impl crate::game::ServerGame<'_> {
                     Some("killed")
                 );
             }
-            self.discard_resident_dragon(lp, key);
+            self.remove_resident_dragon(lp, key, RemovalReason::Killed);
             if fight {
                 self.dragon_killed(lp);
             }

@@ -168,6 +168,12 @@ pub(in crate::game::client_side) fn stonecutter_drag_offs(y: f32) -> f32 {
     ((y - 14.0 - 7.5) / (54.0 - 15.0)).clamp(0.0, 1.0)
 }
 
+/// `MerchantScreen.mouseScrolled`: `Mth.clamp((int)(scrollOff - scrollY), 0, max)`,
+/// so a fractional wheel step that truncates to zero does not move the list.
+fn merchant_scrolled(scroll: usize, max: usize, d: f32) -> usize {
+    ((scroll as f64 - f64::from(d)) as i32).clamp(0, max as i32) as usize
+}
+
 /// The 108x19 enchantment button `i` (relative to the GUI origin).
 pub(in crate::game::client_side) fn enchant_button(i: usize) -> (f32, f32, f32, f32) {
     (60.0, 14.0 + 19.0 * i as f32, 108.0, 19.0)
@@ -947,7 +953,7 @@ impl crate::game::ClientGame<'_> {
             && m.session.offers.len() > 7
         {
             let max = m.session.offers.len() - 7;
-            m.scroll = ((m.scroll as f64 - f64::from(d)) as i32).clamp(0, max as i32) as usize;
+            m.scroll = merchant_scrolled(m.scroll, max, d);
             true
         } else {
             false
@@ -3076,6 +3082,28 @@ pub(in crate::game) mod tests {
         assert_eq!((ui.scroll, ui.start), (1.0, 16));
         s.stone.recipes.truncate(12);
         assert!(!s.stonecutter_scrolls());
+    }
+
+    /// `MerchantScreen.mouseScrolled`: the offset is `(int)(scrollOff - scrollY)`
+    /// clamped, so the list moves by as many rows as the event's delta and a
+    /// fractional delta still moves one row (the truncation is after the
+    /// subtraction).
+    #[test]
+    fn the_offers_scroll_by_the_wheel_delta() {
+        assert_eq!(merchant_scrolled(3, 5, 1.0), 2, "one notch down");
+        assert_eq!(merchant_scrolled(3, 5, -1.0), 4, "one notch up");
+        assert_eq!(
+            merchant_scrolled(3, 5, 0.25),
+            2,
+            "a fraction still moves a row"
+        );
+        assert_eq!(
+            merchant_scrolled(3, 5, 2.5),
+            0,
+            "a two-and-a-half notch event"
+        );
+        assert_eq!(merchant_scrolled(0, 5, 1.0), 0, "clamped at the top");
+        assert_eq!(merchant_scrolled(5, 5, -1.0), 5, "clamped at the bottom");
     }
 }
 

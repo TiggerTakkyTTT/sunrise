@@ -407,6 +407,7 @@ impl Consumption {
     }
     /// Finish the original item use after its own effects have moved the actor.
     /// Refuse a replaced mouth stack or actor instead of overwriting listener writes.
+    /// The caller runs [`reset_eating`] once nothing can undo the use any more.
     pub fn finish(
         &self,
         m: &mut Mob,
@@ -431,9 +432,13 @@ impl Consumption {
             });
             m.extra.set_main_hand_stack(remainder);
         }
-        m.extra.ints[TICKS_SINCE_EATEN] = 0;
         true
     }
+}
+
+/// `Fox.aiStep` sets `ticksSinceEaten` to 0 last, after `finishUsingItem` and `setItemSlot`.
+pub fn reset_eating(m: &mut Mob) {
+    m.extra.ints[TICKS_SINCE_EATEN] = 0;
 }
 
 /// Decide consumption after incrementing the fox's eat counter, before drawing
@@ -483,7 +488,11 @@ pub fn apply_consumption(
         return false;
     }
     let position = base.position();
-    decision.finish(m, base, synced.read(), position, w.items)
+    let finished = decision.finish(m, base, synced.read(), position, w.items);
+    if finished {
+        reset_eating(m);
+    }
+    finished
 }
 
 /// `Fox.tick` and `Fox.aiStep`: eating, and `SoundEvents.FOX_AGGRO`

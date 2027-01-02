@@ -180,7 +180,7 @@ fn chest_level(
     }
     lp.common.lv.world.block_entities.insert(
         (3, 64, 1),
-        sunrise_level::containers::BlockEntity::Chest(contents),
+        sunrise_level::containers::BlockEntity::Chest(contents.into()),
     );
 }
 

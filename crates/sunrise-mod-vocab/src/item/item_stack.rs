@@ -138,6 +138,14 @@ pub fn shared_components(stack: &ItemStack) -> &SharedComponents {
         .map_or(NONE, |components| &components.shared)
 }
 
+/// Whether a callback left `stack` as the `original` it was lent, shared values included.
+pub fn stack_untouched(stack: Option<&ItemStack>, original: Option<&ItemStack>) -> bool {
+    match (stack, original) {
+        (Some(stack), Some(original)) => stack == original && stack.same_shared(original),
+        (stack, original) => stack.is_none() && original.is_none(),
+    }
+}
+
 /// Hold the shared values of the engine stack this API stack was projected from. One whose
 /// component the projection left out is ignored.
 pub fn set_shared_components(stack: &mut ItemStack, shared: &SharedComponents) {

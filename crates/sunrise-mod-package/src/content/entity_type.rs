@@ -32,6 +32,19 @@ pub struct EntityType {
     pub id: String,
     /// one of [`super::ENTITY_TEMPLATES`].
     pub template: String,
+    /// `EntityType.Builder.clientTrackingRange`: how far away, in chunks, clients are told of
+    /// the type, 0 to 255. Zero never tells them. Omitted inherits the template.
+    #[serde(default, deserialize_with = "deserialize_tracking_range")]
+    pub client_tracking_range: Option<u8>,
+    /// `EntityType.Builder.updateInterval`: the ticks between two updates to clients, at
+    /// least 1. `i32::MAX` is `noUpdateInterval`. Omitted inherits the template.
+    #[serde(default, deserialize_with = "deserialize_update_interval")]
+    pub update_interval: Option<u32>,
+    /// Translation key of a fixed `Entity.getDisplayName`: wherever the game shows the
+    /// entity's display name, this unstyled text stands in for its custom name and its
+    /// team's formatting. Omitted is vanilla's own answer.
+    #[serde(default)]
+    pub display_name: Option<String>,
     /// Whether a living type may spawn and remain in Peaceful. Omitted inherits the template.
     #[serde(default, deserialize_with = "deserialize_peaceful_setting")]
     pub allowed_in_peaceful: Option<bool>,
@@ -60,7 +73,9 @@ pub struct EntityType {
     /// when the content root builds.
     #[serde(default)]
     pub attributes: BTreeMap<String, f64>,
-    /// passenger attachment points (`passenger_attachments`).
+    /// a living type's or a minecart's passenger attachment points
+    /// (`passenger_attachments`). A living type that omits them has its template's, a
+    /// minecart the top of its box, as an `EntityType.Builder` that sets none.
     #[serde(default, deserialize_with = "deserialize_passenger_attachments")]
     pub passenger_attachments: Vec<[f32; 3]>,
     /// Omitted slots inherit the template selection.
@@ -92,7 +107,7 @@ pub struct EntityType {
     #[serde(default)]
     pub display_offset: Option<i32>,
     /// Translation key of a minecart's menu title, whatever the cart is named;
-    /// omitted is the title the template's menu has.
+    /// omitted is `display_name`, else the title the template's menu has.
     #[serde(default)]
     pub title: Option<String>,
     /// The menu a minecart opens: the template's (also when omitted), or one of the
@@ -171,6 +186,22 @@ impl EntityType {
 }
 
 impl EntityType {
+    /// Checks the keys every template takes.
+    pub(super) fn validate_shared_keys(&self, name: &str) -> Result<(), String> {
+        if self.display_name.as_deref() == Some("") {
+            return Err(format!("{name}: display_name is a translation key"));
+        }
+        if !self
+            .passenger_attachments
+            .iter()
+            .flatten()
+            .all(|f| f.is_finite())
+        {
+            return Err(format!("{name}: passenger attachments are finite numbers"));
+        }
+        Ok(())
+    }
+
     /// Refuses a minecart's keys on any other type.
     pub(super) fn validate_minecart_keys(&self, name: &str) -> Result<(), String> {
         let declared = [
@@ -304,7 +335,7 @@ impl EntityType {
                 "{name}: only a living type has renderer shadow overrides"
             ));
         }
-        if !self.passenger_attachments.is_empty() {
+        if !self.passenger_attachments.is_empty() && !self.is_minecart() {
             return Err(format!(
                 "{name}: only a living type has passenger attachments (its template is {})",
                 self.template
@@ -318,6 +349,36 @@ impl EntityType {
         }
         Ok(())
     }
+}
+
+/// The builder takes any `int`; no view reaches past 255 chunks, and a negative range tracks
+/// nothing, as 0 does.
+fn deserialize_tracking_range<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<u8>, D::Error> {
+    let chunks = i64::deserialize(d)?;
+    u8::try_from(chunks).map(Some).map_err(|_| {
+        serde::de::Error::custom(format_args!(
+            "client_tracking_range is 0 to 255 chunks, not {chunks}"
+        ))
+    })
+}
+
+/// The builder takes any `int`, but `UpdateInterval.periodic` divides by it.
+fn deserialize_update_interval<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<u32>, D::Error> {
+    let ticks = i64::deserialize(d)?;
+    u32::try_from(ticks)
+        .ok()
+        .filter(|t| (1..=i32::MAX as u32).contains(t))
+        .map(Some)
+        .ok_or_else(|| {
+            serde::de::Error::custom(format_args!(
+                "update_interval is 1 to {} ticks, not {ticks}",
+                i32::MAX
+            ))
+        })
 }
 
 fn deserialize_peaceful_setting<'de, D: serde::Deserializer<'de>>(
@@ -381,6 +442,100 @@ capabilities = ["registries"]
             ))
             .unwrap_err();
             assert!(error.contains(name), "{error}");
+        }
+    }
+
+    /// Every template takes both tracking keys, at the limits too, and refuses what no
+    /// `EntityType` can run with.
+    #[test]
+    fn every_template_takes_a_tracking_range_and_update_interval() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracking.smod");
+        let name = "data/bird/sunrise/entity_type/mob.json";
+        let manifest = r#"id = "bird"
+name = "Bird"
+version = "1.0"
+api = "0.2"
+side = "both"
+capabilities = ["registries"]
+"#;
+        let read = |template: &str, keys: &str| {
+            let item = if super::LIVING_TEMPLATES.contains(&template) {
+                ""
+            } else {
+                r#","item":"bird:ball""#
+            };
+            let file = format!(r#"{{"template":"{template}"{item}{keys}}}"#);
+            let files: [(&str, &[u8]); 2] = [
+                (
+                    "data/bird/sunrise/item/ball.json",
+                    br#"{"template":"minecraft:stick"}"#,
+                ),
+                (name, file.as_bytes()),
+            ];
+            std::fs::write(&path, Package::write_files(manifest, &files).unwrap()).unwrap();
+            let package = Package::read(&path).unwrap();
+            let content = Content::read(&path, &package.manifest)?;
+            let t = &content.entity_types[0];
+            Ok::<_, String>((t.client_tracking_range, t.update_interval))
+        };
+        for template in crate::content::ENTITY_TEMPLATES {
+            assert_eq!(read(template, ""), Ok((None, None)), "{template}");
+            assert_eq!(
+                read(
+                    template,
+                    r#","client_tracking_range":5,"update_interval":20"#
+                ),
+                Ok((Some(5), Some(20))),
+                "{template}"
+            );
+        }
+        let zombie = |keys: &str| read("minecraft:zombie", keys);
+        assert_eq!(
+            zombie(r#","client_tracking_range":0,"update_interval":1"#),
+            Ok((Some(0), Some(1)))
+        );
+        assert_eq!(
+            zombie(r#","client_tracking_range":255,"update_interval":2147483647"#),
+            Ok((Some(255), Some(i32::MAX as u32)))
+        );
+        for (key, value, why) in [
+            (
+                "client_tracking_range",
+                "-1",
+                "client_tracking_range is 0 to 255 chunks, not -1",
+            ),
+            (
+                "client_tracking_range",
+                "256",
+                "client_tracking_range is 0 to 255 chunks, not 256",
+            ),
+            ("client_tracking_range", "5.5", "invalid type"),
+            ("client_tracking_range", "\"5\"", "invalid type"),
+            ("client_tracking_range", "null", "invalid type"),
+            (
+                "update_interval",
+                "0",
+                "update_interval is 1 to 2147483647 ticks, not 0",
+            ),
+            (
+                "update_interval",
+                "-3",
+                "update_interval is 1 to 2147483647 ticks, not -3",
+            ),
+            (
+                "update_interval",
+                "2147483648",
+                "update_interval is 1 to 2147483647 ticks, not 2147483648",
+            ),
+            ("update_interval", "3.0", "invalid type"),
+            ("update_interval", "null", "invalid type"),
+        ] {
+            let error = zombie(&format!(r#","{key}":{value}"#)).unwrap_err();
+            assert!(
+                error.contains(name) && error.contains(why),
+                "{key} {value}: {error}"
+            );
         }
     }
 

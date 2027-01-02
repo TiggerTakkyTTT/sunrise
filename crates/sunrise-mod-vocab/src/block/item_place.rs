@@ -10,7 +10,9 @@
 //! answering more than it was asked is a mod bug, named once, and the write aborts.
 use crate::HostTransaction;
 use crate::content::resource::transfer_amount;
-use crate::item::item_stack::{component_edits::edit_item_components, read_stack_view};
+use crate::item::item_stack::{
+    component_edits::edit_item_components, read_stack_view, stack_untouched,
+};
 use crate::{
     BundleItems, Capability, Direction, ENTITY_ITEMS, EquipmentSlot, Hand, Host, ITEMS,
     ItemComponentEditor, ItemKey, ItemResource, ItemStack, ItemStackView, LevelRef, MenuRef,
@@ -893,7 +895,7 @@ impl ItemPlace {
         let edits = edit_item_components(ItemStackView::from_stack(&before), &read_override, edit);
         let mut stack = before.clone();
         edits.apply_to(&mut stack);
-        if stack == before && stack.same_shared(&before) {
+        if stack_untouched(Some(&stack), Some(&before)) {
             return Ok(());
         }
         let count = stack.count();

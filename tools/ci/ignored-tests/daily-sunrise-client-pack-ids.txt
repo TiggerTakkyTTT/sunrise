@@ -1,0 +1,2 @@
+# Daily-lane tests (PACKAGE TEST TARGET daily REASON; exact sorted libtest identities, checked in CI).
+sunrise-client cut_layout::game::pack_discovery::tests::a_registration_cannot_take_the_id_of_one_of_the_games_packs lib daily resources

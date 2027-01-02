@@ -68,7 +68,7 @@ impl crate::game::ServerGame<'_> {
             let r = lp.common.lv.world.random.get_mut();
             let vx = 0.05 * dx + r.next_double() * 0.02;
             let vz = 0.05 * dz + r.next_double() * 0.02;
-            self.spawn_item(lp, seeds, at, [vx, 0.05, vz], 0);
+            self.spawn_item_thrown(lp, seeds, at, [vx, 0.05, vz], 0);
         }
         self.server_play_sound(
             "minecraft:block.pumpkin.carve",

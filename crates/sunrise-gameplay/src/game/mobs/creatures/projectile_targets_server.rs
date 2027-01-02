@@ -645,6 +645,77 @@ impl<'r> crate::game::ServerGame<'r> {
         }
         out
     }
+    /// `hurtServer` of the block-attached entity `id` (item frame, painting, cushion or leash
+    /// knot), whatever hurts it: true when accepted, None for any other entity.
+    pub(in crate::game::server_side) fn hurt_block_attached(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        id: u32,
+        source: sunrise_sim::health::HurtSource<'_>,
+        causing: Option<Target>,
+        by_player: bool,
+        creative: bool,
+    ) -> Option<bool> {
+        let frame = body_of(lp, id, |b| &b.item_frames).map(|f| f.kind());
+        let painting = body_key(lp, id, |b| &b.paintings);
+        let cushion =
+            body_of(lp, id, |b| &b.cushions).map(|c| BlockPos::new(c.pos[0], c.pos[1], c.pos[2]));
+        let kind = if let Some(kind) = frame {
+            kind
+        } else if painting.is_some() {
+            "minecraft:painting"
+        } else if cushion.is_some() {
+            "minecraft:cushion"
+        } else if self.is_leash_knot(lp, id) {
+            "minecraft:leash_knot"
+        } else {
+            return None;
+        };
+        // Cushion.hurtServer first: `mayBuild` and `mayInteract` (spawn protection).
+        if let Some(pos) = cushion {
+            let (may_build, may_interact) = match causing {
+                Some(Target::Player) => (self.may_build(lp), self.may_interact_at(lp, pos)),
+                Some(Target::Guest(conn)) if self.server.players.actor_conn() == Some(conn) => {
+                    (self.may_build(lp), self.may_interact_at(lp, pos))
+                }
+                Some(Target::Guest(conn)) => (
+                    self.command_guest_read(lp, conn)
+                        .is_none_or(|g| g.mode.abilities.may_build),
+                    self.as_player(lp, conn, |g, lp| g.may_interact_at(lp, pos))
+                        .unwrap_or(true),
+                ),
+                _ => (true, true),
+            };
+            if !may_build || !may_interact {
+                return Some(false);
+            }
+        }
+        // ItemFrame.hurtServer looks at `mobGriefing` itself, only when the frame breaks.
+        let mob_blocked = frame.is_none()
+            && matches!(causing, Some(Target::Mob(_) | Target::Dragon(_)))
+            && !self
+                .common
+                .ui
+                .rules
+                .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING);
+        let refused = self.saved_refuses_damage(lp, id, source.damage_type, creative);
+        let damage_type = source.damage_type;
+        if mob_blocked || self.native_nonliving_invulnerable(lp, id, kind, source, refused) {
+            return Some(false);
+        }
+        // A listener had the game in its hands: every body is found again.
+        Some(if frame.is_some() {
+            self.source_hurts_frame(lp, id, by_player, creative, causing, damage_type)
+        } else if painting.is_some() {
+            body_key(lp, id, |b| &b.paintings)
+                .is_some_and(|key| self.break_painting_by(lp, key, by_player, causing))
+        } else if cushion.is_some() {
+            body_key(lp, id, |b| &b.cushions)
+                .is_some_and(|key| self.break_cushion_by(lp, key, causing))
+        } else {
+            self.break_leash_knot(lp, id, causing)
+        })
+    }
     /// Unified `hurtServer` dispatch for every non-mob pickable target.
     pub(in crate::game::server_side) fn projectile_hurts_non_mob(
         &mut self,
@@ -654,13 +725,6 @@ impl<'r> crate::game::ServerGame<'r> {
     ) -> NonMobHit {
         let (causing_target, by_player, creative, causing_id) =
             self.projectile_source_info(lp, info);
-        let mob_blocked = !self
-            .common
-            .ui
-            .rules
-            .bool_at(sunrise_game_data::gamerules::vanilla::MOB_GRIEFING)
-            && matches!(causing_target, Some(Target::Mob(_)));
-
         // ArmorStand.hurtServer (igniteForSeconds clears freeze; refusal restores fire_ticks only).
         if let Some(key) = body_key(lp, id, |b| &b.armor_stands) {
             let prev_fire = lp
@@ -712,110 +776,18 @@ impl<'r> crate::game::ServerGame<'r> {
             };
         }
 
-        // ItemFrame / GlowItemFrame (`ItemFrame.hurtServer`).
-        if let Some(frame) = body_of(lp, id, |b| &b.item_frames) {
-            let kind = frame.kind();
-            if self.object_refuses_projectile(lp, info, id, kind, causing_id, creative) {
-                return NonMobHit::Refused;
-            }
-            let hurt = self.projectile_hurts_frame_by(
-                lp,
-                id,
-                by_player,
-                creative,
-                causing_target,
-                info.damage_type,
-            );
-            return if hurt {
-                NonMobHit::Hurt
-            } else {
-                NonMobHit::Refused
-            };
-        }
-
-        // Painting (`BlockAttachedEntity.hurtServer`).
-        if body_key(lp, id, |b| &b.paintings).is_some() {
-            if mob_blocked
-                || self.object_refuses_projectile(
-                    lp,
-                    info,
-                    id,
-                    "minecraft:painting",
-                    causing_id,
-                    creative,
-                )
-            {
-                return NonMobHit::Refused;
-            }
-            let Some(key) = body_key(lp, id, |b| &b.paintings) else {
-                return NonMobHit::Refused;
-            };
-            let broken = self.break_painting_by(lp, key, by_player, causing_target);
-            return if broken {
-                NonMobHit::Hurt
-            } else {
-                NonMobHit::Refused
-            };
-        }
-
-        // Cushion (`Cushion.hurtServer`: checks `mayBuild` and `mayInteract` spawn protection).
-        if let Some(pos) =
-            body_of(lp, id, |b| &b.cushions).map(|c| BlockPos::new(c.pos[0], c.pos[1], c.pos[2]))
+        // The block-attached kinds: `/damage` hurts them through the same call.
+        let source = sunrise_sim::health::HurtSource {
+            damage_type: info.damage_type,
+            causing: causing_id,
+            direct: info.direct_id as i32,
+            position: Some([info.position.x, info.position.y, info.position.z]),
+            direct_type: None,
+        };
+        if let Some(hurt) =
+            self.hurt_block_attached(lp, id, source, causing_target, by_player, creative)
         {
-            let (may_build, may_interact) = match causing_target {
-                Some(Target::Player) => (self.may_build(lp), self.may_interact_at(lp, pos)),
-                Some(Target::Guest(conn)) if self.server.players.actor_conn() == Some(conn) => {
-                    (self.may_build(lp), self.may_interact_at(lp, pos))
-                }
-                Some(Target::Guest(conn)) => (
-                    self.command_guest_read(lp, conn)
-                        .is_none_or(|g| g.mode.abilities.may_build),
-                    self.as_player(lp, conn, |g, lp| g.may_interact_at(lp, pos))
-                        .unwrap_or(true),
-                ),
-                _ => (true, true),
-            };
-            if !may_build
-                || !may_interact
-                || mob_blocked
-                || self.object_refuses_projectile(
-                    lp,
-                    info,
-                    id,
-                    "minecraft:cushion",
-                    causing_id,
-                    creative,
-                )
-            {
-                return NonMobHit::Refused;
-            }
-            let Some(key) = body_key(lp, id, |b| &b.cushions) else {
-                return NonMobHit::Refused;
-            };
-            let broken = self.break_cushion_by(lp, key, causing_target);
-            return if broken {
-                NonMobHit::Hurt
-            } else {
-                NonMobHit::Refused
-            };
-        }
-
-        // LeashFenceKnotEntity (`BlockAttachedEntity.hurtServer`), natural or explicit.
-        if self.is_leash_knot(lp, id) {
-            if mob_blocked
-                || self.object_refuses_projectile(
-                    lp,
-                    info,
-                    id,
-                    "minecraft:leash_knot",
-                    causing_id,
-                    creative,
-                )
-            {
-                return NonMobHit::Refused;
-            }
-            let broken = self.break_leash_knot(lp, id, causing_target);
-            return if broken {
+            return if hurt {
                 NonMobHit::Hurt
             } else {
                 NonMobHit::Refused

@@ -1805,7 +1805,7 @@ pub mod tests {
                 world.set(pos.0, pos.1, pos.2, barrel).unwrap();
                 world
                     .block_entities
-                    .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                    .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                 game.client
                     .remote
                     .as_mut()

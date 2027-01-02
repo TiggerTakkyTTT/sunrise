@@ -18,26 +18,16 @@ impl TickRound {
 pub enum MobResidual {
     Attachments,
     EquipmentAttributes,
-    Riders,
-    StatCounters,
     Scoreboard,
     Bossbars,
-    Border,
-    BorderDamage,
-    Advancements,
 }
 
 impl MobResidual {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 4] = [
         Self::Attachments,
         Self::EquipmentAttributes,
-        Self::Riders,
-        Self::StatCounters,
         Self::Scoreboard,
         Self::Bossbars,
-        Self::Border,
-        Self::BorderDamage,
-        Self::Advancements,
     ];
 }
 

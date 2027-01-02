@@ -272,6 +272,7 @@ impl crate::game::ClientGame<'_> {
             trigger_hooks: &trigger_hooks,
             trigger_extras: &trigger_extras,
             world: &mut lp.common.lv.world,
+            chunk_loader: None,
             facts: self.common.res.facts(),
             // The client's state holds no world tables: its level's suffocation rules are the
             // game's own.
@@ -320,6 +321,7 @@ impl crate::game::ClientGame<'_> {
             rand_sequences: &mut scratch_rand_sequences,
             pending: &mut self.common.pending,
             spill: &mut client_spill,
+            entity_ids: None,
             tickets: sunrise_sim::ticket_levels::ChunkTickets::default().levels(),
             random_tick_sections: &mut scratch_random_tick_sections,
             lid_openers: &mut scratch_lid_openers,

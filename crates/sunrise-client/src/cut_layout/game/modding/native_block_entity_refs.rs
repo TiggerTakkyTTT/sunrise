@@ -234,7 +234,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert((0, 64, 0), BlockEntity::Chest(vec![None; 2]));
+                    .insert((0, 64, 0), BlockEntity::Chest(vec![None; 2].into()));
                 assert!(
                     !player
                         .open_menu(
@@ -247,7 +247,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert((0, 64, 0), BlockEntity::Chest(vec![None; 27]));
+                    .insert((0, 64, 0), BlockEntity::Chest(vec![None; 27].into()));
                 let dimension = game
                     .server
                     .lan

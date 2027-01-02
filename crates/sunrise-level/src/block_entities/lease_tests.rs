@@ -13,7 +13,7 @@ static VALUE: AttachmentType<i32> = AttachmentType {
 const P: Pos = (1, 64, 1);
 const Q: Pos = (17, 64, 1);
 fn chest(size: usize) -> BlockEntity {
-    BlockEntity::Chest(vec![None; size])
+    BlockEntity::Chest(vec![None; size].into())
 }
 fn level() -> BlockEntities {
     let mut entities = BlockEntities::default();

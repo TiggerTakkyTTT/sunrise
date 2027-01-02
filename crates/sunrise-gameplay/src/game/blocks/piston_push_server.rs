@@ -1567,7 +1567,8 @@ impl crate::game::ServerGame<'_> {
             authoritative,
         );
         if lid_boat && boat_simulates {
-            let pos = lp.common.lv.store.base(key)?.position();
+            let base = lp.common.lv.store.base(key)?;
+            let (pos, vertical_velocity) = (base.position(), base.velocity.y);
             let fall = lp
                 .common
                 .lv
@@ -1576,6 +1577,7 @@ impl crate::game::ServerGame<'_> {
                 .get(key)
                 .map(|b| self.common.boat_fall(&lp.common, b, pos, moved.y));
             if let (Some(fall), Some(b)) = (fall, lp.common.lv.bodies.boats.get_mut(key)) {
+                b.last_y_velocity = vertical_velocity;
                 b.fall_distance = fall;
             }
         }

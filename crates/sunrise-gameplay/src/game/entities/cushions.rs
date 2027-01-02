@@ -491,7 +491,7 @@ impl crate::game::ServerGame<'_> {
             return true;
         }
         let stack = c.item_stack_with_data();
-        self.spawn_item(lp, stack, [p.x, p.y, p.z], [0.0; 3], 10);
+        self.spawn_item_own(lp, stack, [p.x, p.y, p.z], 10);
         true
     }
 

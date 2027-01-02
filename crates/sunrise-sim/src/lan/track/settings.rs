@@ -1,12 +1,58 @@
 use super::lifecycle::TrackClock;
 use crate::fast_hash::FxHashMap;
-use crate::{minecart_types::behavior_spec, store::classes_generated::KINDS};
+use crate::{
+    minecart_types::behavior_spec,
+    store::classes_generated::{KINDS, KindSpec, kind_spec},
+};
 use mod_api::EntityTypeKey;
 use std::sync::OnceLock;
+use sunrise_mod_package::content::EntityType;
+
+/// A content entity type's own tracking settings; what it leaves out is its template's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnTracking {
+    /// `EntityType.clientTrackingRange`, in chunks.
+    pub range: Option<u8>,
+    /// `EntityType.updateInterval`, in ticks.
+    pub interval: Option<u32>,
+}
+
+impl From<&EntityType> for OwnTracking {
+    fn from(declared: &EntityType) -> Self {
+        Self {
+            range: declared.client_tracking_range,
+            interval: declared.update_interval,
+        }
+    }
+}
+
+impl OwnTracking {
+    /// These settings over those of `template`, or `EntityType.Builder`'s when it has none.
+    fn over(self, template: Option<&KindSpec>) -> (u8, u32, bool) {
+        let (range, interval, deltas) = template.map_or((5, 3, true), |spec| {
+            (
+                spec.traits.tracking_range,
+                spec.traits.update_interval,
+                spec.traits.sends_velocity_updates,
+            )
+        });
+        (
+            self.range.unwrap_or(range),
+            self.interval.unwrap_or(interval),
+            deltas,
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Registered {
+    template: Option<EntityTypeKey>,
+    own: OwnTracking,
+}
 
 struct RegisteredTemplates {
     sorted: Vec<(&'static str, &'static str)>,
-    kinds: FxHashMap<&'static str, Option<EntityTypeKey>>, // LOOKUP
+    kinds: FxHashMap<&'static str, Registered>, // LOOKUP
 }
 
 static TEMPLATES: OnceLock<RegisteredTemplates> = OnceLock::new();
@@ -19,21 +65,21 @@ fn vanilla_kind_by_name(kind: &str) -> Option<EntityTypeKey> {
         .copied()
 }
 
-// Registers content-mod entity type templates once per process.
-pub fn register_templates(types: impl IntoIterator<Item = (String, String)>) -> bool {
+// Registers content-mod entity types' templates and own tracking settings once per process.
+pub fn register_templates(types: impl IntoIterator<Item = (String, String, OwnTracking)>) -> bool {
     if TEMPLATES.get().is_some() {
         return false;
     }
     let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let mut sorted: Vec<_> = types
-        .into_iter()
-        .map(|(id, template)| (leak(id), leak(template)))
-        .collect();
+    let mut sorted = Vec::new();
+    let mut kinds = FxHashMap::default(); // LOOKUP
+    for (id, template, own) in types {
+        let (id, base) = (leak(id), leak(template));
+        let template = vanilla_kind_by_name(base);
+        sorted.push((id, base));
+        kinds.insert(id, Registered { template, own });
+    }
     sorted.sort_unstable();
-    let kinds = sorted
-        .iter()
-        .map(|&(id, base)| (id, vanilla_kind_by_name(base)))
-        .collect(); // LOOKUP
     TEMPLATES.set(RegisteredTemplates { sorted, kinds }).is_ok()
 }
 
@@ -45,9 +91,18 @@ pub fn has_template(kind: &str) -> bool {
     TEMPLATES.get().is_some_and(|t| t.kinds.contains_key(kind))
 }
 
+fn registered(kind: &str) -> Option<Registered> {
+    TEMPLATES.get()?.kinds.get(kind).copied()
+}
+
 /// The vanilla type the content mods' type `kind` copies.
 pub fn template_kind(kind: &str) -> Option<EntityTypeKey> {
-    TEMPLATES.get()?.kinds.get(kind).copied().flatten()
+    registered(kind)?.template
+}
+
+/// What the registered type `kind` declares itself; nothing for any other.
+pub fn own_tracking(kind: &str) -> OwnTracking {
+    registered(kind).map_or_else(OwnTracking::default, |t| t.own)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,15 +123,14 @@ impl From<&mod_api::__private::GeneralEntityTypeDeclaration> for General {
     }
 }
 
-/// A vanilla kind's tracking settings; a mod type resolves through its template's.
+/// A vanilla kind's tracking settings; a mod type's are its own, else its template's.
 pub fn settings_for_kind(kind: EntityTypeKey) -> (u8, u32, bool) {
-    behavior_spec(kind).map_or((5, 3, true), |spec| {
-        (
-            spec.traits.tracking_range,
-            spec.traits.update_interval,
-            spec.traits.sends_velocity_updates,
-        )
-    })
+    if let Some(spec) = kind_spec(kind) {
+        return OwnTracking::default().over(Some(spec));
+    }
+    mod_api::__private::entity_type_name(kind)
+        .map_or_else(OwnTracking::default, own_tracking)
+        .over(behavior_spec(kind))
 }
 
 pub fn clock_for_kind(kind: EntityTypeKey) -> TrackClock {
@@ -94,7 +148,7 @@ pub fn kind_by_name(kind: &str) -> Option<EntityTypeKey> {
 }
 
 pub fn settings_by_name(kind: &str) -> (u8, u32, bool) {
-    kind_by_name(kind).map_or((5, 3, true), settings_for_kind)
+    own_tracking(kind).over(kind_by_name(kind).and_then(kind_spec))
 }
 
 #[cfg(test)]
@@ -112,16 +166,36 @@ mod tests {
             return;
         }
         mod_api::__private::resolve_entity_types(
-            vt::VANILLA_NAMES
-                .iter()
-                .copied()
-                .chain(["ruby:hound", "ruby:bolt", "ruby:orphan"]),
+            vt::VANILLA_NAMES.iter().copied().chain([
+                "ruby:hound",
+                "ruby:bolt",
+                "ruby:orphan",
+                "ruby:cart",
+                "ruby:dart",
+            ]),
             |_| None,
         )
         .unwrap();
+        let inherited = OwnTracking::default();
         assert!(register_templates([
-            ("ruby:bolt".into(), "minecraft:snowball".into()),
-            ("ruby:hound".into(), "minecraft:villager".into()),
+            ("ruby:bolt".into(), "minecraft:snowball".into(), inherited),
+            ("ruby:hound".into(), "minecraft:villager".into(), inherited),
+            (
+                "ruby:cart".into(),
+                "minecraft:hopper_minecart".into(),
+                OwnTracking {
+                    range: Some(5),
+                    interval: None,
+                },
+            ),
+            (
+                "ruby:dart".into(),
+                "minecraft:arrow".into(),
+                OwnTracking {
+                    range: None,
+                    interval: Some(7),
+                },
+            ),
         ]));
         let key = |id| mod_api::__private::resolved_entity_type_key(id).unwrap();
         assert_eq!(settings_for_kind(vt::VILLAGER), (10, 3, true));
@@ -131,6 +205,16 @@ mod tests {
             settings_for_kind(vt::SNOWBALL)
         );
         assert_eq!(clock_for_kind(key("ruby:hound")).tracking_range, 10);
+        // `EntityType.Builder.clientTrackingRange` and `updateInterval` each replace one value.
+        assert_eq!(settings_for_kind(vt::HOPPER_MINECART), (8, 3, true));
+        assert_eq!(settings_for_kind(key("ruby:cart")), (5, 3, true));
+        assert_eq!(settings_for_kind(vt::ARROW), (4, 20, true));
+        assert_eq!(settings_for_kind(key("ruby:dart")), (4, 7, true));
+        let clock = clock_for_kind(key("ruby:dart"));
+        assert_eq!((clock.tracking_range, clock.update_interval), (4, 7));
+        for id in ["ruby:cart", "ruby:dart", "ruby:hound"] {
+            assert_eq!(settings_by_name(id), settings_for_kind(key(id)), "{id}");
+        }
         // Its class extends the template's: the same body, slots and classes, and the same events.
         use crate::store::{classes_generated::ClassId, entity_store::*};
         for (id, template, class) in [

@@ -1,5 +1,10 @@
 sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_broken_or_picked_cart_answers_its_own_items lib daily child-process
+sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_cart_with_no_tracking_range_cannot_be_spectated lib daily child-process
 sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_click_with_a_cart_never_reaches_the_off_hand lib daily child-process
 sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_dispenser_places_only_a_dispensable_cart lib daily child-process
+sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_fixed_display_name_is_unstyled lib daily child-process
 sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_mod_cart_keeps_its_type_and_display_through_commands_and_a_save lib daily child-process
+sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_mod_cart_seats_its_riders_at_its_own_attachments_on_the_client lib daily child-process
+sunrise-client cut_layout::game::minecarts::mod_minecart_tests::a_mod_cart_seats_its_riders_at_its_own_attachments_on_the_server lib daily child-process
 sunrise-client cut_layout::game::minecarts::mod_minecart_tests::an_item_places_its_cart_as_the_type_says lib daily child-process
+sunrise-client cut_layout::game::minecarts::mod_minecart_tests::commands_show_a_fixed_display_name_whatever_the_custom_name_and_team lib daily child-process

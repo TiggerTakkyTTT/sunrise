@@ -75,7 +75,7 @@ fn chest(
         .lv
         .world
         .block_entities
-        .insert(POS, BlockEntity::Chest(items));
+        .insert(POS, BlockEntity::Chest(items.into()));
     let batch = HudBatch::scratch(SIZE);
     let (x, y) = game.inventory_origin(lp, &batch);
     let (sx, sy) = game.slot_position(lp, 300);

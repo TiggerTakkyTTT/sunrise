@@ -811,6 +811,10 @@ macro_rules! impl_goal_host {
                 world: &MobWorld<'_>,
             ) -> String {
                 let command_name = mob.mob.command_name(mob.synced);
+                // As `entity_name`: a type's own `getDisplayName` leaves its `getName`.
+                if sunrise_sim::entity_display_names::display_name(&mob.mob.kind.id).is_some() {
+                    return command_name.plain();
+                }
                 let name = match self.g.mob_team_scoped(&*self.lp, mob, actor, world) {
                     Some(team) => team.formatted_name(command_name),
                     None => command_name,

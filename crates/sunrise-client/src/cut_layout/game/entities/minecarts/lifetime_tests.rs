@@ -2,7 +2,7 @@ use std::sync::Mutex;
 use sunrise_core::nbt::Tag;
 use sunrise_gameplay_common::game::commands_common::Target;
 use sunrise_gameplay_common::game::minecarts::{
-    Arc, CartKind, InteractTarget, Keys, Minecart, Vec3, cart_key, player_cart_seat,
+    Arc, CartKind, CartRider, InteractTarget, Keys, Minecart, Vec3, cart_key, cart_seat,
 };
 use sunrise_gameplay_common::game::side_ops::player::PlayerSideGameExt as _;
 use sunrise_items::items::ItemStack;
@@ -14,6 +14,12 @@ use sunrise_sim::store::{
     cold::ColdBase,
     key::EntityKey,
 };
+
+/// Where a player in a vanilla minecart at `at` has its feet.
+fn player_seat(at: Vec3) -> Vec3 {
+    let cart = Minecart::new(CartKind::Rideable, at);
+    cart_seat(&cart, at, 0.0, CartRider::player(0, 1.0))
+}
 
 fn entity_key(lp: &sunrise_gameplay::game::server_side::ServerTurn, id: u32) -> Option<EntityKey> {
     lp.common
@@ -272,7 +278,7 @@ fn a_bound_cart_commits_the_ridden_tick() {
             lp,
             Box::new(sunrise_sim::motion::PlayerMotion::new(
                 game.motion,
-                player_cart_seat(Vec3::new(0.5, 70.0, 0.5)),
+                player_seat(Vec3::new(0.5, 70.0, 0.5)),
             )),
         );
         sunrise_gameplay::game::native_entity_refs::tests::bind_local_player(game, lp, 70, 70);
@@ -300,7 +306,7 @@ fn a_bound_ticked_cart_publishes_its_moved_position_before_pushing() {
             lp,
             Box::new(sunrise_sim::motion::PlayerMotion::new(
                 game.motion,
-                player_cart_seat(Vec3::new(1.75, 70.0, 0.5)),
+                player_seat(Vec3::new(1.75, 70.0, 0.5)),
             )),
         );
         sunrise_gameplay::game::native_entity_refs::tests::bind_local_player(game, lp, 70, 70);

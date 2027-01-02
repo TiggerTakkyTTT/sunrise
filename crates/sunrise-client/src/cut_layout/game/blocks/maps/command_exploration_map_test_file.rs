@@ -219,7 +219,7 @@ mod added_preservation_tests {
         assert!(game.resolve_pending_map(lp, &mut request, [0.; 3]));
         lp.common.lv.world.block_entities.insert(
             (1, 200, 1),
-            BlockEntity::Chest(vec![Some(pending()), Some(original.clone())]),
+            BlockEntity::Chest(vec![Some(pending()), Some(original.clone())].into()),
         );
         game.resolve_container_maps(lp, (1, 200, 1), [0.; 3]);
         let Some(BlockEntity::Chest(slots)) = lp.common.lv.world.block_entities.get(&(1, 200, 1)) else {

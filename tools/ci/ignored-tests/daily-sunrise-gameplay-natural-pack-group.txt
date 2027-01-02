@@ -1,0 +1,4 @@
+sunrise-gameplay game::server_side::natural_spawning::tests::a_lone_tropical_fish_ends_its_natural_pack lib daily game-boot
+sunrise-gameplay game::server_side::natural_spawning::tests::the_animals_of_a_natural_pack_share_their_babies_and_variant lib daily game-boot
+sunrise-gameplay game::server_side::natural_spawning::tests::the_fish_of_a_natural_pack_school_behind_its_first lib daily game-boot
+sunrise-gameplay game::server_side::natural_spawning::tests::the_monsters_of_a_natural_pack_share_their_group_data lib daily game-boot

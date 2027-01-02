@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use sunrise_core::geometry::trig::Mth;
+use sunrise_core::registry_aliases::{AliasRegistry, read};
 use sunrise_core::{geometry::Vec3, random::RandomSource};
 use sunrise_game_data::tags::{DamageTypeTag, TagGeneration};
 use sunrise_world::attributes::{Modifier, Operation};
@@ -141,17 +142,19 @@ impl Decoded {
                 .map(|id| id.to_string())
                 .map_err(|error| format!("{what}: {error}"))
         };
+        let item = |value: &Value| -> Result<String, String> {
+            let text = value.as_str().ok_or("items: not an identifier")?;
+            read(AliasRegistry::Item, text)
+                .map(|id| id.to_string())
+                .map_err(|error| format!("items: {error}"))
+        };
         // `RegistryCodecs.holderSet`: `#tag`, one id, or a list of ids.
         let items = match field("items")? {
             Value::String(text) => match text.strip_prefix('#') {
                 Some(tag) => ItemSet::Tag(identifier(&Value::String(tag.into()), "items")?),
-                None => ItemSet::Items(vec![identifier(field("items")?, "items")?]),
+                None => ItemSet::Items(vec![item(field("items")?)?]),
             },
-            Value::Array(list) => ItemSet::Items(
-                list.iter()
-                    .map(|item| identifier(item, "items"))
-                    .collect::<Result<_, _>>()?,
-            ),
+            Value::Array(list) => ItemSet::Items(list.iter().map(item).collect::<Result<_, _>>()?),
             other => return Err(format!("items: not a holder set: {other}")),
         };
         let mut modifiers = Vec::new();
@@ -1527,17 +1530,12 @@ pub fn tick_fuse(
         if TNT_EXPLODES.get() {
             // `level.explode(this, ..., TNT)`: the cube is the blast's source and its
             // causing entity, so its entity query leaves it out.
-            let name = match synced
-                .custom_name()
-                .and_then(crate::entity_nbt::decode_custom_name_text)
-            {
-                Some(text) => crate::text::Text::literal(text.plain()),
-                None => crate::text::Text::translate("entity.minecraft.sulfur_cube", &[]),
-            };
             events.push(MobEvent::ExplosionSource {
-                entity: crate::health::DamageEntity::from(base),
+                source: crate::mobs::combat::SourceName::capture(
+                    base,
+                    synced.custom_name().cloned().map(std::sync::Arc::new),
+                ),
                 charged: false,
-                name,
                 in_water: base.flags.contains(BaseFlags::IN_WATER),
                 kind: m.kind.id.clone(),
             });
@@ -2459,27 +2457,39 @@ mod contact_decode_tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn the_items_of_an_archetype_may_be_aliases() {
+        use sunrise_core::registry_aliases::scope;
+        let _aliases = scope(&[(AliasRegistry::Item, "demo:old_ruby", "demo:ruby")]);
+        for items in [json!("demo:old_ruby"), json!(["demo:old_ruby"])] {
+            let mut file = file(json!(1.0), false);
+            file["items"] = items;
+            let decoded = Decoded::decode("test:acid", &file, &|_| true).unwrap();
+            assert_eq!(decoded.items, ItemSet::Items(vec!["demo:ruby".into()]));
+        }
+    }
+
+    fn file(amount: serde_json::Value, attribute: bool) -> serde_json::Value {
+        json!({
+            "items": ["minecraft:dirt"],
+            "attribute_modifiers": [],
+            "contact_damage": {
+                "amount": amount,
+                "attribute_to_source": attribute,
+                "damage_type": "test:acid",
+            },
+            "knockback_modifiers": {"horizontal_power": 0.33, "vertical_power": 0.06},
+            "sound_settings": {
+                "hit_sound": {"sound_id": "test:hit"},
+                "push_sound": {"sound_id": "test:push"},
+                "push_sound_impulse_threshold": 0.2,
+                "push_sound_cooldown": 0.5,
+            },
+        })
+    }
+
     fn decode(amount: serde_json::Value, attribute: bool) -> Result<Decoded, String> {
-        Decoded::decode(
-            "test:acid",
-            &json!({
-                "items": ["minecraft:dirt"],
-                "attribute_modifiers": [],
-                "contact_damage": {
-                    "amount": amount,
-                    "attribute_to_source": attribute,
-                    "damage_type": "test:acid",
-                },
-                "knockback_modifiers": {"horizontal_power": 0.33, "vertical_power": 0.06},
-                "sound_settings": {
-                    "hit_sound": {"sound_id": "test:hit"},
-                    "push_sound": {"sound_id": "test:push"},
-                    "push_sound_impulse_threshold": 0.2,
-                    "push_sound_cooldown": 0.5,
-                },
-            }),
-            &|_| true,
-        )
+        Decoded::decode("test:acid", &file(amount, attribute), &|_| true)
     }
 
     #[test]

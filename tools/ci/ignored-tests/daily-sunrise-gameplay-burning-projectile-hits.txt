@@ -1,0 +1,2 @@
+sunrise-gameplay game::server_side::projectile_block_impacts::tests::a_burning_projectile_lights_the_block_it_hits lib daily resources
+sunrise-gameplay game::server_side::projectile_block_impacts::tests::the_ender_dragon_is_the_owner_of_its_shots lib daily resources

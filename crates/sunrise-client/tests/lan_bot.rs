@@ -1458,7 +1458,7 @@ fn a_spectators_container_click_is_taken_back() {
     items[0] = Some(ItemStack::new("minecraft:diamond", 5));
     s.world
         .block_entities
-        .insert(key, BlockEntity::Chest(items.clone()));
+        .insert(key, BlockEntity::Chest(items.clone().into()));
     s.hub.open_container(
         &s.world,
         conn,
@@ -1625,7 +1625,7 @@ fn a_click_past_the_menu_is_ignored() {
     let items = vec![None; 27];
     s.world
         .block_entities
-        .insert(key, BlockEntity::Chest(items.clone()));
+        .insert(key, BlockEntity::Chest(items.clone().into()));
     s.hub.open_container(
         &s.world,
         conn,

@@ -1,0 +1,3 @@
+ids = ["trait:RegistryAliasesRegistrar", "trait:Registrar"]
+why = "A mod that renames or merges a block, item or block entity type can declare the retired ID as an alias, so saved worlds, player data, commands, tags, recipes and loot tables that name it use the registered entry."
+migrate = "Nothing to migrate. Declare registrar.block_alias, item_alias or block_entity_type_alias for each ID you retire."

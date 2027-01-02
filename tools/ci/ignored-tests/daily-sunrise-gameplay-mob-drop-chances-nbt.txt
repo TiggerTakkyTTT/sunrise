@@ -1,2 +1,3 @@
-# /summon and /data merge read drop_chances from any NBT number: boots a game in its own process.
+# drop_chances through commands (NBT number types, gear a command equips): boots a game in its own process.
+sunrise-gameplay game::server_side::commands_server::data::drop_chances_tests::gear_from_a_command_has_the_default_chance lib daily child-process
 sunrise-gameplay game::server_side::commands_server::data::drop_chances_tests::summon_and_data_merge_take_every_numeric_type lib daily child-process

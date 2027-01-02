@@ -1,0 +1,2 @@
+sunrise-client cut_layout::game::server_side::registry_alias_tests::a_world_saved_under_old_ids_opens_and_saves_under_the_new_ones lib daily child-process
+sunrise-client cut_layout::game::server_side::registry_alias_tests::startup_refuses_an_alias_the_registries_contradict lib daily child-process

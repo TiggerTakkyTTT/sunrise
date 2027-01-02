@@ -6,6 +6,7 @@ impl<'a> Plan<'a> {
         // Class chains are most-derived first. Fluid-dependent overrides must
         // use the resolved state's fluid, not the template's cached dry answer.
         let mut skylight_rules = BTreeMap::new(); // LOOKUP
+        let mut support_rules = BTreeMap::new(); // LOOKUP
         let mut custom_dampening = BTreeSet::new(); // LOOKUP
         let needs_waterlogging = mods.iter().any(|m| {
             m.content
@@ -53,6 +54,7 @@ impl<'a> Plan<'a> {
                 if classes.contains(&"SpeleothemBlock") {
                     speleothems.insert(name.clone());
                 }
+                support_rules.insert(name.clone(), SupportRule::of(&classes));
                 if let Some(rule) = classes.iter().find_map(|class| match *class {
                     "BarrierBlock"
                     | "CrossCollisionBlock"
@@ -472,6 +474,7 @@ impl<'a> Plan<'a> {
                     })
                 };
                 let collision_shapes = decl.collision_shapes.as_ref().map(resolve).transpose()?;
+                let support_shapes = decl.support_shapes.as_ref().map(resolve).transpose()?;
                 let mut template_occlusion_full = Vec::new();
                 if decl.properties.occludes == Some(true) && shapes.is_none() {
                     use sunrise_world::{
@@ -563,6 +566,7 @@ impl<'a> Plan<'a> {
                     item: None,
                     shapes,
                     collision_shapes,
+                    support_shapes,
                     is_air,
                     has_fluid,
                     offset_limits: Vec::new(),
@@ -571,6 +575,11 @@ impl<'a> Plan<'a> {
                         .get(&decl.template)
                         .copied()
                         .unwrap_or(SkylightRule::Shape),
+                    support: support_rules
+                        .get(&decl.template)
+                        .copied()
+                        .unwrap_or(SupportRule::Collision),
+                    sturdy: None,
                     custom_dampening: custom_dampening.contains(&decl.template),
                     force_solid: match decl.properties.force_solid {
                         Some(ForceSolid::On) => Some(true),
@@ -663,6 +672,9 @@ impl<'a> Plan<'a> {
                     })
                 })
                 .collect();
+            b.sturdy = b
+                .declared_sturdy()
+                .map_err(|e| format!("{}: {e}", b.decl.id))?;
             if p.spawn_rule == Some(SpawnRule::Default) {
                 b.template_emission = b
                     .order
@@ -757,6 +769,7 @@ impl<'a> Plan<'a> {
             defaults,
             sounds,
             tabs,
+            aliases: mod_api::__private::registry_alias_declarations(),
         })
     }
 
@@ -845,76 +858,51 @@ impl<'a> Plan<'a> {
                     }
                 }
                 if name == "mob-data.json"
+                    && let Some(sturdy) = &b.sturdy
+                {
+                    let top = sturdy[state_index] & (1 << Direction::Up as u8) != 0;
+                    rewrite_mob_flags(&mut row, id, |mask| with_flag(mask, STURDY_TOP, top))?;
+                }
+                if name == "mob-data.json"
                     && let Some(rule) = b.decl.properties.spawn_rule
                 {
-                    let J::Arr(columns) = &mut row else {
-                        return Err(format!("{name}: missing state row {id}").into());
-                    };
-                    let flags = columns
-                        .get_mut(1)
-                        .ok_or("mob-data.json: missing state flags")?;
-                    let mask = flags.as_u32().ok_or("mob-data.json: invalid state flags")?;
                     let spawn = u32::from(VALID_SPAWN | VALID_SPAWN_LEAVES | VALID_SPAWN_ICE);
-                    let allowed = match rule {
-                        SpawnRule::Always => spawn,
-                        SpawnRule::Never => 0,
-                        SpawnRule::OcelotOrParrot => u32::from(VALID_SPAWN_LEAVES),
-                        SpawnRule::Default => {
-                            let light = match (&b.state_light, b.decl.properties.light) {
-                                (Some(values), _) => values[state_index],
-                                (None, Some(light)) => light,
-                                (None, None) => b.template_emission[state_index],
-                            };
-                            if mask & u32::from(STURDY_TOP) != 0 && light < 14 {
-                                spawn
-                            } else {
-                                0
+                    rewrite_mob_flags(&mut row, id, |mask| {
+                        let allowed = match rule {
+                            SpawnRule::Always => spawn,
+                            SpawnRule::Never => 0,
+                            SpawnRule::OcelotOrParrot => u32::from(VALID_SPAWN_LEAVES),
+                            SpawnRule::Default => {
+                                let light = match (&b.state_light, b.decl.properties.light) {
+                                    (Some(values), _) => values[state_index],
+                                    (None, Some(light)) => light,
+                                    (None, None) => b.template_emission[state_index],
+                                };
+                                if mask & u32::from(STURDY_TOP) != 0 && light < 14 {
+                                    spawn
+                                } else {
+                                    0
+                                }
                             }
-                        }
-                    };
-                    *flags = J::Num(((mask & !spawn) | allowed).into());
+                        };
+                        (mask & !spawn) | allowed
+                    })?;
                 }
                 if name == "mob-data.json"
                     && let Some(conductor) = b.decl.properties.redstone_conductor
                 {
-                    let J::Arr(columns) = &mut row else {
-                        return Err(format!("{name}: missing state row {id}").into());
-                    };
-                    let flags = columns
-                        .get_mut(1)
-                        .ok_or("mob-data.json: missing state flags")?;
-                    let mask = flags.as_u32().ok_or("mob-data.json: invalid state flags")?;
                     // Mirror an explicit override into mob-data flags bit 6 (`REDSTONE_CONDUCTOR`).
-                    *flags = J::Num(
-                        ((mask & !u32::from(REDSTONE_CONDUCTOR))
-                            | if conductor {
-                                u32::from(REDSTONE_CONDUCTOR)
-                            } else {
-                                0
-                            })
-                        .into(),
-                    );
+                    rewrite_mob_flags(&mut row, id, |mask| {
+                        with_flag(mask, REDSTONE_CONDUCTOR, conductor)
+                    })?;
                 }
                 if name == "mob-data.json"
                     && let Some(force) = b.decl.properties.force_solid
                 {
-                    let J::Arr(columns) = &mut row else {
-                        return Err(format!("{name}: missing state row {id}").into());
-                    };
-                    let flags = columns
-                        .get_mut(1)
-                        .ok_or("mob-data.json: missing state flags")?;
-                    let mask = flags.as_u32().ok_or("mob-data.json: invalid state flags")?;
                     // Mirror `force_solid` into mob-data flags bit 9 (`SOLID`).
-                    *flags = J::Num(
-                        ((mask & !u32::from(SOLID))
-                            | if force == ForceSolid::On {
-                                u32::from(SOLID)
-                            } else {
-                                0
-                            })
-                        .into(),
-                    );
+                    rewrite_mob_flags(&mut row, id, |mask| {
+                        with_flag(mask, SOLID, force == ForceSolid::On)
+                    })?;
                 }
                 if name == "gameplay-facts.json" {
                     row.set("id", J::Num(next.into()));
@@ -988,7 +976,7 @@ impl<'a> Plan<'a> {
                         row.set("outline", J::Arr(boxes));
                         row.set("outline_edges", J::Arr(shape_edges(shape)));
                     }
-                    if let Some(shapes) = b.collision_shapes.as_ref().or(b.shapes.as_ref()) {
+                    if let Some(shapes) = b.declared_collision() {
                         let shape = &shapes[state_index];
                         row.set(
                             "full_collision",
@@ -1205,23 +1193,26 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    /// Rewrites state solid (bit 0) and conductor (bit 2) flags from declared shapes, `force_solid`
-    /// and `redstone_conductor`.
-    fn declared_solid(&self, doc: &mut J) -> Result<()> {
+    /// Rewrites the sturdy column and the solid (bit 0) and conductor (bit 2) flags from declared
+    /// shapes, `force_solid` and `redstone_conductor`.
+    fn declared_support_and_solid(&self, doc: &mut J) -> Result<()> {
         let Some(J::Arr(rows)) = doc.at("states") else {
             return Ok(());
         };
         for b in &self.blocks {
-            let shapes = b.collision_shapes.as_ref().or(b.shapes.as_ref());
+            let shapes = b.declared_collision();
             let declared = b.decl.properties.redstone_conductor;
             let forced = b.decl.properties.force_solid.is_some();
-            if shapes.is_none() && declared.is_none() && !forced {
+            if shapes.is_none() && b.sturdy.is_none() && declared.is_none() && !forced {
                 continue;
             }
             for offset in 0..b.order.len() {
                 let Some(J::Arr(row)) = rows.get_mut(b.rename.first as usize + offset) else {
                     continue;
                 };
+                if let Some(sturdy) = &b.sturdy {
+                    row[0] = J::Num(sturdy[offset].into());
+                }
                 let Some(J::Num(flags)) = row.get_mut(1) else {
                     continue;
                 };
@@ -1231,6 +1222,9 @@ impl<'a> Plan<'a> {
                     value = with_solid_bit(value, b.force_solid, shape);
                 } else if forced && let Some(solid) = b.force_solid {
                     value = (value & !1) | i64::from(solid);
+                }
+                if b.support_shapes.is_some() {
+                    value |= i64::from(state_flags::SUPPORT_SHAPE);
                 }
                 *flags = with_conductor_bit(value, declared, shape)?.into();
             }
@@ -1257,6 +1251,7 @@ impl<'a> Plan<'a> {
                 }
             }
             "gameplay-facts.json" => states(doc, "states", false)?,
+            "attributes.json" => supplier_rows::add(doc, &self.entity_types)?,
             "creative-inventory.json" => self.creative_tabs(doc)?,
             "block-behaviours.json" => {
                 states(doc, "states", false)?;
@@ -1277,7 +1272,7 @@ impl<'a> Plan<'a> {
                         }
                     }
                 }
-                self.declared_solid(doc)?;
+                self.declared_support_and_solid(doc)?;
                 let Some(J::Arr(blocks)) = doc.at("blocks") else {
                     return Err("no blocks".into());
                 };
@@ -1391,6 +1386,14 @@ impl<'a> Plan<'a> {
                                 .cloned()
                                 .unwrap_or(J::Obj(Default::default()));
                             fields.set("connectsTo", J::Str(tag.clone()));
+                            v.set("fields", fields);
+                        }
+                        if let Some(tag) = &b.decl.keep_block_entity_from {
+                            let mut fields = v
+                                .get("fields")
+                                .cloned()
+                                .unwrap_or(J::Obj(Default::default()));
+                            fields.set("keepBlockEntityFrom", J::Str(tag.clone()));
                             v.set("fields", fields);
                         }
                         if b.decl.properties.vegetation {
@@ -1615,9 +1618,10 @@ impl<'a> Plan<'a> {
 
     /// The states whose block entity publishes their shapes (`shapes_from_block_entity`), in
     /// the collision and support tables, which mark such states in their scan metadata.
-    fn published_states(&self, tag: &mut Tag) -> Result<()> {
+    fn published_states(&self, tag: &mut Tag, table: ShapeTable) -> Result<()> {
         self.list_states(tag, "published_shapes", |decl| {
-            decl.shapes_from_block_entity
+            let fixed = table == ShapeTable::Support && decl.support_shapes.is_some();
+            decl.shapes_from_block_entity && !fixed
         })
     }
 
@@ -1650,7 +1654,7 @@ impl<'a> Plan<'a> {
         Ok(())
     }
 
-    fn declared_shapes(&self, tag: &mut Tag, collision: bool) -> Result<()> {
+    fn declared_shapes(&self, tag: &mut Tag, table: ShapeTable) -> Result<()> {
         let Tag::Compound(root) = tag else {
             return Err("collision table is not a compound".into());
         };
@@ -1659,49 +1663,34 @@ impl<'a> Plan<'a> {
             return Err("collision table has no shapes".into());
         };
         for block in &self.blocks {
-            let shapes = if collision {
-                block.collision_shapes.as_ref().or(block.shapes.as_ref())
-            } else {
-                block.shapes.as_ref()
-            };
-            if let Some(shapes) = shapes {
-                let mut encoded = BTreeMap::new(); // LOOKUP
-                for (offset, shape) in shapes.iter().enumerate() {
-                    let occlusion;
-                    let shape = if collision {
-                        shape
-                    } else {
-                        occlusion = block.declared_occlusion(offset, shape);
-                        &occlusion
-                    };
-                    let key: Vec<_> = shape
-                        .boxes()
-                        .iter()
-                        .map(|bounds| {
-                            [
-                                bounds.min(Axis::X),
-                                bounds.min(Axis::Y),
-                                bounds.min(Axis::Z),
-                                bounds.max(Axis::X),
-                                bounds.max(Axis::Y),
-                                bounds.max(Axis::Z),
-                            ]
-                            .map(f64::to_bits)
-                        })
-                        .collect();
-                    let id = *encoded.entry(key).or_insert_with(|| {
-                        entries.push(encode_shape(shape));
-                        entries.len() as i32 - 1
-                    });
-                    indices.push((block.rename.first as usize + offset, id));
-                }
+            let mut encoded = BTreeMap::new(); // LOOKUP
+            for offset in 0..block.order.len() {
+                let shape = match table {
+                    ShapeTable::Collision => block
+                        .declared_collision()
+                        .map(|shapes| shapes[offset].clone()),
+                    ShapeTable::Support => block.declared_support(offset),
+                    ShapeTable::Occlusion => block
+                        .shapes
+                        .as_ref()
+                        .map(|shapes| block.declared_occlusion(offset, &shapes[offset])),
+                };
+                let Some(shape) = shape else {
+                    break;
+                };
+                let id = *encoded.entry(shape_key(&shape)).or_insert_with(|| {
+                    entries.push(encode_shape(&shape));
+                    entries.len() as i32 - 1
+                });
+                indices.push((block.rename.first as usize + offset, id));
             }
         }
         // Variant references live in the same checked per-state table as the defaults.
         // No runtime content scan, callback, or world-dependent registration is needed.
         let mut contexts = Vec::new();
         for block in &self.blocks {
-            if block.context_shapes.is_empty() {
+            // Support is the empty context's.
+            if block.context_shapes.is_empty() || table == ShapeTable::Support {
                 continue;
             }
             let mut encoded = BTreeMap::new(); // LOOKUP
@@ -1714,21 +1703,7 @@ impl<'a> Plan<'a> {
                 // ORDER-FREE: sorted keys
                 for (channel, variants) in &block.context_shapes {
                     let shape = &variants[offset];
-                    let key: Vec<_> = shape
-                        .boxes()
-                        .iter()
-                        .map(|bounds| {
-                            [
-                                bounds.min(Axis::X),
-                                bounds.min(Axis::Y),
-                                bounds.min(Axis::Z),
-                                bounds.max(Axis::X),
-                                bounds.max(Axis::Y),
-                                bounds.max(Axis::Z),
-                            ]
-                            .map(f64::to_bits)
-                        })
-                        .collect();
+                    let key = shape_key(shape);
                     let id = *encoded.entry(key).or_insert_with(|| {
                         entries.push(encode_shape(shape));
                         entries.len() as i32 - 1
@@ -1741,7 +1716,7 @@ impl<'a> Plan<'a> {
         if !contexts.is_empty() {
             root.insert("context_shapes".into(), Tag::List(contexts));
         }
-        if collision {
+        if table == ShapeTable::Collision {
             let mut offsets = Vec::new();
             for block in &self.blocks {
                 let mut channels = 0;
@@ -1807,7 +1782,12 @@ impl<'a> Plan<'a> {
         let stack = |id: &str| J::Str(format!("{{count:1,id:\"{id}\"}}"));
         // Blocks' items are among `items` already.
         let new: Vec<&str> = self.items.iter().map(|i| i.rename.to.as_str()).collect();
-        let known = |id: &str| new.contains(&id) || self.vanilla_items.contains(id);
+        // The catalog reads an alias as its entry.
+        let alias = |id: &str| {
+            let mut aliases = self.aliases.iter();
+            aliases.any(|a| a.registry == AliasRegistry::Item && a.from == id)
+        };
+        let known = |id: &str| new.contains(&id) || self.vanilla_items.contains(id) || alias(id);
         let tab_id = |row: &J| row.get("id").and_then(J::as_str).unwrap_or("").to_owned();
         let file_tabs: Vec<&CreativeTab> = self
             .tabs

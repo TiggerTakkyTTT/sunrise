@@ -113,11 +113,7 @@ fn generated_block_entity(block: &str, nbt: &Compound) -> Option<BlockEntity> {
             None
         }
     });
-    let id = declared.or_else(|| {
-        fallback
-            .as_ref()
-            .map(|entity| crate::save::block_entity_id(entity, block))
-    })?;
+    let id = declared.or_else(|| fallback.as_ref().map(BlockEntity::id))?;
     // A mod container loads as a saved one does: its declared slots, its table before
     // its items.
     if declared.is_some() && crate::save::block_mod_item_slots(block) > 0 {

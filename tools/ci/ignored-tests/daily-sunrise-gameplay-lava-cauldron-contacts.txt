@@ -1,3 +1,4 @@
 # PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+sunrise-gameplay game::lava_cauldron_contact_tests::a_boat_splashes_on_water_entry_with_its_controllers_motion lib daily resources
 sunrise-gameplay game::lava_cauldron_contact_tests::a_lava_cauldron_burns_orbs_falling_blocks_boats_and_minecarts lib daily child-process
 sunrise-gameplay game::lava_cauldron_contact_tests::inside_mod_fluid_tests::a_mod_fluids_part_reaches_orbs_falling_blocks_boats_and_minecarts lib daily child-process

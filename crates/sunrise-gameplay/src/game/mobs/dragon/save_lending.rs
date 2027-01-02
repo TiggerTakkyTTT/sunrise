@@ -18,8 +18,7 @@ impl crate::game::ServerGame<'_> {
         // Only the fight's own dragon (`dragonFight`) ends it.
         let fight = self.is_fight_dragon(lp);
         let _save_lease = sunrise_gameplay_common::game::transactions::SaveGateLease::enter();
-        self.edit_server(lp)
-            .remove(key, sunrise_sim::store::base::RemovalReason::Killed);
+        self.set_removed(lp, key, sunrise_sim::store::base::RemovalReason::Killed);
         lp.common
             .lv
             .bodies

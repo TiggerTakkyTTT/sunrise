@@ -124,4 +124,67 @@ fn a_hopper_inserted_item_updates_the_comparator_beside_the_pot() {
     assert_eq!(output(&*game, lp), 15, "the comparator re-read the saved pot");});
 }
 
+/// `/data` replaces the whole of a block entity's data: the comparator beside it reads it again.
+#[test]
+#[ignore = "daily"]
+fn new_data_of_a_block_wakes_the_comparator_beside_it() {
+    let mut resources = None;
+    let mut fixture = server_game(&mut resources);
+    let game = fixture.game_mut();
+    game.with_turn(|game, lp| {
+        game.build_registries();
+        game.set_allow_commands(true);
+        lp.common
+            .lv
+            .block_ticks
+            .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+            .unwrap();
+        assert!(game.run_command(lp, "fill 0 199 0 15 199 15 stone"));
+        let comparator = BlockPos::new(9, 200, 8);
+        let stone = "id:\"minecraft:stone\",count:64";
+        for (block, full, empty) in [
+            (
+                "barrel",
+                format!("data merge block 8 200 8 {{Items:[{{Slot:0b,{stone}}}]}}"),
+                "data remove block 8 200 8 Items",
+            ),
+            (
+                "barrel",
+                format!("setblock 8 200 8 barrel{{Items:[{{Slot:0b,{stone}}}]}} strict"),
+                "fill 8 200 8 8 200 8 barrel{Items:[]} strict",
+            ),
+            (
+                "decorated_pot",
+                format!("data merge block 8 200 8 {{item:{{{stone}}}}}"),
+                "data remove block 8 200 8 item",
+            ),
+        ] {
+            assert!(game.run_command(lp, &format!("setblock 8 200 8 {block}")));
+            assert!(game.run_command(lp, "setblock 9 200 8 comparator[facing=west]"));
+            for (command, wanted) in [(full.as_str(), true), (empty, false)] {
+                // The tick the last change asked for.
+                game.with_level(lp, |b, level, ticks| {
+                    b.scheduled_block_tick(level, ticks, comparator)
+                });
+                let ticks = &mut lp.common.lv.block_ticks.blocks;
+                ticks.clear_area(sunrise_core::ticks::TickArea::new(comparator, comparator));
+                let before = ticks.count();
+                assert!(game.run_command(lp, command));
+                assert_eq!(
+                    lp.common.lv.block_ticks.blocks.count(),
+                    before + 1,
+                    "{block}: {command}"
+                );
+                game.with_level(lp, |b, level, ticks| {
+                    b.scheduled_block_tick(level, ticks, comparator)
+                });
+                let output = lp.common.lv.block_ticks.comparator_outputs.get(&comparator);
+                assert_eq!(output.is_some_and(|&output| output > 0), wanted, "{block}");
+            }
+            assert!(game.run_command(lp, "setblock 9 200 8 air"));
+            assert!(game.run_command(lp, "setblock 8 200 8 air"));
+        }
+    });
+}
+
 use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;

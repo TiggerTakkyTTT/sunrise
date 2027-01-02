@@ -314,7 +314,7 @@ impl crate::game::ServerGame<'_> {
             return None;
         }
         let animal_only = matches!(goal, GoalSpec::Breed { .. } | GoalSpec::FollowParent { .. });
-        if animal_only && !mobs::drops::is_animal(species) {
+        if animal_only && !mobs::species::is_animal(species) {
             return None;
         }
         match goal {

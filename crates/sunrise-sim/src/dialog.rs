@@ -6,7 +6,12 @@ mod encode;
 use crate::{command::Registries, text::Text};
 use serde_json::{Value, json};
 use std::{cell::RefCell, num::NonZeroUsize};
-use sunrise_core::{identifier::Identifier, nbt::Tag};
+use sunrise_core::{
+    identifier::Identifier,
+    nbt::Tag,
+    registry_aliases::{AliasRegistry, read},
+};
+use sunrise_world::datafix::aliases::renamed_components;
 
 /// `TextInputHandler.addControl`: the 20 high `EditBox`, or the
 /// `MultiLineEditBox` of the options' height, by default as tall as their most
@@ -1068,7 +1073,9 @@ impl Reader<'_> {
     /// `ItemStackTemplate.CODEC`: an item's id, or `id`, `count` and `components`.
     fn stack<S: Source>(&self, t: &S) -> Result<Tag, String> {
         let item = |t: &S| {
-            let id = identifier(t)?;
+            let id = read(AliasRegistry::Item, &string(t)?)
+                .map_err(|_| String::new())?
+                .to_string();
             (id != "minecraft:air" && (self.item)(&id))
                 .then_some(id)
                 .ok_or_default()
@@ -1080,8 +1087,11 @@ impl Reader<'_> {
                 id,
                 optional(t, "count", |v| ranged(v, 1, ceiling))?.unwrap_or(1),
                 // The persistent component patch itself is not decoded yet.
-                optional(t, "components", |v| {
-                    v.is_map().then(|| v.tag()).ok_or_default()
+                optional(t, "components", |v| match v.tag() {
+                    Tag::Compound(patch) => {
+                        Ok(Tag::Compound(renamed_components(&patch).into_owned()))
+                    }
+                    _ => Err(String::new()),
                 })?,
             )
         } else {
@@ -1394,6 +1404,49 @@ mod tests {
                 ]),
             ),
         ])
+    }
+
+    #[test]
+    fn an_item_body_shows_the_item_an_alias_names() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let dialog = |item: Value| {
+            crate::lan::data::json_to_nbt(&json!({
+                "type": "minecraft:notice", "title": "Gift",
+                "body": {"type": "minecraft:item", "item": item}
+            }))
+        };
+        let parse = |tag: &Tag| {
+            Dialog::parse(
+                tag,
+                &Registries::default(),
+                &|id| id == "demo:ruby",
+                &|_| false,
+            )
+        };
+        let aliases = [
+            (AliasRegistry::Item, "demo:old_ruby", "demo:ruby"),
+            (
+                AliasRegistry::BlockEntityType,
+                "demo:old_crate",
+                "demo:crate",
+            ),
+        ];
+        let plain = dialog(json!("demo:old_ruby"));
+        assert!(parse(&plain).is_none());
+        let _aliases = scope(&aliases);
+        let full = dialog(json!({"id": "demo:old_ruby", "components": {
+            "minecraft:block_entity_data": {"id": "demo:old_crate"}}}));
+        for tag in [plain, full] {
+            let parsed = parse(&tag).unwrap();
+            let [Body::Item { item, .. }] = &parsed.body[..] else {
+                panic!("{:?}", parsed.body);
+            };
+            let shown = sunrise_world::snbt_text::to_snbt(item);
+            assert!(
+                shown.contains("demo:ruby") && !shown.contains("demo:old"),
+                "{shown}"
+            );
+        }
     }
 
     #[test]

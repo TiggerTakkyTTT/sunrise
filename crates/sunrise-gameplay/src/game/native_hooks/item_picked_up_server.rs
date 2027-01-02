@@ -281,7 +281,7 @@ impl crate::game::ServerGame<'_> {
                 }
                 return;
             }
-            post_changed = told != rest_before;
+            post_changed = !ItemStack::slot_keeps(rest_before.as_ref(), told.as_ref());
             told
         } else {
             rest

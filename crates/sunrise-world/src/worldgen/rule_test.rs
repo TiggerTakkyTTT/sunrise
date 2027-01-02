@@ -57,8 +57,7 @@ impl RuleTest {
         let block = || {
             let name = name("block")?;
             bindings
-                .blocks
-                .get(&name)
+                .block_states(&name)
                 .cloned()
                 .ok_or_else(|| DecodeError::Registry(format!("unknown block {name}")))
         };

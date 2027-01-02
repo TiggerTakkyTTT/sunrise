@@ -17,7 +17,8 @@ pub trait MerchantsBackend {
     /// Side: server.
     /// `AbstractVillager.getOffers`, as they are now (a copy). Offers not
     /// rolled yet read as empty: they are rolled when a player first trades,
-    /// or by `add_offer`; reading never draws a random.
+    /// when a villager works at its job site, or by `add_offer`; reading
+    /// never draws a random.
     fn merchant_offers(&self, merchant: MerchantRef) -> Option<Vec<MerchantOffer>>;
     /// Side: server.
     /// `Merchant.getTradingPlayer`: the player whose trading screen is open on
@@ -69,7 +70,7 @@ pub trait MerchantsBackendMut {
     fn merchant_remove_offer(&mut self, merchant: MerchantRef, index: u32) -> bool;
     /// Side: server.
     /// `Villager.setVillagerData` with a new profession: a different one
-    /// forgets the offers, which roll again on the next trade. Clients see the
+    /// forgets the offers, which roll again on the next trade or work. Clients see the
     /// new profession through entity data. False for an unknown id, a wandering
     /// trader, or a villager with a trading screen open.
     fn merchant_set_profession(&mut self, merchant: MerchantRef, profession: &str) -> bool;

@@ -9,8 +9,8 @@ use sunrise_gameplay_common::game::api_values::{TryIntoApi, TryIntoEngine};
 use sunrise_gameplay_common::game::block_items::BlockItemsGameExt1;
 use sunrise_gameplay_common::game::native_entity_refs_common::NativeEntityRefsCommonGameExt1;
 use sunrise_gameplay_common::game::native_level_signals::ReadLevel;
-use sunrise_level::containers::{BlockEntity, is_chest_block};
-use sunrise_sim::{lan::data::component_nbt, save};
+use sunrise_level::containers::{BlockEntity, ItemContainer, ItemContainerKind, is_chest_block};
+use sunrise_sim::lan::data::component_nbt;
 
 /// `close_ender_chest` for a player's own box, which a turn closes while another player's boxes are in place.
 pub(in crate::game) fn close_ender_chest_of(
@@ -72,7 +72,8 @@ impl ServerGame<'_> {
     ) {
         let blocks = &mut lp.common.lv.world.block_entities;
         if blocks.get(&key).is_none() {
-            blocks.insert(key, BlockEntity::Chest(vec![None; 27]));
+            let container = ItemContainer::empty(ItemContainerKind::EnderChest);
+            blocks.insert(key, BlockEntity::Chest(container));
         }
         lp.pl.ender_open =
             crate::game::server_side::lan_actions_server::ender_open::PendingEnderOpen::capture(
@@ -190,7 +191,7 @@ impl ServerGame<'_> {
             "minecraft:beacon" | "minecraft:enchanting_table" => {
                 let blocks = &mut lp.common.lv.world.block_entities;
                 blocks.get_or_insert_with(pos.into(), || {
-                    BlockEntity::for_block(name).unwrap_or(BlockEntity::Chest(Vec::new()))
+                    BlockEntity::for_block(name).unwrap_or(BlockEntity::Chest(Vec::new().into()))
                 });
             }
             _ => {}
@@ -383,8 +384,7 @@ impl ServerGame<'_> {
     ) -> Option<Tag> {
         let world = &lp.common.lv.world;
         let state = world.block(key.0, key.1, key.2);
-        let block = &self.common.res.facts().get(state).name;
-        let id = save::block_entity_id(world.block_entities.get(&key)?, block);
+        let id = world.block_entities.get(&key)?.id();
         let registration = mod_api::__private::block_entity_menu_title(id)?;
         let refused = |error: &dyn std::fmt::Display| {
             log::warn!("block entity {id} at {key:?}: naming its menu failed: {error}");

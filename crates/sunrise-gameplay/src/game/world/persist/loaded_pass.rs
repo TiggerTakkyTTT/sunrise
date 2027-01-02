@@ -9,6 +9,7 @@ use sunrise_sim::{
     },
     store::codec::{Provenance, RecordOrigin, SectionLedger},
 };
+use sunrise_world::datafix::{aliases::rename as rename_aliases, schema::Ty};
 
 /// A load tree without the branches `EntityType.canSpawn` refuses.
 pub struct StagedEntityTree(Tag);
@@ -191,6 +192,7 @@ impl crate::game::ServerGame<'_> {
 
     /// `saved` for one from the world's files.
     fn stage_tree(&self, mut tag: Tag, saved: bool) -> Option<StagedEntityTree> {
+        rename_aliases(Ty::EntityTree, &mut tag);
         if !self.retain_spawnable_entity_tree(&mut tag) {
             return None;
         }
@@ -564,29 +566,38 @@ impl crate::game::ServerGame<'_> {
         ) && let Some(at) = entity_nbt::position(&tag)
         {
             let key = anon_key(&kind, at);
-            let was = lp
-                .common
-                .lv
-                .persist
-                .anon
-                .insert(key.clone(), (at, tag.clone()));
+            let mut kept = tag.clone();
+            // The riding graph saves the riders; a copy here would save them twice.
+            if let Tag::Compound(fields) = &mut kept {
+                fields.remove(&"Passengers".into());
+            }
+            let was = lp.common.lv.persist.anon.insert(key.clone(), (at, kept));
             self.common.journal_anon(&mut lp.common, (key, was));
         }
         let next_before = self.server.next_entity;
         let unknown_before = lp.common.lv.persist.unknown.get(&key).map_or(0, Vec::len);
         // Dispatch unlisted kinds first, then listed kinds, then any unclaimed compound.
         let unloaded = if kind == "minecraft:lightning_bolt" && !is_mob {
-            let _ = self.load_bolt(lp, tag, !from_disk && command);
-            Ok(())
+            self.load_entity_recursive(lp, &kind, tag, |game, lp, tag| {
+                let _ = game.load_bolt(lp, tag, !from_disk && command);
+                Ok(())
+            })
+            .map(drop)
         } else if kind == "minecraft:ender_dragon" && !is_mob {
-            self.load_dragon_from_disk(lp, tag, uuid, from_disk);
-            Ok(())
+            self.load_entity_recursive(lp, &kind, tag, |game, lp, tag| {
+                game.load_dragon_from_disk(lp, tag, uuid, from_disk);
+                Ok(())
+            })
+            .map(drop)
         } else if kind == "minecraft:tnt"
             && !is_mob
             && reason == sunrise_level::world::EntityLoadReason::TeleportedTnt
         {
-            self.load_tnt_with_portal(lp, tag, uuid, true);
-            Ok(())
+            self.load_entity_recursive(lp, &kind, tag, |game, lp, tag| {
+                game.load_tnt_with_portal(lp, tag, uuid, true);
+                Ok(())
+            })
+            .map(drop)
         } else {
             self.load_unlisted(lp, key, &kind, uuid, tag)
                 .or_else(|tag| self.load_listed(lp, &kind, uuid, player_uuid, tag))

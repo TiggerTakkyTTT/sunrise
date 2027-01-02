@@ -10,6 +10,7 @@ use crate::{
 use sunrise_core::{
     mth,
     random::{RandomSource, XoroshiroRandom, mix_stafford13, seed_from_hash},
+    registry_aliases::{AliasRegistry, resolve},
 };
 use sunrise_world::loot::{PackOverlay, number::int_value};
 mod loot;
@@ -106,9 +107,19 @@ impl Trader {
     }
     /// `allowedToRestock && needsToRestock`.
     pub fn restock_due(&self, game_time: i64) -> bool {
-        let allowed = self.restocks_today == 0
-            || self.restocks_today < 2 && game_time > self.last_restock + 2400;
-        allowed && self.offers.iter().any(|o| o.uses > 0)
+        self.allowed_to_restock(game_time) && self.offers.iter().any(|o| o.uses > 0)
+    }
+    /// `shouldRestock` of a villager whose offers are not made: whether it asks for them, and
+    /// the missed restocks they then catch up with.
+    pub fn should_make_offers(&mut self, game_time: i64, day: i64) -> Option<i32> {
+        let missed = match self.catch_up(game_time, day) {
+            Some(RestockStep::CatchUp(missed)) => missed,
+            _ => 0,
+        };
+        self.allowed_to_restock(game_time).then_some(missed)
+    }
+    fn allowed_to_restock(&self, game_time: i64) -> bool {
+        self.restocks_today == 0 || self.restocks_today < 2 && game_time > self.last_restock + 2400
     }
     /// `Villager.restock`.
     pub fn restock(&mut self, game_time: i64) {
@@ -667,7 +678,10 @@ fn float_provider<R: RandomSource>(v: &Value, random: &mut R) -> f32 {
     }
 }
 fn cost<R: RandomSource>(items: &Items, v: &Value, additional: i32, random: &mut R) -> ItemCost {
-    let id = v["id"].as_str().unwrap_or("minecraft:air");
+    let id = resolve(
+        AliasRegistry::Item,
+        v["id"].as_str().unwrap_or("minecraft:air"),
+    );
     let max = items.get(id).map_or(64, |i| i.max_stack) as i32;
     // TradeCost.toItemCost evaluates the provider before adding the modifier's
     // price, including its random draws, then clamps to the item's stack size.
@@ -707,7 +721,10 @@ impl Trades {
             Some(v) => codec_int(v).filter(|n| (1..=99).contains(n))?,
             None => 1,
         };
-        let given = ItemStack::new(gives["id"].as_str()?, count as u32);
+        let given = ItemStack::new(
+            resolve(AliasRegistry::Item, gives["id"].as_str()?),
+            count as u32,
+        );
         let (result, mut additional) = self.modified(ops, id, given, random)?;
         if let Some(Value::String(tag)) = t.get("double_trade_price_enchantments")
             && result

@@ -124,6 +124,45 @@ class ShrinkTests(unittest.TestCase):
         self.assertIn('UUID:[I;1179998810,2,0,1]', summon)
         read = next(op for op in ops if op.get('read'))
         self.assertEqual(read['cmd'], '/data get entity 46555a5a-0000-0002-0000-000000000001')
+        pinned = {**self.scenario, 'uniquifier': 987654321}
+        self.assertEqual(fuzz.render(pinned, 0)[4]['uniquifier'], 987654321)
+
+    def test_group_report_preserves_batch_uniquifier_for_replay_and_commands(self):
+        duplicate_seed = [self.scenario, self.scenario]
+        captured = []
+
+        def fake_harness(args, **kwargs):
+            groups = json.loads(Path(args[args.index('--groups-file') + 1]).read_text(encoding='utf-8'))
+            captured.append([op['uniquifier'] for _, ops in groups for op in ops if op['op'] == 'sync_randoms'])
+            work = Path(args[args.index('--work-dir') + 1])
+            work.mkdir()
+            reference = '--reference-only' in args
+            for side in ('vanilla',) if reference else ('vanilla', 'rust'):
+                rows = []
+                for _, ops in groups:
+                    for op in ops:
+                        if op['op'] == 'cmd' and op.get('record') is not False:
+                            val = '1s' if side == 'vanilla' else '2s'
+                            rows.append({**record(f'Pig has the following entity data: {{Fire:{val}}}'), 'cmd': op['cmd']})
+                (work / f'{side}.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            return subprocess.CompletedProcess(args, 0, '', '')
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(fuzz.subprocess, 'run', side_effect=fake_harness):
+            runner = fuzz.Runner(Path(temp), None, 40)
+            results = runner.run(duplicate_seed)
+            self.assertEqual(len(set(captured[0])), 2)
+            # Simulate a failure found only in slot 1 (distinct from seed 1).
+            results[0]['failures'] = []
+            report = fuzz.group_report(runner, duplicate_seed, results, rounds=0)
+            group = report['groups'][0]
+            saved_u = group['scenario']['uniquifier']
+            self.assertEqual(saved_u, captured[0][1])
+            self.assertNotEqual(saved_u, self.scenario['seed'])
+            self.assertIn(f'"uniquifier": {saved_u}', '\n'.join(group['commands']))
+            # Replaying the saved scenario alone in slot 0 uses the saved uniquifier.
+            captured.clear()
+            runner.run([group['scenario']])
+            self.assertEqual(captured[0], [saved_u])
 
 
 class FamilyTests(unittest.TestCase):

@@ -1,0 +1,4 @@
+# Armor stand placement and loaded state checks that need prepared resources.
+sunrise-gameplay game::server_side::armor_stand_placement_tests::any_entity_in_its_box_refuses_an_armor_stand_and_a_crystal lib daily resources
+sunrise-gameplay game::server_side::living_attributes::tests::a_stand_nbt_update_preserves_a_valid_size_answer lib daily resources
+sunrise-gameplay game::server_side::living_attributes::tests::a_stands_attribute_command_reads_and_writes_its_loaded_instance lib daily resources

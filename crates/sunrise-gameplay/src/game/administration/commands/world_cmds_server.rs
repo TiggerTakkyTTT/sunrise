@@ -7,13 +7,19 @@ use crate::game::commands::world_cmds::text_error;
 use crate::game::server_side::minecarts_server::CartHit;
 use sunrise_core::nbt::Tag;
 use sunrise_core::random::RandomSource;
+use sunrise_core::registry_aliases::{AliasRegistry, read};
 use sunrise_game_data::text::Text;
 use sunrise_gameplay_common::game::creatures::KnownCause;
+use sunrise_gameplay_common::game::native_entity_refs_common::store_family;
 use sunrise_protocol::packets::play::{self, Clientbound as C};
 use sunrise_sim::{
     mobs::{Damage, Who},
     scoreboard_cmd::Tracker,
 };
+
+#[cfg(test)]
+#[path = "particle_alias_tests.rs"]
+mod particle_alias_tests;
 
 impl crate::game::ServerGame<'_> {
     /// ServerRecipeBook.addRecipes/removeRecipes for the player in place: how
@@ -94,13 +100,11 @@ impl crate::game::ServerGame<'_> {
                             }
                             _ => String::new(),
                         };
-                        let id = if id.contains(':') {
-                            id
-                        } else {
-                            format!("minecraft:{id}")
-                        };
+                        let id = read(AliasRegistry::Item, &id)
+                            .map_err(|_| err("particle.invalidOptions", &[&spec]))?;
                         Some(ServerParticle::item(sunrise_items::items::ItemStack::new(
-                            &id, 1,
+                            id.as_str(),
+                            1,
                         )))
                     }
                     ParticleType::ItemSlime
@@ -821,20 +825,12 @@ impl crate::game::ServerGame<'_> {
         lp: &'a mut crate::game::server_side::ServerTurn,
         t: Target,
     ) -> Option<&'a mut sunrise_world::attributes::entity::EntityAttributes> {
-        if let Target::Mob(id) = t {
-            let lv = &mut lp.common.lv;
-            let mob = super::body_by_id_mut(&lv.store, &mut lv.bodies.mobs, id)?;
-            return sunrise_sim::mobs::finalize::attribute_map(
-                mob,
-                self.common.motion.attributes(),
-            );
-        }
-        if !self.server.cmds.0.attributes.contains_key(&t) {
-            let ty = self.target_type(lp, t);
-            let map = self.common.motion.attributes().create(&ty)?;
-            self.server.cmds.0.attributes.insert(t, map);
-        }
-        self.server.cmds.0.attributes.get_mut(&t)
+        let Target::Mob(id) = t else {
+            return None;
+        };
+        let lv = &mut lp.common.lv;
+        let mob = super::body_by_id_mut(&lv.store, &mut lv.bodies.mobs, id)?;
+        sunrise_sim::mobs::finalize::attribute_map(mob, self.common.motion.attributes())
     }
     pub(in crate::game::server_side) fn hurt_target_from_source(
         &mut self,
@@ -1031,10 +1027,43 @@ impl crate::game::ServerGame<'_> {
                 };
                 self.hurt_general_row_by(lp, id, amount, source, self.creative_source_of(lp, cause))
             }
+            Target::Frame(id)
+            | Target::Painting(id)
+            | Target::Cushion(id)
+            | Target::Knot(id)
+            | Target::Other(id) => {
+                let direct_type = by.map(|t| self.target_type(lp, t));
+                let source = sunrise_sim::health::HurtSource {
+                    damage_type: ty,
+                    causing: cause
+                        .and_then(|t| self.network_entity_id(lp, t))
+                        .unwrap_or(0),
+                    direct: by.and_then(|t| self.network_entity_id(lp, t)).unwrap_or(0),
+                    position: from,
+                    direct_type: direct_type.as_deref(),
+                };
+                // The causing player is put in place, so its mode, its hand and the mods'
+                // questions are its own, whoever gave the command.
+                let hurt = |g: &mut Self,
+                            lp: &mut crate::game::server_side::ServerTurn,
+                            cause: Option<Target>| {
+                    let creative = g.infinite_materials(lp, cause.as_ref());
+                    let by_player = cause.is_some_and(Target::is_player);
+                    g.hurt_block_attached(lp, id, source, cause, by_player, creative)
+                        .unwrap_or(false)
+                };
+                match cause {
+                    Some(Target::Guest(conn)) if self.server.players.actor_conn() != Some(conn) => {
+                        self.as_player(lp, conn, |g, lp| hurt(g, lp, Some(Target::Player)))
+                            .unwrap_or(false)
+                    }
+                    _ => hurt(self, lp, cause),
+                }
+            }
             _ => false,
         }
     }
-    /// Entity.getVehicle: the player's mount, or a mob's.
+    /// Entity.getVehicle: what a player or any other entity rides.
     pub(in crate::game::server_side) fn ride_vehicle(
         &self,
         lp: &crate::game::server_side::ServerTurn,
@@ -1046,25 +1075,20 @@ impl crate::game::ServerGame<'_> {
                 let guest = self.command_guest_read(lp, conn)?;
                 self.server_player_vehicle_id(lp, guest.row.player)?
             }
-            Target::Mob(id) | Target::Bolt(id) => {
+            other => {
                 let store = &lp.common.lv.store;
-                let rider = super::entity_key_of(store, id)?;
+                let rider = super::entity_key_of(store, other.entity_id()?)?;
                 let vehicle = store
                     .riding()
                     .vehicle_of(sunrise_sim::store::occupant::ServerOccupant::Entity(rider))?;
                 super::entity_id_of(store, vehicle.entity_key()?)?
             }
-            _ => return None,
         };
-        let bodies = &lp.common.lv.bodies;
-        let key = super::entity_key_of(&lp.common.lv.store, id);
-        Some(match key {
-            Some(key) if bodies.boats.contains(key) => Target::Boat(id),
-            Some(key) if bodies.carts.contains(key) => Target::Cart(id),
-            Some(key) if bodies.armor_stands.contains(key) => Target::Stand(id),
-            Some(key) if bodies.others.contains(key) => Target::Other(id),
-            _ => Target::Mob(id),
-        })
+        let store = &lp.common.lv.store;
+        let family = super::entity_key_of(store, id)
+            .and_then(|key| store.base(key))
+            .and_then(|base| store_family(base.kind));
+        Some(family.map_or(Target::Mob(id), |family| Target::from_family(family, id)))
     }
     pub(in crate::game::server_side) fn send_player_sound(
         &mut self,

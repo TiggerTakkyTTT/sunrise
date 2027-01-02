@@ -866,7 +866,7 @@ fn crystal_round_trip(
     crystal.position = moved_pos;
     crystal.invulnerable = false;
     crystal.beam = None;
-    game.clear_crystal_fire(lp);
+    game.put_out_crystal(lp, crystal_key);
     let (_, tags) = game
         .entity_chunks(lp, &HashSet::from([key]), true)
         .pop()

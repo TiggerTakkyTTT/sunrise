@@ -170,6 +170,51 @@ fn tick_boats(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
     }
 }
 
+#[test]
+#[ignore = "daily"]
+fn a_boat_splashes_on_water_entry_with_its_controllers_motion() {
+    with_cauldron(|game| {
+        game.with_turn(|game, lp| {
+            for command in [
+                "fill 4 99 6 12 99 10 minecraft:stone",
+                "setblock 8 100 8 minecraft:water[level=1]",
+                "setblock 9 100 8 minecraft:water[level=2]",
+                "summon minecraft:oak_boat 6.5 100 8.5 {NoGravity:1b}",
+            ] {
+                assert!(game.as_console(lp, |g, lp| g.run_command(lp, command)));
+            }
+            let boat = boats(lp)[0];
+            let id = boat_base(lp, 0).id.get();
+            let dry = Vec3::new(6.5, 100.0, 8.5);
+            let wet = Vec3::new(8.5, 100.0, 8.5);
+            for (controller, expected) in [(false, 0.0_f32), (true, 0.089999996_f32)] {
+                game.put_body_position(lp, boat, dry);
+                game.put_body_velocity(lp, boat, Vec3::ZERO);
+                if controller {
+                    drive(game, lp, id);
+                    game.for_player(lp, Target::Guest(1), |_, lp| {
+                        lp.common.pl.player.as_mut().unwrap().velocity = Vec3::new(0.0, -0.1, 0.0);
+                    })
+                    .unwrap();
+                }
+                game.start_audio_capture();
+                tick_boats(game, lp);
+                game.put_body_position(lp, boat, wet);
+                tick_boats(game, lp);
+                tick_boats(game, lp);
+                let sounds = std::mem::take(&mut game.server.pending_sounds);
+                game.stop_audio_capture();
+                let volumes: Vec<_> = sounds
+                    .iter()
+                    .filter(|sound| sound.event == "minecraft:entity.generic.splash")
+                    .map(|sound| sound.volume)
+                    .collect();
+                assert_eq!(volumes, [expected], "controller={controller}");
+            }
+        });
+    });
+}
+
 /// Each minecart's own tick, in order.
 fn tick_carts(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
     for key in carts(lp) {

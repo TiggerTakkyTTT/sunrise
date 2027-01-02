@@ -7,13 +7,14 @@ use crate::game::loot_facts::{
     StoreEntityReads, level_id_for_loan, loot_operands,
 };
 use crate::game::server_side::level_loan::{LevelLoanScope, LoanFault};
-use crate::game::server_side::levels::LevelId;
+use crate::game::server_side::levels::{LevelId, Levels};
 use crate::game::server_side::{ServerTurn, players::PlayerKey};
 use mod_api::{EntityId, EntityRef, LivingRef};
 use std::num::NonZeroI64;
 use sunrise_core::geometry::Vec3;
 use sunrise_core::identifier::Identifier;
 use sunrise_core::random::{LevelRandom, SeededLootRandom, XoroshiroRandom};
+use sunrise_gameplay_common::game::Dim;
 use sunrise_gameplay_common::game::commands_common::CommandsCommonGameExt2 as _;
 use sunrise_gameplay_common::game::creatures::death_source::death_hurt_source;
 use sunrise_items::items::ItemStack;
@@ -34,9 +35,22 @@ use sunrise_world::loot::{LootAbilityTool, LootToolAccess, eval};
 
 /// One loot-context entity, resolved before the roll borrows the game.
 pub(in crate::game) enum Subject {
-    Store { key: EntityKey, baby: bool },
+    Store {
+        key: EntityKey,
+        baby: bool,
+    },
     Player(OwnedPlayerSnapshot),
     Removed(sunrise_sim::health::DamageEntity),
+    /// An entity of another loaded level, with what the roll captured of it there.
+    Far(Box<FarSubject>),
+}
+
+/// See [`Subject::Far`].
+pub(in crate::game) struct FarSubject {
+    dim: Dim,
+    key: EntityKey,
+    baby: bool,
+    capture: RollCapture,
 }
 
 /// A `Subject` paired with the live level reads its facts answer from.
@@ -68,6 +82,8 @@ impl Subject {
             }
             Self::Player(snapshot) => Some(SubjectReads::Player(snapshot.reads(scope))),
             Self::Removed(entity) => RemovedReads::new(scope, *entity).map(SubjectReads::Removed),
+            // Only a roll that holds the other levels reads it (`project`).
+            Self::Far(_) => None,
         }
     }
 }
@@ -75,9 +91,22 @@ impl Subject {
 fn project<'a>(
     subject: Option<&'a Subject>,
     scope: EntityReadScope<'a>,
+    parked: Option<&'a Levels>,
 ) -> Result<Option<SubjectReads<'a>>, RollFailure> {
     subject
-        .map(|subject| subject.reads(scope).ok_or(RollFailure::Subject))
+        .map(|subject| {
+            let Subject::Far(far) = subject else {
+                return subject.reads(scope);
+            };
+            let levels = parked?;
+            let scope = EntityReadScope {
+                level: &levels.get(levels.slot(far.dim)?)?.common,
+                capture: Some(&far.capture),
+                ..scope
+            };
+            StoreEntityReads::new(scope, far.key, far.baby).map(SubjectReads::Store)
+        })
+        .map(|reads| reads.ok_or(RollFailure::Subject))
         .transpose()
 }
 
@@ -189,12 +218,13 @@ fn table_id(generation: &LootGeneration, table: &str) -> Result<TableId, RollFai
 fn with_facts<R>(
     roll: &EntityRoll<'_>,
     scope: EntityReadScope<'_>,
+    parked: Option<&Levels>,
     f: impl FnOnce(&LootFacts<'_>) -> R,
 ) -> Result<R, RollFailure> {
-    let this = project(roll.this, scope)?;
-    let attacker = project(roll.attacker, scope)?;
-    let direct = project(roll.direct_attacker, scope)?;
-    let credited = project(roll.credited.map(|(subject, _)| subject), scope)?;
+    let this = project(roll.this, scope, parked)?;
+    let attacker = project(roll.attacker, scope, parked)?;
+    let direct = project(roll.direct_attacker, scope, parked)?;
+    let credited = project(roll.credited.map(|(subject, _)| subject), scope, parked)?;
     let damage = roll
         .damage
         .as_ref()
@@ -258,7 +288,7 @@ fn roll_on_loan(
     let generation = items.loot_generation();
     let table = table_id(generation, roll.table)?;
     let scope = operands.entity_scope_with(capture);
-    with_facts(roll, scope, |facts| {
+    with_facts(roll, scope, operands.parked, |facts| {
         let (reads, mut pool, mut effects, caps) = operands.split();
         let streams = match roll.seed {
             Some(seed) => LootStreams::Seeded(seed),
@@ -428,20 +458,25 @@ impl<'r, 'c> LootSession<'r, ItemCaps<'c>> for ListenedRoll<'r, '_, '_, 'c> {
             |game, lp, loan| -> Result<Result<R, LootError>, RollFailure> {
                 let mut operands = shares.operands(game, lp).ok_or(RollFailure::NoTables)?;
                 let entities = operands.entity_scope_with(capture);
-                with_facts(roll, entities, |facts| -> Result<R, LootError> {
-                    let (reads, mut effects) = operands.split_live();
-                    let mut cx = LootCx {
-                        ops: LootOps {
-                            facts,
-                            reads: &reads,
-                            items: *caps,
-                            dynamic: None,
-                            effects: &mut effects,
-                        },
-                        stream: stream.random(&mut loan.random)?,
-                    };
-                    f(&mut cx)
-                })
+                with_facts(
+                    roll,
+                    entities,
+                    operands.parked,
+                    |facts| -> Result<R, LootError> {
+                        let (reads, mut effects) = operands.split_live();
+                        let mut cx = LootCx {
+                            ops: LootOps {
+                                facts,
+                                reads: &reads,
+                                items: *caps,
+                                dynamic: None,
+                                effects: &mut effects,
+                            },
+                            stream: stream.random(&mut loan.random)?,
+                        };
+                        f(&mut cx)
+                    },
+                )
             },
         );
         match ran {
@@ -522,6 +557,38 @@ impl ServerGame<'_> {
                 Some(Subject::Store { key, baby })
             }
         }
+    }
+
+    /// [`Self::loot_subject`] for a roll of `table` in this level over an entity of any loaded level.
+    fn loot_subject_anywhere(
+        &mut self,
+        lp: &mut ServerTurn,
+        target: Target,
+        (role, table): (EntityTarget, &str),
+    ) -> Option<Subject> {
+        let here = lp.common.lv.dim();
+        let dim = match target.is_player() {
+            true => here,
+            false => self.resident_target_dimension(lp, target)?,
+        };
+        if dim == here {
+            return self.loot_subject(lp, target);
+        }
+        let reads = self.table_reads(table);
+        self.in_target_level(lp, target, |game, lp| {
+            let subject = game.loot_subject(lp, target)?;
+            let capture = game.capture_reads(lp, &reads, [(role, &subject)]);
+            let Subject::Store { key, baby } = subject else {
+                return Some(subject);
+            };
+            Some(Subject::Far(Box::new(FarSubject {
+                dim,
+                key,
+                baby,
+                capture,
+            })))
+        })
+        .flatten()
     }
 
     /// The loot facts of the player record `key`, copied so the roll may borrow the game mutably.
@@ -647,19 +714,27 @@ impl ServerGame<'_> {
             held,
             keep_empty,
         } = kill;
-        let this = self.loot_subject(lp, target);
-        let attacker = killer.and_then(|killer| self.loot_subject(lp, killer));
+        // The roll runs where the command does; the entities are read where they are.
+        let this = self.loot_subject_anywhere(lp, target, (EntityTarget::This, table));
+        let attacker = killer.and_then(|killer| {
+            self.loot_subject_anywhere(lp, killer, (EntityTarget::Attacker, table))
+        });
         let credited = attacker.as_ref().filter(|_| by_player).map(|p| (p, 0.0));
         let source = death_hurt_source("minecraft:magic", 0);
-        let ask = self
-            .listened_kill_target(lp, target)
-            .map(|entity| EntityAsk {
-                entity,
-                source: &source,
-                attacker: killer.and_then(|killer| self.loot_target_ref(lp, killer)),
-            });
+        let listened = match target.is_player() {
+            true => self.listened_kill_target(lp, target),
+            false => self
+                .in_target_level(lp, target, |game, lp| game.listened_kill_target(lp, target))
+                .flatten(),
+        };
+        let ask = listened.map(|entity| EntityAsk {
+            entity,
+            source: &source,
+            attacker: killer.and_then(|killer| self.loot_target_ref(lp, killer)),
+        });
         let roll = EntityRoll {
             table,
+            origin: Some(self.source_position(lp)),
             tool: held,
             this: this.as_ref(),
             attacker: attacker.as_ref(),

@@ -158,6 +158,7 @@ impl ServerGame<'_> {
                     return false;
                 };
                 m.set_saddle(held.map(|s| ItemStack { count: 1, ..s }));
+                m.set_guaranteed_drop(sunrise_items::equipment::SADDLE);
                 let sound = nautilus::saddle_sound(m);
                 self.nautilus_sound(lp, key, sound);
                 self.consume_held(lp);
@@ -171,6 +172,7 @@ impl ServerGame<'_> {
                 };
                 m.extra
                     .set_body_stack(held.map(|s| ItemStack { count: 1, ..s }));
+                m.set_guaranteed_drop(sunrise_items::equipment::BODY);
                 self.nautilus_sound(lp, key, "item.armor.equip_nautilus");
                 self.consume_held(lp);
                 self.mob_equip_event(lp, id, at, true);
@@ -254,15 +256,12 @@ impl ServerGame<'_> {
             let water = ItemStack::new("minecraft:water_bucket", 1);
             if lp.common.pl.inventory[lp.common.pl.selected].is_none() {
                 lp.common.pl.inventory[lp.common.pl.selected] = Some(water);
-            } else if let Some(rest) = self.add_stack_to_inventory(lp, water) {
-                let at = self.common.eye_position(&lp.common).unwrap_or([0.0; 3]);
-                self.spawn_item(lp, rest, at, [0.0; 3], 40);
+            } else {
+                self.give_or_drop_stack(lp, water);
             }
         }
     }
 }
-
-use sunrise_gameplay_common::game::held_items::HeldItemsGameExt1 as _;
 
 use sunrise_gameplay_common::game::item_use_stacks::ItemUseStacksGameExt1 as _;
 

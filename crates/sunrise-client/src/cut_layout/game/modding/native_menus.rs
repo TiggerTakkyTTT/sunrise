@@ -2186,7 +2186,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(mod_pos, BlockEntity::Chest(vec![None; 9]));
+                    .insert(mod_pos, BlockEntity::Chest(vec![None; 9].into()));
                 game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
                     g.brand = "sunrise".into();
                     g.sender.menu_extra_rev = 0;
@@ -2226,7 +2226,7 @@ pub(crate) mod tests {
                     .lv
                     .world
                     .block_entities
-                    .insert(chest_pos, BlockEntity::Chest(vec![None; 27]));
+                    .insert(chest_pos, BlockEntity::Chest(vec![None; 27].into()));
                 game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
                     g.brand = "vanilla".into();
                     g.sender.menu_extra_rev = 0;

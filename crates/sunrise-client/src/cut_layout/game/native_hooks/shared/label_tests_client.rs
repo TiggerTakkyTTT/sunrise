@@ -156,7 +156,7 @@ fn menu_background_dim_is_independent_of_panel() {
                 lp.common.pl.container = Some(key);
                 lp.common.lv.world.block_entities.insert(
                     key,
-                    sunrise_level::containers::BlockEntity::Chest(vec![None; 1]),
+                    sunrise_level::containers::BlockEntity::Chest(vec![None; 1].into()),
                 );
                 let size = [512, 512];
                 let dim = [rgba(16, 16, 16, 192), rgba(16, 16, 16, 208)];

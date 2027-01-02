@@ -405,7 +405,7 @@ impl crate::game::ServerGame<'_> {
     ) -> Result<()> {
         let interaction =
             self.destroy_type(sunrise_game_data::gamerules::vanilla::BLOCK_EXPLOSION_DROP_DECAY);
-        self.server_explode_as(
+        self.server_explode_as_source(
             lp,
             center,
             5.0,
@@ -413,6 +413,7 @@ impl crate::game::ServerGame<'_> {
             true,
             "minecraft:bad_respawn_point",
             water_at.map(|p| (p, 100.0)),
+            super::explosion::ExplosionSource::default().with_raw_position(center),
         )
     }
 

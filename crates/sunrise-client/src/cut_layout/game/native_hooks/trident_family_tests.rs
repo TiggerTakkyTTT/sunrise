@@ -526,7 +526,7 @@ fn explicit_damage_by_actual_arrow_family_is_refused_even_with_generic_type() {
                                 "minecraft:arrow"
                             };
                             assert!(!game.run_command(lp, &format!(
-                                "damage @e[type={kind},limit=1] 2 minecraft:generic by @e[type={direct},limit=1] from @p",
+                                "damage @e[type={kind},limit=1] 2 minecraft:generic by @e[type={direct},limit=1] from @s",
                             )));
                             assert_eq!(live_health(lp, 41), health);
                             assert!(seen.lock().unwrap().incoming.is_empty());
@@ -556,7 +556,7 @@ fn explicit_damage_by_trident_retains_its_weapon_with_independent_causing_entity
                     lp.common.pl.inventory[selected] = Some(ItemStack::new("minecraft:stick", 1));
                     assert!(game.run_command(
                         lp,
-                        "damage @e[type=cow,limit=1] 2 minecraft:generic by @e[type=trident,limit=1] from @p",
+                        "damage @e[type=cow,limit=1] 2 minecraft:generic by @e[type=trident,limit=1] from @s",
                     ));
                     game.tick_creature_entities(lp).unwrap();
                     let seen = seen.lock().unwrap();

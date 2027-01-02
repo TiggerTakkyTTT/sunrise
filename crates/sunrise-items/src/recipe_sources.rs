@@ -174,6 +174,7 @@ pub fn sources_collecting(
             ));
             continue;
         }
+        crate::recipe_filters::rename_aliases(&mut v);
         if filters.apply(&id, &mut v) {
             parsed.push((name, v));
         }

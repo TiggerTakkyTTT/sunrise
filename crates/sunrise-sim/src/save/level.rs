@@ -458,7 +458,7 @@ impl Level {
         level.singleplayer_file = owner.is_some();
         let mut player = owner.or_else(|| data.get("Player").cloned());
         if let Some(player) = &mut player {
-            horizon_names::adopt_in_player(player);
+            adopt_player(player);
         }
         level.player_uuid = uuid_from_tag(player.as_ref().and_then(|p| p.get("UUID"))).or(uuid);
         let spawn = level

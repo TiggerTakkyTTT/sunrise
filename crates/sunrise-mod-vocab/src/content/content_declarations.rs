@@ -471,6 +471,10 @@ pub struct Block {
     pub shapes: Option<BlockShapes>,
     /// collision shapes.
     pub collision_shapes: Option<BlockShapes>,
+    /// The shape `BlockState.isFaceSturdy` reads (vanilla's `getBlockSupportShape`), exactly as
+    /// declared: no offset moves it, and it stands over the template class's own rule and over a
+    /// shape the block entity publishes. `None` takes support from the collision shape.
+    pub support_shapes: Option<BlockShapes>,
     /// Outline overrides for actual entity queries; omitted kinds use the default.
     pub outline_context_shapes: BTreeMap<ShapeEntityKind, BlockShapes>,
     /// Collision overrides for actual entity queries; omitted kinds use the default.
@@ -531,6 +535,9 @@ pub struct Block {
     /// without the chorus plant's rules): the block tag, without `#`, whose
     /// blocks it joins besides itself (a cable's machines).
     pub connects_to: Option<String>,
+    /// The block tag, without `#`, of prior blocks whose block entity survives when
+    /// replaced by this block (`BlockBehaviour.shouldChangedStateKeepBlockEntity`).
+    pub keep_block_entity_from: Option<String>,
     /// A connecting block's width in pixels (2 to 14): its shapes, the
     /// chorus plant's (10) when unset.
     pub thickness: Option<f32>,
@@ -605,6 +612,7 @@ impl Default for Block {
             state_light: None,
             shapes: None,
             collision_shapes: None,
+            support_shapes: None,
             outline_context_shapes: BTreeMap::new(),
             collision_context_shapes: BTreeMap::new(),
             interaction_shapes: None,
@@ -621,6 +629,7 @@ impl Default for Block {
             components: Vec::new(),
             suspicious_stew_effects: None,
             connects_to: None,
+            keep_block_entity_from: None,
             thickness: None,
             wood_type: None,
             wall_block: None,

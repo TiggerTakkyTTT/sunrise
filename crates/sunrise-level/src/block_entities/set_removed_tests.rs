@@ -123,7 +123,7 @@ fn live_removal_and_displacement_capture_only_subscribed_types_and_skip_unloads(
         assert!(!entities.has_retired_mods());
 
         // Vanilla block entities are silent.
-        entities.insert(p1, BlockEntity::Chest(vec![]));
+        entities.insert(p1, BlockEntity::Chest(vec![].into()));
         entities.remove(&p1);
         assert!(!entities.has_retired_mods());
 

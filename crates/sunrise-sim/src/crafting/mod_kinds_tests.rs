@@ -391,7 +391,7 @@ fn serializer_refusal_skips_known_recipe_and_unknown_refuses_load() {
         );
         assert_eq!(
             errors,
-            ["recipe test:bad.json, crafting kind test:literal: rest must be 0, 1, 2 or 3"]
+            ["recipe test:bad.json, serializer test:literal: rest must be 0, 1, 2 or 3"]
         );
         let error = recipe_type("test:machine", "test:machine").unwrap_err();
         assert_eq!(

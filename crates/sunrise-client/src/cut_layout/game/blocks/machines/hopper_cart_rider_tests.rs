@@ -31,7 +31,7 @@ fn chest(
     lp.common.lv.world.set(x, 65, 8, chest).unwrap();
     lp.common.lv.world.block_entities.insert(
         (x, 65, 8),
-        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 27]),
+        BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:stone", 64)); 27].into()),
     );
 }
 

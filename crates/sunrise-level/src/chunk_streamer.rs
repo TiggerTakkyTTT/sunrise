@@ -1426,11 +1426,8 @@ impl ChunkState {
         if !chunk.generated {
             self.saves.accept_loaded_chunk(&mut chunk);
         }
-        // Generated columns are saved like edited ones, as vanilla saves
-        // every chunk it generates.
-        if chunk.fresh {
-            world.modified.insert(key);
-        }
+        // `setLightCorrect` marks a chunk unsaved whether it was generated or read from disk.
+        world.modified.insert(key);
         world.install_chunk_block_entities(&mut chunk);
         world
             .block_names
@@ -4747,9 +4744,10 @@ mod tests {
         let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
         world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
         world.chunks.insert((1, 0), Arc::new(Chunk::empty(1, 0)));
-        world
-            .block_entities
-            .insert((0, 64, 0), crate::containers::BlockEntity::Chest(vec![]));
+        world.block_entities.insert(
+            (0, 64, 0),
+            crate::containers::BlockEntity::Chest(vec![].into()),
+        );
         let gone = [(0, 0), (2, 0)].into_iter().collect();
         let chunks = ChunkStreamer::take_remote_columns(&mut world, &gone);
         assert_eq!(chunks.len(), 1);
@@ -6510,6 +6508,37 @@ mod tests {
             1,
             "unrelated Done::Proto stays deferred"
         );
+    }
+
+    /// `SerializableChunkData.read` and the `LevelChunk` constructor both mark the chunk unsaved.
+    #[test]
+    fn every_column_that_enters_the_level_is_queued_for_a_save() {
+        for (name, fresh, generated, x, queued, returned) in [
+            ("read from disk", false, false, 0, true, false),
+            ("generated", true, true, 0, true, false),
+            ("finished from a saved proto", true, false, 0, true, false),
+            ("read, then out of range", false, false, 100, false, false),
+            ("generated, then out of range", true, true, 100, false, true),
+        ] {
+            let (mut world, mut streaming) = inert_streamer();
+            let mut chunk = Chunk::empty(x, 0);
+            chunk.fresh = fresh;
+            chunk.generated = generated;
+            let late = streaming.state.receive_generated(chunk, &mut world);
+            assert_eq!(late.is_some(), returned, "{name}");
+            assert_eq!(world.modified.contains(&(x, 0)), queued, "{name}");
+            let mut saved = Vec::new();
+            world.modified.save_eagerly(
+                Instant::now(),
+                || true,
+                |_| Some(true),
+                |key, _| {
+                    saved.push(key);
+                    true
+                },
+            );
+            assert_eq!(saved.len(), usize::from(queued), "{name}");
+        }
     }
 
     #[test]

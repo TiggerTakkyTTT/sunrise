@@ -1,0 +1,3 @@
+ids = ["type:Block", "type:Block.support_shapes"]
+why = "A block can declare the shape vanilla's getBlockSupportShape returns, apart from its collision: a hanging block without collision that still holds a lantern below, or a leaves template that holds a torch. It is a per-state table like collision_shapes, written once at load into the support bits, so no query runs a hook."
+migrate = "A Block literal without ..Default::default() adds support_shapes: None, which keeps support on the collision shape or the template class's own rule."

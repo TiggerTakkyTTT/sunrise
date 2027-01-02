@@ -42,6 +42,8 @@ pub mod state_flags {
     pub const SHAPE_OCCLUSION: u32 = 1 << 17;
     // `VanillaBlockBehaviourExporter`: the predicate could not run on an empty level.
     pub const CONDUCTOR_ERROR: u32 = 1 << 20;
+    /// A mod block's `support_shapes` decide `sturdy`, whatever its collision is at a position.
+    pub const SUPPORT_SHAPE: u32 = 1 << 23;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +254,9 @@ pub struct BlockData {
     /// `connects_to` (a `PipeBlock` alone in its chain).
     pub support_tag: Option<Arc<BlockSet>>,
     pub support_tag2: Option<Arc<BlockSet>>,
+    /// Declared block tag of prior blocks whose block entity survives when
+    /// replaced by this block (`BlockBehaviour.shouldChangedStateKeepBlockEntity`).
+    pub keep_block_entity_from: Option<Arc<BlockSet>>,
     pub feature: Option<Arc<str>>,
     pub grow_probability: f64,
     pub growth_direction: Direction,
@@ -871,7 +876,8 @@ fn build_with_gameplay<G: GameplayStateSource>(
             .ok_or_else(|| fail("invalid behaviour state row"))?;
         let int = |i: usize| row.get(i).and_then(Value::as_i64).unwrap_or(0);
         let gb = |key: &str| game.flag(key);
-        let mut flags = int(1) as u32 & (0x7f | state_flags::CONDUCTOR_ERROR);
+        let mut flags =
+            int(1) as u32 & (0x7f | state_flags::CONDUCTOR_ERROR | state_flags::SUPPORT_SHAPE);
         for (key, bit) in [
             ("replaceable", state_flags::REPLACEABLE),
             ("random_ticks", state_flags::RANDOM_TICKS),
@@ -1029,6 +1035,9 @@ fn build_with_gameplay<G: GameplayStateSource>(
         let support_tag2 = field("fruitSupportBlocks")
             .and_then(Value::as_str)
             .and_then(tag);
+        let keep_block_entity_from = field("keepBlockEntityFrom")
+            .and_then(Value::as_str)
+            .and_then(tag);
         let feature = field("feature")
             .and_then(Value::as_str)
             .or_else(|| {
@@ -1062,6 +1071,7 @@ fn build_with_gameplay<G: GameplayStateSource>(
             link2,
             support_tag,
             support_tag2,
+            keep_block_entity_from,
             feature,
             grow_probability: field("growPerTickProbability")
                 .and_then(Value::as_f64)
@@ -1359,6 +1369,7 @@ pub(super) fn inert_support_fixture() -> Behaviours {
                 link2: None,
                 support_tag: None,
                 support_tag2: None,
+                keep_block_entity_from: None,
                 feature: None,
                 grow_probability: 0.0,
                 growth_direction: Direction::Up,
@@ -1516,6 +1527,7 @@ pub(super) fn can_place_fixture() -> (BlockRegistry, Behaviours) {
                 link2: None,
                 support_tag: None,
                 support_tag2: None,
+                keep_block_entity_from: None,
                 feature: None,
                 grow_probability: 0.0,
                 growth_direction: Direction::Up,
@@ -1678,6 +1690,7 @@ pub(super) fn scaffolding_fixture() -> (BlockRegistry, Behaviours) {
                 dynamic_shape: false,
                 declared_vegetation: false,
                 declared_redstone_conductor: None,
+                keep_block_entity_from: None,
             }
         })
         .collect();

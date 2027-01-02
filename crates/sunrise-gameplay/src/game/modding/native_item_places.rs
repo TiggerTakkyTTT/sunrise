@@ -27,6 +27,30 @@ fn has_chest(synced: sunrise_sim::mobs::MobSyncedRef<'_>) -> bool {
     synced.species().and_then(|s| s.chested()).unwrap_or(false)
 }
 
+/// The slots of minecart or chest boat `id`, if it has any: the placeholder's while its menu is
+/// open or its items are lent to an item move, else its own.
+pub(in crate::game) fn vehicle_slots(
+    lp: &crate::game::server_side::ServerTurn,
+    id: u32,
+) -> Option<&[Option<ItemStack>]> {
+    let key = entity_key_of(&lp.common.lv.store, id)?;
+    let bodies = &lp.common.lv.bodies;
+    let own = match bodies.carts.get(key).filter(|cart| cart.kind.slots() > 0) {
+        Some(cart) => cart.items.as_slice(),
+        None => bodies
+            .boats
+            .get(key)
+            .filter(|boat| boat.chest)?
+            .items
+            .as_slice(),
+    };
+    let placeholder = (i32::MAX - 15, super::minecarts::CART_KEY_Y, id as i32);
+    match lp.common.lv.world.block_entities.get(&placeholder) {
+        Some(super::BlockEntity::Chest(open)) => Some(open),
+        _ => Some(own),
+    }
+}
+
 /// An occupied inventory cell, addressed within the resolved player's own storage.
 pub(in crate::game) enum PlayerStackSlot {
     Inventory(usize),
@@ -283,6 +307,28 @@ impl ServerGame<'_> {
         )
     }
 
+    /// `ContainerEntity.unpackChestVehicleLootTable(null)` of minecart or chest boat `id`, as
+    /// `getChestVehicleItem` does first; nothing for any other entity.
+    pub(in crate::game) fn unpack_vehicle_loot(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        id: u32,
+    ) {
+        use sunrise_gameplay_common::game::container_loot_level::LootTarget;
+        let bodies = &lp.common.lv.bodies;
+        let Some(key) = entity_key_of(&lp.common.lv.store, id) else {
+            return;
+        };
+        let target = if bodies.carts.get(key).is_some_and(|c| c.kind.slots() > 0) {
+            LootTarget::Cart(id)
+        } else if bodies.boats.get(key).is_some_and(|b| b.chest) {
+            LootTarget::Boat(id)
+        } else {
+            return;
+        };
+        self.unpack_loot(lp, target, None);
+    }
+
     /// Borrow the stack in a native place without initializing a player. Reading a chest
     /// vehicle's `EntitySlot` unpacks its pending loot table without a player; equipment
     /// overlays are only applied when the caller projects a complete stack.
@@ -306,57 +352,10 @@ impl ServerGame<'_> {
             }
             ItemPlace::EntitySlot { entity, slot } => {
                 let entity_key = entity_key_of(&lp.common.lv.store, *entity)?;
-                if lp
-                    .common
-                    .lv
-                    .bodies
-                    .carts
-                    .get(entity_key)
-                    .is_some_and(|c| c.kind.slots() > 0)
-                {
-                    self.unpack_loot(
-                        lp,
-                        sunrise_gameplay_common::game::container_loot_level::LootTarget::Cart(
-                            *entity,
-                        ),
-                        None,
-                    );
-                } else if lp
-                    .common
-                    .lv
-                    .bodies
-                    .boats
-                    .get(entity_key)
-                    .is_some_and(|b| b.chest)
-                {
-                    self.unpack_loot(
-                        lp,
-                        sunrise_gameplay_common::game::container_loot_level::LootTarget::Boat(
-                            *entity,
-                        ),
-                        None,
-                    );
-                }
+                self.unpack_vehicle_loot(lp, *entity);
                 let bodies = &lp.common.lv.bodies;
-                let vehicle = bodies
-                    .carts
-                    .get(entity_key)
-                    .filter(|c| c.kind.slots() > 0)
-                    .map(|cart| cart.items.as_slice())
-                    .or_else(|| {
-                        bodies
-                            .boats
-                            .get(entity_key)
-                            .filter(|b| b.chest)
-                            .map(|boat| boat.items.as_slice())
-                    });
-                let slots = if let Some(slots) = vehicle {
-                    // The placeholder owns the live slots while a vehicle's menu is open.
-                    let key = (i32::MAX - 15, super::minecarts::CART_KEY_Y, *entity as i32);
-                    match lp.common.lv.world.block_entities.get(&key) {
-                        Some(super::BlockEntity::Chest(open)) => open.as_slice(),
-                        _ => slots,
-                    }
+                let slots = if let Some(slots) = vehicle_slots(lp, *entity) {
+                    slots
                 } else {
                     let sunrise_sim::mobs::MobRead { mob, synced, .. } =
                         sunrise_sim::mobs::mob_read(&bodies.mobs, &lp.common.lv.store, entity_key)
@@ -476,18 +475,20 @@ impl ServerGame<'_> {
                     .base(entity_key)
                     .is_some_and(|b| !b.is_removed());
                 let bodies = &mut lp.common.lv.bodies;
-                let (equipment, mob_gear, prepared) =
+                let (equipment, mob_gear, mob_drop_chances, mob_persistent, prepared) =
                     if let Some(mob) = bodies.mobs.get_mut(entity_key).filter(|_| live) {
                         let prepared = prepare(finalize::equipment_slot(mob, slot))?;
                         (
                             &mut mob.extra.equipment,
                             Some(&mut mob.extra.gear),
+                            Some(&mob.extra.drop_chances),
+                            Some(mob.persistent),
                             prepared,
                         )
                     } else if let Some(stand) = bodies.armor_stands.get_mut(entity_key) {
                         let prepared =
                             prepare(stand.equipment.get(index).map(EquipmentRead::resident))?;
-                        (&mut stand.equipment, None, prepared)
+                        (&mut stand.equipment, None, None, None, prepared)
                     } else {
                         return Err(ItemPlaceEditError::NotHeld);
                     };
@@ -495,7 +496,12 @@ impl ServerGame<'_> {
                     return Ok(());
                 };
                 if let Some(journal) = self.common.transactions.level_mut(level) {
-                    journal.keep_equipment(entity, equipment, mob_gear.as_deref());
+                    let mob = mob_gear
+                        .as_deref()
+                        .zip(mob_drop_chances)
+                        .zip(mob_persistent)
+                        .map(|((gear, drops), persistent)| (gear, drops, persistent));
+                    journal.keep_equipment(entity, equipment, mob);
                 }
                 let held = equipment[index].as_mut().expect("prepared equipment slot");
                 apply(held, patch);
@@ -1401,7 +1407,7 @@ pub mod tests {
             .lv
             .world
             .block_entities
-            .insert((0, 64, 0), BlockEntity::Chest(slots));
+            .insert((0, 64, 0), BlockEntity::Chest(slots.into()));
     }
 
     pub fn pig(

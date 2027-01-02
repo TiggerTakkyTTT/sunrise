@@ -1,4 +1,4 @@
-//! Validate and freeze crafting-kind registrations.
+//! Validate and freeze recipe serializer registrations.
 use super::*;
 
 /// Vanilla 26.3 `RecipeType` built-ins (`BuiltInRegistries.RECIPE_TYPE`).
@@ -199,6 +199,122 @@ mod tests {
         assert!(serializer.decode("{").is_err());
         assert!(serializer.decode(r#"{"count":2}"#).is_err());
     }
+    /// Keeps the bottle and adds the reagent's count to it.
+    struct Adding;
+    impl crate::BrewingRecipeKind for Adding {
+        type Value = ();
+        fn decode(&self, json: &str) -> Result<(), String> {
+            (json == "{}").then_some(()).ok_or("no fields".into())
+        }
+        fn write(&self, _: &()) -> Result<String, String> {
+            Ok("{}".into())
+        }
+        fn matches(&self, _: &dyn crate::LoopContext, _: &(), input: &crate::BrewingInput) -> bool {
+            input.input.count() == 1
+        }
+        fn assemble(
+            &self,
+            _: &dyn crate::LoopContext,
+            _: &(),
+            input: &crate::BrewingInput,
+        ) -> Option<crate::ItemStack> {
+            crate::ItemStack::new(input.input.item(), 1 + input.reagent.count())
+        }
+    }
+    struct Brewing;
+    #[mod_api::__subscriptions]
+    impl crate::Hooks for Brewing {
+        fn register(&self, r: &mut dyn crate::Registrar, _: &crate::RegistrationContext) {
+            r.item_key("test:result");
+            r.register_brewing_recipe_serializer("adding", Adding);
+        }
+    }
+    #[test]
+    fn registered_brewing_kind_matches_and_assembles_whole_stacks() {
+        crate::parts::tests::install_parts_fixture(&[crate::ModEntry::new(
+            "test",
+            Box::new(Brewing),
+        )])
+        .unwrap();
+        mod_vocab::__private::resolve_items(["test:result"]).unwrap();
+        let (kind, serializer) =
+            mod_vocab::__private::parts_installation::recipe_serializer("test:adding").unwrap();
+        assert_eq!(kind, "minecraft:brewing");
+        let loaded = serializer.decode("{}").unwrap();
+        assert!(loaded.is_special(), "BrewingRecipe.isSpecial");
+        assert!(serializer.decode(r#"{"count":2}"#).is_err());
+        let key = mod_vocab::__private::item_key("test:result").unwrap();
+        let stack = |count| crate::ItemStack::new(key, count).unwrap();
+        let input = crate::BrewingInput::new(stack(1), stack(5));
+        assert!(loaded.brews(&Context, &input));
+        assert_eq!(loaded.brew(&Context, &input), Some(stack(6)));
+        let two = crate::BrewingInput::new(stack(2), stack(5));
+        assert!(!loaded.brews(&Context, &two));
+        // It is no crafting recipe.
+        let grid = crate::CraftingGrid::new(1, 1, vec![Some(stack(1))]).unwrap();
+        assert!(!loaded.matches(&Context, grid.clone()));
+        assert_eq!(loaded.assemble(&Context, grid), None);
+    }
+    /// Doubles its base, once an addition is there.
+    struct Doubling;
+    impl crate::SmithingRecipeKind for Doubling {
+        type Value = ();
+        fn decode(&self, json: &str) -> Result<(), String> {
+            (json == "{}").then_some(()).ok_or("no fields".into())
+        }
+        fn write(&self, _: &()) -> Result<String, String> {
+            Ok("{}".into())
+        }
+        fn matches(&self, _: &dyn crate::LoopContext, _: &(), i: &crate::SmithingInput) -> bool {
+            i.template.is_none() && i.addition.is_some()
+        }
+        fn assemble(
+            &self,
+            _: &dyn crate::LoopContext,
+            _: &(),
+            input: &crate::SmithingInput,
+        ) -> Option<crate::ItemStack> {
+            let base = input.base.as_ref()?;
+            crate::ItemStack::new(base.item(), base.count() * 2)
+        }
+    }
+    struct Smithing;
+    #[mod_api::__subscriptions]
+    impl crate::Hooks for Smithing {
+        fn register(&self, r: &mut dyn crate::Registrar, _: &crate::RegistrationContext) {
+            r.item_key("test:result");
+            r.register_smithing_recipe_serializer("doubling", Doubling);
+        }
+    }
+    #[test]
+    fn registered_smithing_kind_matches_and_assembles_three_slots() {
+        crate::parts::tests::install_parts_fixture(&[crate::ModEntry::new(
+            "test",
+            Box::new(Smithing),
+        )])
+        .unwrap();
+        mod_vocab::__private::resolve_items(["test:result"]).unwrap();
+        let (kind, serializer) =
+            mod_vocab::__private::parts_installation::recipe_serializer("test:doubling").unwrap();
+        assert_eq!(kind, "minecraft:smithing");
+        let loaded = serializer.decode("{}").unwrap();
+        assert!(serializer.decode(r#"{"count":2}"#).is_err());
+        let key = mod_vocab::__private::item_key("test:result").unwrap();
+        let stack = |count| crate::ItemStack::new(key, count);
+        let smith = |template, base, addition| {
+            loaded.smith(
+                &Context,
+                &crate::SmithingInput::new(template, base, addition),
+            )
+        };
+        assert_eq!(smith(None, stack(3), stack(1)), Some(stack(6)));
+        assert_eq!(smith(None, None, stack(1)), Some(None), "makes nothing");
+        assert_eq!(smith(stack(1), stack(3), stack(1)), None, "no match");
+        // It is no crafting recipe.
+        let grid = crate::CraftingGrid::new(1, 1, vec![stack(1)]).unwrap();
+        assert!(!loaded.matches(&Context, grid.clone()));
+        assert_eq!(loaded.assemble(&Context, grid), None);
+    }
     struct Invalid;
     #[mod_api::__subscriptions]
     impl crate::Hooks for Invalid {
@@ -227,7 +343,7 @@ mod tests {
 impl PartRegistrar {
     pub(super) fn validate_recipe_types(&mut self) {
         for (serializer, (_, recipe_type, _)) in &self.parts.recipe_serializers {
-            if recipe_type != "minecraft:crafting"
+            if !mod_vocab::__private::parts_installation::is_station_recipe_type(recipe_type)
                 && !self.parts.recipe_types.contains_key(recipe_type.as_str())
             {
                 self.refused.push(format!(

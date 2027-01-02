@@ -21,6 +21,8 @@ pub struct LevelJournal {
     pub block_entities: IndexMap<Pos, Kept, FxBuild>, // ORDER: first-write replay order (no vanilla field)
     /// Rows moved out of storage when their block was replaced; the first `Some` wins.
     pub removed_block_entities: FxHashMap<Pos, Option<RemovedRow>>, // LOOKUP
+    /// Rows the staged block may not hold; what `onPlace` puts there at the commit may keep them.
+    pub displaced: FxHashMap<Pos, PlacedRow>, // LOOKUP
     /// Cells whose empty row is deliberate, so the commit creates none: removed by a mod, or staged with no entity.
     pub no_creation: FxHashSet<Pos>, // LOOKUP
     /// A decorated pot lives in its chunk's saved block-entity tags, not the slot table.
@@ -79,6 +81,7 @@ impl LevelJournal {
             retirement_offset: None,
             block_entities: Default::default(),
             removed_block_entities: Default::default(),
+            displaced: Default::default(),
             no_creation: Default::default(),
             saved_pots: Default::default(),
             slots: Default::default(),
@@ -116,6 +119,7 @@ impl LevelJournal {
         self.retirement_offset = None;
         self.block_entities.clear();
         self.removed_block_entities.clear();
+        self.displaced.clear();
         self.no_creation.clear();
         self.saved_pots.clear();
         self.slots.clear();
@@ -152,6 +156,7 @@ impl LevelJournal {
     pub fn is_lightweight(&self) -> bool {
         self.block_entities.is_empty()
             && self.removed_block_entities.is_empty()
+            && self.displaced.is_empty()
             && self.no_creation.is_empty()
             && self.saved_pots.is_empty()
             && self.slots.is_empty()
@@ -185,6 +190,7 @@ impl LevelJournal {
     pub fn keep_bulk_block(&mut self, pos: Pos, state: u32) {
         self.level_save_gate
             .get_or_insert_with(SaveGateLease::enter);
+        self.displaced.remove(&pos);
         self.blocks
             .entry(pos)
             .and_modify(|kept| kept.strict = true)
@@ -209,19 +215,22 @@ impl LevelJournal {
         self.mob_lengths.entry(id).or_insert(len);
     }
 
-    /// Keeps a resolved equipment row at its first write; `mob_gear` is absent for a stand.
+    /// Keeps a resolved equipment row at its first write; `mob` (its gear overlay,
+    /// drop chances and persistence flag) is absent for a stand.
     pub fn keep_equipment(
         &mut self,
         id: u32,
         equipment: &Equipment,
-        mob_gear: Option<&Option<Box<Gear>>>,
+        mob: Option<(&Option<Box<Gear>>, &Option<Box<[f32; 8]>>, bool)>,
     ) {
         self.equipment.entry(id).or_insert_with(|| {
             let slots = Box::new(equipment.clone());
-            match mob_gear {
-                Some(gear) => KeptEquipment::Mob {
+            match mob {
+                Some((gear, drop_chances, persistent)) => KeptEquipment::Mob {
                     slots,
                     gear: gear.clone(),
+                    drop_chances: drop_chances.clone(),
+                    persistent,
                 },
                 None => KeptEquipment::Stand(slots),
             }
@@ -270,7 +279,11 @@ impl LevelJournal {
         }
         for pos in child.blocks.keys() {
             self.no_creation.remove(pos);
+            self.displaced.remove(pos);
         }
+        self.displaced
+            .retain(|pos, _| !child.no_creation.contains(pos)); // ORDER-FREE: each key independent
+        self.displaced.extend(child.displaced.drain()); // ORDER-FREE: keyed merge, each key independent
         self.no_creation.extend(child.no_creation.drain()); // ORDER-FREE: set union, order cannot reach output
         for (pos, block) in child.blocks.drain(..) {
             self.blocks
@@ -724,8 +737,10 @@ pub enum After {
         sunrise_level::block_edit::BulkPublication,
         Vec<super::super::block_edits_common::Tracked>,
         Vec<sunrise_level::world::WatchedWrite>,
-        Vec<[i32; 3]>,
+        Vec<([i32; 3], BlockStateId)>,
         StrictBlockSteps,
+        /// The log's lines for the block entities it found mismatched.
+        Vec<String>,
     ),
     /// An explicit connection group or appearance write, published in order with block writes.
     ConnectionCell(Pos, CellEdit),

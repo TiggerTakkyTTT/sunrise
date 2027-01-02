@@ -5,7 +5,7 @@ use super::entity_io::inspect_entity_nbt;
 use crate::game::ServerGame;
 use crate::game::loot_rolls::{Subject, SubjectReads};
 use crate::game::server_side::ServerTurn;
-use crate::game::server_side::levels::LevelId;
+use crate::game::server_side::levels::{LevelId, Levels};
 use crate::game::server_side::player_resolve::PlayerView;
 use crate::game::server_side::players::PlayerKey;
 use mod_api::__private::entity_types as vt;
@@ -1218,7 +1218,7 @@ impl ServerGame<'_> {
             }
             let (seat, target) = match subject {
                 // No live entity resolves text for a removed one: its reads refuse the line.
-                Subject::Removed(_) => continue,
+                Subject::Removed(_) | Subject::Far(_) => continue,
                 Subject::Store { key, .. } => {
                     (ServerOccupant::Entity(*key), self.store_target(lp, *key))
                 }
@@ -1276,7 +1276,8 @@ impl ServerGame<'_> {
         let mut seats: Vec<(ServerOccupant, usize)> = Vec::new();
         for subject in subjects {
             match subject {
-                Subject::Removed(_) => {}
+                // A far one brings what was captured in its own level.
+                Subject::Removed(_) | Subject::Far(_) => {}
                 Subject::Store { key, .. } => seats.push((ServerOccupant::Entity(*key), 0)),
                 Subject::Player(snapshot) => {
                     if let Some(body) = snapshot.body {
@@ -1891,6 +1892,8 @@ pub(in crate::game) struct LootOperands<'a> {
     pub items: &'a Items,
     pub tags: &'a TagGeneration,
     pub scores: &'a ScoreState,
+    /// The levels the turn does not hold, for an entity in one of them.
+    pub parked: Option<&'a Levels>,
 }
 
 impl<'a> LootOperands<'a> {
@@ -2045,13 +2048,10 @@ impl LootShares {
             tags: &self.tags,
             modifiers: &self.modifiers,
         };
-        Some(live_operands(
-            common,
-            tables,
-            shared,
-            &mut server.rand_sequences,
-            lp,
-        ))
+        Some(LootOperands {
+            parked: Some(&server.levels.0),
+            ..live_operands(common, tables, shared, &mut server.rand_sequences, lp)
+        })
     }
 }
 
@@ -2141,6 +2141,7 @@ fn live_operands<'a>(
         items,
         tags,
         scores: &common.score,
+        parked: None,
     }
 }
 
@@ -2152,13 +2153,10 @@ pub(in crate::game) fn loot_operands<'a>(
     let ServerGame { common, server } = game;
     let tables = server.world_tables.0.as_ref()?;
     let items: &'a Items = server_items(common, tables);
-    Some(loot_operands_with(
-        common,
-        tables,
-        items,
-        &mut server.rand_sequences,
-        lp,
-    ))
+    Some(LootOperands {
+        parked: Some(&server.levels.0),
+        ..loot_operands_with(common, tables, items, &mut server.rand_sequences, lp)
+    })
 }
 
 /// The turn's level as a `LevelLoanScope` names it, for callers that open a loan before splitting operands.

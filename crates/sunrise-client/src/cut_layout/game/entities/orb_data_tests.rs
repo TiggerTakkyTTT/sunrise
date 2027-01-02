@@ -258,6 +258,7 @@ fn the_merge_keeps_the_live_orb_and_its_portal_process() {
             );
             // A live portal process stays; the cooldown is read, 0 when it is 0.
             let process = Process {
+                portal: sunrise_sim::nether_portal::PortalBlock::Dimension,
                 entry: sunrise_core::position::BlockPos::new(1, 2, 3),
                 time: 5,
                 inside: true,

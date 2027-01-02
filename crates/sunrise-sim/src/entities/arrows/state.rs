@@ -88,6 +88,14 @@ pub enum ArrowEvent {
         /// The arrow's owner (`Projectile.getOwner`), who owns a TNT it primes.
         owner: Option<Who>,
     },
+    /// A burning arrow was put out inside this cauldron or powder snow
+    /// (`state` when it met it): the cauldron loses a level, the snow melts.
+    Douse {
+        pos: BlockPos,
+        state: BlockStateId,
+        owner: Option<Who>,
+        guest: Option<u32>,
+    },
     /// The SPLASH and PROJECTILE_SHOOT game events.
     SplashEvent,
     ShootEvent,

@@ -233,23 +233,54 @@ fn borrowed_spawn_first_read_and_dimension_transfer_keep_one_initialization() {
                 );
                 game.native_joins_flush(lp, false, 0);
                 assert_eq!(calls.lock().unwrap().len(), 1);
-                let uuid = game.uuid_for(lp, id);
-                let saved = game
-                    .entity_chunks(lp, &HashSet::from([(0, 0)]), false)
-                    .into_iter()
-                    .flat_map(|(_, tags)| tags)
-                    .find(|t| sunrise_sim::entity_nbt::uuid(t) == Some(uuid))
+                value_key
+                    .set(
+                        &mut sunrise_gameplay::game::server_side::ServerAt { g: game, lp },
+                        Holder::Entity(id),
+                        77,
+                    )
                     .unwrap();
-                // Portals move a live entity using its saved representation, retaining its map.
-                let state = game.take_transferred_entity_state(lp, id);
-                let source_entity = game.entity(lp, id).unwrap();
-                game.entity_discard(lp, source_entity);
-                game.native_removals_flush(lp);
-                game.detach_entity(lp, id);
-                game.set_root_dim(lp, Dim::Nether).unwrap();
-                fixture_resident_column(&mut lp.common.lv.world, (0, 0));
-                let moved = game.load_mob(lp, saved, None).unwrap();
-                game.adopt_transferred_entity_state(lp, moved, state);
+                let uuid = game.uuid_for(lp, id);
+                let portal_transfer = |game: &mut sunrise_gameplay::game::ServerGame<'_>,
+                                       lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+                                       source: u32,
+                                       destination: Dim| {
+                    let entry = sunrise_core::position::BlockPos::new(1, 70, 3);
+                    let portal = game
+                        .pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:nether_portal")
+                        .unwrap();
+                    lp.common
+                        .lv
+                        .world
+                        .set(entry.x, entry.y, entry.z, portal)
+                        .unwrap();
+                    game.send_through_portal(lp, source, entry);
+                    assert_eq!(game.server.portals.pending.len(), 1);
+                    game.set_root_dim(lp, destination).unwrap();
+                    let plan = game.server.portals.pending[0].plan;
+                    let (cx, cz) = (plan.approximate.x >> 4, plan.approximate.z >> 4);
+                    for z in cz - 1..=cz + 1 {
+                        for x in cx - 1..=cx + 1 {
+                            lp.lv.streaming.insert_remote(
+                                &mut lp.common.lv.world,
+                                sunrise_level::chunk::Chunk::empty(x, z),
+                            );
+                        }
+                    }
+                    let _ = game
+                        .nether_exit_portal(lp, &plan)
+                        .expect("exit portal built");
+                    game.resolve_arrivals(lp);
+                    game.drain_raised_transfers(lp);
+                    assert!(game.server.portals.pending.is_empty());
+                };
+                // Real portal transfer: Java constructs a new entity (`getType().create`) then restores state.
+                portal_transfer(game, lp, id, Dim::Nether);
+                let moved = entity_id_with_uuid(lp, uuid).expect("cow arrived in nether");
+                assert_ne!(moved, id);
                 assert_eq!(entity_uuid_of(&lp.common.lv.store, moved), Some(uuid));
                 assert_eq!(
                     value_key.get(
@@ -257,9 +288,10 @@ fn borrowed_spawn_first_read_and_dimension_transfer_keep_one_initialization() {
                         Holder::Entity(moved),
                         Clone::clone
                     ),
-                    Ok(41)
+                    Ok(77)
                 );
-                assert_eq!(calls.lock().unwrap().len(), 1);
+                assert_eq!(calls.lock().unwrap().len(), 2);
+                fixture_resident_column(&mut lp.common.lv.world, (0, 0));
                 let moved_entity = game.entity(lp, moved).unwrap();
                 game.entity_discard(lp, moved_entity);
                 game.native_removals_flush(lp);
@@ -275,7 +307,7 @@ fn borrowed_spawn_first_read_and_dimension_transfer_keep_one_initialization() {
                     ),
                     Ok(41)
                 );
-                assert_eq!(calls.lock().unwrap().len(), 2);
+                assert_eq!(calls.lock().unwrap().len(), 3);
                 // Non-Mob transfers must retain values that cannot be serialized at all.
                 for (n, kind) in [
                     "minecraft:item",
@@ -300,6 +332,7 @@ fn borrowed_spawn_first_read_and_dimension_transfer_keep_one_initialization() {
                             ]),
                         );
                     }
+                    fixture_resident_column(&mut lp.common.lv.world, (0, 0));
                     game.load_listed(lp, kind, Some(uuid), None, data.clone())
                         .unwrap();
                     let source = entity_id_with_uuid(lp, uuid).unwrap();
@@ -311,17 +344,12 @@ fn borrowed_spawn_first_read_and_dimension_transfer_keep_one_initialization() {
                         )
                         .unwrap();
                     let before = calls.lock().unwrap().len();
-                    let entity = game.entity(lp, source).unwrap();
-                    assert!(game.entity_discard(lp, entity));
-                    game.native_removals_flush(lp);
-                    game.forget_entity(lp, source);
                     let destination = if lp.common.lv.dim() == Dim::Nether {
                         Dim::Overworld
                     } else {
                         Dim::Nether
                     };
-                    game.set_root_dim(lp, destination).unwrap();
-                    game.load_listed(lp, kind, Some(uuid), None, data).unwrap();
+                    portal_transfer(game, lp, source, destination);
                     let arrived = entity_id_with_uuid(lp, uuid).unwrap();
                     assert_ne!(source, arrived);
                     assert_eq!(
@@ -335,8 +363,8 @@ fn borrowed_spawn_first_read_and_dimension_transfer_keep_one_initialization() {
                     );
                     assert_eq!(
                         calls.lock().unwrap().len(),
-                        before,
-                        "{kind} transferred, not constructed"
+                        before + 1,
+                        "{kind} constructed once for its new body on arrival"
                     );
                 }
                 // Constructor ownership is pruned by object identity; players and parked entities stay untouched.

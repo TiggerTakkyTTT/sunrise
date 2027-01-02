@@ -234,6 +234,17 @@ impl ViewedWorld {
         self.world.block_entities.remove(&(x, y, z));
     }
 
+    /// The type of the block entity its column lists at `pos` (-1 for one placed since, with no
+    /// data sent), when it lists one.
+    pub(super) fn block_entity_kind(&self, [x, y, z]: [i32; 3]) -> Option<i32> {
+        let packed_xz = ((x & 15) << 4 | (z & 15)) as i8;
+        self.block_entities
+            .get(&(x >> 4, z >> 4))?
+            .iter()
+            .find(|info| (info.packed_xz, i32::from(info.y)) == (packed_xz, y))
+            .map(|info| info.kind)
+    }
+
     /// The column `key` goes, or is sent again: so do its block entities.
     fn unload_block_entities(&mut self, key: (i32, i32)) {
         self.block_entities.remove(&key);

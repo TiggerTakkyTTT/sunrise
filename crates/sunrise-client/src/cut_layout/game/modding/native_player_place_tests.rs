@@ -487,7 +487,7 @@ fn chosen_placement_attributes_the_player_and_rolls_back_on_refusal() {
             if is_bed {
                 lp.common.lv.world.block_entities.insert(
                     (2, 70, 2),
-                    BlockEntity::Chest(vec![Some(stack.clone()); 27]),
+                    BlockEntity::Chest(vec![Some(stack.clone()); 27].into()),
                 );
             }
             let original_entity = game.block_entity(lp, level, AT);

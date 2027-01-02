@@ -184,7 +184,9 @@ pub trait LevelChunksBackendMut {
     /// (`set_block`) still answer `LevelWriteError::Unavailable` there. The `chunk_load`
     /// listeners of each chunk the call brings in run during the call, while that chunk is
     /// loaded and before the call returns, as NeoForge's `ChunkEvent.Load` does inside
-    /// `getChunk`. `Unloaded`, with no ticket, for a
+    /// `getChunk`. The chunk takes scheduled ticks as soon as the call returns, its saved ones
+    /// kept: they run once it ticks, and are saved with it if it unloads first.
+    /// `Unloaded`, with no ticket, for a
     /// stale handle, on a client, for a level the server has not opened, for a chunk past
     /// `ChunkPos.isValid` (beyond `ChunkPyramid.MAX_CHUNK_COORDINATE_VALUE` on x or z, where
     /// vanilla's block reads and writes stop, `Level.isInValidBounds`, and vanilla's future is

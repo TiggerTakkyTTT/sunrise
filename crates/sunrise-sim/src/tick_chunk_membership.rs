@@ -95,6 +95,12 @@ impl TickChunkMembership {
         true
     }
 
+    /// Takes in resident chunk `key` ahead of the next `synchronize`, which then does not report
+    /// it as added. False when it is registered already.
+    pub fn admit(&mut self, key: Key) -> bool {
+        self.keys.insert(key)
+    }
+
     /// Allows registration to borrow the owning Game without cloning its set.
     pub fn take_added(&mut self) -> Vec<Key> {
         std::mem::take(&mut self.added)
@@ -191,6 +197,38 @@ mod tests {
         old.clear();
         map = ChunkMap::default();
         compare(&mut cache, &mut old, &map);
+    }
+
+    #[test]
+    fn an_admitted_chunk_is_not_added_again_and_still_leaves() {
+        let mut map = ChunkMap::default();
+        let mut cache = TickChunkMembership::default();
+        cache.synchronize(&map);
+        let key = (4, -2);
+        let chunk = Arc::new(Chunk::empty(key.0, key.1));
+        map.insert(key, chunk.clone());
+        assert!(cache.admit(key));
+        cache.wait(key);
+        assert!(!cache.admit(key), "already registered");
+        assert!(cache.synchronize(&map));
+        assert!(cache.take_added().is_empty() && cache.removed().is_empty());
+        // Gone and back before the next synchronize: the same registration, still waiting.
+        map.remove(&key);
+        map.insert(key, chunk.clone());
+        assert!(!cache.admit(key));
+        assert!(cache.synchronize(&map));
+        assert!(cache.take_added().is_empty() && cache.removed().is_empty());
+        assert_eq!(cache.start_ticking(|_| true), [key]);
+        // Loaded, admitted and unloaded between two synchronizes.
+        map.remove(&key);
+        cache.synchronize(&map);
+        assert_eq!(cache.removed(), [key]);
+        map.insert(key, chunk);
+        assert!(cache.admit(key));
+        map.remove(&key);
+        cache.synchronize(&map);
+        assert_eq!(cache.removed(), [key]);
+        assert!(cache.take_added().is_empty());
     }
 
     #[test]

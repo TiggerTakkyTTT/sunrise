@@ -2838,3 +2838,84 @@ fn a_build_without_extras_never_turns_on_sunrise_commands() {
     vanilla::set_sunrise_commands(true);
     assert!(vanilla::game_dispatcher().find("pregen").is_none());
 }
+
+#[test]
+fn a_registry_alias_parses_as_its_entry_and_is_never_suggested() {
+    use sunrise_core::registry_aliases::{AliasRegistry, scope};
+    let input = |command: &str, argument: &str| {
+        let reg = reg();
+        let parse = vanilla::dispatcher().parse(command, &reg);
+        let (ctx, _) = parse.executable()?;
+        let value = &ctx.args.iter().find(|a| a.name == argument).unwrap().value;
+        CmdResult::Ok(format!("{value:?}"))
+    };
+    let block = "setblock 0 0 0 demo:old_stairs[facing=south]";
+    let item = "give @s demo:old_sword";
+    let predicate = "clear @s demo:old_sword";
+    let text = "tellraw @s {text:\"a\",hover_event:{action:\"show_item\",id:\"demo:old_sword\"}}";
+    for command in [block, item, predicate] {
+        let error = format!("{:?}", run(command).unwrap_err());
+        assert!(error.contains("demo:old_"), "{error}");
+    }
+    let _aliases = scope(&[
+        (
+            AliasRegistry::Block,
+            "demo:old_stairs",
+            "minecraft:oak_stairs",
+        ),
+        (
+            AliasRegistry::Item,
+            "demo:old_sword",
+            "minecraft:diamond_sword",
+        ),
+    ]);
+    for (command, argument, entry) in [
+        (block, "block", "minecraft:oak_stairs"),
+        (item, "item", "minecraft:diamond_sword"),
+        (predicate, "item", "minecraft:diamond_sword"),
+        (text, "message", "minecraft:diamond_sword"),
+    ] {
+        let value = input(command, argument).unwrap();
+        assert!(value.contains(entry), "{value}");
+        assert!(!value.contains("demo:old_"), "{value}");
+    }
+    assert!(
+        input(block, "block").unwrap().contains("south"),
+        "the typed property is kept"
+    );
+    for command in ["setblock 0 0 0 demo:", "give @s demo:", "clear @s demo:"] {
+        assert_eq!(suggestions(command), Vec::<String>::new(), "{command}");
+    }
+}
+
+#[test]
+fn a_block_entity_data_component_may_name_an_aliased_type() {
+    use sunrise_core::registry_aliases::{AliasRegistry, scope};
+    let mut reg = reg();
+    let component = "minecraft:block_entity_data".to_owned();
+    reg.persistent_components.push(component.clone());
+    let types = reg
+        .by_registry
+        .entry("minecraft:data_component_type".into());
+    types.or_default().ids.push(component);
+    let parses = |input: &str| {
+        item::parse_stack(&mut Reader::new(input), &reg).is_ok()
+            && item::parse_predicate(&mut Reader::new(input), &reg).is_ok()
+    };
+    let bare = "minecraft:stone[block_entity_data={id:\"old_chest\",Amount:3}]";
+    let named = "minecraft:stone[block_entity_data={id:\"demo:old_crate\",Amount:3}]";
+    assert!(!parses(bare) && !parses(named));
+    let _aliases = scope(&[
+        (
+            AliasRegistry::BlockEntityType,
+            "minecraft:old_chest",
+            "minecraft:chest",
+        ),
+        (
+            AliasRegistry::BlockEntityType,
+            "demo:old_crate",
+            "minecraft:barrel",
+        ),
+    ]);
+    assert!(parses(bare) && parses(named));
+}

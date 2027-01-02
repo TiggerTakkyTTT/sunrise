@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use sunrise_core::geometry::Vec3;
 use sunrise_core::position::ChunkPos;
+use sunrise_gameplay_common::game::chat_common::ChatCommonGameExt1 as _;
 use sunrise_gameplay_common::game::commands_common::Target;
 use sunrise_gameplay_common::game::minecarts::{CartKind, Minecart, cart_key};
 use sunrise_sim::store::{
@@ -221,6 +222,46 @@ fn tick_carts(game: &mut ServerGame<'_>, lp: &mut ServerTurn) {
     for key in cart_keys(lp) {
         game.tick_cart_body(lp, key).unwrap();
     }
+}
+
+#[test]
+#[ignore = "daily"]
+fn minecart_splash_uses_velocity_before_the_water_current() {
+    use sunrise_core::prepared_test_support::{SERVER_INPUTS, WORLDGEN_INPUTS};
+
+    let root = crate::prepared_test_root::prepared_root(&[SERVER_INPUTS, WORLDGEN_INPUTS]);
+    with_game_at(root, |game| {
+        game.with_turn(|game, lp| {
+            prepare_entity_ticking_neighborhood(game, lp, ChunkPos::new(0, 0));
+            game.build_registries();
+            game.set_allow_commands(true);
+            for command in [
+                "fill 4 99 6 12 99 10 minecraft:stone",
+                "setblock 8 100 8 minecraft:water[level=1]",
+                "setblock 9 100 8 minecraft:water[level=2]",
+                "summon minecraft:minecart 6.5 100 8.5 {NoGravity:1b}",
+            ] {
+                console(game, lp, command);
+            }
+            let key = cart_keys(lp)[0];
+            game.tick_cart_body(lp, key).unwrap();
+            game.put_body_position(lp, key, Vec3::new(8.5, 100.0, 8.5));
+            game.put_body_velocity(lp, key, Vec3::ZERO);
+
+            game.start_audio_capture();
+            game.tick_cart_body(lp, key).unwrap();
+            let sounds = std::mem::take(&mut game.server.pending_sounds);
+            game.stop_audio_capture();
+            let splash_volumes: Vec<_> = sounds
+                .iter()
+                .filter(|sound| sound.event == "minecraft:entity.generic.splash")
+                .map(|sound| sound.volume)
+                .collect();
+            // Java 26.3 plays the zero-speed splash, then the current moves the cart.
+            assert_eq!(splash_volumes, [0.0]);
+            assert_ne!(velocity_of(lp, key), Vec3::ZERO);
+        });
+    });
 }
 
 /// Run the console command `command`.

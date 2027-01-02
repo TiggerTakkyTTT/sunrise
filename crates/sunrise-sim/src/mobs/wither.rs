@@ -337,17 +337,12 @@ pub fn custom_server_ai_step(
         if left <= 0 {
             // `level.explode(this, ...)`: the wither is the blast's source, so
             // its entity query (`getEntities(source, box)`) leaves it out.
-            let name = match synced
-                .custom_name()
-                .and_then(crate::entity_nbt::decode_custom_name_text)
-            {
-                Some(text) => crate::text::Text::literal(text.plain()),
-                None => crate::text::Text::translate("entity.minecraft.wither", &[]),
-            };
             events.push(MobEvent::ExplosionSource {
-                entity: crate::health::DamageEntity::from(base),
+                source: crate::mobs::combat::SourceName::capture(
+                    base,
+                    synced.custom_name().cloned().map(std::sync::Arc::new),
+                ),
                 charged: false,
-                name,
                 in_water: base.flags.contains(BaseFlags::IN_WATER),
                 kind: m.kind.id.clone(),
             });

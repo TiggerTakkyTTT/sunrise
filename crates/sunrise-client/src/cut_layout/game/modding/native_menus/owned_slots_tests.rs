@@ -2096,14 +2096,14 @@ fn late_container_sync_invalidation_closes_in_its_original_level() {
             let pos = (0, 64, 0);
             lp.common.lv.world.block_entities.insert(
                 pos,
-                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:apple", 1)); 27]),
+                BlockEntity::Chest(vec![Some(ItemStack::new("minecraft:apple", 1)); 27].into()),
             );
             game.set_root_dim(lp, Dim::Nether).unwrap();
             lp.common
                 .lv
                 .world
                 .block_entities
-                .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
             let hub = &mut game.server.lan.as_mut().unwrap().hub;
             let key = hub
                 .update_guest(1, |guest| {
@@ -3585,7 +3585,9 @@ fn hopper_above(
         .unwrap();
     lp.common.lv.world.block_entities.insert(
         hopper_pos,
-        sunrise_level::containers::BlockEntity::Chest(vec![Some(stack), None, None, None, None]),
+        sunrise_level::containers::BlockEntity::Chest(
+            vec![Some(stack), None, None, None, None].into(),
+        ),
     );
     // A fresh hopper: no transfer cooldown from an earlier move.
     lp.lv.hoppers.remove(&hopper_pos);

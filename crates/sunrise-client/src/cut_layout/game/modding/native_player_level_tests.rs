@@ -637,7 +637,7 @@ fn an_inventory_reward_for_a_player_in_another_level_waits_for_their_own_tick() 
             assert_eq!(dropped(game, lp), fake_only, "{case}: nothing dropped by it");
 
             game.set_root_dim(lp, Dim::Nether).unwrap();
-            game.as_player(lp, conn, |game, lp| game.tick_advancements(lp))
+            game.as_player(lp, conn, |game, lp| game.tick_level_advancements(lp))
                 .unwrap();
             game.set_root_dim(lp, Dim::Overworld).unwrap();
             assert!(done(game, conn), "{case}: done on their own tick");

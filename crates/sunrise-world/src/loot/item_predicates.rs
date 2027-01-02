@@ -2,13 +2,16 @@
 //!
 //! The reader knows nothing of loot, so every place with an item predicate can share it: it asks a
 //! [`PredicateRegistries`] which names exist and a [`PredicateWorld`] what a tag or a stored stack holds.
-use super::bind::{BindError, BindErrorKind, Obj, at, fail, identifier, number, opt, req, wrong};
+use super::bind::{
+    BindError, BindErrorKind, Obj, at, entry_identifier, fail, identifier, number, opt, req, wrong,
+};
 use super::kinds::RegistryKind;
 use super::location::expected_tag;
 use super::number::int_value;
 use crate::component_value::{
     Value as Decoded, source::from_component_tag, types::builtin_component_id,
 };
+use crate::datafix::aliases::renamed_component;
 use serde_json::Value;
 use sunrise_core::identifier::Identifier;
 use sunrise_core::nbt::{Compound, Tag, compare_nbt, numeric_int};
@@ -186,7 +189,7 @@ struct ExactComponent {
 
 impl ExactComponent {
     fn read(id: Box<str>, v: &Value) -> Self {
-        let tag = expected_tag(&id, v);
+        let tag = expected_tag(&id, v).map(|tag| renamed_component(&id, &tag).into_owned());
         let decoded = tag
             .as_ref()
             .and_then(|tag| from_component_tag(&id, tag).ok());
@@ -493,7 +496,7 @@ impl PredicateReader<'_> {
     }
 
     fn entry(&self, v: &Value, p: &str, registry: RegistryKind) -> Read<Box<str>> {
-        let id = identifier(&string(v, p)?, p)?;
+        let id = entry_identifier(registry.row_registry(), &string(v, p)?, p)?;
         if self.registries.has_entry(registry, &id) {
             return Ok(id.as_str().into());
         }

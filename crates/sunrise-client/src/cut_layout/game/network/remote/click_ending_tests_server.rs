@@ -89,6 +89,106 @@ fn an_end_crystal_click_on_a_block_ends_there() {
     });
 }
 
+/// An armor stand's click on a block ends there whether it fits (the arm swings) or not (no swing):
+/// an entity of any kind but a spectator in the way, the own player, a block in the way, or the
+/// underside of a block. Neither UseItem nor the off hand's shield is tried.
+#[cfg(feature = "client")]
+#[test]
+#[ignore = "daily"]
+fn an_armor_stand_click_on_a_block_ends_there() {
+    use crate::game::remote::tests::client_admission_tests::{add_entity, deliver};
+    use sunrise_core::geometry::Vec3;
+    use sunrise_gameplay_common::game::Hit;
+    use sunrise_protocol::packets::play::{self, Clientbound, Serverbound};
+    crate::game::native_entity_refs::tests::with_client_game(|game| {
+        game.with_here(|game, lp| {
+            let (mut peer, _writer) = connect_menu_test(game, lp);
+            peer.set_read_timeout(Some(std::time::Duration::from_millis(50)))
+                .unwrap();
+            game.set_local_mode(lp, sunrise_command::args::GameMode::Survival);
+            lp.common
+                .pl
+                .player
+                .set_live(sunrise_sim::motion::PlayerMotion::new(
+                    game.motion,
+                    Vec3::new(0.5, 64.0, 0.5),
+                ));
+            lp.common.lv.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(sunrise_level::chunk::Chunk::empty(0, 0)),
+            );
+            let registry = &game.pack.assets.registry;
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for z in [0, 2, 4, 6, 8] {
+                lp.common.lv.world.set(0, 63, z, stone).unwrap();
+            }
+            // In the way of a stand's head at z 8.
+            lp.common.lv.world.set(0, 65, 8, stone).unwrap();
+            let cart = add_entity(game, 90, 90, "minecraft:minecart", [0.5, 64.0, 4.5]);
+            deliver(game, lp, cart);
+            let guest_mode = |actions: u8, mode: i32| {
+                Clientbound::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                    actions,
+                    entries: vec![play::PlayerInfo {
+                        uuid: 91,
+                        name: Some("Guest".into()),
+                        game_mode: Some(mode),
+                        ..Default::default()
+                    }],
+                })
+            };
+            // ADD_PLAYER and UPDATE_GAME_MODE: a guest in survival.
+            game.handle_packet(lp, guest_mode(0x01 | 0x04, 0)).unwrap();
+            let guest = add_entity(game, 91, 91, "minecraft:player", [0.5, 64.0, 6.5]);
+            deliver(game, lp, guest);
+            assert!(game.client.tracked(91).is_some());
+            lp.common.pl.inventory[0] = Some(ItemStack::new("minecraft:armor_stand", 4));
+            lp.common.pl.offhand = Some(ItemStack::new("minecraft:shield", 1));
+            lp.common.pl.selected = 0;
+            while peer.recv().is_ok() {}
+            let mut click = |game: &mut sunrise_client_gameplay::game::ClientGame<'_>,
+                             lp: &mut sunrise_client_gameplay::game::ClientTurn,
+                             pos: [i32; 3],
+                             up: bool| {
+                game.set_test_forced_hit(Some(Hit {
+                    pos,
+                    face: [0, if up { 1 } else { -1 }, 0],
+                    point: [
+                        0.5,
+                        f64::from(pos[1] + i32::from(up)),
+                        f64::from(pos[2]) + 0.5,
+                    ],
+                    inside: false,
+                }));
+                let swings = lp.common.pl.swings_started;
+                game.remote_use(lp, mod_api::InteractionAttempt::Press);
+                let mut sent = Vec::new();
+                while let Ok((id, bytes)) = peer.recv() {
+                    match Serverbound::decode(id, &bytes) {
+                        Ok(Serverbound::UseItemOn(_)) => sent.push("use_item_on"),
+                        Ok(Serverbound::UseItem(_)) => sent.push("use_item"),
+                        _ => {}
+                    }
+                }
+                assert!(
+                    lp.common.pl.using.is_none(),
+                    "{pos:?}: the shield stays down"
+                );
+                (lp.common.pl.swings_started != swings, sent)
+            };
+            let ends = |swings: bool| (swings, vec!["use_item_on"]);
+            assert_eq!(click(game, lp, [0, 63, 2], true), ends(true), "clear");
+            assert_eq!(click(game, lp, [0, 63, 4], true), ends(false), "a cart");
+            assert_eq!(click(game, lp, [0, 63, 0], true), ends(false), "itself");
+            assert_eq!(click(game, lp, [0, 63, 8], true), ends(false), "a block");
+            assert_eq!(click(game, lp, [0, 65, 8], false), ends(false), "below");
+            assert_eq!(click(game, lp, [0, 63, 6], true), ends(false), "a guest");
+            game.handle_packet(lp, guest_mode(0x04, 3)).unwrap();
+            assert_eq!(click(game, lp, [0, 63, 6], true), ends(true), "a spectator");
+        });
+    });
+}
+
 /// A minecart item under `minecart_improvements` is FAIL on a rail another cart stands on: the
 /// click ends there without a swing, and neither UseItem nor the off hand's shield is tried.
 #[cfg(feature = "client")]

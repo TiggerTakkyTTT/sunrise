@@ -163,7 +163,15 @@ def uuid_text(words):
                      f'{words[2] >> 16:04x}', f'{words[2] & 0xffff:04x}{words[3]:08x}'])
 
 
-def render(scenario, slot, game_time=START_TIME):
+def slot_uniquifier(seed, slot):
+    """Non-zero uniquifier per (seed, slot) so shrunk/original and shrink edits never collide in one batch."""
+    z = (seed ^ ((slot + 1) * 0x9E3779B97F4A7C15)) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    return ((z ^ (z >> 31)) & 0x7FFFFFFFFFFFFFFF) or 1
+
+
+def render(scenario, slot, game_time=START_TIME, *, uniquifier=None):
     """The scenario's harness operations in this slot, each command op tagged with its step index."""
     x0, y0, z0 = area(slot)
 
@@ -178,12 +186,13 @@ def render(scenario, slot, game_time=START_TIME):
 
     wait = {'op': 'wait_chunks', 'chunks': [[x0 >> 4, z0 >> 4]], 'tick_level': False}
     seed = scenario['seed']
+    sync_u = uniquifier if uniquifier is not None else scenario.get('uniquifier', seed)
     ops = [cmd(f'/forceload add {x0} {z0}', -1, False), wait,
            cmd(f'/fill {x0} {y0 - 1} {z0} {x0 + 15} {y0 - 1} {z0 + 15} minecraft:stone', -1, False),
            {'op': 'align_game_time', 'target': game_time},
            # Entity ids: unique in a batch, the same modulo 4 in every slot (an item's resting tick depends on it).
-           {'op': 'sync_randoms', 'uniquifier': seed, 'entity_id': 10_000_000 + 10_000 * slot,
-            'level_seed': seed}]
+           {'op': 'sync_randoms', 'uniquifier': sync_u,
+            'entity_id': 10_000_000 + 10_000 * slot, 'level_seed': seed}]
     for i, step in enumerate(scenario['steps']):
         kind = step['k']
         if kind == 'summon':
@@ -256,10 +265,20 @@ class Runner:
         self.batches += 1
         batch = self.work / f'batch-{self.batches:03d}'
         batch.mkdir(parents=True, exist_ok=True)
-        rendered = []
+        rendered, batch_uniquifiers, used = [], [], set()
         game_time = START_TIME
         for slot, scenario in enumerate(scenarios):
-            ops = render(scenario, slot, game_time)
+            u = scenario.get('uniquifier', scenario['seed'])
+            if u == 0 or u in used:
+                salt = slot
+                while True:
+                    u = slot_uniquifier(scenario['seed'], salt)
+                    if u not in used:
+                        break
+                    salt += 1
+            used.add(u)
+            batch_uniquifiers.append(u)
+            ops = render(scenario, slot, game_time, uniquifier=u)
             rendered.append(ops)
             game_time += 1 + sum(op['n'] for op in ops if op['op'] == 'tick')
         groups = [[f'fuzz {s["family"]} {s["seed"]}', [{k: v for k, v in op.items() if k not in ('step', 'read')}
@@ -287,17 +306,18 @@ class Runner:
                 if not self.bisect_failures:
                     raise RuntimeError(f'harness failed; see {batch}')
                 if len(scenarios) == 1:
-                    return [{'crash': (result.stdout + result.stderr)[-2000:]}]
+                    return [{'crash': (result.stdout + result.stderr)[-2000:], 'uniquifier': batch_uniquifiers[0]}]
                 half = len(scenarios) // 2  # find the scenario that stops the run
-                return (self.run(scenarios[:half], repeat_vanilla=repeat_vanilla)
-                        + self.run(scenarios[half:], repeat_vanilla=repeat_vanilla))
+                pinned = [{**s, 'uniquifier': u} for s, u in zip(scenarios, batch_uniquifiers, strict=True)]
+                return (self.run(pinned[:half], repeat_vanilla=repeat_vanilla)
+                        + self.run(pinned[half:], repeat_vanilla=repeat_vanilla))
             records.extend([json.loads(line) for line in (work / f'{side}.jsonl').read_text(encoding='utf-8').splitlines()]
                            for side in sides)
             for world in (*sides, 'classes'):  # the records and logs stay
                 shutil.rmtree(work / world, ignore_errors=True)
         out, position = [], 0
-        for scenario, ops in zip(scenarios, rendered):
-            entry = {'failures': [], 'invalid': None, 'reads': [], 'vanilla-unstable': []}
+        for scenario, ops, u in zip(scenarios, rendered, batch_uniquifiers, strict=True):
+            entry = {'failures': [], 'invalid': None, 'reads': [], 'vanilla-unstable': [], 'uniquifier': u}
             for op in ops:
                 if op['op'] != 'cmd' or op.get('record') is False:
                     continue
@@ -366,7 +386,7 @@ def reduce(scenario, edits):
         if gone:
             step = {**step, 'nbt': {k: v for k, v in step['nbt'].items() if k not in gone}}
         steps.append(step)
-    return {**scenario, 'steps': steps}
+    return {**{k: v for k, v in scenario.items() if k != 'uniquifier'}, 'steps': steps}
 
 
 def edits(scenario):
@@ -399,21 +419,24 @@ def shrink(runner, failing, rounds):
         for (sig, edit, candidate), result in zip(tried, runner.run([t[2] for t in tried])):
             if sig in signatures(result):
                 kept.setdefault(sig, set()).add(edit)
-                if sig not in best or len(json.dumps(candidate)) < len(json.dumps(best[sig][0])):
-                    best[sig] = (candidate, result)
+                stamped = {**candidate, 'uniquifier': result['uniquifier']} if 'uniquifier' in result else candidate
+                if sig not in best or len(json.dumps(stamped)) < len(json.dumps(best[sig][0])):
+                    best[sig] = (stamped, result)
         if not kept:
             break
         combined = [(sig, reduce(current[sig][0], e)) for sig, e in kept.items() if len(e) > 1]
         for (sig, candidate), result in zip(combined, runner.run([c for _, c in combined])):
             if sig in signatures(result):
-                best[sig] = (candidate, result)
+                stamped = {**candidate, 'uniquifier': result['uniquifier']} if 'uniquifier' in result else candidate
+                best[sig] = (stamped, result)
         current.update(best)
     return current
 
 
 def group_report(runner, scenarios, results, rounds, *, known=(), shrink_limit=None):
     """Group stable divergences by signature, keeping the original of every shrunk input."""
-    failing = [(s, r) for s, r in zip(scenarios, results, strict=True) if signatures(r)]
+    failing = [({**s, 'uniquifier': r['uniquifier']} if 'uniquifier' in r else s, r)
+               for s, r in zip(scenarios, results, strict=True) if signatures(r)]
     groups = {}
     for scenario, result in failing:
         for sig in signatures(result):

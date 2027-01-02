@@ -340,17 +340,8 @@ fn fire_lava_and_water_reach_a_projectile_in_its_tick() {
                 shot.no_gravity = true;
                 admit_projectile(game, lp, 73, shot, Vec3::new(0.8, 0.0, 0.0));
 
-                let mut particle_random = lp.common.lv.world.random.get().clone();
+                let random = lp.common.lv.world.random.get().clone();
                 let destination = [1.3, 64.5, 0.5];
-                let expected_particles: Vec<[f64; 3]> = (0..2)
-                    .map(|_| {
-                        [
-                            destination[0] + particle_random.next_gaussian() * 0.2,
-                            destination[1] + particle_random.next_gaussian() * 0.2,
-                            destination[2] + particle_random.next_gaussian() * 0.2,
-                        ]
-                    })
-                    .collect();
                 crate::game::sculk_server::TEST_POSTED_EVENTS
                     .with(|events| *events.borrow_mut() = Some(Vec::new()));
                 game.start_audio_capture();
@@ -361,14 +352,19 @@ fn fire_lava_and_water_reach_a_projectile_in_its_tick() {
                 assert!(sounds.iter().any(|sound| {
                     sound.event == "minecraft:entity.shulker_bullet.hit"
                         && sound.position == destination
+                        && sound.source == mod_api::SoundSource::Hostile.index()
                 }));
+                let [particle] = game.server.pending_particles.as_slice() else {
+                    panic!("one explosion particle packet is expected");
+                };
+                assert_eq!(particle.at, destination);
+                assert_eq!(particle.count, 2);
+                assert_eq!(particle.spread, [0.2; 3]);
+                assert_eq!(particle.speed, [0.0; 3]);
+                assert_eq!(lp.common.lv.world.random.get().state(), random.state());
                 assert_eq!(
-                    game.server
-                        .pending_particles
-                        .iter()
-                        .map(|particle| particle.at)
-                        .collect::<Vec<_>>(),
-                    expected_particles
+                    lp.common.lv.world.random.get().cached_gaussian(),
+                    random.cached_gaussian(),
                 );
                 let events = crate::game::sculk_server::TEST_POSTED_EVENTS.with(|posted| {
                     posted

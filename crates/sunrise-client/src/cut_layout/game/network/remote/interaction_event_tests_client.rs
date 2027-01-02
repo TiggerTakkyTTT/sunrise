@@ -743,7 +743,7 @@ fn a_cell_that_went_to_another_block_and_back_keeps_its_block_entity() {
         let mut slots = vec![None; 27];
         slots[0] = Some(ItemStack::new("minecraft:apple", 3));
         let entities = &mut lp.common.lv.world.block_entities;
-        entities.insert((4, 64, 0), BlockEntity::Chest(slots.clone()));
+        entities.insert((4, 64, 0), BlockEntity::Chest(slots.clone().into()));
 
         game.with_use_prediction(lp, 1, [0, 64, 0], |game, lp| {
             for state in [stone, chest] {
@@ -754,7 +754,7 @@ fn a_cell_that_went_to_another_block_and_back_keeps_its_block_entity() {
         ack(game, lp, 1);
         assert_eq!(at(lp, 4), chest);
         let kept = lp.common.lv.world.block_entities.get(&(4, 64, 0));
-        assert!(matches!(kept, Some(BlockEntity::Chest(found)) if *found == slots));
+        assert!(matches!(kept, Some(BlockEntity::Chest(found)) if *found == slots.into()));
     });
 }
 
@@ -859,7 +859,7 @@ fn a_server_block_entity_update_before_the_ack_reaches_the_kept_entity() {
             let mut slots = vec![None; 27];
             slots[0] = stack(3);
             let entities = &mut lp.common.lv.world.block_entities;
-            entities.insert((x, 64, 0), BlockEntity::Chest(slots));
+            entities.insert((x, 64, 0), BlockEntity::Chest(slots.into()));
         }
         game.with_use_prediction(lp, 1, [0, 64, 0], |game, lp| {
             assert!(game.predict_set_block(lp, [4, 64, 0], stone, flags));

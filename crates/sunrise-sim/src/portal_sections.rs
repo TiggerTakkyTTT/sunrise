@@ -1,6 +1,6 @@
 //! Memoized nether-portal palette eligibility per resident chunk.
 //!
-//! `Game::find_entity_portals` asks the same sections every tick whether their
+//! `Game::begin_level_entity_walk` asks the same sections every tick whether their
 //! palette may hold a portal state. The answer only changes when a chunk's
 //! blocks change, so it is kept per chunk until the weak handle stops matching.
 use crate::{chunk::Chunk, chunk_map::ChunkMap, fast_hash::FxHashMap, section_mask::SectionMask};

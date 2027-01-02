@@ -810,6 +810,13 @@ def main():
         native = json.loads((build / 'rust-client-config.json').read_text())
         if native.get('render_setting') != 2 or native.get('simulation_setting') != 2 or not native.get('joined'):
             sys.exit(f'native settings/join prerequisite failed: {native}')
+    if not (args.summon_uuid_fixture or args.orb_uuid_fixture or args.only in ('orb saved UUID', 'summon UUID conflicts')):
+        dup_uuids = [
+            line for line in (build / 'java.log').read_text(encoding='utf-8', errors='replace').splitlines()
+            if 'UUID of added entity already exists' in line
+        ]
+        if dup_uuids:
+            sys.exit(f'INVALID: Java log reported {len(dup_uuids)} duplicate entity UUID(s): {dup_uuids[0]}')
     vanilla = [json.loads(l) for l in (build / 'vanilla.jsonl').open(encoding='utf-8')]
     rust = [json.loads(l) for l in (build / 'rust.jsonl').open(encoding='utf-8')]
     if len(vanilla) != len(rust):

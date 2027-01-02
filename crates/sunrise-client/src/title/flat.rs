@@ -15,6 +15,7 @@ use std::{
     path::Path,
 };
 use sunrise_assets::item_model::{DisplayContext, ItemEnv};
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 use sunrise_world::worldgen::overrides::{FLAT_PRESET_TAGS, FLAT_PRESETS, WorldgenOverrides};
 
 /// The list's row width (ObjectSelectionList.getRowWidth).
@@ -194,10 +195,11 @@ fn load(
             };
             presets.push(Preset {
                 id: id.to_owned(),
-                display: value["display"]
-                    .as_str()
-                    .unwrap_or("minecraft:grass_block")
-                    .to_owned(),
+                display: resolve(
+                    AliasRegistry::Item,
+                    value["display"].as_str().unwrap_or("minecraft:grass_block"),
+                )
+                .to_owned(),
                 settings,
             });
         }
@@ -215,7 +217,7 @@ fn preset_settings(value: &Value) -> Option<FlatSettings> {
         .iter()
         .filter_map(|layer| {
             Some(FlatLayer {
-                block: layer.get("block")?.as_str()?.to_owned(),
+                block: resolve(AliasRegistry::Block, layer.get("block")?.as_str()?).to_owned(),
                 height: layer.get("height")?.as_i64()? as i32,
             })
         })

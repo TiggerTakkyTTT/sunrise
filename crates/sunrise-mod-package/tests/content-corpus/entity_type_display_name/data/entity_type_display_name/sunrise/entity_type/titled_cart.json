@@ -1,0 +1,1 @@
+{"template": "minecraft:hopper_minecart", "item": "minecraft:barrel", "placement": "none", "display_name": "name.entity_type_display_name.cart", "title": "container.entity_type_display_name.cart", "passenger_attachments": [[0.25, 1.0, -0.5], 1.5]}

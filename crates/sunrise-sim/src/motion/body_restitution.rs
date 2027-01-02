@@ -99,6 +99,7 @@ impl BodyMotion<'_> {
             subject,
         } = collision;
         ground.horizontal_collision = different(wanted.x, moved.x) || different(wanted.z, moved.z);
+        ground.walks_z_first = Some(wanted.x.abs() < wanted.z.abs());
         if authoritative || wanted.y.abs() > 0.0 {
             ground.on_ground = wanted.y < 0.0 && wanted.y != moved.y;
             self.update_support(ground, feet, bounds, Some(moved), context, subject);

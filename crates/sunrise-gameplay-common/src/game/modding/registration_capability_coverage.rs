@@ -66,8 +66,7 @@ pub(super) fn builtin(by: ProvidedBy, capability: &str, kind: &str) -> bool {
 }
 
 /// The canonical stock type relation used by wire encoding and runtime save identity.
-/// The factory identity is the same fallback `save::block_entity_id` uses where no
-/// block-specific identity exists (including copper chests).
+/// The stock factory's type covers a block with no wire type of its own.
 pub(super) fn block_entity(kind: &str, block: &str) -> bool {
     block.starts_with("minecraft:")
         && sunrise_sim::lan::chunks::block_entity_type(block)
@@ -99,7 +98,7 @@ mod tests {
         ] {
             assert!(block_entity(kind, block), "{kind} {block}");
             let entity = BlockEntity::for_block(block).unwrap();
-            assert_eq!(sunrise_sim::save::block_entity_id(&entity, block), kind);
+            assert_eq!(entity.id(), kind);
         }
         assert!(!block_entity("minecraft:chest", "minecraft:trapped_chest"));
         assert!(!block_entity("minecraft:chest", "minecraft:barrel"));

@@ -101,7 +101,7 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
                         .lv
                         .world
                         .block_entities
-                        .insert(k, BlockEntity::Chest(vec![None; 27]));
+                        .insert(k, BlockEntity::Chest(vec![None; 27].into()));
                 }
                 let open = |game: &mut crate::game::ServerGame<'_>,
                             lp: &mut crate::game::server_side::ServerTurn,
@@ -240,7 +240,7 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
                     .lv
                     .world
                     .block_entities
-                    .insert(vehicle, BlockEntity::Chest(vec![None; 27]));
+                    .insert(vehicle, BlockEntity::Chest(vec![None; 27].into()));
                 let menu = Menu {
                     window: 1,
                     active_chest: None,
@@ -469,7 +469,7 @@ fn acting_guest_container_validity_uses_the_loaned_block_reach() {
                     .lv
                     .world
                     .block_entities
-                    .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                    .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                 game.server
                     .lan
                     .as_mut()
@@ -667,7 +667,7 @@ fn an_ender_chest_replaced_in_place_retires_its_menu_without_close_effects() {
                         .lv
                         .world
                         .block_entities
-                        .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                        .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                     let (tx, rx) = std::sync::mpsc::channel();
                     game.server.lan.as_mut().unwrap().hub.guests.update(0, |g| {
                         g.sender = PlayerSender::new(tx, Arc::default());
@@ -717,7 +717,7 @@ fn an_ender_chest_replaced_in_place_retires_its_menu_without_close_effects() {
                         .lv
                         .world
                         .block_entities
-                        .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                        .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                     game.lan_containers_tick(lp);
                     assert!(
                         game.server.lan.as_ref().unwrap().hub.guests[0]

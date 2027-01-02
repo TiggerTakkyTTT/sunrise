@@ -52,6 +52,12 @@ impl DismountWorld for Ground {
             f64::NEG_INFINITY
         }
     }
+    fn non_climbable_floor_height(&self, p: [i32; 3]) -> f64 {
+        self.floor_height(p)
+    }
+    fn ceiling(&self, p: [i32; 3]) -> Option<f64> {
+        self.solid(p).then_some(0.0)
+    }
     fn can_dismount_to(&self, bounds: Aabb) -> bool {
         let (lo, hi) = (bounds.min_position(), bounds.max_position());
         let cells = |a: f64, b: f64| a.floor() as i32..=(b - 1.0e-7).floor() as i32;

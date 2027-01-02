@@ -121,28 +121,7 @@ impl ClientGame<'_> {
         key: EntityKey,
         hand: Hand,
     ) -> Option<MobAnswer> {
-        self.remote_mob_answers(lp, key, hand, true)
-    }
-
-    /// The same answer, changing nothing: an allay's and a dyed sheep's answer is the
-    /// interaction itself, and the controller's guide asks every frame.
-    pub fn remote_mob_would_take(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        key: EntityKey,
-        hand: Hand,
-    ) -> bool {
-        self.remote_mob_answers(lp, key, hand, false).is_some()
-    }
-
-    fn remote_mob_answers(
-        &mut self,
-        lp: &mut crate::game::ClientTurn,
-        key: EntityKey,
-        hand: Hand,
-        act: bool,
-    ) -> Option<MobAnswer> {
-        if let Some(interaction) = self.remote_mob_interaction(lp, key, hand, act) {
+        if let Some(interaction) = self.remote_mob_interaction(lp, key, hand) {
             let (result, effect) = match interaction {
                 MobInteraction::Taken => {
                     let result = if self.remote_mob_swings(lp, key, hand) {
@@ -154,7 +133,7 @@ impl ClientGame<'_> {
                 }
                 MobInteraction::Explicit(result, effect) => (result, effect),
             };
-            if act && effect != MobItemEffect::None {
+            if effect != MobItemEffect::None {
                 let stack = match hand {
                     Hand::Main => self
                         .common
@@ -185,7 +164,6 @@ impl ClientGame<'_> {
         lp: &mut crate::game::ClientTurn,
         key: EntityKey,
         hand: Hand,
-        act: bool,
     ) -> Option<MobInteraction> {
         let (m, synced) = lp
             .common
@@ -243,7 +221,7 @@ impl ClientGame<'_> {
         // Animal.mobInteract: its food is CONSUME on a client. A nautilus
         // overrides mobInteract, and an untamed one only takes its taming
         // items, so it answers in its own arm below.
-        if m.kind.flags.animal
+        if sunrise_sim::mobs::species::is_animal(m.species())
             && !matches!(m.species(), Species::Nautilus | Species::ZombieNautilus)
             && m.kind.food.iter().any(|f| f.as_str() == item)
         {
@@ -290,7 +268,6 @@ impl ClientGame<'_> {
                 }
             }
             // Allay.mobInteract: gives an item or takes it back.
-            Species::Allay if !act => self.allay_would_take(lp, key, hand, stack.cloned()),
             Species::Allay => self.predict_allay_interaction(lp, key, hand, stack.cloned()),
             Species::Cow | Species::Goat => item == "minecraft:bucket" && !baby,
             Species::Mooshroom => {
@@ -300,7 +277,6 @@ impl ClientGame<'_> {
                         || m.extra.variant == 1
                             && self.items().suspicious_stew_effects(item).is_some())
             }
-            Species::Sheep if !act => shears || self.sheep_would_take_dye(lp, key, hand),
             Species::Sheep => shears || self.client_interact_sheep_dye(lp, key, hand),
             // SnowGolem.mobInteract: shears take the pumpkin off.
             Species::SnowGolem => shears && !sheared,

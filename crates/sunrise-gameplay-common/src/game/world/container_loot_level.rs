@@ -1176,7 +1176,7 @@ impl super::GameLevel<'_> {
             }
             self.fill_slots(&pending, target, [p.x, p.y, p.z], &mut slots, player);
             if let Some(BlockEntity::Chest(open)) = self.world.block_entities.get_mut(&key) {
-                open.clone_from(&slots);
+                open.items.clone_from(&slots);
             }
             if let Some(cart) = self.bodies.carts.get_mut(cart_key) {
                 cart.items = slots;

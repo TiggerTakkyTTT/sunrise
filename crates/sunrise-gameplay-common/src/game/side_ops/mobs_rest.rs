@@ -114,6 +114,16 @@ pub trait MobsRestSideGameExt<'__sg>: crate::game::SideGame<'__sg> {
         <Self::State as SideOps>::side_tick_boat_leash(lp, self, id, b, pos, vel)
     }
 
+    fn side_boat_water_splash(
+        &mut self,
+        lp: &mut crate::game::Turn<Self::TurnSide>,
+        key: EntityKey,
+        pos: Vec3,
+        velocity: Vec3,
+    ) {
+        <Self::State as SideOps>::side_boat_water_splash(lp, self, key, pos, velocity)
+    }
+
     fn side_finish_body_restitution(
         &mut self,
         lp: &mut crate::game::Turn<Self::TurnSide>,
@@ -327,6 +337,13 @@ pub trait SideOps: Sized + crate::game::HasTurn {
         b: &mut Boat,
         pos: Vec3,
         vel: &mut Vec3,
+    );
+    fn side_boat_water_splash(
+        lp: &mut crate::game::Turn<Self::TurnSide>,
+        game: &mut Self::Game<'_>,
+        key: EntityKey,
+        pos: Vec3,
+        velocity: Vec3,
     );
     fn side_finish_body_restitution(
         lp: &mut crate::game::Turn<Self::TurnSide>,

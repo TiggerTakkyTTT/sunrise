@@ -1,4 +1,6 @@
 #[cfg(test)]
+mod exp_bottle_tests;
+#[cfg(test)]
 mod exp_drop_tests;
 #[cfg(test)]
 pub(in crate::game) mod item_picked_up_tests;
@@ -239,6 +241,7 @@ pub mod add_server_reload_listeners;
 
 pub mod anvil_update_server;
 pub mod dragon_fight;
+pub mod entity_items;
 pub mod gaze_disguise;
 pub mod map_color;
 pub mod menu_removed;

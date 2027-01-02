@@ -97,6 +97,51 @@ pub fn should_panic(m: &Mob, base: &EntityBase, tags: &TagGeneration) -> bool {
         d.has(DamageTypeTag::PanicCauses, tags) && i64::from(base.tick_count) - t <= 40
     }) || m.is_on_fire(base)
 }
+
+/// The water search shared by `PanicGoal.lookForWater` and `AnimalPanic.lookForWater`.
+/// The brain behavior can require a two-by-two patch for wider mobs.
+pub(super) fn look_for_panic_water(
+    w: &MobWorld,
+    [bx, by, bz]: [i32; 3],
+    range: i32,
+    wide: bool,
+) -> Option<[i32; 3]> {
+    let state = w.block_at(bx, by, bz);
+    let mut scene = w.collision_scene(None);
+    let origin_shape = w
+        .collision
+        .collision_shape(&mut scene, state, [bx, by, bz])
+        .ok()?;
+    if !origin_shape.is_empty() {
+        return None;
+    }
+    let water = |x, y, z| w.fluid(x, y, z) == crate::blocks::Fluid::Water;
+    // BlockPos.withinBoxByManhattanDistance visits the positive Z offset
+    // before its mirror for each X and Y at a given distance.
+    for distance in 0..=2 * range + 1 {
+        let reach_x = range.min(distance);
+        for dx in -reach_x..=reach_x {
+            let reach_y = 1.min(distance - dx.abs());
+            for dy in -reach_y..=reach_y {
+                let dz = distance - dx.abs() - dy.abs();
+                if dz > range {
+                    continue;
+                }
+                for offset in [dz, -dz].into_iter().take(if dz == 0 { 1 } else { 2 }) {
+                    let (x, y, z) = (bx + dx, by + dy, bz + offset);
+                    if water(x, y, z)
+                        && (!wide
+                            || water(x, y, z + 1) && water(x + 1, y, z) && water(x + 1, y, z + 1))
+                    {
+                        return Some([x, y, z]);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 impl Goal for Panic {
     goal_clone!();
     #[inline]
@@ -118,40 +163,11 @@ impl Goal for Panic {
             return false;
         }
         let range = self.water_range.or((cx.base.fire_ticks > 0).then_some(5));
-        if let Some(range) = range {
-            let [bx, by, bz] = block_of(cx.base);
-            // lookForWater: only when `getCollisionShape(level, pos).isEmpty()`. A state that
-            // takes its shapes from its block entity asks for the published one (#1710): a
-            // box ending at the block's bottom is not empty though its top is 0. Vanilla's
-            // query cannot fail; a failed one here is not taken for empty, so the goal goes
-            // on to a random position as over any other shape.
-            let state = cx.w.world.block(bx, by, bz);
-            let empty = if cx.w.collision.publishes_shapes(state) {
-                cx.w.bound_collision_shape(state, [bx, by, bz])
-                    .is_some_and(|shape| shape.is_empty())
-            } else {
-                cx.w.data.state(state).top == 0.0
-            };
-            if empty {
-                // findBlocksInBoxByManhattanDistance(pos, range, 1) for water.
-                let mut best: Option<([i32; 3], i32)> = None;
-                for dy in -1i32..=1 {
-                    for dx in -range..=range {
-                        for dz in -range..=range {
-                            let d = dx.abs() + dy.abs() + dz.abs();
-                            if cx.w.fluid(bx + dx, by + dy, bz + dz) == crate::blocks::Fluid::Water
-                                && best.is_none_or(|b| d < b.1)
-                            {
-                                best = Some(([bx + dx, by + dy, bz + dz], d));
-                            }
-                        }
-                    }
-                }
-                if let Some((p, _)) = best {
-                    self.pos = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
-                    return true;
-                }
-            }
+        if let Some(p) =
+            range.and_then(|range| look_for_panic_water(cx.w, block_of(cx.base), range, false))
+        {
+            self.pos = p.map(f64::from);
+            return true;
         }
         match m.default_random_pos(cx.base, cx.w, 5, 4) {
             Some(p) => {

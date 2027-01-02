@@ -49,7 +49,7 @@ fn name_compares_the_plain_name() {
     game.with_turn(|game, lp| {
         assert_eq!(game.target_name(lp, Target::Player).plain(), "[R] Player");
         assert_eq!(
-            select(game, lp, "@a[name=Player]"),
+            select(game, lp, "@s[name=Player]"),
             HashSet::from([Target::Player])
         );
     });
@@ -64,16 +64,16 @@ fn gamemode_compares_the_real_mode() {
     game.with_turn(|game, lp| {
         assert!(game.run_command(lp, "gamemode adventure"));
         assert_eq!(
-            select(game, lp, "@a[gamemode=adventure]"),
+            select(game, lp, "@s[gamemode=adventure]"),
             HashSet::from([Target::Player])
         );
-        assert!(select(game, lp, "@a[gamemode=survival]").is_empty());
+        assert!(select(game, lp, "@s[gamemode=survival]").is_empty());
         assert!(game.run_command(lp, "gamemode spectator"));
         assert_eq!(
-            select(game, lp, "@a[gamemode=spectator]"),
+            select(game, lp, "@s[gamemode=spectator]"),
             HashSet::from([Target::Player])
         );
-        assert!(select(game, lp, "@a[gamemode=creative]").is_empty());
+        assert!(select(game, lp, "@s[gamemode=creative]").is_empty());
     });
 }
 

@@ -1361,7 +1361,7 @@ pub(crate) mod own_block_entity_tests {
             let mut pending = sunrise_level::chunk::Chunk::empty(1, 0);
             pending
                 .block_entities
-                .push(((20, 64, 1), BlockEntity::Chest(vec![None; 27])));
+                .push(((20, 64, 1), BlockEntity::Chest(vec![None; 27].into())));
             game.world.chunks.insert((1, 0), Arc::new(pending));
             // Pistons mid-extension restored with their chunks, before the copy collision reads
             // is refreshed: one here, one in chunk (2, 0), which is not loaded.

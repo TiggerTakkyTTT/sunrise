@@ -233,6 +233,9 @@ pub struct State {
     /// A mount menu's entity type (`minecraft:horse`): what its saddle and
     /// body slots take.
     pub mount: Option<String>,
+    /// Whether a stack was put in a mount menu's saddle and body slots
+    /// (`Mob.createEquipmentSlotContainer`, `setTheItem`), for the caller.
+    pub mount_put: [bool; 2],
     /// Containers a recipe placement may also take ingredients from, after
     /// the player's inventory (`native_recipe_sources`): the caller fills
     /// them before and reads them back after.

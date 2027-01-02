@@ -75,7 +75,7 @@ fn saved_painting_residency_precedes_reads_and_retires_at_the_sweep() {
             game.options.dedicated = Some(Vec::new());
             game.native_level_opened(lp, Dim::Overworld);
             let uuid = [1, 2, 3, 4];
-            game.load_painting(lp, painting(uuid, contents()), Some(uuid), (0, 0));
+            game.load_painting(lp, painting(uuid, contents()), Some(uuid));
             let id = painting_ids(lp)[0];
             let index = game.attachment_indexes[&Dim::Overworld].clone();
             let key = ("test".into(), "mana".into());
@@ -124,7 +124,7 @@ fn saved_painting_residency_precedes_reads_and_retires_at_the_sweep() {
                 )
                 .unwrap();
             assert!(index.lock().unwrap().snapshot(&key).is_empty());
-            game.load_painting(lp, painting(uuid, contents()), Some(uuid), (0, 0));
+            game.load_painting(lp, painting(uuid, contents()), Some(uuid));
             let replacement = painting_ids(lp)[0];
             assert_ne!(replacement, id);
             drop(clone);
@@ -153,7 +153,7 @@ fn saved_painting_membership_follows_transactions_and_chunk_unload() {
             game.options.dedicated = Some(Vec::new());
             game.native_level_opened(lp, Dim::Overworld);
             let uuid = [5, 6, 7, 8];
-            game.load_painting(lp, painting(uuid, contents()), Some(uuid), (0, 0));
+            game.load_painting(lp, painting(uuid, contents()), Some(uuid));
             let holder = Holder::Entity(painting_ids(lp)[0]);
             let index = game.attachment_indexes[&Dim::Overworld].clone();
             let key = ("test".into(), "mana".into());
@@ -219,7 +219,6 @@ fn saved_paintings_stay_in_their_dimension_and_empty_reads_do_not_bind() {
                 lp,
                 painting(empty, Tag::Compound(Compound::new())),
                 Some(empty),
-                (0, 0),
             );
             let id = painting_ids(lp)[0];
             assert_eq!(
@@ -235,36 +234,25 @@ fn saved_paintings_stay_in_their_dimension_and_empty_reads_do_not_bind() {
                 lp,
                 painting(unknown, Tag::compound([("unknown", Tag::Int(1))])),
                 Some(unknown),
-                (0, 0),
             );
             let unknown_id = *painting_ids(lp).last().unwrap();
             assert!(!game.entity_attachments[&unknown_id].has_index_binding());
             let malformed = [17, 18, 19, 20];
-            game.load_painting(
-                lp,
-                painting(malformed, Tag::Int(1)),
-                Some(malformed),
-                (0, 0),
-            );
+            game.load_painting(lp, painting(malformed, Tag::Int(1)), Some(malformed));
             assert!(
                 !game
                     .entity_attachments
                     .contains_key(painting_ids(lp).last().unwrap())
             );
             let loaded = [21, 22, 23, 24];
-            game.load_painting(lp, painting(loaded, contents()), Some(loaded), (0, 0));
+            game.load_painting(lp, painting(loaded, contents()), Some(loaded));
             let loaded_id = *painting_ids(lp).last().unwrap();
             let index = game.attachment_indexes[&Dim::Overworld].clone();
             let key = ("test".into(), "mana".into());
             assert_eq!(index.lock().unwrap().snapshot(&key).len(), 1);
             game.set_root_dim(lp, Dim::Nether).unwrap();
             let nether_uuid = [25, 26, 27, 28];
-            game.load_painting(
-                lp,
-                painting(nether_uuid, contents()),
-                Some(nether_uuid),
-                (0, 0),
-            );
+            game.load_painting(lp, painting(nether_uuid, contents()), Some(nether_uuid));
             let nether = game.attachment_indexes[&Dim::Nether].clone();
             assert_eq!(index.lock().unwrap().snapshot(&key).len(), 1);
             assert_eq!(nether.lock().unwrap().snapshot(&key).len(), 1);
@@ -291,7 +279,6 @@ fn first_write_painting_publication_and_rollback() {
                 lp,
                 painting(uuid, Tag::Compound(Compound::new())),
                 Some(uuid),
-                (0, 0),
             );
             let id = painting_ids(lp)[0];
             let holder = Holder::Entity(id);

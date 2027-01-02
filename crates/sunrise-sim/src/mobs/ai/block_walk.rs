@@ -82,8 +82,8 @@ pub(super) fn start_block_walk(
 ) -> MobBlockWalk {
     // Entity.applyEffectsFromBlocks fixes the tick's movements before stepOn: a hurt below that teleports an enderman or a shulker leaves the scan on the path it had. A stepOn teleport (snapTo) has rewritten the mob's live fields by the time the walk below reads them, so the walk reads these.
     let tick_to = base.position();
+    m.moves.begin_walk();
     let mut movements: SmallVec<[MovementRecord; 4]> = m.moves.records().iter().copied().collect();
-    m.moves.clear();
     // The recorded moves, closed to where the mob is; the pose the tick began at only when it recorded none.
     match movements.last() {
         None => movements.push(MovementRecord {

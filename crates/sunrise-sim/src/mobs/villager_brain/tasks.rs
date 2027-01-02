@@ -1785,12 +1785,8 @@ impl B {
                 if close {
                     if now - *started > 20 {
                         cx.events.push(MobEvent::ThrowGift {
+                            mob: cx.base.id.get(),
                             table: super::villager::gift_table(m, cx.w.mob_maps),
-                            from: [
-                                cx.base.position().x,
-                                m.eye_y(cx.base) - 0.3,
-                                cx.base.position().z,
-                            ],
                             to: [p.position.x, p.position.y, p.position.z],
                         });
                         *given = true;
@@ -1831,6 +1827,7 @@ impl B {
                 if current.is_some() && unset {
                     cx.events.push(MobEvent::VillagerOffers {
                         mob: cx.base.id.get(),
+                        missed_restocks: 0,
                     });
                 } else if player_item.as_ref() != Some(&current) {
                     *player_item = Some(current.clone());
@@ -2379,9 +2376,22 @@ fn restock_if_due(m: &mut Mob, base: &EntityBase, w: &MobWorld, events: &mut Vec
         return;
     }
     let day = w.day_time.div_euclid(24000);
-    let Some(t) = m.extra.trade.as_mut() else {
+    let t = m.extra.trade.get_or_insert_with(|| {
+        Box::new(crate::merchant::Trader {
+            unset: true,
+            ..Default::default()
+        })
+    });
+    // A new day and the look for a used offer both ask for the offers, which makes them.
+    if t.unset {
+        if let Some(missed_restocks) = t.should_make_offers(w.game_time, day) {
+            events.push(MobEvent::VillagerOffers {
+                mob: base.id.get(),
+                missed_restocks,
+            });
+        }
         return;
-    };
+    }
     // Each step with a trading player runs `updateSpecialPrices`, which
     // updates and resends its screen (a new day can send two); the trade
     // sound's pitch is drawn here, in work-step order.

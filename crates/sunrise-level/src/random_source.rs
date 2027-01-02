@@ -61,6 +61,7 @@ impl SeedReplay {
 enum SeedScope {
     Record(Vec<i64>),
     Replay(std::sync::Arc<SeedReplay>),
+    Discard,
 }
 
 struct RestoreSeeds(Option<SeedScope>);
@@ -106,11 +107,34 @@ fn thread_local_start() -> i64 {
     mix64(base.wrapping_add(thread.wrapping_mul(GOLDEN_GAMMA)))
 }
 
+fn hash_thread_name(name: &str) -> i64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in name.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h as i64
+}
+
+/// Only the server thread starts at `UNIQUIFIER_START`; every other thread derives a deterministic start from its name.
+fn thread_uniquifier_start() -> i64 {
+    let current = std::thread::current();
+    let name = current.name().unwrap_or("");
+    if name == crate::crash::INTEGRATED_SERVER_THREAD {
+        return UNIQUIFIER_START;
+    }
+    let mut seed = mix64(UNIQUIFIER_START ^ hash_thread_name(name));
+    while seed == 0 || seed == UNIQUIFIER_START {
+        seed = mix64(seed.wrapping_add(GOLDEN_GAMMA));
+    }
+    seed
+}
+
 thread_local! {
     /// This thread's stream behind `create_thread_local_instance`.
     static THREAD_LOCAL_SEED: std::cell::Cell<i64> = std::cell::Cell::new(thread_local_start());
     /// This thread's uniquifier under `SUNRISE_TEST_SEEDS`.
-    static THREAD_UNIQUIFIER: std::cell::Cell<i64> = const { std::cell::Cell::new(UNIQUIFIER_START) };
+    static THREAD_UNIQUIFIER: std::cell::Cell<i64> = std::cell::Cell::new(thread_uniquifier_start());
     static SEEDS: std::cell::RefCell<Option<SeedScope>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -138,6 +162,12 @@ pub fn replay_seeds<R>(seeds: std::sync::Arc<SeedReplay>, f: impl FnOnce() -> R)
     f()
 }
 
+/// Build something vanilla does not, whose randoms are thrown away, without stepping the uniquifier.
+pub fn discard_seeds<R>(f: impl FnOnce() -> R) -> R {
+    let _restore = RestoreSeeds(SEEDS.with(|s| s.replace(Some(SeedScope::Discard))));
+    f()
+}
+
 /// `RandomSupport.generateUniqueSeed`. Under `SUNRISE_STILL` (screenshots that
 /// come out the same every run) the clock is left out, so the seeds repeat run
 /// to run, in the order they are taken. Under `SUNRISE_TEST_SEEDS` the clock is
@@ -154,6 +184,7 @@ pub fn unique_seed() -> i64 {
             let at = replay.next.fetch_add(1, Ordering::Relaxed);
             replay.seeds.get(at).copied()
         }
+        Some(SeedScope::Discard) => Some(0),
         _ => None,
     });
     if let Some(seed) = replay {
@@ -219,6 +250,9 @@ pub fn set_thread_uniquifier(value: i64) -> Result<(), &'static str> {
     if !test_seeds() {
         return Err("setting the seed uniquifier needs SUNRISE_TEST_SEEDS=1");
     }
+    if value == 0 {
+        return Err("sync_randoms: uniquifier must be non-zero");
+    }
     THREAD_UNIQUIFIER.with(|u| u.set(value));
     Ok(())
 }
@@ -278,5 +312,40 @@ mod tests {
             drawn,
             EntityRandom::own(LegacyRandom::new(tape.seeds[0])).next_long()
         );
+    }
+
+    #[test]
+    fn only_server_thread_starts_at_uniquifier_start() {
+        let server = std::thread::Builder::new()
+            .name(crate::crash::INTEGRATED_SERVER_THREAD.into())
+            .spawn(thread_uniquifier_start)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(server, UNIQUIFIER_START);
+        let worker_1a = std::thread::Builder::new()
+            .name("Worker-Main-1".into())
+            .spawn(thread_uniquifier_start)
+            .unwrap()
+            .join()
+            .unwrap();
+        let worker_1b = std::thread::Builder::new()
+            .name("Worker-Main-1".into())
+            .spawn(thread_uniquifier_start)
+            .unwrap()
+            .join()
+            .unwrap();
+        let worker_2 = std::thread::Builder::new()
+            .name("Worker-Main-2".into())
+            .spawn(thread_uniquifier_start)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(worker_1a, worker_1b);
+        assert_ne!(worker_1a, 0);
+        assert_ne!(worker_2, 0);
+        assert_ne!(worker_1a, UNIQUIFIER_START);
+        assert_ne!(worker_2, UNIQUIFIER_START);
+        assert_ne!(worker_1a, worker_2);
     }
 }

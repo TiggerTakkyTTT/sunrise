@@ -84,6 +84,10 @@ impl Behaviours {
             || data.is(Class::Button) && data.set_type.as_ref().is_some_and(|s| s.arrows);
         senses && !self.table.bool(state, self.props.powered)
     }
+    /// A big dripleaf nothing has tilted yet, the only one an entity on it tilts.
+    pub fn is_flat_dripleaf(&self, state: BlockStateId) -> bool {
+        self.data(state).is(Class::BigDripleaf) && self.table.text(state, self.props.tilt) == "none"
+    }
     /// `BasePressurePlateBlock.getSignalForState`.
     pub(crate) fn plate_signal_for_state(&self, state: BlockStateId) -> i32 {
         if self.instance_of(state, Class::WeightedPressurePlate) {
@@ -165,6 +169,32 @@ impl Behaviours {
     }
     pub(crate) fn air(&self) -> BlockStateId {
         self.table.default_state(self.named.air)
+    }
+}
+
+impl super::Behaviours {
+    /// The block's collision boxes in the world, for a reader with no block entities at hand: a
+    /// shulker box counts as closed and a moving piston as nothing.
+    pub fn collision_boxes(
+        &self,
+        state: BlockStateId,
+        pos: [i32; 3],
+    ) -> Vec<sunrise_core::geometry::Aabb> {
+        let positioned;
+        let shape = match (self.collision_shape(state), self.dynamic.get(&state)) {
+            (Some(shape), _) => shape,
+            (None, Some(support)) => match support.collision_shape(&mut NoBlockEntities, pos) {
+                Ok(shape) => {
+                    positioned = shape;
+                    &positioned
+                }
+                Err(_) => return Vec::new(),
+            },
+            (None, None) => return Vec::new(),
+        };
+        let [x, y, z] = pos.map(f64::from);
+        let offset = sunrise_core::geometry::Vec3::new(x, y, z);
+        shape.boxes().iter().map(|b| b.move_by(offset)).collect()
     }
 }
 
@@ -429,6 +459,9 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         direction: Direction,
         support: SupportType,
     ) -> Option<bool> {
+        if self.b.declares_support(state) {
+            return None;
+        }
         let shape = self.positioned_collision(pos, state)?;
         Some(support.is_supporting(&shape, direction).unwrap_or(false))
     }
@@ -447,9 +480,8 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
         let face = direction.opposite();
         match self.positioned_collision(pos, state) {
             Some(shape) => {
-                SupportType::Full
-                    .is_supporting(&shape, face)
-                    .unwrap_or(false)
+                self.positioned_support(pos, state, face, SupportType::Full)
+                    .unwrap_or_else(|| self.b.is_face_sturdy(state, face))
                     || super::data::analyse_shape(&shape)
                         .is_ok_and(|info| info.full_faces & (1 << face as u8) != 0)
             }

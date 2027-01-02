@@ -1,21 +1,5 @@
 use sunrise_core::geometry::Vec3;
 
-pub fn is_horse(species: sunrise_sim::mobs::Species) -> bool {
-    use sunrise_sim::mobs::Species::*;
-    matches!(
-        species,
-        Horse
-            | Donkey
-            | Mule
-            | SkeletonHorse
-            | ZombieHorse
-            | Camel
-            | CamelHusk
-            | Llama
-            | TraderLlama
-    )
-}
-
 /// `Entity.calculatePassengerTransition` with no relative axes: the passenger
 /// keeps its offset from the vehicle.
 pub fn passenger_destination(old_vehicle: Vec3, new_vehicle: Vec3, passenger: Vec3) -> Vec3 {

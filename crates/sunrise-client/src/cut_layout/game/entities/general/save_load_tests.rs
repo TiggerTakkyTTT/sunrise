@@ -1873,8 +1873,11 @@ fn removing_a_vehicle_dismounts_general_and_mob_passengers_immediately_in_order(
                 "tnt_explodes",
                 sunrise_game_data::gamerules::Value::Bool(false),
             ));
-            game.load_tnt(
+            game.load_listed(
                 lp,
+                "minecraft:tnt",
+                None,
+                None,
                 Tag::Compound(
                     [
                         ("id".into(), Tag::String("minecraft:tnt".into())),
@@ -1895,8 +1898,8 @@ fn removing_a_vehicle_dismounts_general_and_mob_passengers_immediately_in_order(
                     ]
                     .into(),
                 ),
-                None,
-            );
+            )
+            .unwrap();
             let tnt_key = lp
                 .common
                 .lv
@@ -2380,12 +2383,10 @@ fn a_general_rider_fills_a_chest_boat_and_keeps_it_from_being_pushed() {
                 at.add_vector(Vec3::new(8.0, 0.0, 0.0)),
             );
             let pig = game.entity(lp, pig).unwrap();
-            for force in [false, true] {
-                assert_eq!(
-                    game.entity_start_riding(lp, pig, boat, force),
-                    Err(mod_api::StartRidingRefusal::Full),
-                );
-            }
+            assert_eq!(
+                game.entity_start_riding(lp, pig, boat, false),
+                Err(mod_api::StartRidingRefusal::Full),
+            );
 
             // Each boat sees the other. The empty one gets the impulse in both
             // directions of the contact; the boat with the general rider gets none.

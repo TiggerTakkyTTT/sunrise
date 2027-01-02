@@ -7,6 +7,7 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 
 /// NeoForge's file conditions key (`ConditionalOps.DEFAULT_CONDITIONS_KEY`): a list.
 pub const NEOFORGE_KEY: &str = "neoforge:conditions";
@@ -1124,7 +1125,9 @@ impl<'a> Condition<'a> {
                 let Some(registries) = &context.registries else {
                     return unavailable("neoforge:registered: no registries in this load");
                 };
-                registries.contains(registry, value)
+                let entry = AliasRegistry::from_id(registry)
+                    .map_or(value.as_str(), |registry| resolve(registry, value));
+                registries.contains(registry, entry)
             }
             Self::TagEmpty { registry, tag } => {
                 let Some(tags) = &context.tags else {
@@ -1307,6 +1310,22 @@ mod tests {
         assert!(conditions.allows(&stone));
         assert!(!conditions.allows(&missing));
         assert!(conditions.allows(&biome));
+    }
+
+    #[test]
+    fn a_registered_condition_holds_for_an_alias() {
+        let conditions =
+            LoadConditions::new([]).with_registries([("minecraft:item", vec!["minecraft:stone"])]);
+        let neoforge = file(json!({"type": "neoforge:registered", "value": "demo:old_stone"}));
+        let fabric = json!({"fabric:load_conditions": [
+            {"condition": "fabric:registry_contains", "values": ["demo:old_stone"]}]});
+        assert!(!conditions.allows(&neoforge) && !conditions.allows(&fabric));
+        let _aliases = sunrise_core::registry_aliases::scope(&[(
+            AliasRegistry::Item,
+            "demo:old_stone",
+            "minecraft:stone",
+        )]);
+        assert!(conditions.allows(&neoforge) && conditions.allows(&fabric));
     }
 
     #[test]

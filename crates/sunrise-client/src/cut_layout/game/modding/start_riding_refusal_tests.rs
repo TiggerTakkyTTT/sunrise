@@ -36,11 +36,6 @@ fn is_riding(lp: &sunrise_gameplay::game::server_side::ServerTurn, id: u32) -> b
         .is_some()
 }
 
-fn mob_mut(lp: &mut sunrise_gameplay::game::server_side::ServerTurn, id: u32) -> &mut Mob {
-    let key = entity_key(lp, id).unwrap();
-    lp.common.lv.bodies.mobs.get_mut(key).unwrap()
-}
-
 fn add_mob(
     game: &mut sunrise_gameplay::game::ServerGame<'_>,
     lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
@@ -255,7 +250,8 @@ fn a_boarding_cooldown_is_refused_as_cannot_ride_unless_forced() {
         game.with_turn(|game, lp| {
             add_mob(game, lp, 90, "minecraft:zombie");
             add_mob(game, lp, 91, "minecraft:pig");
-            mob_mut(lp, 90).extra.boarding_cooldown = 10;
+            assert!(game.start_riding_target(lp, Target::Mob(90), Target::Mob(91), false));
+            game.dismount_mob(lp, 90);
             assert_eq!(
                 try_both(game, lp, Target::Mob(90), Target::Mob(91), false),
                 Err(StartRidingRefusal::CannotRide)

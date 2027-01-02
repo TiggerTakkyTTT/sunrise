@@ -11,6 +11,11 @@ pub fn recipe_serializer(name: &str) -> Option<(String, InstalledRecipeSerialize
     crate::parts::installed_recipe_serializer(name)
 }
 
+/// Whether the engine matches a mod's recipes of this vanilla recipe type.
+pub fn is_station_recipe_type(recipe_type: &str) -> bool {
+    crate::parts::is_station_recipe_type(recipe_type)
+}
+
 /// All enabled serializers and the independently registered types they produce.
 pub fn recipe_serializers() -> Vec<(String, String)> {
     crate::parts::installed_recipe_serializers()

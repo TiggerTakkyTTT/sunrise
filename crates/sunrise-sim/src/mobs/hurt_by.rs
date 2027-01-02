@@ -1,9 +1,9 @@
 //! The mob that last hurt a mob (`LivingEntity.lastHurtByMob`): its record in
 //! `Ai`, its end in `baseTick`, and what a hit or a stop being angry does to it.
 use super::ai::Ai;
-use super::{Damage, Mob, MobWorld, Species, Who};
+use super::{Damage, Mob, MobWorld, Species, Who, remembers_mob_attacker};
 use crate::store::base::EntityBase;
-use sunrise_game_data::tags::{DamageTypeTag, TagGeneration};
+use sunrise_game_data::tags::TagGeneration;
 
 // `LivingEntity.lastHurtByMob` is a lazy `EntityReference`: a record read back
 // from `last_hurt_by_mob` stays the bare UUID (`Ai::last_hurt_by_ref`) until the
@@ -34,14 +34,11 @@ impl Mob {
     }
 }
 
-/// `LivingEntity.resolveMobResponsibleForDamage` and
-/// `resolvePlayerResponsibleForDamage` after a hit landed: a mob's hit names
-/// its attacker, unless the type is in `#no_anger` (`DamageTypeTagsProvider`
-/// holds `mob_attack_no_aggro` alone, a goat's ram), which skips only the mob
-/// record: a player's hit still counts for the kill credit.
+/// `LivingEntity.resolveMobResponsibleForDamage` and the separate
+/// `resolvePlayerResponsibleForDamage` credit after a hit.
 pub(super) fn resolve(m: &mut Mob, base: &EntityBase, source: &Damage, tags: &TagGeneration) {
     let Some(who) = source.attacker else { return };
-    if !source.has(DamageTypeTag::NoAnger, tags) {
+    if remembers_mob_attacker(source.registered_type_id(), m.kind.type_key, tags) {
         m.ai.hurt_by(who, base.tick_count as i32);
     }
     if who == Who::Player {

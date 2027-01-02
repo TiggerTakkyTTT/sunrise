@@ -87,7 +87,6 @@ pub(crate) mod general_handle_tests {
             under_water: false,
             payload_version: 1,
             payload_bytes: Vec::new(),
-            boarding_cooldown: 0,
             attachment_lifetime: Default::default(),
         }
     }
@@ -2042,6 +2041,39 @@ pub(crate) mod tests {
                         Some(held),
                         "{item}"
                     );
+                    let mob = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    assert!(
+                        sunrise_sim::mobs::drops::is_preserved(mob, "body"),
+                        "{item}"
+                    );
+                    assert!(
+                        !sunrise_sim::mobs::drops::is_preserved(mob, "saddle"),
+                        "{item}"
+                    );
+                }
+                for kind in [
+                    "minecraft:horse",
+                    "minecraft:camel",
+                    "minecraft:pig",
+                    "minecraft:strider",
+                    "minecraft:nautilus",
+                ] {
+                    let nautilus = kind == "minecraft:nautilus";
+                    let kind = game.res.mob_types().get(kind).unwrap().clone();
+                    let mut mob = Mob::new(kind, 0.0);
+                    mob.extra.tame = true;
+                    lp.common.pl.inventory[lp.common.pl.selected] =
+                        Some(ItemStack::new("minecraft:saddle", 1));
+                    let (_, key) = admit_mob(game, lp, mob);
+                    assert!(if nautilus {
+                        game.interact_nautilus(lp, key, "minecraft:saddle")
+                    } else {
+                        game.interact_mount(lp, key, "minecraft:saddle")
+                    });
+                    let mob = lp.common.lv.bodies.mobs.get(key).unwrap();
+                    assert!(mob.extra.saddled());
+                    assert!(sunrise_sim::mobs::drops::is_preserved(mob, "saddle"));
+                    assert!(!sunrise_sim::mobs::drops::is_preserved(mob, "body"));
                 }
             })
         });
@@ -2085,6 +2117,10 @@ pub(crate) mod tests {
                         .equipment_stacks()[6],
                     Some(held.clone())
                 );
+                assert!(sunrise_sim::mobs::drops::is_preserved(
+                    lp.common.lv.bodies.mobs.get(cube).unwrap(),
+                    "body"
+                ));
                 lp.common.lv.bodies.mobs = Default::default();
                 let (_second_id, second) = admit_mob(game, lp, Mob::new(kind, 0.0));
                 lp.common.lv.bodies.mark_ticked(second, lp.lv.tick_pass);
@@ -2109,6 +2145,10 @@ pub(crate) mod tests {
                         .equipment_stacks()[6],
                     Some(held)
                 );
+                assert!(sunrise_sim::mobs::drops::is_preserved(
+                    lp.common.lv.bodies.mobs.get(second).unwrap(),
+                    "body"
+                ));
                 assert_eq!(
                     lp.common
                         .lv
@@ -4714,7 +4754,7 @@ pub(crate) mod tests {
                         &sunrise_gameplay::game::server_side::ServerAtRef { g: game, lp: &*lp },
                         EquipmentSlot::Saddle
                     ),
-                    Some(2.0)
+                    Some(0.085)
                 );
                 // `EQUIPMENT_SLOTS` order: mainhand, offhand, feet, legs, chest, head, body, saddle.
                 let zombie_key = entity_key(lp, id).unwrap();

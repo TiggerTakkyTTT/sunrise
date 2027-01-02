@@ -26,15 +26,41 @@ pub struct MovementRecord {
     pub to: Vec3,
     pub original: Option<Vec3>,
 }
+impl MovementRecord {
+    /// A way walked in one line, as one no move recorded.
+    pub fn straight(from: Vec3, to: Vec3) -> Self {
+        Self {
+            from,
+            to,
+            original: None,
+        }
+    }
+}
 #[derive(Clone, Debug, Default)]
 pub struct MovementHistory {
     records: VecDeque<MovementRecord>,
+    /// Whether the tick's walk took these: the next recorded move replaces them.
+    walked: bool,
 }
 impl MovementHistory {
     pub fn records(&self) -> &VecDeque<MovementRecord> {
         &self.records
     }
+    /// Starts the tick's walk over the recorded moves, which stay readable ([`Self::walked`]) until the next is recorded.
+    pub fn begin_walk(&mut self) {
+        if self.walked {
+            self.records.clear();
+        }
+        self.walked = true;
+    }
+    /// The moves the last walk took, while no newer one is recorded.
+    pub fn walked(&self) -> impl Iterator<Item = &MovementRecord> {
+        self.records.iter().filter(|_| self.walked)
+    }
     pub fn add(&mut self, record: MovementRecord) {
+        if self.walked {
+            self.clear();
+        }
         if self.records.len() >= 100 {
             let first = self.records.pop_front().unwrap();
             let second = self.records.pop_front().unwrap();
@@ -48,6 +74,7 @@ impl MovementHistory {
     }
     pub fn clear(&mut self) {
         self.records.clear();
+        self.walked = false;
     }
 }
 /// The provider retains entity fields so callbacks can mutate them. Hooks below

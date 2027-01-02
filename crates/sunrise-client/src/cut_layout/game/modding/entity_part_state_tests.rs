@@ -998,6 +998,7 @@ fn a_lone_mob_or_general_row_moves_under_a_new_id_and_a_ridden_pig_keeps_its_han
                 .entry(pig.id().get())
                 .or_default()
                 .set_inside(
+                    sunrise_sim::nether_portal::PortalBlock::Dimension,
                     sunrise_core::position::BlockPos::new(1, 70, 3),
                     sunrise_sim::nether_portal::ENTITY_DELAY,
                 );

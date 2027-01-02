@@ -247,6 +247,8 @@ plan_part!(SnifferBehaviors, "minecraft:sniffer");
 plan_part!(AxolotlBehaviors, "minecraft:axolotl");
 plan_part!(GhastlingBehaviors, "minecraft:happy_ghast");
 plan_part!(BreezeBehaviors, "minecraft:breeze");
+plan_part!(CamelBehaviors, "minecraft:camel");
+plan_part!(CamelHuskBehaviors, "minecraft:camel_husk");
 plan_part!(WardenBehaviors, "minecraft:warden");
 struct Mod;
 #[mod_api::__subscriptions]
@@ -258,6 +260,8 @@ impl Hooks for Mod {
         r.entity_part("minecraft:axolotl", AxolotlBehaviors);
         r.entity_part("minecraft:happy_ghast", GhastlingBehaviors);
         r.entity_part("minecraft:breeze", BreezeBehaviors);
+        r.entity_part("minecraft:camel", CamelBehaviors);
+        r.entity_part("minecraft:camel_husk", CamelHuskBehaviors);
         r.entity_part("minecraft:warden", WardenBehaviors);
     }
 }
@@ -951,6 +955,33 @@ fn a_sniffer_behavior_sets_a_walk_target() {
                 reads[2], "false",
                 "the sniffer brain keeps no attack target, so the write refuses"
             );
+        });
+    });
+}
+
+/// A camel is made with its brain, so a mod's behavior joins it then.
+#[test]
+#[ignore = "daily"]
+fn a_behavior_joins_the_brain_a_camel_is_made_with() {
+    let _test = TEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    const CAMELS: [&str; 2] = ["minecraft:camel", "minecraft:camel_husk"];
+    *ADDS.lock().unwrap() = CAMELS
+        .map(|kind| {
+            plan(kind, |b| {
+                b.add(Activity::Idle, 5, 60, 60, &[], Probe::still_for(1))
+                    .unwrap();
+            })
+        })
+        .into();
+    install_game_mods();
+    with_game(|game| {
+        game.with_turn(|game, lp| {
+            for (id, kind) in (8..).zip(CAMELS) {
+                mob_of(game, lp, kind, id, [3.5, 65.0, 3.5]);
+                let camel = lp.common.lv.bodies.mobs.get(key_of(lp, id)).unwrap();
+                let joined = mobs::animal_brain::entry_keys(camel).unwrap();
+                assert_eq!(joined.iter().filter(|k| k.2).count(), 1, "{kind}");
+            }
         });
     });
 }

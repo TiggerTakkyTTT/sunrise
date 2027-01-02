@@ -7,6 +7,7 @@ use {
 use {
     crate::{
         chunk::BlockState,
+        datafix::{aliases::renamed_compound, schema::Ty},
         registry::{BlockRegistry, BlockStateId},
     },
     sunrise_core::nbt::{self, Compound, Tag},
@@ -167,7 +168,10 @@ fn load_palette(
         lists[class].push(BlockInfo {
             pos: block.pos,
             state,
-            nbt: block.nbt.clone().map(Box::new),
+            nbt: block
+                .nbt
+                .as_ref()
+                .map(|nbt| Box::new(renamed_compound(Ty::BlockEntity, nbt).into_owned())),
         });
     }
     let mut result = Vec::with_capacity(blocks.len());
@@ -198,7 +202,7 @@ fn entities_of(list: &[Tag]) -> Vec<EntityInfo> {
         entities.push(EntityInfo {
             pos,
             block_pos: int_list(get(e, "blockPos")),
-            nbt: nbt.clone(),
+            nbt: renamed_compound(Ty::EntityTree, nbt).into_owned(),
         });
     }
     entities
@@ -817,6 +821,46 @@ mod save_tests {
             ),
         ]);
         BlockRegistry::from_nbt(&tag).unwrap()
+    }
+
+    #[test]
+    fn a_template_loads_the_block_entities_and_entities_its_aliases_name() {
+        use sunrise_core::registry_aliases::{AliasRegistry, scope};
+        let _aliases = scope(&[
+            (AliasRegistry::Block, "demo:old_stone", "minecraft:stone"),
+            (AliasRegistry::Item, "demo:old_ruby", "demo:ruby"),
+            (
+                AliasRegistry::BlockEntityType,
+                "demo:old_crate",
+                "minecraft:chest",
+            ),
+        ]);
+        let snbt = format!(
+            r#"{{DataVersion:{DATA_VERSION},size:[1,1,1],palette:[{{id:"demo:old_stone"}}],
+            blocks:[{{pos:[0,0,0],state:0,nbt:{{id:"demo:old_crate",Items:[{{Slot:0b,id:"demo:old_ruby",count:1}}]}}}}],
+            entities:[{{pos:[0d,0d,0d],blockPos:[0,0,0],nbt:{{id:"minecraft:item",Item:{{id:"demo:old_ruby",count:1}}}}}}]}}"#
+        );
+        let tag = sunrise_core::nbt::parse_snbt(&snbt).unwrap().0;
+        let limits = nbt::Limits::templates();
+        let named = nbt::NamedTag {
+            name: "".into(),
+            tag: tag.clone(),
+        };
+        let bytes = nbt::write_named(&named, limits).unwrap();
+        let (registry, transforms) = (registry(), transforms());
+        for template in [
+            StructureTemplate::from_nbt(&tag, &registry, &transforms),
+            StructureTemplate::from_bytes(&bytes, limits, &registry, &transforms).unwrap(),
+        ] {
+            let block = &template.palettes()[0].blocks[0];
+            assert_eq!(block.state, BlockStateId(1));
+            let chest = nbt::parse_snbt(
+                r#"{id:"minecraft:chest",Items:[{Slot:0b,id:"demo:ruby",count:1}]}"#,
+            );
+            assert_eq!(Tag::Compound(*block.nbt.clone().unwrap()), chest.unwrap().0);
+            let item = template.entities[0].nbt.get_str("Item").unwrap();
+            assert_eq!(item.get("id"), Some(&Tag::String("demo:ruby".into())));
+        }
     }
 
     #[test]

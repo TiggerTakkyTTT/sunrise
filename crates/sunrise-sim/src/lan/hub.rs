@@ -6119,9 +6119,10 @@ pub(super) mod tests {
         let (mut hub, _rx, mut slab) = hub_with_a_guest();
         let mut world = World::new(sunrise_world::registry::BlockStateId(0), 0);
         let k = (0, 64, 40);
-        world
-            .block_entities
-            .insert(k, crate::containers::BlockEntity::Chest(vec![None; 27]));
+        world.block_entities.insert(
+            k,
+            crate::containers::BlockEntity::Chest(vec![None; 27].into()),
+        );
         let mut next_entity = 2;
         let border = crate::worldborder::WorldBorder::default();
         let ctx = TickCtx {

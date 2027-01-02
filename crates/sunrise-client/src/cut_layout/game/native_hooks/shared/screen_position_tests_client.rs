@@ -286,7 +286,7 @@ fn a_mod_blocks_custom_menu_gets_its_registered_screen() {
                                 .lv
                                 .world
                                 .block_entities
-                                .insert(pos, BlockEntity::Chest(vec![None; 27]));
+                                .insert(pos, BlockEntity::Chest(vec![None; 27].into()));
                             game.set_screen(lp, Screen::Inventory);
                             // No new motion: the odd-sized resize allows GUI scale 2.
                             let small = [638, 478];

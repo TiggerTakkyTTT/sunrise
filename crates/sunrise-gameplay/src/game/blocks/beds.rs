@@ -163,3 +163,7 @@ impl crate::game::ServerGame<'_> {
 use sunrise_gameplay_common::game::weather::WeatherGameExt as _;
 
 use sunrise_gameplay_common::game::GameGameExt1 as _;
+
+#[cfg(test)]
+#[path = "beds/bed_monsters_tests.rs"]
+mod bed_monsters_tests;

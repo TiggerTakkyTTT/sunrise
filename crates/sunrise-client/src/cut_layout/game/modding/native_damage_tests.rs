@@ -3271,18 +3271,7 @@ fn lingering_and_splash_potions_name_themselves_as_the_direct_entity() {
             let mut potion = ItemStack::new("minecraft:splash_potion", 1);
             potion.data_mut().potion = Some("minecraft:harming".into());
             let owner = game.potion_owner(lp, Some(sunrise_sim::mobs::Who::Mob(50)));
-            game.splash(
-                lp,
-                &potion,
-                Vec3::ZERO,
-                None,
-                None,
-                0,
-                912,
-                &owner,
-                true,
-                Vec3::ZERO,
-            );
+            game.splash(lp, &potion, Vec3::ZERO, None, None, 0, 912, &owner, true);
         });
     });
     assert_eq!(
@@ -3305,18 +3294,7 @@ fn lingering_and_splash_potions_name_themselves_as_the_direct_entity() {
             let mut potion = ItemStack::new("minecraft:splash_potion", 1);
             potion.data_mut().potion = Some("minecraft:harming".into());
             let owner = game.potion_owner(lp, Some(sunrise_sim::mobs::Who::Mob(50)));
-            game.splash(
-                lp,
-                &potion,
-                Vec3::ZERO,
-                None,
-                None,
-                0,
-                912,
-                &owner,
-                true,
-                Vec3::ZERO,
-            );
+            game.splash(lp, &potion, Vec3::ZERO, None, None, 0, 912, &owner, true);
             assert!(
                 lp.common.pl.player.as_ref().unwrap().health.health() < 20.0,
                 "the splash potion hurts the player"

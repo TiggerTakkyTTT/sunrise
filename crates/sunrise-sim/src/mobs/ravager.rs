@@ -10,8 +10,8 @@ use super::{
 use crate::store::base::{BaseFlags, EntityBase};
 use std::f32::consts::PI;
 use sunrise_core::geometry::trig::{self, Mth};
-use sunrise_core::jmath;
 use sunrise_core::random::RandomSource;
+use sunrise_core::{jmath, position::BlockPos};
 
 // Ravager state: `counter` attackTick, `counter2` stunnedTick,
 // `anim_ticks` roarTick.
@@ -116,27 +116,22 @@ pub fn ai_step(
         let base = super::finalize::base_value(m, super::finalize::Attr::MovementSpeed);
         base + (max - base) * 0.1
     };
-    super::finalize::set_base(m, super::finalize::Attr::MovementSpeed, speed);
+    super::finalize::set_runtime_base(m, super::finalize::Attr::MovementSpeed, speed);
     if m.ground.horizontal_collision && w.can_grief(base.id.get()) {
         let b = m
             .bounds(base)
             .inflate(sunrise_core::geometry::Vec3::new(0.2, 0.2, 0.2));
-        let (lo, hi) = (b.min_position(), b.max_position());
         let mut destroyed = false;
-        for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
-            for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
-                for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
-                    let facts = w.facts.get(w.world.block(x, y, z));
-                    if facts.has_class("LeavesBlock") {
-                        events.push(MobEvent::BreakBlock {
-                            pos: [x, y, z],
-                            drop: true,
-                            by: Some(base.id.get()),
-                            breaker: None,
-                        });
-                        destroyed = true;
-                    }
-                }
+        for pos in BlockPos::between_closed_box(b).into_iter().flatten() {
+            let facts = w.facts.get(w.world.block(pos.x, pos.y, pos.z));
+            if facts.has_class("LeavesBlock") {
+                events.push(MobEvent::BreakBlock {
+                    pos: [pos.x, pos.y, pos.z],
+                    drop: true,
+                    by: Some(base.id.get()),
+                    breaker: None,
+                });
+                destroyed = true;
             }
         }
         if base.flags.contains(BaseFlags::ON_GROUND) {
@@ -420,6 +415,76 @@ mod tests {
             .unwrap();
             out
         })
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn ravager_tick_retains_armor_and_breaks_leaves_in_vanilla_order() {
+        use sunrise_world::attributes::entity::Catalog;
+
+        let leaves = [[7, 100, 7], [8, 100, 7], [7, 101, 7], [7, 100, 8]];
+        super::super::world::with_prepared_built_test_world(
+            &[],
+            |world, registry| {
+                world
+                    .chunks
+                    .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+                let state = registry.default_state("minecraft:oak_leaves").unwrap();
+                for [x, y, z] in leaves {
+                    world.set(x, y, z, state).unwrap();
+                }
+            },
+            |world, types| {
+                let kind = Arc::new(types.types["minecraft:ravager"].clone());
+                let mut mob = TestMob::new(1, kind, Vec3::new(8.5, 100.0, 8.5), 0.0);
+                mob.ground.horizontal_collision = true;
+                let bits = |v: f64| format!("{:016x}", v.to_bits());
+                let catalog = Arc::new(Catalog::from_json(&serde_json::json!({
+                    "data_version": sunrise_world::DATA_VERSION,
+                    "attributes": [
+                        {"id":"minecraft:armor","default":bits(0.0),"min":bits(0.0),"max":bits(30.0),"syncable":true},
+                        {"id":"minecraft:armor_toughness","default":bits(0.0),"min":bits(0.0),"max":bits(20.0),"syncable":true},
+                        {"id":"minecraft:movement_speed","default":bits(0.3),"min":bits(0.0),"max":bits(1024.0),"syncable":true}
+                    ],
+                    "entities":{"minecraft:ravager":{"minecraft:armor":bits(0.0),"minecraft:armor_toughness":bits(0.0),"minecraft:movement_speed":bits(0.3)}}
+                })).unwrap());
+                for (name, value) in [
+                    ("minecraft:armor", 20.0),
+                    ("minecraft:armor_toughness", 8.0),
+                ] {
+                    mob.extra
+                        .live
+                        .edit(
+                            &catalog,
+                            "minecraft:ravager",
+                            name,
+                            false,
+                            Vec::new,
+                            |attribute, observer| attribute.set_base_value(value, observer),
+                        )
+                        .unwrap();
+                }
+                let mut events = Vec::new();
+                ai_step(
+                    &mut mob.mob,
+                    &mob.base,
+                    mob.synced.read(),
+                    world,
+                    &mut events,
+                );
+                let broken: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match event {
+                        MobEvent::BreakBlock {
+                            pos, by: Some(1), ..
+                        } => Some(*pos),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(broken, leaves);
+                assert_eq!(super::super::armor::values(&mob.mob), (20.0, 8.0));
+            },
+        );
     }
 
     #[test]

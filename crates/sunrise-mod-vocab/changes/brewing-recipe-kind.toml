@@ -1,0 +1,3 @@
+ids = ["trait:BrewingRecipeKind", "type:BrewingInput"]
+why = "A mod can register its own brewing recipe serializer with Registrar::register_brewing_recipe_serializer. Its recipe files have the type minecraft:brewing and brew in the brewing stand from the whole bottle and reagent stacks, in one order with the vanilla recipes."
+migrate = "Nothing to migrate. A mod that swapped bottles in potion_brew_pre or potion_brew_post to add a recipe can implement BrewingRecipeKind instead: the stand then starts, times and stops the brew for it."

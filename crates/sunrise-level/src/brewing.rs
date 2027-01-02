@@ -12,6 +12,7 @@ use serde_json::Value;
 use std::path::Path;
 use sunrise_world::item_defaults::stack_count_in_range;
 use sunrise_world::loot::PackOverlay;
+use sunrise_world::native_load_context::LoopContext;
 
 pub use sunrise_game_data::potions::{
     BASE_POTION_COLOR, Category, EFFECTS, EffectDef, EffectModifier, ModEffect, POTIONS, PotionDef,
@@ -375,8 +376,24 @@ impl BrewingRecipe {
         Ok(())
     }
 }
+/// The recipes of mods' own brewing kinds (`mod_api::BrewingRecipeKind`), first match first.
+pub trait ModBrewing: Send + Sync {
+    /// `BrewingRecipe.matches`: whether one of them brews `input`.
+    fn matches(&self, context: &LoopContext, input: &ItemStack, reagent: &ItemStack) -> bool;
+    /// What the bottle slot holds after the first match, None when none matches. Only the
+    /// recipes registered ahead of `Brewing::recipes[before]` are asked.
+    fn brew(
+        &self,
+        context: &LoopContext,
+        input: &ItemStack,
+        reagent: &ItemStack,
+        before: usize,
+    ) -> Option<Option<ItemStack>>;
+}
 pub struct Brewing {
     pub recipes: Vec<BrewingRecipe>,
+    /// None without a mod's recipe.
+    pub mods: Option<Box<dyn ModBrewing>>,
     /// `RecipePropertySet.BREWING_REAGENTS`.
     pub reagents: FxHashSet<String>, // LOOKUP
     /// Items accepted in the bottle slots (`PotionIngredient.isPotionInput`).
@@ -398,6 +415,7 @@ impl Brewing {
             .collect();
         Self {
             recipes,
+            mods: None,
             reagents,
             inputs,
         }
@@ -442,9 +460,35 @@ impl Brewing {
         Self::from_recipes(recipes)
     }
     pub fn find(&self, input: &ItemStack, reagent: &ItemStack) -> Option<&BrewingRecipe> {
+        self.position(input, reagent).map(|i| &self.recipes[i])
+    }
+    fn position(&self, input: &ItemStack, reagent: &ItemStack) -> Option<usize> {
         self.recipes
             .iter()
-            .find(|r| r.input.test(input) && r.reagent.test(reagent))
+            .position(|r| r.input.test(input) && r.reagent.test(reagent))
+    }
+    /// Whether a recipe brews `input`, a mod's kind's included.
+    fn brews(&self, context: &LoopContext, input: &ItemStack, reagent: &ItemStack) -> bool {
+        self.find(input, reagent).is_some()
+            || self
+                .mods
+                .as_ref()
+                .is_some_and(|mods| mods.matches(context, input, reagent))
+    }
+    /// What the bottle slot holding `input` holds after the brew, by the first match in the
+    /// registration order of all recipe files; None when no recipe matches.
+    fn brewed(
+        &self,
+        context: &LoopContext,
+        input: &ItemStack,
+        reagent: &ItemStack,
+    ) -> Option<Option<ItemStack>> {
+        let vanilla = self.position(input, reagent);
+        let before = vanilla.unwrap_or(self.recipes.len());
+        self.mods
+            .as_ref()
+            .and_then(|mods| mods.brew(context, input, reagent, before))
+            .or_else(|| vanilla.map(|i| Some(self.recipes[i].output.clone())))
     }
     pub fn is_reagent(&self, stack: &ItemStack) -> bool {
         self.reagents.contains(&*stack.item)
@@ -475,7 +519,7 @@ impl BrewingStand {
             ..Default::default()
         }
     }
-    fn brewable(&self, brewing: &Brewing) -> bool {
+    fn brewable(&self, context: &LoopContext, brewing: &Brewing) -> bool {
         let Some(ingredient) = &self.items[3] else {
             return false;
         };
@@ -485,19 +529,20 @@ impl BrewingStand {
         self.items[..3]
             .iter()
             .flatten()
-            .any(|b| brewing.find(b, ingredient).is_some())
+            .any(|b| brewing.brews(context, b, ingredient))
     }
     /// `BrewingStandBlockEntity.serverTick`.
     pub fn tick(
         &mut self,
+        context: &LoopContext,
         brewing: &Brewing,
         items: &Items,
         providers: &Providers,
         remainder: &dyn Fn(&ItemStack) -> Option<ItemStack>,
     ) -> BrewTick {
-        let (mut out, due) = self.tick_to_brew(brewing, items, providers, remainder);
+        let (mut out, due) = self.tick_to_brew(context, brewing, items, providers, remainder);
         if due {
-            self.brew(brewing, remainder, &mut out);
+            self.brew(context, brewing, remainder, &mut out);
         }
         self.sync_bottles(&mut out);
         out
@@ -507,6 +552,7 @@ impl BrewingStand {
     /// [`Self::sync_bottles`].
     pub fn tick_to_brew(
         &mut self,
+        context: &LoopContext,
         brewing: &Brewing,
         items: &Items,
         providers: &Providers,
@@ -535,7 +581,7 @@ impl BrewingStand {
             }
             out.fuel_taken = true;
         }
-        let brewable = self.brewable(brewing);
+        let brewable = self.brewable(context, brewing);
         let mut due = false;
         if self.brew_time > 0 {
             self.brew_time -= 1;
@@ -581,24 +627,25 @@ impl BrewingStand {
     /// `BrewingStandBlockEntity.doBrew` without engine listeners.
     pub fn brew(
         &mut self,
+        context: &LoopContext,
         brewing: &Brewing,
         remainder: &dyn Fn(&ItemStack) -> Option<ItemStack>,
         out: &mut BrewTick,
     ) {
-        if let Some(ingredient) = self.brew_bottles(brewing) {
+        if let Some(ingredient) = self.brew_bottles(context, brewing) {
             let rest = remainder(&ingredient);
             self.finish_brew(ingredient, rest, out);
         }
     }
     /// `doBrew` through the bottle replacements, before NeoForge's `onPotionBrewed`.
     /// Returns the captured ingredient, which is consumed after the event.
-    pub fn brew_bottles(&mut self, brewing: &Brewing) -> Option<ItemStack> {
+    pub fn brew_bottles(&mut self, context: &LoopContext, brewing: &Brewing) -> Option<ItemStack> {
         let ingredient = self.items[3].clone()?;
         for slot in 0..3 {
             if let Some(input) = &self.items[slot]
-                && let Some(r) = brewing.find(input, &ingredient)
+                && let Some(brewed) = brewing.brewed(context, input, &ingredient)
             {
-                self.items[slot] = Some(r.output.clone());
+                self.items[slot] = brewed;
             }
         }
         Some(ingredient)
@@ -665,6 +712,15 @@ mod tests {
 
     use super::*;
 
+    fn server_loop() -> LoopContext {
+        use sunrise_world::native_load_context::{
+            DataLoadOrigin, LoadContext, LoadInputs, LoopSide,
+        };
+        let inputs = LoadInputs::new(Default::default(), Default::default());
+        LoadContext::new(DataLoadOrigin::ServerDataLoad, inputs.into(), [])
+            .captured_loop_context(LoopSide::Server)
+    }
+
     fn content_brewing_root(name: &str, condition: &str) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!(
             "sunrise-content-brewing-{name}-{}",
@@ -688,6 +744,7 @@ mod tests {
         let items = Items::for_tests(Default::default());
         let brewing = Brewing {
             recipes: Vec::new(),
+            mods: None,
             reagents: FxHashSet::default(),
             inputs: FxHashSet::default(),
         };
@@ -711,7 +768,7 @@ mod tests {
         };
         let mut stand = BrewingStand::new();
         stand.items[4] = Some(fuel);
-        stand.tick_to_brew(&brewing, &items, &Providers::empty(), &worn);
+        stand.tick_to_brew(&server_loop(), &brewing, &items, &Providers::empty(), &worn);
         assert_eq!(
             stand.items[4].as_ref().map(|s| (s.damage, s.count)),
             Some((3, 1))
@@ -722,7 +779,7 @@ mod tests {
             ..ItemStack::new("test:tool", 1)
         });
         let mut out = BrewTick::default();
-        stand.brew(&brewing, &worn, &mut out);
+        stand.brew(&server_loop(), &brewing, &worn, &mut out);
         assert_eq!(
             stand.items[3].as_ref().map(|s| (s.damage, s.count)),
             Some((3, 1))
@@ -793,6 +850,7 @@ mod tests {
         let brewing = Brewing {
             reagents: ["minecraft:nether_wart".to_owned()].into_iter().collect(),
             inputs: FxHashSet::default(),
+            mods: None,
             recipes: vec![BrewingRecipe {
                 id: "awkward".into(),
                 input: PotionIngredient {
@@ -822,19 +880,25 @@ mod tests {
             stand.items[3] = Some(ItemStack::new("minecraft:nether_wart", 1));
             stand.items[4] = Some(fuel);
             let providers = Providers::empty();
-            stand.tick(&brewing, &items, &providers, &|s| data_remainder(&items, s));
+            stand.tick(&server_loop(), &brewing, &items, &providers, &|s| {
+                data_remainder(&items, s)
+            });
             assert_eq!((stand.brew_time, stand.fuel, stand.total_fuel), (160, 6, 7));
             assert_eq!(stand.items[4].as_ref().unwrap().count, 1);
             for _ in 1..160 {
                 assert!(
                     !stand
-                        .tick(&brewing, &items, &providers, &|s| data_remainder(&items, s))
+                        .tick(&server_loop(), &brewing, &items, &providers, &|s| {
+                            data_remainder(&items, s)
+                        })
                         .brewed
                 );
             }
             assert!(
                 stand
-                    .tick(&brewing, &items, &providers, &|s| data_remainder(&items, s))
+                    .tick(&server_loop(), &brewing, &items, &providers, &|s| {
+                        data_remainder(&items, s)
+                    })
                     .brewed
             );
             assert_eq!(
@@ -928,6 +992,7 @@ mod tests {
         let brewing = Brewing {
             reagents: ["minecraft:nether_wart".to_owned()].into_iter().collect(),
             inputs: FxHashSet::default(),
+            mods: None,
             recipes: vec![recipe],
         };
         let providers = Providers::empty();
@@ -937,13 +1002,17 @@ mod tests {
         stand.items[2] =
             Some(ItemStack::new("minecraft:potion", 1).with_potion("minecraft:awkward"));
         stand.items[3] = Some(ItemStack::new("minecraft:nether_wart", 2));
-        let first = stand.tick(&brewing, &items, &providers, &|s| data_remainder(&items, s));
+        let first = stand.tick(&server_loop(), &brewing, &items, &providers, &|s| {
+            data_remainder(&items, s)
+        });
         assert_eq!(first.bottles, Some([true, false, true]));
         assert_eq!((stand.brew_time, stand.fuel), (400, 0));
         let mut brewed_at = 0;
         for t in 1..=400 {
             if stand
-                .tick(&brewing, &items, &providers, &|s| data_remainder(&items, s))
+                .tick(&server_loop(), &brewing, &items, &providers, &|s| {
+                    data_remainder(&items, s)
+                })
                 .brewed
             {
                 brewed_at = t;
@@ -961,7 +1030,9 @@ mod tests {
         );
         assert_eq!(stand.items[3].as_ref().unwrap().count, 1);
         // No fuel left: nothing more brews.
-        stand.tick(&brewing, &items, &providers, &|s| data_remainder(&items, s));
+        stand.tick(&server_loop(), &brewing, &items, &providers, &|s| {
+            data_remainder(&items, s)
+        });
         assert_eq!(stand.brew_time, 0);
     }
 
@@ -994,6 +1065,7 @@ mod tests {
         let brewing = Brewing {
             reagents: ["minecraft:nether_wart".to_owned()].into_iter().collect(),
             inputs: FxHashSet::default(),
+            mods: None,
             recipes: vec![BrewingRecipe {
                 id: "awkward".into(),
                 input: PotionIngredient {
@@ -1030,7 +1102,9 @@ mod tests {
             assert!(before.idle(), "{before:?}");
             let mut after = before.clone();
             assert_eq!(
-                after.tick(&brewing, &items, &providers, &|s| data_remainder(&items, s)),
+                after.tick(&server_loop(), &brewing, &items, &providers, &|s| {
+                    data_remainder(&items, s)
+                }),
                 BrewTick::default()
             );
             assert_eq!(format!("{after:?}"), format!("{before:?}"));
@@ -1039,7 +1113,9 @@ mod tests {
         let mut brewing_now = stand(true, 5, false);
         brewing_now.items[3] = Some(ItemStack::new("minecraft:nether_wart", 1));
         assert!(!brewing_now.idle());
-        brewing_now.tick(&brewing, &items, &providers, &|s| data_remainder(&items, s));
+        brewing_now.tick(&server_loop(), &brewing, &items, &providers, &|s| {
+            data_remainder(&items, s)
+        });
         assert_eq!(brewing_now.brew_time, 400);
     }
 
@@ -1070,6 +1146,7 @@ mod tests {
         let brewing = Brewing {
             reagents: set(&["minecraft:nether_wart"]),
             inputs: Default::default(),
+            mods: None,
             recipes: vec![BrewingRecipe {
                 id: "awkward".into(),
                 input: PotionIngredient {
@@ -1088,7 +1165,7 @@ mod tests {
         let mut stand = BrewingStand::new();
         stand.items[0] = Some(water);
         stand.items[3] = Some(ItemStack::new("minecraft:nether_wart", 2));
-        let ingredient = stand.brew_bottles(&brewing).unwrap();
+        let ingredient = stand.brew_bottles(&server_loop(), &brewing).unwrap();
         assert_eq!(stand.items[0], Some(awkward));
         assert_eq!(stand.items[3].as_ref().unwrap().count, 2);
         // A Post listener can replace the slot without shrinking the replacement.

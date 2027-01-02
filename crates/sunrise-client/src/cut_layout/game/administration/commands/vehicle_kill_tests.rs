@@ -104,7 +104,7 @@ fn kill_spills_explicit_vehicle_contents_after_menu_writeback() {
             lp.common.lv
                 .world
                 .block_entities
-                .insert(key, BlockEntity::Chest(slots.clone()));
+                .insert(key, BlockEntity::Chest(slots.clone().into()));
             lp.common.pl.container = Some(key);
         }
         let old_items: Vec<_> = lp.common.lv.bodies.items.iter().map(|(key, _)| key).collect();

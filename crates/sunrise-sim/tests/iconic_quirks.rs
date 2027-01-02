@@ -387,6 +387,27 @@ fn bats_shulkers_and_the_dead_are_never_pushable() {
 }
 
 #[test]
+fn a_dead_horse_and_a_dead_parrot_are_still_pushable() {
+    for (species, id) in [
+        (Species::Horse, "minecraft:horse"),
+        (Species::Llama, "minecraft:llama"),
+        (Species::Camel, "minecraft:camel"),
+        (Species::Parrot, "minecraft:parrot"),
+    ] {
+        let (m, _, mut synced) = spawn(species, id, "creature");
+        synced.set_health(0.0);
+        assert!(m.pushable(synced.read(), 1, &EmptyRides), "{id}");
+    }
+}
+
+#[test]
+fn a_parrot_on_a_climbable_block_is_pushable() {
+    let (mut parrot, _, synced) = spawn(Species::Parrot, "minecraft:parrot", "creature");
+    parrot.on_climbable = true;
+    assert!(parrot.pushable(synced.read(), 1, &EmptyRides));
+}
+
+#[test]
 fn a_ridden_horse_is_not_pushable_but_a_ridden_cow_is() {
     let (horse, _, synced) = spawn(Species::Horse, "minecraft:horse", "creature");
     assert!(horse.pushable(synced.read(), 1, &EmptyRides));

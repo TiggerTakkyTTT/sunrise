@@ -1380,7 +1380,6 @@ impl RecipeIndex {
             let kind = v["type"].as_str().unwrap_or_default();
             let mod_type = mod_api::__private::parts_installation::recipe_serializer(kind)
                 .map(|(recipe_type, _)| recipe_type);
-            let mod_crafting = mod_type.as_deref() == Some("minecraft:crafting");
             let special = if mod_type.is_some() {
                 crate::crafting::mod_kinds::special(v)?
             } else {
@@ -1390,11 +1389,8 @@ impl RecipeIndex {
                     // (`BrewingRecipe`), so it never takes display numbers.
                     || kind == "minecraft:brewing"
             };
-            // A mod's machine recipe keeps its display number whether special or not.
-            let displays = if mod_crafting {
-                0
-            } else if mod_type.is_some() {
-                1
+            let displays = if let Some(mod_type) = &mod_type {
+                crate::crafting::mod_kinds::displays(mod_type)
             } else if special {
                 0
             } else if kind == "minecraft:crafting_transmute" {
@@ -1410,7 +1406,10 @@ impl RecipeIndex {
                 KnownEntry {
                     special,
                     displays,
-                    station: crafting_station(kind),
+                    station: match &mod_type {
+                        Some(mod_type) => crate::crafting::mod_kinds::station(mod_type, kind),
+                        None => crafting_station(kind),
+                    },
                     notify: v["show_notification"].as_bool().unwrap_or(true),
                     result: sunrise_world::loot::recipe_result_id(&v["result"]).map(str::to_owned),
                 },

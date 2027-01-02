@@ -117,8 +117,9 @@ fn selector_reads_independent_host_and_guest_progress() {
             );
             let select = |g: &mut sunrise_gameplay::game::ServerGame<'_>,
                           lp: &mut sunrise_gameplay::game::server_side::ServerTurn,
+                          who: &str,
                           condition: &str| {
-                let text = format!("@a[advancements={{{ROOT}={condition}}}]");
+                let text = format!("{who}[advancements={{{ROOT}={condition}}}]");
                 let s = sunrise_command::selector::parse(
                     &mut sunrise_command::Reader::new(&text),
                     &sunrise_command::args::Registries::default(),
@@ -128,16 +129,15 @@ fn selector_reads_independent_host_and_guest_progress() {
                 g.select(lp, &s)
             };
             // The real Game traversal must read the selected guest, not the host.
-            assert_eq!(select(game, lp, "true"), vec![Target::Guest(2)]);
-            assert_eq!(select(game, lp, "false"), vec![Target::Player]);
-            assert_eq!(
-                select(game, lp, "{crafting_table=true}"),
-                vec![Target::Guest(2)]
-            );
-            assert_eq!(
-                select(game, lp, "{crafting_table=false}"),
-                vec![Target::Player]
-            );
+            for (condition, guest, host) in [
+                ("true", vec![Target::Guest(2)], vec![]),
+                ("false", vec![], vec![Target::Player]),
+                ("{crafting_table=true}", vec![Target::Guest(2)], vec![]),
+                ("{crafting_table=false}", vec![], vec![Target::Player]),
+            ] {
+                assert_eq!(select(game, lp, "@a", condition), guest, "{condition}");
+                assert_eq!(select(game, lp, "@s", condition), host, "{condition}");
+            }
             assert!(
                 lp.common
                     .pl
@@ -153,16 +153,15 @@ fn selector_reads_independent_host_and_guest_progress() {
                     .adv_progress
                     .revoke(ROOT, CRITERION)
             );
-            assert_eq!(select(game, lp, "true"), vec![Target::Player]);
-            assert_eq!(select(game, lp, "false"), vec![Target::Guest(2)]);
-            assert_eq!(
-                select(game, lp, "{crafting_table=true}"),
-                vec![Target::Player]
-            );
-            assert_eq!(
-                select(game, lp, "{crafting_table=false}"),
-                vec![Target::Guest(2)]
-            );
+            for (condition, guest, host) in [
+                ("true", vec![], vec![Target::Player]),
+                ("false", vec![Target::Guest(2)], vec![]),
+                ("{crafting_table=true}", vec![], vec![Target::Player]),
+                ("{crafting_table=false}", vec![Target::Guest(2)], vec![]),
+            ] {
+                assert_eq!(select(game, lp, "@a", condition), guest, "{condition}");
+                assert_eq!(select(game, lp, "@s", condition), host, "{condition}");
+            }
             std::fs::remove_dir_all(scratch).unwrap();
         });
     });

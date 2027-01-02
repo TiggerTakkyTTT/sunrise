@@ -589,7 +589,7 @@ pub(crate) fn run_live_damage_and_blast_creaking_reactions_and_timed_player_cred
         clear_anim(game, lp);
         assert!(
             game.run_command(
-                lp, "damage 00000055-0000-0000-0000-000000000001 2 minecraft:generic by @p"
+                lp, "damage 00000055-0000-0000-0000-000000000001 2 minecraft:generic by @s"
             )
         );
         assert_eq!(creaking_state(game, lp), (start_health, 8, 100));
@@ -672,7 +672,7 @@ pub(crate) fn run_live_damage_and_blast_creaking_reactions_and_timed_player_cred
 
         assert!(
             game.run_command(
-                lp, "damage 00000055-0000-0000-0000-000000000001 1 minecraft:generic by @p"
+                lp, "damage 00000055-0000-0000-0000-000000000001 1 minecraft:generic by @s"
             )
         );
         clear_anim(game, lp);
@@ -844,7 +844,7 @@ fn live_damage_and_blast_ghast_reflected_fireball() {
             (id, format!("00000056-0000-0000-0000-{n:012x}"))
         };
 
-        // Vary damage type with fixed reflected LargeFireball from @p: every type deals 1000.
+        // Vary damage type with fixed reflected LargeFireball from @s: every type deals 1000.
         for (i, ty) in [
             "minecraft:fireball",
             "minecraft:unattributed_fireball",
@@ -857,7 +857,7 @@ fn live_damage_and_blast_ghast_reflected_fireball() {
             let (id, uuid) = spawn_ghast(game, lp, 10 + i as u32, 10.0);
             assert!(
                 game.run_command(lp, &format!(
-                    "damage {uuid} 1 {ty} by 00000056-0000-0000-0000-000000000002 from @p"
+                    "damage {uuid} 1 {ty} by 00000056-0000-0000-0000-000000000002 from @s"
                 )),
                 "{ty}"
             );
@@ -869,17 +869,17 @@ fn live_damage_and_blast_ghast_reflected_fireball() {
         let resist_key = entity_key(lp, resist_id).unwrap();
         game.with_mob_turn(lp, resist_key, |t| t.mob.add_effect(t.synced, "minecraft:fire_resistance", -1, 0));
         assert!(game.run_command(lp, &format!(
-            "damage {resist_uuid} 1 minecraft:fireball by 00000056-0000-0000-0000-000000000002 from @p"
+            "damage {resist_uuid} 1 minecraft:fireball by 00000056-0000-0000-0000-000000000002 from @s"
         )));
         assert_eq!(sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, entity_key(lp, resist_id).unwrap()).unwrap().health(), 10.0);
 
         let (cool_id, cool_uuid) = spawn_ghast(game, lp, 21, 2000.0);
         assert!(game.run_command(lp, &format!(
-            "damage {cool_uuid} 1 minecraft:generic by 00000056-0000-0000-0000-000000000002 from @p"
+            "damage {cool_uuid} 1 minecraft:generic by 00000056-0000-0000-0000-000000000002 from @s"
         )));
         assert_eq!(sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, entity_key(lp, cool_id).unwrap()).unwrap().health(), 1000.0);
         assert!(game.run_command(lp, &format!(
-            "damage {cool_uuid} 1 minecraft:generic by 00000056-0000-0000-0000-000000000002 from @p"
+            "damage {cool_uuid} 1 minecraft:generic by 00000056-0000-0000-0000-000000000002 from @s"
         )));
         assert_eq!(sunrise_sim::mobs::mob_synced_ref(&lp.common.lv.store, entity_key(lp, cool_id).unwrap()).unwrap().health(), 1000.0);
 
@@ -887,8 +887,8 @@ fn live_damage_and_blast_ghast_reflected_fireball() {
         // LargeFireball are all refused by fire immunity.
         let (immune_id, immune_uuid) = spawn_ghast(game, lp, 22, 10.0);
         for args in [
-            "by 00000056-0000-0000-0000-000000000003 from @p",
-            "by @p",
+            "by 00000056-0000-0000-0000-000000000003 from @s",
+            "by @s",
             "by 00000056-0000-0000-0000-000000000004 from 00000056-0000-0000-0000-000000000001",
         ] {
             assert!(

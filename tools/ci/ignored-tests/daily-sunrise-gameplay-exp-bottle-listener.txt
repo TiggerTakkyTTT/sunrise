@@ -1,0 +1,3 @@
+# `exp_bottle` sets a thrown bottle's experience before its orbs spawn (prepared resources).
+sunrise-gameplay game::native_hooks::exp_bottle_tests::a_listener_sets_the_points_after_the_roll_and_before_the_orbs lib daily resources
+sunrise-gameplay game::native_hooks::exp_bottle_tests::a_thrown_bottle_brings_its_components_to_the_listener lib daily resources

@@ -2,7 +2,9 @@
 //! (`net.minecraft.util.datafix.schemas`), from the 1.20 schemas on.
 //!
 //! `walk` visits every value of the target type under a root of a given type,
-//! children before parents (DataFixerUpper rewrites recursive types bottom-up).
+//! children before parents (DataFixerUpper rewrites recursive types bottom-up);
+//! `walk_every_id` visits a value before its children are found from it, and
+//! enters the values those schemas leave untyped (`schema_ids`).
 //! Keys are `version * 10 + sub-version` as in `DataFixUtils.makeKey`, and a
 //! fix with key K reads its input with the schema just below K.
 use super::dynamic::{as_str, namespaced};
@@ -10,6 +12,9 @@ use sunrise_core::nbt::Tag;
 
 #[path = "schema_flat.rs"]
 pub(super) mod flat;
+#[path = "schema_ids.rs"]
+mod ids;
+pub(super) use ids::{BLOCK_PARTICLES, THROWN_ITEMS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
@@ -102,6 +107,8 @@ pub struct Walker<'f> {
     f: &'f mut dyn FnMut(&mut Tag) -> super::tables::Result,
     error: Option<super::tables::Error>,
     pub(super) marking: bool,
+    /// Visit parents first, and the values the schemas leave untyped.
+    every_id: bool,
 }
 
 impl Walker<'_> {
@@ -109,8 +116,11 @@ impl Walker<'_> {
         if self.error.is_some() {
             return;
         }
+        if ty == self.target && self.every_id {
+            self.visit(v);
+        }
         self.children(ty, v);
-        if ty == self.target {
+        if ty == self.target && !self.every_id {
             self.visit(v);
         }
     }
@@ -424,6 +434,9 @@ impl Walker<'_> {
         self.field(Ty::TextComponent, v, "CustomName");
         let id = namespaced(&as_str(v.get("id")).unwrap_or_default());
         let id = id.as_str();
+        if self.every_id && THROWN_ITEMS.contains(&id) {
+            self.field(Ty::ItemStack, v, "Item");
+        }
         let listener = |w: &mut Self, v: &mut Tag| {
             if let Some(l) = v.get_mut("listener")
                 && let Some(e) = l.get_mut("event")
@@ -614,6 +627,11 @@ impl Walker<'_> {
 
     fn block_entity(&mut self, v: &mut Tag) {
         let k = self.k;
+        if self.every_id
+            && let Some(lock) = v.get_mut("lock")
+        {
+            self.untyped(lock);
+        }
         self.field(Ty::DataComponents, v, "components");
         let id = namespaced(&as_str(v.get("id")).unwrap_or_default());
         let named_inventory = |w: &mut Self, v: &mut Tag| {
@@ -752,6 +770,9 @@ impl Walker<'_> {
 
     fn components(&mut self, v: &mut Tag) {
         let k = self.k;
+        if self.every_id {
+            self.untyped_components(v);
+        }
         if k < key(3818, 3) {
             return;
         }
@@ -817,7 +838,8 @@ impl Walker<'_> {
         {
             for page in pages {
                 // DSL.or({raw, filtered}, TEXT_COMPONENT): any compound is the filterable form.
-                if let Tag::Compound(_) = page {
+                let bare = self.every_id && page.get("raw").is_none();
+                if matches!(page, Tag::Compound(_)) && !bare {
                     self.field(Ty::TextComponent, page, "raw");
                     self.field(Ty::TextComponent, page, "filtered");
                 } else {
@@ -828,6 +850,9 @@ impl Walker<'_> {
     }
 
     fn blocks_predicate(&mut self, p: &mut Tag) {
+        if self.every_id {
+            return self.untyped(p);
+        }
         if let Some(b) = p.get_mut("blocks") {
             if let Tag::List(_) = b {
                 self.list_in(Ty::BlockName, b);
@@ -845,6 +870,9 @@ impl Walker<'_> {
         match v {
             Tag::List(_) => self.list_in(Ty::TextComponent, v),
             Tag::Compound(_) => {
+                if self.every_id {
+                    self.untyped_text(v);
+                }
                 self.list(Ty::TextComponent, v, "extra");
                 self.field(Ty::TextComponent, v, "separator");
                 if k >= key(4292, 0) {
@@ -895,6 +923,9 @@ impl Walker<'_> {
             return;
         };
         dims.for_each_mut(|_, dim| {
+            if self.every_id {
+                self.untyped_dimension(dim);
+            }
             let Some(g) = dim.get_mut("generator") else {
                 return;
             };
@@ -1017,7 +1048,21 @@ pub(super) fn walk<R: WalkStep>(
     target: Ty,
     mut f: impl FnMut(&mut Tag) -> R,
 ) -> super::tables::Result {
-    walk_schema(root, v, k, target, false, &mut |v| f(v).result())
+    walk_schema(root, v, k, target, false, false, &mut |v| f(v).result())
+}
+
+/// [`walk`], visiting each value before the values inside it, those without a type in the schemas included.
+pub(super) fn walk_every_id(
+    root: Ty,
+    v: &mut Tag,
+    k: Key,
+    target: Ty,
+    f: &mut dyn FnMut(&mut Tag),
+) -> super::tables::Result {
+    walk_schema(root, v, k, target, false, true, &mut |v| {
+        f(v);
+        Ok(())
+    })
 }
 
 fn walk_schema(
@@ -1026,6 +1071,7 @@ fn walk_schema(
     k: Key,
     target: Ty,
     marking: bool,
+    every_id: bool,
     f: &mut dyn FnMut(&mut Tag) -> super::tables::Result,
 ) -> super::tables::Result {
     let mut walker = Walker {
@@ -1034,6 +1080,7 @@ fn walk_schema(
         f,
         error: None,
         marking,
+        every_id,
     };
     walker.walk(root, v);
     walker.error.map_or(Ok(()), Err)

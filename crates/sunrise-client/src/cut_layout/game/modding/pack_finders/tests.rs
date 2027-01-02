@@ -482,6 +482,154 @@ fn refused_registrations_leave_the_repository_unchanged() {
     );
 }
 
+/// A registration of the fixture's pack of `kind`, under `id`.
+fn registration(kind: PackType, id: Option<&str>) -> PackRegistration {
+    let path = match kind {
+        PackType::ClientResources => ASSET_PACK,
+        _ => DATA_PACK,
+    };
+    let mut pack = PackRegistration::new(
+        Identifier::parse(&format!("packmod:{path}")).unwrap(),
+        kind,
+        mod_api::Text::translate("packmod.optional.title", vec![]),
+    );
+    assert!(pack.id.is_none(), "a registration keeps the default id");
+    pack.id = id.map(str::to_owned);
+    pack
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn a_registrations_own_id_names_the_pack_in_both_repositories() {
+    const ID: &str = "packmod:My pack";
+    let fixture = Fixture::new(false);
+    let mut resources = Registry::new(PackType::ClientResources, fixture.sources());
+    resources
+        .add_pack_finders(registration(PackType::ClientResources, Some(ID)))
+        .unwrap();
+    assert_eq!(resources.packs[0].meta.id, ID);
+    let packs: Vec<_> = resources
+        .packs
+        .into_iter()
+        .map(into_resource_pack)
+        .collect();
+    let infos =
+        sunrise_client_gameplay::game::client_side::packs::pack_infos(&fixture.root, &[], &packs);
+    assert!(infos.iter().any(|info| info.id == ID));
+    assert!(!infos.iter().any(|info| info.id == fixture.asset_id()));
+    let selected = |id: &str| packs::enabled(&packs, &[id.to_owned()]).len();
+    assert_eq!((selected(ID), selected(&fixture.asset_id())), (1, 0));
+
+    let mut data = Registry::new(PackType::ServerData, fixture.sources());
+    data.add_pack_finders(registration(PackType::ServerData, Some(ID)))
+        .unwrap();
+    let data: Vec<_> = data
+        .packs
+        .into_iter()
+        .map(|pack| sunrise_gameplay_common::game::pack_discovery::data_pack(pack.meta))
+        .collect();
+    let world = fixture.root.join("world");
+    fs::create_dir(&world).unwrap();
+    let repository = data_repository(&world, &fixture.root, &data).unwrap();
+    for (id, enabled) in [(ID.to_owned(), true), (fixture.data_id(), false)] {
+        let saved = serde_json::json!({"enabled": [&id], "disabled": []});
+        fs::write(world.join("datapacks.json"), saved.to_string()).unwrap();
+        let ids = sunrise_level::datapack::enabled_ids(&world, &repository, &[]);
+        assert_eq!(ids.contains(&id), enabled, "{id}: {ids:?}");
+    }
+}
+
+#[test]
+fn a_registrations_own_id_is_checked_against_the_repository() {
+    let fixture = Fixture::new(false);
+    let refused = |kind, id: &str| {
+        let mut registry = Registry::new(kind, fixture.sources());
+        let result = registry.add_pack_finders(registration(kind, Some(id)));
+        assert_eq!(registry.packs.len(), usize::from(result.is_ok()), "{id:?}");
+        result.err()
+    };
+    for kind in [PackType::ClientResources, PackType::ServerData] {
+        for id in ["", "a\nb", "a\0", "file/mine.zip", "server/mine"] {
+            assert_eq!(
+                refused(kind, id),
+                Some(PackFinderError::InvalidId),
+                "{id:?}"
+            );
+        }
+        assert_eq!(refused(kind, "vanilla"), Some(PackFinderError::Duplicate));
+        for id in ["packmod", "packmod:mine", "mod/packmod", "My pack"] {
+            assert_eq!(refused(kind, id), None, "{id:?}");
+        }
+    }
+    // The layer of the native mods' own data files is no pack another may stand in for.
+    let contributed = sunrise_world::worldgen::overrides::CONTRIBUTED_PACK;
+    assert_eq!(
+        refused(PackType::ServerData, contributed),
+        Some(PackFinderError::Duplicate)
+    );
+    // The game's other packs each have their id in one repository only.
+    for (id, kind, other) in [
+        (
+            "high_contrast",
+            PackType::ClientResources,
+            PackType::ServerData,
+        ),
+        (
+            "trade_rebalance",
+            PackType::ServerData,
+            PackType::ClientResources,
+        ),
+    ] {
+        assert_eq!(refused(kind, id), Some(PackFinderError::Duplicate), "{id}");
+        assert_eq!(refused(other, id), None, "{id}");
+    }
+
+    // One location may be offered twice under different ids, and no id twice.
+    let kind = PackType::ClientResources;
+    let mut registry = Registry::new(kind, fixture.sources());
+    registry.add_pack_finders(registration(kind, None)).unwrap();
+    registry
+        .add_pack_finders(registration(kind, Some("mine")))
+        .unwrap();
+    for id in [None, Some("mine"), Some(fixture.asset_id().as_str())] {
+        assert_eq!(
+            registry.add_pack_finders(registration(kind, id)),
+            Err(PackFinderError::Duplicate),
+            "{id:?}"
+        );
+    }
+    let ids: Vec<_> = registry.packs.iter().map(|pack| &pack.meta.id).collect();
+    assert_eq!(ids, [&fixture.asset_id(), "mine"]);
+}
+
+/// Every pack the game itself offers keeps its id.
+#[cfg(feature = "client")]
+#[test]
+#[ignore = "daily"]
+fn a_registration_cannot_take_the_id_of_one_of_the_games_packs() {
+    let fixture = Fixture::new(false);
+    let root = crate::prepared_test_root::prepared_root(&[]);
+    let features = sunrise_level::datapack::feature_packs(&root);
+    let resources = packs::discover(&root, &fixture.root.join("resourcepacks"));
+    assert_eq!((features.len(), resources.len()), (3, 2));
+    let ids = features
+        .into_iter()
+        .map(|pack| (PackType::ServerData, pack.id))
+        .chain(
+            resources
+                .into_iter()
+                .map(|pack| (PackType::ClientResources, pack.id)),
+        );
+    for (kind, id) in ids {
+        let mut registry = Registry::new(kind, fixture.sources());
+        assert_eq!(
+            registry.add_pack_finders(registration(kind, Some(&id))),
+            Err(PackFinderError::Duplicate),
+            "{id}"
+        );
+    }
+}
+
 #[cfg(feature = "client")]
 #[test]
 fn required_packs_keep_their_priority_and_cannot_be_cleared() {

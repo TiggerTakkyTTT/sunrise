@@ -87,7 +87,7 @@ impl GameLevel {
     fn adjust_piston_carries_block_entity(&self, _pos: BlockPos, _state: BlockStateId) -> Option<bool> { self.carries }
     fn is_loaded(&self, _: BlockPos) -> bool { true }
     fn is_client_side(&self) -> bool { false }
-    fn ensure_block_entity(&mut self, _: BlockPos, _: BlockStateId) {}
+    fn ensure_block_entity(&mut self, _: BlockPos, _: BlockStateId, _: BlockStateId) {}
     fn set_raw(&mut self, _: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
         Some(std::mem::replace(&mut self.state, state))
     }

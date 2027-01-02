@@ -48,7 +48,7 @@ MerchantScreen.extractScroller	port	crates/sunrise-client-gameplay/src/game/item
 MerchantScreen.extractContents	inline	crates/sunrise-client-gameplay/src/game/items/trading_client.rs::Game::draw_merchant	the seven offer rows from the scroll offset
 MerchantScreen.extractButtonArrows	inline	crates/sunrise-client-gameplay/src/game/items/trading_client.rs::Game::draw_merchant	trade arrow, and the out-of-stock arrow
 MerchantScreen.extractAndDecorateCostA	inline	crates/sunrise-client-gameplay/src/game/items/trading_client.rs::Game::draw_merchant	discount: base count struck through, new count drawn (merchant.rs cost_a)
-MerchantScreen.mouseScrolled	port	crates/sunrise-gameplay/src/game/items/trading.rs::Game::merchant_scroll	gap: minor: one offer per wheel step; vanilla uses the float scroll amount
+MerchantScreen.mouseScrolled	port	crates/sunrise-client-gameplay/src/game/blocks/stations.rs::Game::station_scroll	the merchant list: the offset less the wheel delta, cut to an int and clamped, only past seven offers
 MerchantScreen.mouseDragged	port	crates/sunrise-client-gameplay/src/game/items/trading_client.rs::Game::merchant_drag	the scroller takes presses only past seven offers and picks the nearest one
 MerchantScreen.mouseClicked	port	crates/sunrise-client-gameplay/src/game/items/trading_client.rs::Game::merchant_click	a press inside the scroller's 139-px track starts the drag (dragging set, merchant_drag follows the pointer), only past seven offers; otherwise the offer buttons are hit-tested
 MerchantScreen.TradeOfferButton.extractToolTip	inline	crates/sunrise-client-gameplay/src/game/items/trading_client.rs::Game::draw_merchant	item tooltip for cost A, cost B or the result under the hovered offer

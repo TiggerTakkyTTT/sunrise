@@ -9,6 +9,10 @@ use sunrise_sim::store::{
 };
 
 #[cfg(test)]
+#[path = "minecarts/entity_item_rules_tests.rs"]
+mod entity_item_rules_tests;
+
+#[cfg(test)]
 #[path = "minecarts/hit.rs"]
 pub(crate) mod hit;
 #[cfg(test)]

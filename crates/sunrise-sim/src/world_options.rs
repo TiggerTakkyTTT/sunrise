@@ -2,6 +2,7 @@
 use crate::{lang, save::valid_world_gen_dimensions as valid_dimensions};
 use std::{collections::BTreeSet, path::Path};
 use sunrise_core::nbt::Tag;
+use sunrise_core::registry_aliases::{AliasRegistry, resolve};
 pub use sunrise_server_files::properties::DIFFICULTIES;
 
 /// DimensionType.Y_SIZE: the most blocks a flat generator takes.
@@ -71,7 +72,11 @@ impl FlatSettings {
             .iter()
             .filter_map(|layer| {
                 Some(FlatLayer {
-                    block: crate::save::text(layer.get("block"))?,
+                    block: resolve(
+                        AliasRegistry::Block,
+                        &crate::save::text(layer.get("block"))?,
+                    )
+                    .to_owned(),
                     height: crate::save::number(layer.get("height"))?.clamp(0, Y_SIZE as i64)
                         as i32,
                 })
@@ -170,7 +175,7 @@ impl FlatSettings {
                 Some((height, block)) => (height.trim().parse::<i32>().ok()?, block.trim()),
                 None => (1, part),
             };
-            let block = namespaced(block);
+            let block = resolve(AliasRegistry::Block, &namespaced(block)).to_owned();
             if !blocks.is_empty() && !blocks.contains(&block) {
                 return None;
             }

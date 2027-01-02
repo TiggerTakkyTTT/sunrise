@@ -1589,8 +1589,13 @@ pub(super) fn emit<'a>(
                 continue;
             }
             let index = snaps.len();
-            if checked_fields.iter().any(|(name, _)| *name == field) {
-                checked_indices.push((field, index));
+            if let Some((_, ty)) = checked_fields.iter().find(|(name, _)| *name == field) {
+                let changed = lent_value_changed(
+                    ty,
+                    &format!("*{event}.{field}"),
+                    &format!("{saved}.{index}"),
+                );
+                checked_indices.push((field, index, changed));
             }
             if (event_type == "RegisterConfigurationTasksEvent" && field == "registration")
                 || (event_type == "ModifyCustomSpawnersEvent" && field == "spawners")
@@ -1676,24 +1681,28 @@ pub(super) fn emit<'a>(
         };
         let admit_fields = |owner: &str| {
             if paired_hands {
-                let [(main, main_index), (off, off_index)] = checked_indices.as_slice() else {
+                let [
+                    (main, main_index, main_changed),
+                    (off, off_index, off_changed),
+                ] = checked_indices.as_slice()
+                else {
                     unreachable!("swap hands has exactly two stack proposals");
                 };
                 let refusal = refused(owner, "field");
-                format!("let main = (*{event}.{main} != {saved}.{main_index}).then_some(&*{event}.{main});
-                         let off = (*{event}.{off} != {saved}.{off_index}).then_some(&*{event}.{off});
+                format!("let main = ({main_changed}).then_some(&*{event}.{main});
+                         let off = ({off_changed}).then_some(&*{event}.{off});
                          if (main.is_some() || off.is_some()) && let Err((field, error)) = __accept_hands(main, off) {{
                             *{event}.{main} = {saved}.{main_index}; *{event}.{off} = {saved}.{off_index}; {refusal}
                          }}")
             } else {
                 checked_indices
                     .iter()
-                    .map(|(field, index)| {
+                    .map(|(field, index, changed)| {
                         let refusal = refused(owner, &format!("\"{field}\""));
                         // Each field's check is a statement of its own line: `} if` on one line reads
                         // as an `else if` whose `else` is missing (`clippy::suspicious_else_formatting`).
                         format!(
-                            "if *{event}.{field} != {saved}.{index} && let Err(error) = __accept_{field}(&*{event}.{field}) {{ *{event}.{field} = {saved}.{index}; {refusal} }}\n"
+                            "if {changed} && let Err(error) = __accept_{field}(&*{event}.{field}) {{ *{event}.{field} = {saved}.{index}; {refusal} }}\n"
                         )
                     })
                     .collect()
@@ -2554,6 +2563,22 @@ fn mutable_pointee(ty: &Type) -> Option<&Type> {
     }
 }
 
+/// Whether a callback changed the value it was lent; equal stacks can hold different shared values.
+fn lent_value_changed(ty: &Type, new: &str, old: &str) -> String {
+    let is_stack = |ty: &Type| {
+        matches!(ty, Type::Path(path)
+            if path.path.segments.last().is_some_and(|part| part.ident == "ItemStack"))
+    };
+    let lent = if is_stack(ty) {
+        "Some"
+    } else if generic_of(ty, "Option").is_some_and(is_stack) {
+        "Option::as_ref"
+    } else {
+        return format!("{new} != {old}");
+    };
+    format!("!mod_api::__private::stack_untouched({lent}(&{new}), {lent}(&{old}))")
+}
+
 struct ListReply {
     element: Type,
     fixed: bool,
@@ -2978,9 +3003,12 @@ fn stack_crossing_for(
                 before.push_str(&format!("let __original_{name} = {local}.clone(); "));
             }
             if comparable {
-                validations.push_str(&format!(
-                    "let __candidate_{name} = if {local} != __original_{name} {{ "
-                ));
+                let changed = lent_value_changed(
+                    mutable_pointee(ty).unwrap(),
+                    &local,
+                    &format!("__original_{name}"),
+                );
+                validations.push_str(&format!("let __candidate_{name} = if {changed} {{ "));
             }
             let converted = format!("__engine_{name}");
             let value = if text {

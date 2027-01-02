@@ -158,16 +158,23 @@ impl crate::game::ServerGame<'_> {
         }
     }
 
-    /// Physical retirement must forget sidecar data before IDs can be reused, not merely unregister the attachment index when the parts are dropped.
     pub fn discard_resident_dragon(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         key: EntityKey,
     ) {
+        self.remove_resident_dragon(lp, key, RemovalReason::Discarded);
+    }
+
+    /// Physical retirement must forget sidecar data before IDs can be reused, not merely unregister the attachment index when the parts are dropped.
+    pub(in crate::game) fn remove_resident_dragon(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        key: EntityKey,
+        reason: RemovalReason,
+    ) {
         self.forget_dragon_sidecars_before_discard(lp, key);
-        let mut edit = self.edit_server(lp);
-        edit.remove(key, RemovalReason::Discarded);
-        drop(edit);
+        self.set_removed(lp, key, reason);
         lp.common.lv.bodies.dragons.remove(key);
     }
 

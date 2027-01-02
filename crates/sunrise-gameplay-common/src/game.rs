@@ -332,6 +332,8 @@ pub mod block_props;
 pub mod boats_common;
 #[path = "game/blocks/bookshelves_common.rs"]
 pub mod bookshelves_common;
+#[path = "game/world/chunk_tick_registry.rs"]
+pub mod chunk_tick_registry;
 #[path = "game/mobs/dragon_common.rs"]
 pub mod dragon_common;
 #[path = "game/entities/entity_common.rs"]
@@ -862,11 +864,16 @@ pub struct TransformContext<'a> {
 /// What a falling block's tick did (`FallingBlockEntity.tick`).
 pub enum FallStep {
     Falling,
+    /// Went into the End gateway here: it leaves once its move is stored, and lands where that puts it.
+    Gateway(BlockPos),
     Gone,
     /// Gave up falling: drops itself as an item here.
     Dropped(Vec3),
-    /// Hit the ground in this block.
-    Landed([i32; 3]),
+    /// Hit the ground in this block, or, as concrete powder, met water there.
+    Landed {
+        pos: [i32; 3],
+        stuck_in_water: bool,
+    },
 }
 /// A guest's right click comes as one packet per hand and part
 /// (`Minecraft.startUseItem`): `ServerGamePacketListenerImpl.handleUseItemOn`
@@ -1012,6 +1019,8 @@ pub struct GameLevel<'w> {
     pub positions: piston_carry_common::PositionState<'w>,
     pub border: &'w sunrise_core::geometry::border::BorderGeometry,
     pub world: &'w mut World,
+    /// What loads a chunk of this level for its in-line write host; None on a client.
+    pub chunk_loader: Option<chunk_tick_registry::LevelChunkLoader<'w>>,
     pub command_block_transition:
         Option<sunrise_gameplay_common::command_blocks::CommandBlockTransition>,
     pub redstone_experiments: bool,
@@ -1083,6 +1092,8 @@ pub struct GameLevel<'w> {
     pub rand_sequences: &'w mut sunrise_items::random_sequences::RandomSequences,
     pub pending: &'w mut spill_common::Pending,
     pub spill: &'w mut spill_common::Spill,
+    /// The server's entity id counter; None on a client and once the ids ran out.
+    pub entity_ids: Option<&'w mut u32>,
     /// Where the chunk tickets let blocks tick.
     pub tickets: sunrise_sim::ticket_levels::Levels,
     pub random_tick_sections: &'w mut sunrise_sim::random_tick_sections::RandomTickSections,
@@ -1755,7 +1766,7 @@ pub struct CommonGame<'a> {
     pub end: end_state::EndState,
     pub painting_variants: sunrise_gameplay_common::painting_variants::PaintingVariants,
     pub maps: maps::Maps,
-    /// The mount the last `position_rider` put the player on, to tell the tick
+    /// The mount the last `place_local_rider` put the player on, to tell the tick
     /// a seat is taken (`Entity.moveTo`, no camera sweep) from the ones that
     /// follow it (`positionRider`, interpolated as usual).
     pub posed_rider: Option<u32>,

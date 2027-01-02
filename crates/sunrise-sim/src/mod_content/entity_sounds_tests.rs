@@ -8,6 +8,9 @@ fn a_living_mod_types_row_is_its_templates_with_its_attributes() {
     let ghoul = |attributes: &[(&str, f64)], attachments: &[[f32; 3]]| EntityType {
         id: "ruby:ghoul".into(),
         template: "minecraft:zombie".into(),
+        client_tracking_range: None,
+        update_interval: None,
+        display_name: None,
         allowed_in_peaceful: Some(true),
         shadow_radius: Some(0.2),
         shadow_strength: Some(0.6),

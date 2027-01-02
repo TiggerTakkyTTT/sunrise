@@ -394,25 +394,9 @@ fn item_parts_rewrite_or_refuse_context_and_control_survival_on_both_sides() {
                 };
                 let stack = |item| ItemStack::new(item, 1);
                 assert!(
-                    !sunrise_client_gameplay::game::ClientGame::can_hint_block_placement(&stack(
-                        "minecraft:stone"
-                    ))
-                );
-                assert!(
-                    !sunrise_client_gameplay::game::ClientGame::can_hint_block_placement(&stack(
-                        "minecraft:poppy"
-                    ))
-                );
-                assert!(
-                    sunrise_client_gameplay::game::ClientGame::can_hint_block_placement(&stack(
-                        "minecraft:glass"
-                    ))
-                );
-                assert!(
                     game.remote_can_place(lp, &hit, &stack("minecraft:glass"))
                         .is_none()
                 );
-                assert!(!game.remote_would_place(lp, &hit, &stack("minecraft:stone")));
                 let decline = ItemStack::new("minecraft:stone", 2);
                 assert!(game.remote_can_place(lp, &hit, &decline).is_none());
                 let mut redirect = ItemStack::new("minecraft:stone", 3);
@@ -439,7 +423,6 @@ fn item_parts_rewrite_or_refuse_context_and_control_survival_on_both_sides() {
                 );
                 let soil = registry.default_state("minecraft:dirt").unwrap();
                 lp.common.lv.world.set(4, 64, 4, soil).unwrap();
-                assert!(game.remote_would_place(lp, &hit, &stack("minecraft:dandelion")));
                 assert!(
                     game.remote_can_place(lp, &hit, &stack("minecraft:dandelion"))
                         .is_none(),

@@ -8,7 +8,7 @@ use mod_api::{
 use sunrise_core::nbt::Tag;
 use sunrise_core::{
     geometry::{Aabb, Direction, Vec3},
-    random::{LegacyRandom, RandomSource},
+    random::RandomSource,
 };
 use sunrise_gameplay::particle_options::custom_particle_options;
 use sunrise_gameplay_common::game::SideGame as _;
@@ -40,9 +40,9 @@ use {
     sunrise_sim::projectiles::Projectile, sunrise_sim::projectiles::ProjectileKind,
 };
 
-/// `nextFloat` on the dying mob's own random, or the level's when a player dies.
-fn death_float(
-    random: Option<&mut LegacyRandom>,
+/// `nextFloat` on the dying entity's own random, or the level's when none is supplied.
+fn death_float<R: RandomSource>(
+    random: Option<&mut R>,
     lp: &mut crate::game::server_side::ServerTurn,
 ) -> f32 {
     match random {
@@ -51,9 +51,9 @@ fn death_float(
     }
 }
 
-/// `nextInt(bound)` on the dying mob's own random, or the level's when a player dies.
-fn death_int_bound(
-    random: Option<&mut LegacyRandom>,
+/// `nextInt(bound)` on the dying entity's own random, or the level's when none is supplied.
+fn death_int_bound<R: RandomSource>(
+    random: Option<&mut R>,
     lp: &mut crate::game::server_side::ServerTurn,
     bound: i32,
 ) -> i32 {
@@ -117,7 +117,7 @@ impl crate::game::ServerGame<'_> {
                 "minecraft:silverfish",
                 at,
                 false,
-                sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
+                sunrise_gameplay_common::game::creatures::SpawnSite::Raw,
                 None,
             ) {
                 mob.base.velocity = velocity;
@@ -140,58 +140,57 @@ impl crate::game::ServerGame<'_> {
             self.tick_mob_effects(lp)
         });
     }
+    /// `LivingEntity.triggerOnDeathMobEffects` when a dead player is removed at `death_time == 20`.
+    pub(in crate::game::server_side) fn trigger_player_death_mob_effects(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+    ) {
+        let Some(player) = lp.common.pl.player.as_ref() else {
+            return;
+        };
+        let w = f64::from(player.dimensions.width) / 2.0;
+        let bounds = Aabb::new(
+            Vec3::new(
+                player.position.x - w,
+                player.position.y,
+                player.position.z - w,
+            ),
+            Vec3::new(
+                player.position.x + w,
+                player.position.y + f64::from(player.dimensions.height),
+                player.position.z + w,
+            ),
+        );
+        let ids: Vec<&'static str> = lp
+            .common
+            .pl
+            .potion_effects
+            .list
+            .iter()
+            .map(|e| e.id)
+            .collect();
+        lp.common.pl.potion_effects.clear();
+        if !ids.is_empty() {
+            let mut random = lp.common.pl.player.as_ref().map(|p| p.random.clone());
+            let silent = sunrise_gameplay_common::game::entity_sounds_common::saved_silent(
+                lp.pl.data.persistent.as_ref(),
+            ) || self
+                .server_acting_body(lp)
+                .and_then(|body| lp.common.lv.store.player_body(body))
+                .is_some_and(|body| body.synced_base().silent());
+            self.effects_on_death(lp, &ids, bounds, silent, None, random.as_mut());
+            if let (Some(player), Some(random)) = (lp.common.pl.player.as_mut(), random) {
+                player.random = random;
+            }
+        }
+    }
     /// `LivingEntity.tickEffects` (server side) for `self.player`, the local
     /// player or a guest acting (`as_player`), then its attribute modifiers
     /// and status flags.
     pub fn tick_mob_effects(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         self.clear_dead_player_target(lp);
-        let Some(player) = lp.common.pl.player.as_ref() else {
+        if lp.common.pl.player.is_none() {
             return;
-        };
-        if player.health.dead_or_dying() {
-            // LivingEntity.die → removeAllEffects. Vanilla runs the effects
-            // that act on death (`onMobRemoved`) when the dead player is
-            // removed, up to 20 ticks later; here it is as the effects go.
-            let w = f64::from(player.dimensions.width) / 2.0;
-            let bounds = Aabb::new(
-                Vec3::new(
-                    player.position.x - w,
-                    player.position.y,
-                    player.position.z - w,
-                ),
-                Vec3::new(
-                    player.position.x + w,
-                    player.position.y + f64::from(player.dimensions.height),
-                    player.position.z + w,
-                ),
-            );
-            let ids: Vec<&'static str> = lp
-                .common
-                .pl
-                .potion_effects
-                .list
-                .iter()
-                .map(|e| e.id)
-                .collect();
-            let indices: Vec<_> = lp
-                .common
-                .pl
-                .potion_effects
-                .list
-                .iter()
-                .map(|e| e.registry_index)
-                .collect();
-            lp.common.pl.potion_effects.clear();
-            if !ids.is_empty() {
-                self.remove_player_effect_attributes(lp, &indices);
-                let silent = sunrise_gameplay_common::game::entity_sounds_common::saved_silent(
-                    lp.pl.data.persistent.as_ref(),
-                ) || self
-                    .server_acting_body(lp)
-                    .and_then(|body| lp.common.lv.store.player_body(body))
-                    .is_some_and(|body| body.synced_base().silent());
-                self.effects_on_death(lp, &ids, bounds, silent, None, None);
-            }
         }
         // Keep `self.common.potions.effects` live on `ServerGame` during the pass so
         // tick-driven `addEffect` (`BadOmenMobEffect` -> `RaidOmen`) runs
@@ -202,12 +201,12 @@ impl crate::game::ServerGame<'_> {
             g: &mut *self,
             lp: &mut *lp,
         });
-        self.turtle_helmet_tick(lp);
         self.apply_effect_status(lp);
     }
     /// `Player.tick` -> `turtleHelmetTick`: with a turtle helmet on the head
     /// and the eyes out of the water, Water Breathing for 200 ticks (no
-    /// particles, an icon).
+    /// particles, an icon). `Player.tick` runs it after the item in use, so milk
+    /// drunk to the end does not take what this tick grants.
     pub(in crate::game::server_side) fn turtle_helmet_tick(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -623,7 +622,10 @@ impl crate::game::ServerGame<'_> {
         let (age, thrower, guest) = (p.age, p.owner, p.guest);
         let stack = match &p.kind {
             ProjectileKind::Potion(stack, _) => (**stack).clone(),
-            ProjectileKind::ExperienceBottle => ItemStack::new("minecraft:experience_bottle", 1),
+            ProjectileKind::ExperienceBottle => p.custom_thrown_item().map_or_else(
+                || ItemStack::new("minecraft:experience_bottle", 1),
+                ItemStack::clone,
+            ),
             _ => return,
         };
         let block = match hit {
@@ -653,10 +655,13 @@ impl crate::game::ServerGame<'_> {
             owner.guest = guest;
         }
         let silent = self.entity_silent(lp, id);
-        self.splash(lp, &stack, at, mob, block, age, id, &owner, silent, motion);
-        if &*stack.item != "minecraft:experience_bottle" {
-            self.native_potion_splash(lp, &stack.item, at.components());
+        if p.kind == ProjectileKind::ExperienceBottle {
+            let face = block.map(|(_, face)| face);
+            self.experience_bottle_splash(lp, &stack, at, face, silent, motion);
+            return;
         }
+        self.splash(lp, &stack, at, mob, block, age, id, &owner, silent);
+        self.native_potion_splash(lp, &stack.item, at.components());
     }
     /// `AreaEffectCloud.readAdditionalSaveData`: loaded clouds join the same
     /// simulation as lingering potions, with their own timing and potion data.
@@ -685,9 +690,12 @@ impl crate::game::ServerGame<'_> {
         lp: &mut crate::game::server_side::ServerTurn,
         cloud: Breath,
     ) -> Option<(u32, EntityKey)> {
-        self.spawn_cloud_body_with_saved(lp, cloud, None, None)
+        let (id, key) = self.spawn_cloud_body_with_saved(lp, cloud, None, None)?;
+        self.native_joins_flush(lp, false, 0);
+        self.lan_add_joined(lp, key);
+        Some((id, key))
     }
-    /// `spawn_cloud_body` with the common entity fields, the unknown keys and the UUID of a saved cloud.
+    /// `spawn_cloud_body` with the common entity fields, the unknown keys and the UUID of a saved cloud; the load pass tells its join.
     fn spawn_cloud_body_with_saved(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -724,8 +732,6 @@ impl crate::game::ServerGame<'_> {
         edit.commit()?;
         lp.common.lv.bodies.clouds.insert(key, cloud);
         self.sync_family_slots(lp, key);
-        self.native_joins_flush(lp, false, 0);
-        self.lan_add_joined(lp, key);
         Some((id, key))
     }
     pub fn apply_effect_action(
@@ -1244,14 +1250,14 @@ impl crate::game::ServerGame<'_> {
     /// dies. `bearer` is the dying mob's id, none when a player dies; `silent`
     /// whether that source is heard, and `random` the dying mob's own
     /// (`mob.getRandom()`; the world's for the player).
-    pub(in crate::game) fn effects_on_death(
+    pub(in crate::game) fn effects_on_death<R: RandomSource>(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         effects: &[&str],
         bounds: Aabb,
         silent: bool,
         bearer: Option<u32>,
-        mut random: Option<&mut LegacyRandom>,
+        mut random: Option<&mut R>,
     ) {
         let player = bearer.is_none();
         let feet = bounds.bottom_center();
@@ -1288,21 +1294,19 @@ impl crate::game::ServerGame<'_> {
                 count = (limit - nearby.min(limit as usize) as i32).clamp(0, count);
             }
             for _ in 0..count {
-                // spawnSlimeOffspring: a size 2 slime half a block up.
-                if let Some(mob) = self.create_mob_reason(
+                // spawnSlimeOffspring: a size 2 slime half a block up, without `finalizeSpawn`.
+                if let Some(mut mob) = self.create_mob_reason(
                     lp,
                     "minecraft:slime",
                     [feet.x, feet.y + 0.5, feet.z],
                     false,
-                    sunrise_gameplay_common::game::creatures::SpawnSite::Plain,
+                    sunrise_gameplay_common::game::creatures::SpawnSite::Raw,
                     None,
-                ) && let Some(joined) = self.insert_spawned_mob(lp, mob)
-                    && let Some(key) = mob_key_of(lp, joined.id)
-                {
-                    self.with_mob_turn(lp, key, |t| {
-                        sunrise_sim::mobs::cube::set_size(t.mob, t.synced, 2);
-                    });
-                    self.lan_add_joined(lp, key);
+                ) {
+                    sunrise_sim::mobs::cube::set_size(&mut mob.mob, &mut mob.synced, 2);
+                    if let Some(joined) = self.insert_spawned_mob(lp, mob) {
+                        self.lan_add_joined_batch(lp, &joined.keys);
+                    }
                 }
             }
         }
@@ -1373,7 +1377,6 @@ impl crate::game::ServerGame<'_> {
         if &*stack.item != "minecraft:potion" && !ominous {
             return false;
         }
-        let eye = self.common.eye_position(&lp.common).unwrap_or_default();
         self.clear_using_item(lp);
         self.send_use_item_complete(lp);
         let consumable = self.consumable(stack);
@@ -1410,8 +1413,8 @@ impl crate::game::ServerGame<'_> {
                 let bottle = ItemStack::new("minecraft:glass_bottle", 1);
                 if self.common.stack_in(&lp.common, slot).is_none() {
                     *self.common.stack_in_mut(&mut lp.common, slot) = Some(bottle);
-                } else if let Some(rest) = self.add_stack_to_inventory(lp, bottle) {
-                    self.spawn_item(lp, rest, eye, [0.0, 0.1, 0.0], 40);
+                } else {
+                    self.give_or_drop_stack(lp, bottle);
                 }
             }
         }
@@ -1496,11 +1499,11 @@ impl crate::game::ServerGame<'_> {
     /// `WeavingMobEffect.spawnCobwebsRandomlyAround`: two or three cobwebs in
     /// free spaces with a solid floor, picked among 15 random blocks within one
     /// block of `pos`.
-    pub(in crate::game::server_side) fn spawn_cobwebs_around(
+    pub(in crate::game::server_side) fn spawn_cobwebs_around<R: RandomSource>(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
         pos: [i32; 3],
-        mut random: Option<&mut LegacyRandom>,
+        mut random: Option<&mut R>,
     ) {
         let wanted = 2 + death_int_bound(random.as_deref_mut(), lp, 2) as usize;
         let mut chosen: Vec<[i32; 3]> = Vec::new();
@@ -1566,10 +1569,38 @@ impl crate::game::ServerGame<'_> {
             },
         );
     }
+    /// `ThrownExperienceBottle.onHit` for the thrown `stack`: the water-coloured splash (level
+    /// event 2002, its sound 1053) and 3 to 11 experience, or what `exp_bottle` makes of it.
+    /// `face` is the block face it hit, `silent` its Silent flag, `motion` its motion as it hit.
+    pub fn experience_bottle_splash(
+        &mut self,
+        lp: &mut crate::game::server_side::ServerTurn,
+        stack: &ItemStack,
+        at: Vec3,
+        face: Option<Direction>,
+        silent: bool,
+        motion: Vec3,
+    ) {
+        let block = [at.x, at.y, at.z].map(|v| v.floor() as i32);
+        self.server_level_event_at(lp, 2002, block, 0xFF38_5DC6u32 as i32);
+        if !silent {
+            self.server_level_event_at(lp, 1053, block, 0);
+        }
+        let r = lp.common.lv.world.random.get_mut();
+        let mut value = 3 + r.next_int_bound(5).unwrap_or(0) + r.next_int_bound(5).unwrap_or(0);
+        self.native_exp_bottle(lp, [at.x, at.y, at.z], stack, &mut value);
+        // awardWithDirection: away from the face it hit, or back along
+        // its own motion when it hit an entity (#11388).
+        let roughly = match face {
+            Some(face) => face.normal().map(f64::from),
+            None => [-motion.x, -motion.y, -motion.z],
+        };
+        self.spawn_orbs_toward(lp, [at.x, at.y, at.z], roughly, value.max(0) as u32);
+    }
     /// `AbstractThrownPotion.onHit` with `ThrownSplashPotion.onHitAsPotion`, or
     /// `ThrownLingeringPotion.onHitAsPotion` for a lingering potion, read from
     /// the stack's `potion_contents`; `mob` is where it hit a mob, `hit` the
-    /// block and face it hit, `age` its age, `silent` its Silent flag, `motion` its motion as it hit.
+    /// block and face it hit, `age` its age, `silent` its Silent flag.
     pub fn splash(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -1581,28 +1612,8 @@ impl crate::game::ServerGame<'_> {
         potion_id: u32,
         owner: &PotionOwner,
         silent: bool,
-        motion: Vec3,
     ) {
         let block = [at.x, at.y, at.z].map(|v| v.floor() as i32);
-        if &*stack.item == "minecraft:experience_bottle" {
-            // ThrownExperienceBottle.onHit: the water-coloured splash (level
-            // event 2002, its sound 1053) and 3 to 11 experience.
-            self.server_level_event_at(lp, 2002, block, 0xFF38_5DC6u32 as i32);
-            if !silent {
-                self.server_level_event_at(lp, 1053, block, 0);
-            }
-            let r = lp.common.lv.world.random.get_mut();
-            let value = 3 + r.next_int_bound(5).unwrap_or(0) + r.next_int_bound(5).unwrap_or(0);
-            // awardWithDirection: away from the face it hit, or back along
-            // its own motion when it hit an entity (#11388).
-            let roughly = match hit {
-                Some((_, face)) => face.normal().map(f64::from),
-                None => [-motion.x, -motion.y, -motion.z],
-            };
-            self.spawn_orbs_toward(lp, [at.x, at.y, at.z], roughly, value as u32);
-            self.native_exp_bottle(lp, [at.x, at.y, at.z], value as u32);
-            return;
-        }
         // Projectile.onHit calls onHitBlock first, then the potion's
         // affectEntitiesAround; both read the stack's `potion_contents`.
         if let Some((cell, face)) = hit {
@@ -1956,7 +1967,7 @@ impl crate::game::ServerGame<'_> {
             self.sync_cloud_slots(lp, key);
             return Ok(());
         }
-        self.edit_server(lp).remove(key, RemovalReason::Discarded);
+        self.set_removed(lp, key, RemovalReason::Discarded);
         crate::game::record_departure!(
             lp.common.lv.dim(),
             id,

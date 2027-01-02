@@ -62,7 +62,7 @@ fn filled_slot_tooltip_replaces_lines_but_keeps_item_image_and_visibility() {
                                 .lv
                                 .world
                                 .block_entities
-                                .insert(key, BlockEntity::Chest(vec![None; 27]));
+                                .insert(key, BlockEntity::Chest(vec![None; 27].into()));
                             assert!(game.open_native_screen(lp, key, None, 27, None));
                             game.set_screen(lp, Screen::Inventory);
                             assert!(game.native_screen_shown(lp));

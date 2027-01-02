@@ -440,7 +440,8 @@ impl ServerGame<'_> {
         session.origin = [at.x, at.y, at.z];
         let (id, name) = (
             base.id.get(),
-            read.synced.custom_name().and_then(decode_custom_name_text),
+            sunrise_sim::entity_display_names::display_name(&m.kind.id)
+                .or_else(|| read.synced.custom_name().and_then(decode_custom_name_text)),
         );
         if villager {
             session.reputation = self.villager_reputation(lp, id);
@@ -493,51 +494,6 @@ impl ServerGame<'_> {
         trade.xp = session.xp;
         trade.offers = session.offers.clone();
     }
-    /// Opens a merchant menu without a mob (sunrise-ctl `trade`).
-    #[allow(dead_code)]
-    pub(in crate::game) fn open_merchant(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        profession: &str,
-        variant: &str,
-        level: i32,
-    ) {
-        let profession = if profession.contains(':') {
-            profession.to_owned()
-        } else {
-            format!("minecraft:{profession}")
-        };
-        let variant = format!("minecraft:{}", variant.trim_start_matches("minecraft:"));
-        let level = level.clamp(1, 5);
-        let origin = lp
-            .common
-            .pl
-            .player
-            .as_ref()
-            .map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
-        let mut offers = Vec::new();
-        for l in 1..=level {
-            let set = self.stations().trades.set_for(&profession, l);
-            offers.extend(self.offers_from_set(lp, &set, &variant, origin, None));
-        }
-        let mut session = merchant::Session::new(offers, true);
-        session.profession = profession;
-        session.variant = variant;
-        session.level = level;
-        session.xp = merchant::min_xp(level);
-        session.origin = origin;
-        self.open_merchant_state_server(
-            lp,
-            MerchantState {
-                session: Box::new(session),
-                scroll: 0,
-                dragging: false,
-                focused: None,
-                mob: None,
-                name: None,
-            },
-        );
-    }
     pub(in crate::game::server_side) fn open_merchant_state_server(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -562,52 +518,6 @@ impl ServerGame<'_> {
             session.take_mob_clock(m, m.rider.is_some() || ridden);
             let at = base.position();
             session.origin = [at.x, at.y, at.z];
-        }
-    }
-    /// After a menu click: the session back to the station, its random to
-    /// the mob, and what it did (orbs, level-ups, the yes/no voice).
-    #[allow(dead_code)]
-    pub(in crate::game) fn merchant_sync_out(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        session: Box<merchant::Session>,
-    ) {
-        let mob = lp
-            .common
-            .pl
-            .station
-            .as_ref()
-            .and_then(|s| s.merchant.as_ref())
-            .and_then(|m| m.mob);
-        if mob.and_then(|id| mob_ref(lp, id)).is_some_and(|(m, _)| {
-            m.species() == Species::Villager
-                && self
-                    .stations()
-                    .professions
-                    .state_index(&m.extra.profession)
-                    .is_none()
-        }) {
-            if let Some(m) = lp
-                .common
-                .pl
-                .station
-                .as_mut()
-                .and_then(|s| s.merchant.as_mut())
-            {
-                m.session = session;
-            }
-            return;
-        }
-        let (mut session, traded) = self.merchant_apply(lp, session, mob, TradeFeedback::Current);
-        self.merchant_traded(lp, mob, &mut session.offers, &traded);
-        if let Some(m) = lp
-            .common
-            .pl
-            .station
-            .as_mut()
-            .and_then(|s| s.merchant.as_mut())
-        {
-            m.session = session;
         }
     }
     /// What a menu click's session did, applied to the world and its mob;
@@ -765,35 +675,6 @@ impl ServerGame<'_> {
             }
         }
     }
-    #[allow(dead_code)]
-    pub(in crate::game) fn merchant_scroll(
-        &mut self,
-        lp: &mut crate::game::server_side::ServerTurn,
-        d: f32,
-    ) -> bool {
-        let Some(m) = lp
-            .common
-            .pl
-            .station
-            .as_mut()
-            .and_then(|s| s.merchant.as_mut())
-        else {
-            return false;
-        };
-        if m.session.offers.len() > 7 {
-            let max = m.session.offers.len() - 7;
-            m.scroll = scrolled(m.scroll, max, d);
-            return true;
-        }
-        false
-    }
-}
-
-/// `MerchantScreen.mouseScrolled`: `Mth.clamp((int)(scrollOff - scrollY), 0, max)`,
-/// so a fractional wheel step that truncates to zero does not move the list.
-#[allow(dead_code)]
-pub(in crate::game::server_side) fn scrolled(scroll: usize, max: usize, d: f32) -> usize {
-    ((scroll as f64 - f64::from(d)) as i32).clamp(0, max as i32) as usize
 }
 
 #[cfg(test)]
@@ -803,20 +684,6 @@ pub(in crate::game) mod random_sequences_save_tests;
 #[cfg(test)]
 pub(in crate::game) mod tests {
     use super::*;
-
-    /// `MerchantScreen.mouseScrolled`: the offset is `(int)(scrollOff - scrollY)`
-    /// clamped, so the list moves by as many rows as the event's delta and a
-    /// fractional delta still moves one row (the truncation is after the
-    /// subtraction). Sunrise moved exactly one row per event.
-    #[test]
-    fn the_offers_scroll_by_the_wheel_delta() {
-        assert_eq!(scrolled(3, 5, 1.0), 2, "one notch down");
-        assert_eq!(scrolled(3, 5, -1.0), 4, "one notch up");
-        assert_eq!(scrolled(3, 5, 0.25), 2, "a fraction still moves a row");
-        assert_eq!(scrolled(3, 5, 2.5), 0, "a two-and-a-half notch event");
-        assert_eq!(scrolled(0, 5, 1.0), 0, "clamped at the top");
-        assert_eq!(scrolled(5, 5, -1.0), 5, "clamped at the bottom");
-    }
 
     #[test]
     fn bound_random_sequences_publish_through_ownership_log() {

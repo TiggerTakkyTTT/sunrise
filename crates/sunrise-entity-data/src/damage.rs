@@ -5,8 +5,21 @@
 //! other for them.
 
 use crate::damage_source::damage_type_id;
-use sunrise_game_data::tags::{DamageTypeTag, TagGeneration};
+use sunrise_game_data::tags::{DamageTypeTag, EntityTypeTag, TagGeneration};
 use sunrise_game_data::who::Who;
+
+/// `LivingEntity.resolveMobResponsibleForDamage`'s damage and victim type gates.
+pub fn remembers_mob_attacker(
+    damage_type: &str,
+    victim: mod_api::EntityTypeKey,
+    tags: &TagGeneration,
+) -> bool {
+    !has_tag(damage_type, DamageTypeTag::NoAnger, tags)
+        && (damage_type != "minecraft:wind_charge"
+            || !tags
+                .entity_row(victim)
+                .is_some_and(|row| tags.entity_has(EntityTypeTag::NoAngerFromWindCharge, row)))
+}
 
 /// A registered damage type's name; its tags are the level's bound generation's, never carried here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,9 +272,13 @@ impl Damage {
     }
     /// `DamageSource.is(tag)` for the type vanilla's constructors pick from the entities this hit names.
     pub fn has(&self, tag: DamageTypeTag, tags: &TagGeneration) -> bool {
+        has_tag(self.registered_type_id(), tag, tags)
+    }
+
+    /// The registered type vanilla's factories choose from the source's entities.
+    pub fn registered_type_id(&self) -> &'static str {
         let causing = self.attacker.is_some();
-        let id = damage_type_id(self.kind, causing || self.direct.is_some(), causing);
-        has_tag(id, tag, tags)
+        damage_type_id(self.kind, causing || self.direct.is_some(), causing)
     }
 }
 

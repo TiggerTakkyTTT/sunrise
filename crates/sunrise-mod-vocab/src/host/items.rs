@@ -549,6 +549,25 @@ pub trait ItemsBackendMut {
         tx: &TransactionContext,
     ) -> u64;
     /// Side: server.
+    /// Whether container entity `entity` of the level in place admits `stack` into `slot`
+    /// through `face`, as [`EntityPart::entity_can_place_item`](crate::EntityPart) answers: yes
+    /// where no part has an answer. A chest vehicle's pending loot table is unpacked before a
+    /// part is asked.
+    #[forward_api_inputs]
+    fn entity_can_place_item(
+        &mut self,
+        entity: u32,
+        slot: usize,
+        stack: ItemStackView<'_>,
+        face: Option<Direction>,
+    ) -> bool;
+    /// Side: server.
+    /// Whether container entity `entity` of the level in place lets the stack in `slot` out
+    /// through `face`, for no known container, as
+    /// [`EntityPart::entity_can_take_item`](crate::EntityPart) answers: yes where no part has an
+    /// answer. A chest vehicle's pending loot table is unpacked before a part is asked.
+    fn entity_can_take_item(&mut self, entity: u32, slot: usize, face: Direction) -> bool;
+    /// Side: server.
     /// Lend a stack in a native item place, once, as in [`ItemPlace::with_stack`].
     fn game_stack(
         &mut self,

@@ -1,0 +1,2 @@
+# How fast a mob flees while the threat moves.
+sunrise-sim mobs::goals::avoid_entity_targeting_tests::the_speed_follows_the_threat_as_it_moves lib daily resources
