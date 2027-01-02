@@ -88,6 +88,10 @@ def tag_corpus(resources):
     # Canonicalize unordered missing-tag output by full string, not Identifier's
     # path-first comparator; lookup/dependency iteration remains observable.
     yield command([file("z:first",["missing"]),file("a:last",["#z:first"]),file("example:child",[{"id":"#z:first","required":False},"a"])],elements)
+    # The old binder refused a bundle above 8,192 definitions.
+    large_bundle = [file(f"limit_{i}", ["a" if i % 2 == 0 else "b"]) for i in range(8192)]
+    large_bundle.append(file("above_limit", ["#limit_8191", "c", "#limit_0"]))
+    yield command(large_bundle, elements)
     rng=random.Random(0x484f52495a4f4e54414753)
     for scenario in range(192):
         count=1+scenario%48;files=[]
