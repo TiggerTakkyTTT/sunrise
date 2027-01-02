@@ -904,6 +904,55 @@ impl std::fmt::Debug for AttributeMap {
 }
 
 impl AttributeMap {
+    /// Restore boolean fields when a synchronized dimension type is converted from NBT to JSON.
+    /// NBT stores both booleans and small numbers as numeric tags. Their codecs decide which is
+    /// which, including the argument of a boolean modifier.
+    pub fn normalize_nbt_booleans(attributes: &mut Json) {
+        fn boolean(value: &mut Json) {
+            if let Some(number) = value.as_f64() {
+                *value = Json::Bool(number != 0.0);
+            }
+        }
+
+        let Some(attributes) = attributes.as_object_mut() else {
+            return;
+        };
+        for (id, entry) in attributes {
+            let Some(attribute) = attribute(id) else {
+                continue;
+            };
+            let value = if entry["modifier"].is_string() {
+                let Some(argument) = entry.get_mut("argument") else {
+                    continue;
+                };
+                argument
+            } else {
+                entry
+            };
+            match (attribute.kind, attribute.id) {
+                (Kind::Boolean, _) | (_, "gameplay/eyeblossom_open") => boolean(value),
+                (_, "gameplay/bed_rule" | "gameplay/straw_bed_rule") => {
+                    for flag in ["destroy_on_use", "destroy_on_leave"] {
+                        if let Some(flag) = value.get_mut(flag) {
+                            boolean(flag);
+                        }
+                    }
+                }
+                (_, "audio/background_music") => {
+                    for state in ["default", "creative", "underwater"] {
+                        if let Some(flag) = value
+                            .get_mut(state)
+                            .and_then(|entry| entry.get_mut("replace_current_music"))
+                        {
+                            boolean(flag);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// `EnvironmentAttributeMap.CODEC`: a JSON object from attribute id to entry. Biomes and
     /// dimension types read their `attributes` with `optionalFieldOf("attributes", EMPTY)`, so
     /// an absent field (`null`) is the empty map.

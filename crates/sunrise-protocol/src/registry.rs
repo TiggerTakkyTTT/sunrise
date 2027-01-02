@@ -485,8 +485,8 @@ impl Dynamic {
     }
     /// The synchronized dimension type `id` as the JSON a data pack writes it, with its name:
     /// what `DimensionFacts::patched` reads. None without data. The four codec flags accept any
-    /// numeric tag (matching `Dynamic::dimension`), other bytes are flags, and a number with no
-    /// fraction is an integer, as Sunrise's server sends a pack's JSON numbers as doubles.
+    /// numeric tag (matching `Dynamic::dimension`). Attribute codecs distinguish booleans
+    /// from small numeric values, and a whole double becomes a JSON integer.
     pub fn dimension_json(&self, id: i32) -> Option<(String, serde_json::Value)> {
         let name = self.name("minecraft:dimension_type", id)?.to_owned();
         let tag = self.data("minecraft:dimension_type", id)?;
@@ -501,6 +501,11 @@ impl Dynamic {
                 if let Some(flag) = map.get(&JavaString::from(key)).and_then(flag_value) {
                     obj.insert(key.to_owned(), serde_json::Value::Bool(flag));
                 }
+            }
+            if let Some(attributes) = obj.get_mut("attributes") {
+                sunrise_world::environment_attributes::AttributeMap::normalize_nbt_booleans(
+                    attributes,
+                );
             }
         }
         Some((name, json))
@@ -602,7 +607,7 @@ fn tag_json(tag: &Tag) -> serde_json::Value {
     };
     match tag {
         Tag::End => Value::Null,
-        Tag::Byte(v) => Value::Bool(*v != 0),
+        Tag::Byte(v) => Value::from(*v),
         Tag::Short(v) => Value::from(*v),
         Tag::Int(v) => Value::from(*v),
         Tag::Long(v) => Value::from(*v),
@@ -1075,6 +1080,7 @@ mod tests {
     #[test]
     fn a_synchronized_type_becomes_the_games_facts() {
         use sunrise_world::dimension_type::DimensionFacts;
+        use sunrise_world::environment_attributes::AttributeMap;
         let mut d = Dynamic::default();
         d.add(RegistryData {
             registry: "minecraft:dimension_type".into(),
@@ -1090,9 +1096,37 @@ mod tests {
                         "attributes",
                         Tag::compound([
                             ("minecraft:gameplay/fast_lava", Tag::Byte(1)),
+                            ("minecraft:gameplay/sky_light_level", Tag::Byte(4)),
                             (
-                                "minecraft:gameplay/sky_light_level",
-                                Tag::Float(4.0f32.to_bits()),
+                                "minecraft:gameplay/piglins_zombify",
+                                Tag::compound([
+                                    ("modifier", Tag::String("and".into())),
+                                    ("argument", Tag::Byte(0)),
+                                ]),
+                            ),
+                            (
+                                "minecraft:audio/ambient_sounds",
+                                Tag::compound([(
+                                    "mood",
+                                    Tag::compound([
+                                        ("sound", Tag::String("minecraft:ambient.cave".into())),
+                                        ("offset", Tag::Byte(2)),
+                                        ("block_search_extent", Tag::Byte(8)),
+                                        ("tick_delay", Tag::Short(6000)),
+                                    ]),
+                                )]),
+                            ),
+                            (
+                                "minecraft:audio/background_music",
+                                Tag::compound([(
+                                    "default",
+                                    Tag::compound([
+                                        ("sound", Tag::String("mymod:test".into())),
+                                        ("min_delay", Tag::Byte(0)),
+                                        ("max_delay", Tag::Byte(1)),
+                                        ("replace_current_music", Tag::Byte(1)),
+                                    ]),
+                                )]),
                             ),
                         ]),
                     ),
@@ -1103,6 +1137,19 @@ mod tests {
         assert_eq!(name, "mymod:pocket");
         assert_eq!(json["has_fixed_time"], true);
         assert_eq!(json["coordinate_scale"], 2);
+        let attributes = &json["attributes"];
+        let mood = &attributes["minecraft:audio/ambient_sounds"]["mood"];
+        assert_eq!(mood["offset"], 2);
+        assert_eq!(mood["block_search_extent"], 8);
+        let music = &attributes["minecraft:audio/background_music"]["default"];
+        assert_eq!(music["min_delay"], 0);
+        assert_eq!(music["max_delay"], 1);
+        assert_eq!(music["replace_current_music"], true);
+        assert_eq!(
+            attributes["minecraft:gameplay/piglins_zombify"]["argument"],
+            false
+        );
+        AttributeMap::parse(attributes).unwrap();
         let facts =
             DimensionFacts::patched(DimensionFacts::base_for_type(&name), &name, &json).unwrap();
         assert_eq!(facts.coordinate_scale, 2.0);
