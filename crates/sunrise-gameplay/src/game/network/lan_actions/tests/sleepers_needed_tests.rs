@@ -65,7 +65,7 @@ fn a_mods_count_decides_the_skip_and_the_announcement() {
                         &Text::translate("sleep.skipping_night", &[]).component()
                     ))
                 );
-                game.tick_sleep(lp);
+                game.skip_night_if_sleeping(lp);
             });
             let level = lp.common.lv.dim().id().to_owned();
             assert_eq!(heard.lock().unwrap().first(), Some(&(level, 100, 2, 2)));

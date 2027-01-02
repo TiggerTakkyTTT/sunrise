@@ -3591,6 +3591,10 @@ mod tests {
 
         with_game(|game| {
             game.with_turn(|game, lp| {
+                // A frozen level tick updates darkness without running the fixture's blocks.
+                game.clock.set_frozen(true);
+                game.set_day_time(&lp.common.lv, 18000);
+                game.tick_server(lp, false).unwrap();
                 let mut chunk = Chunk::empty(0, 0);
                 // Block light 5 and sky light 12 in the lowest section.
                 Arc::make_mut(&mut chunk.sections[0]).light = Light::Uniform(0xC5);
@@ -3601,8 +3605,6 @@ mod tests {
                 let block = lp.common.lv.world.light(3, -60, 5) & 15;
                 assert_eq!((sky, block), (12, 5));
                 let chunks = lp.common.lv.world.chunks.len();
-                // Night: the sky is darkened, so the read is not just the daytime 0.
-                game.set_day_time(&lp.common.lv, 18000);
                 let darken = game.sky_darken(lp);
                 assert!(darken > 0, "night darkens the sky");
 
@@ -4383,8 +4385,10 @@ pub(crate) mod environment_read_tests {
                     }),
                     Some(384)
                 );
+                game.clock.set_frozen(true);
                 for time in [0, 6000, 12000, 18000, 24000] {
                     game.set_day_time(&lp.common.lv, time);
+                    game.tick_server(lp, false).unwrap();
                     assert_eq!(
                         overworld.get_sky_darken(
                             &sunrise_gameplay::game::server_side::ServerAtRef { g: game, lp: &*lp }
@@ -4395,6 +4399,7 @@ pub(crate) mod environment_read_tests {
                 game.set_day_time(&lp.common.lv, 6000);
                 lp.common.lv.world.weather.rain_level = (0.0, 0.0);
                 lp.common.lv.world.weather.thunder_level = (0.0, 0.0);
+                game.tick_server(lp, false).unwrap();
                 game.set_root_dim(lp, Dim::Nether).unwrap();
                 let nether = game.level(lp, "minecraft:the_nether").unwrap();
                 assert_eq!(
@@ -4419,8 +4424,7 @@ pub(crate) mod environment_read_tests {
                     }),
                     Some(11)
                 );
-                // The vanilla fixture records clear midnight as 11 and half-rain noon as 1.
-                // Change the shared state while the Overworld snapshot stays parked at noon.
+                // The named clock moves immediately while the parked level retains its last sample.
                 game.set_day_time(&lp.common.lv, 18000);
                 assert_eq!(
                     overworld.day_time(&sunrise_gameplay::game::server_side::ServerAtRef {
@@ -4434,10 +4438,23 @@ pub(crate) mod environment_read_tests {
                         g: game,
                         lp: &*lp
                     }),
+                    Some(0)
+                );
+                game.tick_server(lp, false).unwrap();
+                assert_eq!(
+                    overworld.get_sky_darken(&sunrise_gameplay::game::server_side::ServerAtRef {
+                        g: game,
+                        lp: &*lp
+                    }),
                     Some(11)
                 );
                 game.set_day_time(&lp.common.lv, 6000);
-                lp.common.lv.world.weather.rain_level = (0.5, 0.5);
+                let parked = game.server.levels.0.home_mut(Dim::Overworld).unwrap();
+                parked.common.world.weather.rain_level = (0.5, 0.5);
+                game.tick_server(lp, false).unwrap();
+                // Clearing weather between level ticks does not change the stored sky sample.
+                let parked = game.server.levels.0.home_mut(Dim::Overworld).unwrap();
+                parked.common.world.weather.rain_level = (0.0, 0.0);
                 assert_eq!(
                     overworld.get_sky_darken(&sunrise_gameplay::game::server_side::ServerAtRef {
                         g: game,
@@ -4467,7 +4484,7 @@ pub(crate) mod environment_read_tests {
                 assert_eq!(
                     parked.weather.levels(1.0),
                     (0.0, 0.0),
-                    "the parked snapshot is not rewritten"
+                    "a read leaves the parked level's weather alone"
                 );
                 game.set_root_dim(lp, Dim::Overworld).unwrap();
                 game.set_day_time(&lp.common.lv, 6000);
@@ -5098,11 +5115,13 @@ pub(crate) mod environment_read_tests {
                         }
                     }
                     "sky" => {
+                        game.clock.set_frozen(true);
                         game.set_day_time(&lp.common.lv, input["time"].as_i64().unwrap());
                         let rain = input["rain"].as_f64().unwrap() as f32;
                         let thunder = input["thunder"].as_f64().unwrap() as f32;
                         lp.common.lv.world.weather.rain_level = (rain, rain);
                         lp.common.lv.world.weather.thunder_level = (thunder, thunder);
+                        game.tick_server(lp, false).unwrap();
                     }
                     "search" => {
                         let seed = input["seed"].as_i64().unwrap();

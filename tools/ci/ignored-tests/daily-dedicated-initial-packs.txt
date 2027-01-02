@@ -1,0 +1,5 @@
+sunrise-gameplay game::server_side::dedicated::initial_packs_tests::a_pack_listed_before_vanilla_stays_below_it_at_runtime lib daily resources
+sunrise-gameplay game::server_side::dedicated::initial_packs_tests::an_existing_world_keeps_its_packs_whatever_the_properties_say lib daily resources
+sunrise-gameplay game::server_side::dedicated::initial_packs_tests::initial_disabled_packs_leaves_a_world_pack_off_in_a_new_world lib daily resources
+sunrise-gameplay game::server_side::dedicated::initial_packs_tests::initial_enabled_packs_turns_an_experiment_on_in_a_new_world lib daily resources
+sunrise-gameplay game::server_side::dedicated::initial_packs_tests::safe_mode_reads_neither_initial_list_for_a_new_world lib daily resources

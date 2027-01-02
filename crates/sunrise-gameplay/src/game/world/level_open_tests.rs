@@ -192,6 +192,7 @@ fn a_world_whose_dimension_is_already_parked_is_refused_before_startup_changes_a
                 seed: Some(1),
                 creative: false,
                 create: None,
+                initial_packs: None,
                 rule_registry: game.common.level.rule_registry.clone(),
             };
             let prepared = game.prepare_world_and_rules(request).unwrap();
@@ -328,6 +329,7 @@ fn a_world_whose_spawn_dimension_is_parked_is_refused_before_startup_publishes_a
                 seed: Some(1),
                 creative: false,
                 create: None,
+                initial_packs: None,
                 rule_registry: game.common.level.rule_registry.clone(),
             };
             let mut prepared = game.prepare_world_and_rules(request).unwrap();

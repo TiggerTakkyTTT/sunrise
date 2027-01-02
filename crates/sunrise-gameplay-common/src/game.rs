@@ -3853,7 +3853,7 @@ impl<const NO_SLOT: bool> ConstructInit<NO_SLOT> {
         let motion = res.motion();
         let health_resources = res.motion().health.clone();
         let pack = wp.pack;
-        let world = wp.world;
+        let mut world = wp.world;
         let options = wp.options;
         let clock = wp.clock;
         let craft_grid = vec![None; 9];
@@ -3903,6 +3903,9 @@ impl<const NO_SLOT: bool> ConstructInit<NO_SLOT> {
         let passages = Default::default();
         let player_state = Default::default();
         let ui = wp.ui;
+        world.sky_darken = weather::sample_sky_darken(&world, dim, res.environment(), &|name| {
+            ui.clocks.total_by_name(name).unwrap_or(0)
+        });
         let mount = Default::default();
         let stats = Default::default();
         let score = Default::default();

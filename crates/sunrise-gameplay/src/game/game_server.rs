@@ -2140,9 +2140,11 @@ impl crate::game::ServerGame<'_> {
             lp.common.pl.pitch = 0.0;
             self.sync_local_player_ticket_seat(lp);
         }
-        // ServerLevel.tick: once enough of the players have slept 100 ticks,
-        // skip to morning if `advance_time` is on, wake everyone, and
-        // resetWeatherCycle if `advance_weather` is on and it is raining.
+    }
+
+    /// `ServerLevel.tick`: skip the night after weather and before sampling
+    /// sky brightness. Living entities update their individual sleep timers later.
+    pub fn skip_night_if_sleeping(&mut self, lp: &mut crate::game::server_side::ServerTurn) {
         if self.sleep_skips_night(lp) {
             if self
                 .common

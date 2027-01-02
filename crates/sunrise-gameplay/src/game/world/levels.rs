@@ -2892,6 +2892,7 @@ impl crate::game::ServerGame<'_> {
         world.fast_lava = self.common.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.common.dimension_type_of(dim)));
         world.golem_heads = Some(self.resolve_golem_heads());
+        world.sky_darken = self.sky_darken_in(lp, &world, dim);
         let border = self.load_border(dim);
         let mut record = new_level_record(dim, clock, world, streaming, locator, save, border);
         record.common.world_flat = self.world_is_flat();
@@ -3624,6 +3625,8 @@ impl crate::game::ServerGame<'_> {
         }
         if running == Some(true) {
             span("tick_functions", || self.tick_functions(lp));
+            // `MinecraftServer.tickChildren` advances named clocks before the levels tick.
+            self.advance_clock(lp);
         }
         let observe_level = running.is_some()
             && (self.server.serving.is_some() || self.common.options.dedicated.is_some());
@@ -3641,6 +3644,11 @@ impl crate::game::ServerGame<'_> {
                 }
                 if running == Some(true) {
                     self.tick_level_environment(lp, dim);
+                }
+                if running.is_some() {
+                    self.update_level_sky_brightness(lp, dim);
+                }
+                if running == Some(true) {
                     // ServerLevel.tick: the fight still ticks while `emptyTime < 300`.
                     self.tick_idle_fight(lp, dim);
                 }
@@ -3739,6 +3747,8 @@ impl crate::game::ServerGame<'_> {
                                 if running {
                                     g.tick_level_environment(lp, dim);
                                 }
+                                g.skip_night_if_sleeping(lp);
+                                g.update_level_sky_brightness(lp, dim);
                                 // ClientLevel.tick: the sky flash fades in a frozen level too.
                                 g.tick_weather_effects();
                                 g.tick_world(lp, running)
@@ -5245,7 +5255,19 @@ impl crate::game::ServerGame<'_> {
         self.tick_level_weather(lp, dim);
     }
 
-    /// A server's tick of its first active level, with the shared clock and autosave.
+    /// `ServerLevel.tick` samples sky brightness after weather and sleep, even while frozen.
+    fn update_level_sky_brightness(&mut self, lp: &mut ServerTurn, dim: Dim) {
+        if lp.common.lv.dim() == dim {
+            lp.common.lv.world.sky_darken = self.sky_darken_in(lp, &lp.common.lv.world, dim);
+        } else if let Some(home) = self.server.levels.0.home(dim) {
+            let darken = self.sky_darken_in(lp, &home.common.world, dim);
+            if let Some(home) = self.server.levels.0.home_mut(dim) {
+                home.common.world.sky_darken = darken;
+            }
+        }
+    }
+
+    /// A server's tick of its first active level, with the shared game time and autosave.
     pub(in crate::game) fn tick_first_level(
         &mut self,
         lp: &mut crate::game::server_side::ServerTurn,
@@ -5257,16 +5279,9 @@ impl crate::game::ServerGame<'_> {
         // Only a server ticks its own world from here: its players are guests, swapped in for
         // their turns (`as_player`), and the window's player is a client of it.
         self.common.ticks += 1;
+        let dim = lp.common.lv.dim();
         if running {
-            self.tick_level_environment(lp, lp.common.lv.dim());
-            self.common.level_data.game_time += 1;
-            #[cfg(feature = "net-trace")]
-            if let Some(host) = self.server.lan.as_ref() {
-                host.hub
-                    .lan
-                    .shared
-                    .set_capture_tick(self.common.level_data.game_time);
-            }
+            self.tick_level_environment(lp, dim);
         } else if self.common.clock.still() {
             // Under `SUNRISE_STILL` a frozen world's rain and thunder sit at their levels, as a
             // shader pack's smoothed values do, so `/weather rain` shows full rain without
@@ -5276,6 +5291,18 @@ impl crate::game::ServerGame<'_> {
                 .world
                 .weather
                 .settle_levels(&self.common.level_data.weather);
+        }
+        self.skip_night_if_sleeping(lp);
+        self.update_level_sky_brightness(lp, dim);
+        if running {
+            self.common.level_data.game_time += 1;
+            #[cfg(feature = "net-trace")]
+            if let Some(host) = self.server.lan.as_ref() {
+                host.hub
+                    .lan
+                    .shared
+                    .set_capture_tick(self.common.level_data.game_time);
+            }
         }
         // ClientLevel.tick: the sky flash fades in a frozen level too.
         self.tick_weather_effects();
@@ -5301,8 +5328,7 @@ impl crate::game::ServerGame<'_> {
             }
         }
         if running {
-            self.advance_clock(lp);
-            // `ServerLevel.tickTime`, once the clock has moved on.
+            // `ServerLevel.tickTime`, after updating the stored sky brightness.
             span("scheduled_functions", || self.run_scheduled_functions(lp));
         }
         span("tick_command_extras", || self.tick_command_extras(lp));
@@ -5321,6 +5347,7 @@ use sunrise_gameplay_common::game::transactions::TransactionsGameExt as _;
 use sunrise_gameplay_common::game::GameGameExt1 as _;
 
 use sunrise_gameplay_common::game::clocks::ClocksGameExt1 as _;
+use sunrise_gameplay_common::game::weather::WeatherGameExt as _;
 
 use sunrise_gameplay_common::game::native_configs::NativeConfigsGameExt1 as _;
 

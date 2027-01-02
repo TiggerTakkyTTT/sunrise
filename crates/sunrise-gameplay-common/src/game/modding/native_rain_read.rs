@@ -127,6 +127,9 @@ pub trait NativeRainReadGameExt1<'__sg>: crate::game::SideGame<'__sg> {
         level: LevelRef,
     ) -> Option<i32> {
         let world = self.native_level_read_world(lp, level)?;
+        if self.is_logical_server() {
+            return Some(world.sky_darken);
+        }
         if level.dimension() == self.native_level_key(lp) {
             return Some(self.sky_darken(lp));
         }

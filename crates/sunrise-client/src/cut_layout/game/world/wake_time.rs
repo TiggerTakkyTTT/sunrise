@@ -99,7 +99,7 @@ pub(crate) mod tests {
                 .into();
                 mod_platform::testing::with_mods(mods, || {
                     assert!(game.enough_slept(lp));
-                    game.tick_sleep(lp);
+                    game.skip_night_if_sleeping(lp);
                     assert_eq!(
                         *seen.lock().unwrap(),
                         Some(ClockAdjustment::Relative(1_000))

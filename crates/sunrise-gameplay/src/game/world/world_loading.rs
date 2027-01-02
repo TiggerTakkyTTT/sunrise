@@ -18,6 +18,8 @@ pub struct WorldRequest {
     pub seed: Option<i64>,
     pub creative: bool,
     pub create: Option<sunrise_sim::world_options::WorldOptions>,
+    /// The packs a world made without Create World starts with; an existing world keeps its own.
+    pub initial_packs: Option<sunrise_level::datapack::WorldPacks>,
     pub rule_registry: Arc<sunrise_game_data::gamerules::RuleRegistry>,
     /// Where the server's region workers send their notices.
     pub chunk_reports: Arc<sunrise_sim::chunk_io::Reports>,
@@ -149,6 +151,7 @@ impl WorldRequest {
             seed,
             creative,
             create: create.cloned(),
+            initial_packs: None,
             rule_registry,
             chunk_reports: sunrise_sim::chunk_io::PROCESS_REPORTS.clone(),
             owner: None,
@@ -183,6 +186,7 @@ impl WorldRequest {
             seed,
             creative,
             create,
+            initial_packs,
             rule_registry,
             chunk_reports,
             owner,
@@ -299,6 +303,11 @@ impl WorldRequest {
                 .rules
                 .copy_with_features(&level.enabled_features)
                 .by_name();
+        }
+        if created && let Some(packs) = initial_packs {
+            packs.write(&save_root)?;
+            level.enabled_features = packs.features.into();
+            level.data_packs = Some((packs.enabled, packs.disabled));
         }
         // Worlds made without the Create New World screen (--world, the
         // control socket) take its default: commands on for Creative only.
@@ -2144,6 +2153,7 @@ mod tests {
                     seed: Some(1),
                     creative: true,
                     create: Some(create.clone()),
+                    initial_packs: None,
                     rule_registry: registry.clone(),
                 };
                 assert!(Arc::ptr_eq(

@@ -397,6 +397,8 @@ pub struct World {
     /// within spawning range (local difficulty).
     pub inhabited: FxHashMap<(i32, i32), i64>, // LOOKUP
     pub weather: Weather,
+    /// The logical server level's most recent `Level.updateSkyBrightness` result.
+    pub sky_darken: i32,
     /// Every block position written since the log was last drained, kept
     /// only while the world is open to the network (see `lan`).
     pub block_log: Option<Vec<(i32, i32, i32)>>,
@@ -633,6 +635,7 @@ impl World {
             watched_writes: Vec::new(),
             inhabited: FxHashMap::default(),
             weather: Weather::default(),
+            sky_darken: 0,
             block_log: None,
             block_log_held: Vec::new(),
             pending_blocks: PendingBlockChanges::default(),

@@ -1750,12 +1750,11 @@ fn features_enabled(pack: &DataPack, enabled_features: &[String]) -> bool {
 /// none: a caller that saves the selection reads it with [`SavedSelection::read`] and calls
 /// [`select_enabled`].
 pub fn enabled_ids(world: &Path, packs: &[DataPack], enabled_features: &[String]) -> Vec<String> {
-    select_enabled(
-        &SavedSelection::read_or_warn(world),
-        packs,
-        enabled_features,
-        true,
-    )
+    let saved = SavedSelection::read_or_warn(world);
+    select_enabled(&saved, packs, enabled_features, saved.vanilla_disabled())
+        .into_iter()
+        .filter(|id| id != "vanilla")
+        .collect()
 }
 
 /// The full repository order of the selection `saved`, lowest priority first, with the built-in
@@ -1852,12 +1851,28 @@ pub fn safe_mode_selection(packs: &[DataPack], enabled_features: &[String]) -> V
 
 /// Adds the feature packs whose flags the world has on.
 fn force_feature_packs(packs: &[DataPack], enabled_features: &[String], enabled: &mut Vec<String>) {
+    let provided: FxHashSet<String> = packs
+        .iter()
+        .filter(|p| enabled.contains(&p.id))
+        .flat_map(DataPack::features)
+        .chain(std::iter::once("minecraft:vanilla".to_owned()))
+        .collect();
+    let mut missing: FxHashSet<&String> = enabled_features
+        .iter()
+        .filter(|f| !provided.contains(*f))
+        .collect();
     for p in packs {
+        if missing.is_empty() {
+            break;
+        }
         if p.is_feature()
-            && !p.features().is_empty()
+            && p.features().iter().any(|f| missing.contains(f))
             && features_enabled(p, enabled_features)
             && !enabled.contains(&p.id)
         {
+            for flag in p.features() {
+                missing.remove(&flag);
+            }
             enabled.push(p.id.clone());
         }
     }
@@ -1868,25 +1883,106 @@ pub fn selected_ids<'a>(
     packs: impl Iterator<Item = &'a DataPack>,
     selected: &[String],
 ) -> Vec<String> {
-    // Existing selections keep their order; mandatory additions use the same
-    // insertion rules as the pack screen.
-    let available = packs
-        .map(|pack| {
-            pack.selection.as_ref().map_or_else(
-                || crate::pack_meta::Selectable::optional(&pack.id, true),
-                crate::pack_meta::PackInfo::selectable,
-            )
-        })
-        .chain(std::iter::once(crate::pack_meta::Selectable::optional(
-            "vanilla", true,
-        )))
-        .collect();
-    crate::pack_meta::SelectionModel::new(available, selected)
-        .selected
-        .into_iter()
-        .rev()
-        .map(|pack| pack.id)
-        .collect()
+    select(packs.map(selectable), selected)
+}
+
+fn selectable(pack: &DataPack) -> crate::pack_meta::Selectable {
+    pack.selection.as_ref().map_or_else(
+        || crate::pack_meta::Selectable::optional(&pack.id, true),
+        crate::pack_meta::PackInfo::selectable,
+    )
+}
+
+/// Existing selections keep their order; mandatory additions use the same
+/// insertion rules as the pack screen.
+fn select(
+    available: impl Iterator<Item = crate::pack_meta::Selectable>,
+    selected: &[String],
+) -> Vec<String> {
+    crate::pack_meta::SelectionModel::new(
+        available
+            .chain(std::iter::once(crate::pack_meta::Selectable::optional(
+                "vanilla", true,
+            )))
+            .collect(),
+        selected,
+    )
+    .selected
+    .into_iter()
+    .rev()
+    .map(|pack| pack.id)
+    .collect()
+}
+
+/// A new world's pack selection, as `MinecraftServer.configurePackRepository` settles it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldPacks {
+    /// The selected ids, `vanilla` included, lowest priority first.
+    pub enabled: Vec<String>,
+    /// Every other available id.
+    pub disabled: Vec<String>,
+    /// The feature flags the selected packs ask for.
+    pub features: Vec<String>,
+}
+impl WorldPacks {
+    /// The selection of a world that does not exist yet from `DataPackConfig`'s two lists: the
+    /// `enabled` ids that exist, then every available pack neither list names that turns on by
+    /// itself (`vanilla` and the world's own packs, never a feature pack). Nothing selected
+    /// forces `vanilla`. Every feature flag is allowed here, so no pack comes off.
+    pub fn initial(packs: &[DataPack], enabled: &[String], disabled: &[String]) -> Self {
+        let mut available: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
+        available.push("vanilla");
+        available.sort_by(|a, b| compare_ids(a, b));
+        let mut chosen: Vec<String> = Vec::new();
+        for id in enabled {
+            if !available.contains(&id.as_str()) {
+                log::warn!("Missing data pack {id}");
+            } else if !chosen.contains(id) {
+                chosen.push(id.clone());
+            }
+        }
+        for id in &available {
+            let automatic = *id == "vanilla" || id.starts_with("file/");
+            if automatic && !chosen.iter().chain(disabled).any(|listed| listed == id) {
+                log::info!("Found new data pack {id}, loading it automatically");
+                chosen.push((*id).to_owned());
+            }
+        }
+        if chosen.is_empty() {
+            log::info!("No datapacks selected, forcing vanilla");
+            chosen.push("vanilla".into());
+        }
+        let vanilla = crate::pack_meta::Selectable {
+            required: false,
+            ..crate::pack_meta::Selectable::vanilla()
+        };
+        let enabled = select(packs.iter().map(selectable).chain([vanilla]), &chosen);
+        let disabled = available
+            .into_iter()
+            .filter(|id| !enabled.iter().any(|on| on == id))
+            .map(str::to_owned)
+            .collect();
+        let mut features: Vec<String> = packs
+            .iter()
+            .filter(|pack| enabled.contains(&pack.id))
+            .flat_map(DataPack::features)
+            .collect();
+        if enabled.iter().any(|id| id == "vanilla") {
+            features.push("minecraft:vanilla".into());
+        }
+        features.sort();
+        features.dedup();
+        Self {
+            enabled,
+            disabled,
+            features,
+        }
+    }
+    /// Write the selection to `<world>/datapacks.json`, which the world's open reads.
+    pub fn write(&self, world: &Path) -> std::io::Result<()> {
+        let json = serde_json::json!({ "enabled": self.enabled, "disabled": self.disabled });
+        std::fs::write(world.join("datapacks.json"), json.to_string())
+    }
 }
 
 /// The level stems of the merged view (`data/<namespace>/dimension/<path>.json`, the winning
@@ -3904,5 +4000,94 @@ mod tests {
             fs::remove_dir_all(&dir).unwrap();
             fs::remove_file(scratch.path().join(format!("{name}_z.zip"))).unwrap();
         }
+    }
+
+    #[test]
+    fn one_missing_flag_forces_only_the_first_feature_pack_by_id() {
+        let scratch = tempfile::tempdir().unwrap();
+        let resources = scratch.path().join("resources");
+        for name in ["b_minecarts", "a_minecarts"] {
+            let dir = resources.join("data/minecraft/datapacks").join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let meta = r#"{"pack":{"description":"fixture"},"features":{"enabled":["minecraft:minecart_improvements"]}}"#;
+            std::fs::write(dir.join("pack.mcmeta"), meta).unwrap();
+        }
+        let packs = discover_with_features(&scratch.path().join("world"), &resources).unwrap();
+        let flags = ["minecraft:minecart_improvements".to_owned()];
+        assert_eq!(safe_mode_selection(&packs, &flags), ["a_minecarts"]);
+    }
+
+    /// `MinecraftServer.configurePackRepository` over a new world's `DataPackConfig`.
+    #[test]
+    fn a_new_worlds_two_pack_lists_settle_its_selection() {
+        let scratch = tempfile::tempdir().unwrap();
+        let resources = scratch.path().join("resources");
+        let world = scratch.path().join("world");
+        let write = |dir: PathBuf, features: &str| {
+            std::fs::create_dir_all(&dir).unwrap();
+            let meta = format!(
+                r#"{{"pack":{{"description":"fixture"}},"features":{{"enabled":[{features}]}}}}"#
+            );
+            std::fs::write(dir.join("pack.mcmeta"), meta).unwrap();
+        };
+        for name in ["minecart_improvements", "trade_rebalance"] {
+            write(
+                resources.join("data/minecraft/datapacks").join(name),
+                &format!("\"minecraft:{name}\""),
+            );
+        }
+        for name in ["a", "b"] {
+            write(world.join("datapacks").join(name), "");
+        }
+        let packs = discover_with_features(&world, &resources).unwrap();
+        let settle = |enabled: &[&str], disabled: &[&str]| {
+            let ids = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+            WorldPacks::initial(&packs, &ids(enabled), &ids(disabled))
+        };
+
+        let default = settle(&["vanilla"], &[]);
+        assert_eq!(default.enabled, ["vanilla", "file/a", "file/b"]);
+        assert_eq!(
+            default.disabled,
+            ["minecart_improvements", "trade_rebalance"]
+        );
+        assert_eq!(default.features, ["minecraft:vanilla"]);
+
+        let listed = settle(
+            &["vanilla", "file/b", "absent", "minecart_improvements"],
+            &["file/a", "gone"],
+        );
+        assert_eq!(
+            listed.enabled,
+            ["vanilla", "file/b", "minecart_improvements"]
+        );
+        assert_eq!(listed.disabled, ["file/a", "trade_rebalance"]);
+        assert_eq!(
+            listed.features,
+            ["minecraft:minecart_improvements", "minecraft:vanilla"]
+        );
+
+        let unlisted_vanilla = settle(&["trade_rebalance"], &["file/a", "file/b"]);
+        assert_eq!(unlisted_vanilla.enabled, ["trade_rebalance", "vanilla"]);
+
+        let in_both_lists = settle(&["vanilla", "file/a"], &["vanilla", "file/a", "file/b"]);
+        assert_eq!(in_both_lists.enabled, ["vanilla", "file/a"]);
+
+        let no_vanilla = settle(&["minecart_improvements"], &["vanilla", "file/a", "file/b"]);
+        assert_eq!(no_vanilla.enabled, ["minecart_improvements"]);
+        assert_eq!(no_vanilla.features, ["minecraft:minecart_improvements"]);
+
+        let nothing = settle(&[], &["vanilla", "file/a", "file/b"]);
+        assert_eq!(nothing.enabled, ["vanilla"]);
+        assert_eq!(nothing.features, ["minecraft:vanilla"]);
+
+        listed.write(&world).unwrap();
+        assert_eq!(
+            enabled_ids(&world, &packs, &listed.features),
+            ["file/b", "minecart_improvements"]
+        );
+        assert!(!SavedSelection::read_or_warn(&world).vanilla_disabled());
+        no_vanilla.write(&world).unwrap();
+        assert!(SavedSelection::read_or_warn(&world).vanilla_disabled());
     }
 }

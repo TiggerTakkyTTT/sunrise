@@ -159,6 +159,7 @@ pub(crate) mod tests {
                                 seed: Some(12345),
                                 creative: true,
                                 create: None,
+                                initial_packs: None,
                                 rule_registry: Level::default().rule_registry,
                             };
                             game.load_world(lp, request).unwrap();

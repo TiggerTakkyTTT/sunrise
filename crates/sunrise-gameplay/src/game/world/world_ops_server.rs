@@ -145,6 +145,7 @@ impl crate::game::ServerGame<'_> {
         let running = self.common.clock.world_runs();
         if running {
             sunrise_level::spans::time("tick_functions", || self.tick_functions(lp));
+            self.advance_clock(lp);
         }
         self.tick_first_level(lp, running)
     }

@@ -176,6 +176,9 @@ fn the_box_is_round_the_head_and_not_round_the_player() {
     for (head_z, zombie_z, sleeps) in [(2, 12.5, true), (9, 2.5, false)] {
         with_resident_guests(|game| {
             game.with_turn(|game, lp| {
+                game.common.clock.set_frozen(true);
+                game.common.set_day_time(&lp.common.lv, 13_000);
+                game.tick_server(lp, false).unwrap();
                 let registry = &game.pack.assets.registry;
                 let stone = registry.default_state("minecraft:stone").unwrap();
                 let bed = registry.default_state("minecraft:red_bed").unwrap();
@@ -188,7 +191,6 @@ fn the_box_is_round_the_head_and_not_round_the_player() {
                     lp.common.lv.world.set(5, 64, z, state).unwrap();
                 }
                 game.common.ui.difficulty = 2;
-                game.common.set_day_time(&lp.common.lv, 13_000);
                 let at = [5.5, 64.0, zombie_z];
                 let zombie = game.summon_with_nbt(lp, "minecraft:zombie", at, "{NoAI:1b}");
                 assert!(matches!(zombie, Ok(Some(Target::Mob(_)))));

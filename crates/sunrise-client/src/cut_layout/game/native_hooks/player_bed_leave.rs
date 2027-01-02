@@ -177,7 +177,9 @@ pub(crate) mod player_bed_leave_tests {
                         .registry
                         .default_state("minecraft:red_bed")
                         .unwrap();
+                    game.clock.set_frozen(true);
                     game.set_day_time(&lp.common.lv, 13000);
+                    game.tick_server(lp, false).unwrap();
                     assert!(game.bed_can_sleep_now(lp));
                     lp.common.lv.world.set(5, 64, 5, air).unwrap();
                     in_bed(game, 12);
@@ -204,6 +206,7 @@ pub(crate) mod player_bed_leave_tests {
                     assert_eq!(mode_of(game, 12).sleep_timer, 0);
 
                     game.set_day_time(&lp.common.lv, 6000);
+                    game.tick_server(lp, false).unwrap();
                     assert!(!game.bed_can_sleep_now(lp));
                     in_bed(game, 12);
                     game.guest_sleep_tick(lp, game.guest_index(12).unwrap(), true);

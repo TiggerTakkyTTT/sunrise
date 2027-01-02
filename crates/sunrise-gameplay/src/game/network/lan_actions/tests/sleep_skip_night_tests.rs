@@ -98,7 +98,7 @@ fn a_canceled_skip_keeps_the_clock_the_sleepers_and_the_rain() {
             let heard = Arc::new(Mutex::new(Vec::new()));
             let mods: mod_api::Mods =
                 vec![ModEntry::new("keep", Box::new(Keep(heard.clone())))].into();
-            mod_platform::testing::with_mods(mods, || game.tick_sleep(lp));
+            mod_platform::testing::with_mods(mods, || game.skip_night_if_sleeping(lp));
             assert_eq!(
                 *heard.lock().unwrap(),
                 [(lp.common.lv.dim().id().to_owned(), 1, 1, 2)]
@@ -108,7 +108,7 @@ fn a_canceled_skip_keeps_the_clock_the_sleepers_and_the_rain() {
             assert!(in_bed(game, 0));
 
             // With no mod canceling, the same tick skips the night as vanilla does.
-            game.tick_sleep(lp);
+            game.skip_night_if_sleeping(lp);
             assert_eq!(game.common.ui.clocks.total(clock), 24_000);
             assert!(!game.level_data.weather.raining);
             assert!(!in_bed(game, 0));
@@ -132,7 +132,7 @@ fn a_listener_that_unsettles_the_sleepers_keeps_the_night() {
             let guest = game.player(lp, 12).unwrap();
             let mods: mod_api::Mods =
                 vec![ModEntry::new("unsettle", Box::new(Unsettle(guest)))].into();
-            mod_platform::testing::with_mods(mods, || game.tick_sleep(lp));
+            mod_platform::testing::with_mods(mods, || game.skip_night_if_sleeping(lp));
             assert_eq!(game.common.ui.clocks.total(clock), 13_000);
             assert!(game.level_data.weather.raining);
             assert!(in_bed(game, 0));

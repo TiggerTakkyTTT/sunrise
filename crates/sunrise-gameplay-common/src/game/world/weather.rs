@@ -5,6 +5,22 @@ use super::*;
 use crate::game::end_common::EndGameExt as _;
 use crate::game::side_ops::world::SideOps as _;
 
+/// Sample the level-wide `EnvironmentAttributes.SKY_LIGHT_LEVEL` for
+/// `Level.updateSkyBrightness`.
+pub fn sample_sky_darken(
+    world: &World,
+    dim: Dim,
+    environment: &sunrise_level::environment::Environment,
+    clock: &impl Fn(&str) -> i64,
+) -> i32 {
+    let (rain, thunder) = crate::game::mod_api_host_common::weather_for_level(
+        world.shape,
+        dim == Dim::End,
+        world.weather.levels(1.0),
+    );
+    sunrise_level::environment::sky_darken_with_clock(environment, rain, thunder, clock)
+}
+
 /// `ClientLevel.getPrecipitationAt`: a loaded column's biome and the level's sea level
 /// decide whether it snows, rains, or has no precipitation.
 pub fn precipitation_at(
@@ -136,11 +152,6 @@ pub trait WeatherGameExt<'__sg>: crate::game::SideGame<'__sg> {
                 sunrise_level::environment::Environment::for_level(dimension.id(), base)
             }
         };
-        let (rain, thunder) = crate::game::mod_api_host_common::weather_for_level(
-            world.shape,
-            dimension == Dim::End,
-            lp.common.lv.world.weather.levels(1.0),
-        );
         let clock = |name: &str| {
             if dimension == lp.common.lv.dim()
                 && let Some(time) = self.side_state().side_remote_named_clock_time(name)
@@ -150,10 +161,13 @@ pub trait WeatherGameExt<'__sg>: crate::game::SideGame<'__sg> {
                 self.ui.clocks.total_by_name(name).unwrap_or(0)
             }
         };
-        sunrise_level::environment::sky_darken_with_clock(environment, rain, thunder, &clock)
+        sample_sky_darken(world, dimension, environment, &clock)
     }
 
     fn sky_darken(&self, lp: &crate::game::Turn<Self::TurnSide>) -> i32 {
+        if self.is_logical_server() {
+            return lp.common.lv.world.sky_darken;
+        }
         if lp.common.lv.dim() == Dim::Nether {
             return 11;
         }
@@ -171,7 +185,7 @@ pub trait WeatherGameExt<'__sg>: crate::game::SideGame<'__sg> {
             );
         }
         let (rain, thunder) = self.weather_levels(lp, 1.0);
-        // Sampled once per (dimension, time, weather): every mob asks each tick.
+        // The client samples once per (dimension, time, weather).
         let key = (
             lp.common.lv.dim(),
             self.day_time(&lp.common.lv),

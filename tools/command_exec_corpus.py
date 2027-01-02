@@ -292,21 +292,38 @@ def named_light_predicates():
     below_nine = f'{at} unless predicate command_light:at_least_nine'
     at_least_nine = f'{at} if predicate command_light:at_least_nine'
     steps = [cmd('/tick step 12', expect_result=1), {'op': 'tick', 'n': 12}]
+    one_step = [cmd('/tick step 1', expect_result=1), {'op': 'tick', 'n': 1}]
+    instant = '/scoreboard players get #instant command_light'
     return [
         *setup('/tick freeze', '/gamerule advance_time false', '/weather clear',
-               '/forceload add 0 0', '/time set midnight'),
+               '/forceload add 0 0', '/time set midnight',
+               '/scoreboard objectives add command_light dummy'),
         {'op': 'settle'},
         cmd('/execute if loaded 8 200 8', expect_result=1),
         *setup('/fill 8 200 8 9 220 8 air'),
         *steps,
         cmd(below_nine, expect_result=1),
-        *setup('/time set noon'),
+        *setup('/function command_light:noon'),
+        cmd(instant, expect_result=0),
+        *one_step,
+        cmd(at_least_nine, expect_result=1),
+        *setup('/function command_light:midnight'),
+        cmd(instant, expect_result=1),
+        *one_step,
+        cmd(below_nine, expect_result=1),
+        *setup('/time set 13013'),
+        *one_step,
+        cmd(at_least_nine, expect_result=1),
+        *setup('/gamerule advance_time true'),
+        *one_step,
+        cmd(at_least_nine, expect_result=1),
+        *one_step,
+        cmd(below_nine, expect_result=1),
+        *setup('/gamerule advance_time false', '/time set midnight', '/setblock 9 200 8 glowstone'),
         *steps,
         cmd(at_least_nine, expect_result=1),
-        *setup('/time set midnight', '/setblock 9 200 8 glowstone'),
-        *steps,
-        cmd(at_least_nine, expect_result=1),
-        *setup('/setblock 9 200 8 air', '/time set 1000', '/forceload remove 0 0', '/tick unfreeze'),
+        *setup('/setblock 9 200 8 air', '/time set 1000', '/forceload remove 0 0',
+               '/scoreboard objectives remove command_light', '/tick unfreeze'),
     ]
 
 
@@ -3243,6 +3260,13 @@ def advancement_reward_fixtures(group_names):
 
 def function_return_fixtures(group_names):
     functions = {}
+    if 'named light predicates' in group_names:
+        for time in ('noon', 'midnight'):
+            functions[f'command_light:{time}'] = (
+                f'time set {time}\n'
+                'execute positioned 8 200 8 store success score #instant command_light '
+                'run execute if predicate command_light:at_least_nine\n'
+            )
     if 'fork function feedback' in group_names:
         from tools.fork_function_feedback_corpus import functions as fork_functions
         functions.update(fork_functions())
