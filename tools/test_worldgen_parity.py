@@ -80,6 +80,11 @@ def tag_corpus(resources):
     yield command([file("first",["b","a","b","alias"]),file("second",["#first","c","a"])],elements)
     yield command([file("a",["a","b"]),file("a",["c"],True),file("a",["a"]),file("empty",[])],elements)
     yield command([["a","broken","{}"],file("a",["a"]),["a","broken","{\"replace\":true,\"values\":[true]}"],["empty","broken","null"]],elements)
+    # A malformed replacing layer is skipped without erasing the lower layer;
+    # the next valid layer then joins its members.
+    yield command([file("layered_replace",["a"]),["layered_replace","broken","{\"replace\":true,\"values\":[true]}"],file("layered_replace",["b"])],elements)
+    # A missing required member omits its tag while a healthy sibling still binds.
+    yield command([file("missing_required",[{"id":"missing","required":True}]),file("healthy",["a","b"])],elements)
     yield command([file("a",["missing","a"]),file("b",["#a","b"]),file("c",[{"id":"#a","required":False},"c"])],elements)
     for mandatory in [True,False]:
         yield command([file("a",[{"id":"#b","required":mandatory},"a"]),file("b",[{"id":"#a","required":mandatory},"b"])],elements)
